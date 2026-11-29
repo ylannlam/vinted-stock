@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {canTransmitEntry,consumeLotTicket,lotKey,runLotEntry,transmitPublicationLot,variantKey} from './scalency-lots.js'
+import {nextTransferDelay,canTransmitEntry,consumeLotTicket,lotKey,runLotEntry,transmitPublicationLot,variantKey} from './scalency-lots.js'
 import {transferConfirmedLot} from '../src/lib/lotTransfer.js'
 import {ScalencyError} from './scalency-api.js'
 import {lotProgress} from '../src/lib/lotProgress.js'
@@ -132,4 +132,16 @@ test('un lot reprend uniquement le travail disponible et affiche le nombre exact
     assert.equal(action,'transmit-lot');assert.equal(lot,'lot');return receipts[seen.length]
   },state=>seen.push(state))
   assert.deepEqual(seen,receipts);assert.equal(final.received,2)
+})
+
+test('la transmission automatique reprend le lot après la pause Scalency et respecte les reçus',()=>{
+  const now=Date.UTC(2026,10,29,10)
+  const later=new Date(now+60000).toISOString()
+  const fresh={status:'pending',attempts:0,next_attempt:later}
+  const paused={...fresh,attempts:1}
+  assert.equal(nextTransferDelay([fresh],now),1)
+  assert.equal(nextTransferDelay([fresh,paused],now),60)
+  assert.equal(nextTransferDelay([paused],now+60001),1)
+  assert.equal(nextTransferDelay([{status:'sending',lease_until:later}],now),60)
+  assert.equal(nextTransferDelay([{...fresh,job_id:'123'},{status:'uncertain'},{status:'failed'}],now),null)
 })

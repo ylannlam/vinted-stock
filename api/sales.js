@@ -40,6 +40,10 @@ const errorMessages = {
 export default async function handler(req, res) {
   if (!['GET', 'POST', 'PATCH'].includes(req.method)) { res.setHeader('Allow', 'GET, POST, PATCH'); return res.status(405).end() }
   try {
+    if(req.method==='POST'&&(req.headers['ce-type']||req.headers['content-type']?.startsWith('application/cloudevents+json'))){
+      const {receiveLotTransfer}=await import('../server/scalency-delivery.js')
+      return receiveLotTransfer(req,res)
+    }
     if(req.query?.scope==='scalency-lot-worker'){
       res.setHeader('Cache-Control','no-store')
       if(req.method!=='POST'||!isId(req.body?.id)||!isId(req.body?.ticket))return res.status(403).end()

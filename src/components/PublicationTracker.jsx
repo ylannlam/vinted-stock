@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {act,query} from '../lib/scalency'
-import {scalencyQueueUrl,transferConfirmedLot,transferMessage} from '../lib/lotTransfer'
+import {scalencyQueueUrl} from '../lib/lotTransfer'
 import {publicationDate,publicationProgress} from '../lib/publicationTracking'
 import PublicationLots from './PublicationLots'
 import PublicationPlanning from './PublicationPlanning'
@@ -121,8 +121,7 @@ export default function PublicationTracker({params}){
           try{
             const lot=await act('accept-lot',{account:acct,entries:rs.map(({id,version})=>({id,version}))})
             href='#publication?lot='+lot.id
-            const progress=await transferConfirmedLot(lot.id,act)
-            results.push({ok:progress.received===progress.total,text:transferMessage(progress),href})
+            results.push({ok:true,text:'Transmission automatique à Scalency en cours.',href})
           }catch(e){results.push({ok:false,text:(logins.get(acct)||acct)+' · '+e.message,href})}
         }
       }else for(const row of choice.rows){

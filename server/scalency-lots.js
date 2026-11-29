@@ -31,6 +31,9 @@ export async function acceptPublicationLot(db,user,body){
     if(existing)return {id,count:entries.length}
     throw error
   }
+  // Register delivery before committing the lot so a closed tab cannot strand it.
+  const {scheduleLotTransfer}=await import('./scalency-delivery.js')
+  await scheduleLotTransfer(user.id,id)
   const accepted=await db.rpc('scalency_accept_limited_lot',{p_lot:id,p_owner:user.id,p_account:account,
     p_entries:entries.map(({id,version},i)=>plan?{id,version,...plan[i]}:{id,version})})
   if(accepted.error?.message==='lot_window')throw new ScalencyError('Choisis un créneau futur dans les 30 prochains jours.',409)
@@ -167,6 +170,18 @@ export function canTransmitEntry(entry,now=Date.now()){
   return ['working','dispatched'].includes(entry.status)&&Date.parse(entry.lease_until)<now
 }
 
+export function nextTransferDelay(entries,now=Date.now()){
+  const remaining=entries.filter(e=>!e.job_id)
+  const deadlines=remaining.map(e=>{
+    if(e.status==='pending'&&e.attempts>0)return Date.parse(e.next_attempt)
+    if(['working','dispatched','sending'].includes(e.status))return Date.parse(e.lease_until)
+    return 0
+  })
+  const wait=Math.max(0,...deadlines)-now
+  if(wait>0)return Math.ceil(wait/1000)
+  return remaining.some(e=>canTransmitEntry(e,now))?1:null
+}
+
 export async function transmitPublicationLot(db,user,id,prepare,saveRecords){
   if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))throw new ScalencyError('Lot inconnu.',404)
   const owned=checked(await db.from('scalency_publication_lots').select('id').eq('id',id).eq('owner_id',user.id).maybeSingle())
@@ -174,7 +189,14 @@ export async function transmitPublicationLot(db,user,id,prepare,saveRecords){
   const read=async()=>checked(await db.from('scalency_lot_entries')
     .select('id,status,attempts,next_attempt,lease_until,token,job_id,scheduled_for').eq('lot_id',id).order('position'))
   const entries=await read()
-  const summarize=(rows,more=false)=>({total:rows.length,received:rows.filter(e=>e.job_id).length,more})
+  const summarize=(rows,more=false)=>{
+    const retryAfterSeconds=nextTransferDelay(rows)
+    return {total:rows.length,received:rows.filter(e=>e.job_id).length,more,...(retryAfterSeconds==null?{}:{retryAfterSeconds})}
+  }
+  for(const row of entries.filter(e=>e.status==='sending'&&!e.job_id&&Date.parse(e.lease_until)<Date.now())){
+    checked(await db.rpc('scalency_finish_lot_entry',{p_id:row.id,p_token:row.token,p_status:'uncertain',p_message:waitMessage,p_delay:60,p_job:null}))
+  }
+  if(entries.some(e=>['working','dispatched','sending'].includes(e.status)&&Date.parse(e.lease_until)>=Date.now()))return summarize(entries)
   if(entries.some(e=>e.status==='pending'&&e.attempts>0&&Date.parse(e.next_attempt)>Date.now()))return summarize(entries)
   const entry=entries.find(e=>canTransmitEntry(e))
   if(!entry)return summarize(entries)

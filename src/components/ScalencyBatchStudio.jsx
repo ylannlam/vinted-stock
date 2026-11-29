@@ -12,7 +12,7 @@ import ScalencyDraft from './ScalencyDraft'
 import ScalencyQuickAccount from './ScalencyQuickAccount'
 import PublicationAccountPicker from './PublicationAccountPicker'
 import LotWindowPlanner from './LotWindowPlanner'
-import {scalencyQueueUrl,transferConfirmedLot,transferMessage} from '../lib/lotTransfer'
+import {scalencyQueueUrl} from '../lib/lotTransfer'
 import './ScalencyBatchStudio.css'
 
 const labels={draft:'Brouillon',running:'Remplissage…',catalog:'Catégorie Vinted en attente',ready:'Prête à relire',review:'À compléter',error:'À reprendre'}
@@ -266,12 +266,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
       const submitted=new Set(entries.map(row=>row.id))
       setSelected(prev=>Object.fromEntries(Object.entries(prev).filter(([id])=>!submitted.has(id))));setReview(false);setScheduled(false)
       setNotice({lotId:result.id,text:'Lot enregistré. Transmission à Scalency en cours…'})
-      try{
-        await transferConfirmedLot(result.id,act,progress=>setNotice({lotId:result.id,text:transferMessage(progress)}))
-      }catch(e){
-        setNotice({lotId:result.id,text:'Lot enregistré. Ouvre son suivi pour vérifier les réceptions et reprendre la transmission.'})
-        throw e
-      }
+
     }catch(e){setError(e.message)}
     finally{lock.current=false;setSending(false);reload();cadence.refresh()}
   }
