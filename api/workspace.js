@@ -65,4 +65,11 @@ export function workspaceHandler(authorizer=authorize) {
   }
  }
 }
-export default workspaceHandler()
+const workspace=workspaceHandler()
+export default async function handler(req,res){
+  if(req.query?.operation==='create-user'){
+    const {default:createUser}=await import('../server/create-user.js')
+    return createUser(req,res)
+  }
+  return workspace(req,res)
+}

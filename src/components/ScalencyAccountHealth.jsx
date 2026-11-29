@@ -12,6 +12,7 @@ export function useAccountHealth(enabled=true){
       reading=true
       try{
         const value=await query('account-health')
+        if(!Array.isArray(value?.accounts))throw new Error('Liste des comptes indisponible.')
         if(live){setReport(value);setError('')}
       }catch(e){if(live)setError(e.message||'Scalency est indisponible.')}
       finally{reading=false}

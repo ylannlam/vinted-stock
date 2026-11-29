@@ -13,8 +13,10 @@
     "minimumCacheTTL": 3600
   },
   "functions": {
+    "api/scalency-delivery.js": {
+      "experimentalTriggers": [{"type":"queue/v2beta","topic":"scalency-publications","retryAfterSeconds":20}]
+    },
     "api/sales.js": {
-      "experimentalTriggers": [{"type":"queue/v2beta","topic":"scalency-publications","retryAfterSeconds":20}],
       "includeFiles": "node_modules/pdfjs-dist/{standard_fonts/**,legacy/build/pdf.worker.mjs}"
     },
     "api/resources.js": {
@@ -31,6 +33,7 @@
     }
   ],
   "rewrites": [
+    {"source":"/api/create-user","destination":"/api/workspace?operation=create-user"},
     {
       "source": "/ylavint",
       "destination": "/ylavint.html"
