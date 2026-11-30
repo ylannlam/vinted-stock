@@ -1,10 +1,19 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useId,useRef,useState} from 'react'
 import {createPortal,flushSync} from 'react-dom'
 import {queueIntake} from '../lib/batchIntake'
 import {clothingSizeSuggestions,emptyListing,MAX_LISTING_PHOTOS,validateListingPhoto} from '../lib/listingStudio'
 import {fetchImage,filesFromClipboard,hasTransferImage,readTransfer} from '../lib/dropFiles'
 
 import BatchPhotoOrder from './BatchPhotoOrder'
+
+const pricePresets=[39.9,42.9,44.9,48.9,49.9,52.9,54.9,58.9,62.9,64.9,66.9,72.9,74.9]
+
+function nextPreset(value,direction){
+  if(value==='')return pricePresets[0].toFixed(2)
+  const current=Number(value)
+  const next=direction>0?pricePresets.find(price=>price>current):pricePresets.findLast(price=>price<current)
+  return next===undefined?value:next.toFixed(2)
+}
 
 export default function BatchEntry({account,owner,blocked,active=true,onQueued,onDetailed}){
   const [sku,setSku]=useState(''),[price,setPrice]=useState('')
@@ -15,6 +24,28 @@ export default function BatchEntry({account,owner,blocked,active=true,onQueued,o
   const [draggingFiles,setDraggingFiles]=useState(false)
   const [importing,setImporting]=useState(false)
   const urls=useRef(new Set()),skuInput=useRef(null)
+  const priceInput=useRef(null),priceListId=useId()
+  useEffect(()=>{
+    if(!active||blocked)return
+    const input=priceInput.current
+    let lastTime=-Infinity,lastDirection=0,pixels=0
+    function wheel(event){
+      if(document.activeElement!==input||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||
+        !event.deltaY||Math.abs(event.deltaX)>Math.abs(event.deltaY)||!event.cancelable)return
+      event.preventDefault()
+      const direction=event.deltaY<0?1:-1
+      const newGesture=event.timeStamp-lastTime>180||direction!==lastDirection
+      lastTime=event.timeStamp
+      lastDirection=direction
+      // A trackpad can emit many small pixel deltas for one movement.
+      pixels+=Math.abs(event.deltaY)
+      if(!event.deltaMode&&!newGesture&&pixels<40)return
+      pixels=0
+      setPrice(value=>nextPreset(value,direction))
+    }
+    input.addEventListener('wheel',wheel,{passive:false})
+    return ()=>input.removeEventListener('wheel',wheel)
+  },[active,blocked])
   const intake=useRef(null)
   useEffect(()=>()=>{for(const url of urls.current)URL.revokeObjectURL(url)},[])
   useEffect(()=>{
@@ -145,7 +176,9 @@ export default function BatchEntry({account,owner,blocked,active=true,onQueued,o
   return <section className="bs-panel bs-entry"><div className="bs-panel-head"><h2>Nouvelle annonce</h2><button type="button" className="bs-link" disabled={!!account&&blocked} onClick={onDetailed}>Formulaire détaillé</button></div>
     <form onSubmit={start}><fieldset disabled={blocked}>
       <label className="sc-field"><span>SKU (facultatif)</span><input ref={skuInput} maxLength={200} value={sku} onChange={e=>setSku(e.target.value)} placeholder="Référence de la pièce"/></label>
-      <div className="bs-pair"><label className="sc-field"><span>Prix (€)</span><input type="number" required min=".01" max="99999.99" step=".01" inputMode="decimal" value={price} onChange={e=>setPrice(e.target.value)} placeholder="0,00"/></label>
+      <div className="bs-pair"><label className="sc-field"><span>Prix (€)</span><input ref={priceInput} type="number" required min=".01" max="99999.99" step=".01" inputMode="decimal"
+        list={priceListId} title="Clique dans le champ puis utilise la molette pour choisir un prix." value={price} onChange={e=>setPrice(e.target.value)} placeholder="0,00"/>
+        <datalist id={priceListId}>{pricePresets.map(amount=><option key={amount} value={amount.toFixed(2)}/>)}</datalist></label>
       <label className="sc-field"><span>Taille sur l’étiquette</span><input list="bs-sizes" required maxLength={80} value={size} onChange={e=>setSizeOverride({account:account?.id,value:e.target.value})}/><datalist id="bs-sizes">{clothingSizeSuggestions.map(s=><option key={s} value={s}/>)}</datalist></label></div>
       <label className="bs-drop">
         <strong>Ajouter les photos</strong><span>Glisse-les dans la fenêtre ou choisis tes fichiers</span>
