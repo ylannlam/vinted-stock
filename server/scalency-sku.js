@@ -1,6 +1,7 @@
+import {writeSaleSku} from './scalency-sale-sync.js'
+import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 import {remote,ScalencyError} from './scalency-api.js'
 import {readBoardRows} from './team-board.js'
-import {createHash} from 'node:crypto'
 import {salesStart,restrictOrderPage} from '../src/lib/shopPeriod.js'
 
 // The dashboard only needs product references. Never send customer or shipping details.
@@ -20,8 +21,8 @@ export function skuSourceRows(kind,rows){
     previous:r.type==='relist'?r.item_id:null,published:r.done_at||r.updated_at,estimated:!r.done_at
   }))
   return rows.map(r=>({id:String(r.id),account:r.account,transaction:r.vinted_transaction_id,
-    title:r.title,date:r.order_date,updated:r.status_updated_at,status:r.normalized_status,state:r.state,lines:(r.items||[]).map(i=>({
-      id:i.id,listing:i.vinted_id,title:i.title,sku:i.sku,quantity:i.quantity??1,
+    title:r.title,date:r.order_date,updated:r.status_updated_at,status:orderClosure(r)||r.normalized_status,state:r.state,lines:(r.items||[]).map(i=>({
+      id:i.id,state:i.state,listing:i.vinted_id,title:i.title,sku:i.sku,quantity:i.quantity??1,
       photo:i.thumbnail,price:i.selling_price,productSku:i.product_sku||(i.link_method==='sku'&&i.product?.skus?.length===1&&typeof i.product.skus[0]==='string'?i.product.skus[0]:null)
     }))}))
 }
@@ -54,18 +55,4 @@ export async function skuReferences(db,user,{includeSupplierLinks=false}={}){
     drafts:drafts.map(r=>({account:r.account,id:r.vinted_id,sku:r.sku,title:r.title,published:r.published_at})).filter(r=>r.account),manual:links.map(r=>r.value)}
 }
 
-export async function linkSku(db,body){
-  const {kind}=body,account=String(body.account||'').trim().toLowerCase(),id=String(body.id||'').trim()
-  const line=kind==='sale'?String(body.line||'').trim():'',sku=String(body.sku||'').trim()
-  if(!['listing','sale'].includes(kind)||!account||account.length>180||!id||id.length>180||
-     (kind==='sale'&&(!line||line.length>180))||!sku||sku.length>150)throw new ScalencyError('Référence ou article invalide.')
-  const hash=createHash('sha256').update(JSON.stringify([kind,account,id,line])).digest('hex')
-  const value={kind,account,id,line,sku}
-  const result=await db.from('scalency_settings').insert({id:'sku-link:'+hash,value})
-  if(result.error?.code==='23505'){
-    const current=await db.from('scalency_settings').select('value').eq('id','sku-link:'+hash).single()
-    if(current.error)throw current.error
-    if(current.data.value.sku!==sku)throw new ScalencyError('Cette référence a déjà été renseignée. Actualise le suivi.',409)
-  }else if(result.error)throw result.error
-  return value
-}
+export const linkSku=writeSaleSku

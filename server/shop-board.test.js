@@ -72,7 +72,8 @@ test('la date de vente à Paris détermine les résultats et le dernier curseur'
   const orders=[example('first',{order_date:salesStart}),example('old',{order_date:before,deadline:recent}),example('undated',{order_date:null}),example('after')]
   const result=restrictOrderPage({data:orders,has_more:true,next_cursor:'later'})
   assert.deepEqual(result.data.map(r=>r.id),['first','after'])
-  assert.equal(result.has_more,false);assert.equal(result.next_cursor,null)
+  assert.equal(result.has_more,true);assert.equal(result.next_cursor,'later')
+  assert.equal(restrictOrderPage({data:[example('old',{order_date:before})],has_more:true,next_cursor:'next'}).next_cursor,null)
   assert.equal(restrictOrderPage({data:[orders[0]],has_more:true,next_cursor:'next'}).next_cursor,'next')
 })
 
@@ -109,12 +110,12 @@ test('le SKU suit les références exactes, les quantités d’un lot et le comp
 
 test('une lecture ancienne ne réimporte pas les commandes antérieures même si la page en contient',async()=>{
   const writes=[]
-  const db={from:table=>({upsert(data){writes.push([table,data]);return {data:[],error:null}}})}
+  const db={from:table=>({select:()=>({eq:()=>({in:()=>({data:[]})})}),upsert(data){writes.push([table,data]);return {data:[],error:null}}})}
   const request=async(kind,{query})=>{assert.equal(kind,'orders');assert.equal(query.sort,'order_date')
     return {data:[example('current'),example('prior',{order_date:before})],has_more:true,next_cursor:'wont-be-read'}}
-  assert.deepEqual(await refreshShopPage(db,'ventes','',true,request),{next:null})
+  assert.deepEqual(await refreshShopPage(db,'ventes','',true,request),{next:'wont-be-read',summary:{read:1,added:1,statusChanged:0}})
   assert.deepEqual(writes[0][1].map(r=>r.remote_id),['current'])
-  assert.equal(writes[1][0],'scalency_settings')
+  assert.equal(writes.length,1)
 })
 
 test('le PDF groupe les pages originales sans modifier les dimensions des bordereaux',async()=>{

@@ -1,3 +1,4 @@
+import {orderClosure,closedLine,preferOrder} from './scalencyOrderStatus.js'
 import {inSalesPeriod} from './shopPeriod.js'
 const clean=value=>String(value??'').trim()
 const key=value=>clean(value).toLowerCase()
@@ -5,11 +6,10 @@ const identity=(...parts)=>JSON.stringify(parts.map(clean))
 export const skuFeeds=['comptes','annonces','supprimees','publications','republications','commandes']
 
 export function saleStage(order){
-  if(['cancelled','returning','returned','refunded','expired','suspended'].includes(order.state)||
-     ['cancelled','returning','returned','refunded','expired','suspended'].includes(order.status))return null
+  if(orderClosure(order))return null
   if(order.status==='completed')return 'completed'
   if(['payment_received','label_sent','packed','shipped','ready_for_pickup','delivered'].includes(order.status)||
-     ['ready','to_order','to_pack','to_ship','shipped','preparing','to_prepare','waiting'].includes(order.state))return 'pending'
+     ['ready','to_order','to_pack','to_ship','shipped','preparing','to_prepare','waiting','partial','packed'].includes(order.state))return 'pending'
   return null
 }
 
@@ -59,7 +59,7 @@ export function buildSkuActivity(feeds,references={},accountFilter='',periodOnly
   for(const r of feeds.commandes){
     if(periodOnly&&!inSalesPeriod(r.date))continue
     const k=identity(key(login(r.account)),r.transaction||r.id),older=orders.get(k)
-    if(!older||String(r.updated||r.date||'')>String(older.updated||older.date||''))orders.set(k,r)
+    if(preferOrder(r,older))orders.set(k,r)
   }
   for(const [orderKey,r] of orders){
     const stage=saleStage(r),account=login(r.account),seen=new Set(),linked=transactions.get(orderKey)||[]
@@ -71,7 +71,7 @@ export function buildSkuActivity(feeds,references={},accountFilter='',periodOnly
       if(line.id)seen.add(clean(line.id))
       const ref=refLines.get(identity(key(account),r.id,line.id))
       const ad=listing(account,line.listing||ref?.listing||(lines.length===1&&linked.length===1?linked[0].id:null),line.title||r.title)
-      const sku=clean(ad&&references.listingSku?.(account,ad.id))||clean(manual.get(identity('sale',key(account),r.id,line.id)))||clean(line.sku)||clean(ref?.sku)||clean(line.productSku)
+      const sku=clean(ad&&references.listingSku?.(account,ad.id))||clean(line.sku)||clean(manual.get(identity('sale',key(account),r.id,line.id)))||clean(ref?.sku)||clean(line.productSku)
       evidence(ad,sku)
       if(ad&&!ad.photo)ad.photo=line.photo
       if(ad){
@@ -80,7 +80,7 @@ export function buildSkuActivity(feeds,references={},accountFilter='',periodOnly
           ad.orderInfo={date:r.date,status:r.status,state:r.state,stage}
         }
       }
-      if(!stage)continue
+      if(!stage||closedLine(line))continue
       if(ad&&['en ligne','historique','inactive','masquée'].includes(ad.status))ad.status='vendue'
       const qty=Number(line.quantity??1)
       if(!Number.isSafeInteger(qty)||qty<=0)continue

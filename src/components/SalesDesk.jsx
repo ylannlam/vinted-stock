@@ -22,9 +22,9 @@ function SalesGrid({board,params}){
   const selection=useShopSelection()
   const update=setter=>value=>{setter(value);setPage(0);selection.clear()}
   const match=board.sales.filter(r=>(!account||account===r.account)&&textMatch(r,search))
-  const counts={all:match.length}
+  const counts={all:match.filter(r=>saleBucket(r)!=='closed').length}
   for(const r of match){const stage=saleBucket(r);counts[stage]=(counts[stage]||0)+1}
-  const rows=sortSales(match.filter(r=>tab==='all'||saleBucket(r)===tab),sort)
+  const rows=sortSales(match.filter(r=>tab==='all'?saleBucket(r)!=='closed':saleBucket(r)===tab),sort)
   const size=32,here=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1))
   const displayed=rows.slice(here*size,(here+1)*size)
   const picked=rows.filter(r=>selection.keys.has(key(r))),available=picked.filter(printableLabel)
@@ -65,10 +65,11 @@ function SalesGrid({board,params}){
   </>
 }
 export default function SalesDesk({params}){
-  const {board,busy,error,refresh}=useShopBoard()
+  const {board,busy,error,refresh}=useShopBoard(true)
   const cart=params.section==='panier'
   return <main className="shop-work"><ShopHeader title="Ventes et expédition" busy={busy} refresh={refresh}><p>{salesPeriodLabel} · <a href="#dressing/sku">Meilleures ventes par SKU</a></p>
     <nav className="shop-views" aria-label="Ventes"><a href="#ventes" aria-current={!cart?'page':undefined}>Ventes</a><a href="#ventes/panier" aria-current={cart?'page':undefined}>Panier du jour SHEIN</a></nav></ShopHeader>
+    {board?.salesCheckedAt&&<p className="text-xs text-slate-600">Dernière vérification des ventes et annulations sur Scalency · {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</p>}
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {!board&&!error&&<p role="status" className="shop-empty">Chargement des ventes…</p>}
     {board&&(cart?<ScalencyPurchaseCart sales={board.sales}/>:<SalesGrid board={board} params={params}/>)}

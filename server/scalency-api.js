@@ -1,3 +1,4 @@
+import {orderClosure,orderLabel} from '../src/lib/scalencyOrderStatus.js'
 const base = 'https://app.scalencyai.com/api/pub/public_api/v1/'
 export const collections = ['accounts','items','orders','jobs','conversations']
 export class ScalencyError extends Error {
@@ -39,6 +40,10 @@ const fields = {
 }
 export function snapshot(kind,row,seenAt=new Date().toISOString()) {
   const payload = select(row,fields[kind].split(' '))
+  if(kind==='orders'){
+    const closed=orderClosure(row)
+    if(closed){payload.normalized_status=closed;payload.status_fr=orderLabel(row)}
+  }
   if (kind==='jobs' && row.refs?.sku) payload.refs={sku:row.refs.sku}
   if (kind==='orders') payload.items=(row.items||[]).map(i=>{
     const line=select(i,'id title thumbnail sku quantity selling_price purchase_price supplier_link location vinted_id state'.split(' '))
@@ -50,7 +55,7 @@ export function snapshot(kind,row,seenAt=new Date().toISOString()) {
     seen_at:seenAt,sort_at:row.order_date||row.updated_at||row.at||row.created_at||null}
 }
 export function shippable(row) {
-  return !row.packed_at && ['ready','to_pack','to_order','waiting','to_prepare','preparing','partial','to_ship'].includes(row.state)
+  return !orderClosure(row) && !row.packed_at && ['ready','to_pack','to_order','waiting','to_prepare','preparing','partial','to_ship'].includes(row.state)
     && !/cancel|return|refund|deliver|shipped|suspend|annul|rembours/i.test(row.normalized_status||'')
 }
 export function draftPayload(draft, photos, account, scheduledAt) {

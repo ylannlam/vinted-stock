@@ -1,3 +1,4 @@
+import {orderClosure} from './scalencyOrderStatus.js'
 import {saleStage} from './skuActivity.js'
 
 export const statusLabels={
@@ -51,7 +52,8 @@ export function performanceRows(groups,account){
   return rows
 }
 export function saleBucket(row){
-  if(!saleStage({status:row.status,state:row.state}))return ['cancelled','refunded','returned','returning','expired','suspended'].some(s=>[row.status,row.state].includes(s))?'closed':'other'
+  if(orderClosure(row))return 'closed'
+  if(!saleStage(row))return 'other'
   if(row.status==='completed')return 'complete'
   if(['shipped','delivered','ready_for_pickup'].includes(row.status)||row.state==='shipped')return 'transit'
   return 'dispatch'

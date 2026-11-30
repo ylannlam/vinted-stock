@@ -1,11 +1,12 @@
+import {saveOrderPage} from './scalency-order-store.js'
 import {remote,remoteId,snapshot,ScalencyError} from './scalency-api.js'
 import {preserveShopCovers} from './shop-covers.js'
 import {restrictOrderPage} from '../src/lib/shopPeriod.js'
 
-export const shopSources={ventes:['orders',{state:'all',sort:'order_date'}],articles:['items',{}],retraits:['items',{status:'deleted'}],publications:['jobs',{scope:'closed'}],references:['item-refs',{}]}
+export const shopSources={ventes:['orders',{state:'all',sort:'order_date'}],annulations:['orders',{state:'cancelled',sort:'order_date'}],articles:['items',{}],retraits:['items',{status:'deleted'}],publications:['jobs',{scope:'closed'}],references:['item-refs',{}]}
 const check=r=>{if(r.error)throw r.error;return r.data}
 
-async function cacheItemRefs(db,items){
+export async function cacheItemRefs(db,items){
   const refs=new Map()
   for(const item of items){
     const stamp=Date.parse(item.updated_at)
@@ -61,14 +62,17 @@ export async function refreshShopPage(db,source,cursor='',force=false,request=re
   const key='dressing-read-v1:'+source
   if(!cursor&&!force){
     const marker=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())
-    if(Date.now()-Date.parse(marker?.value?.at)<180000)return {next:null,skipped:true}
+    if(Date.now()-Date.parse(marker?.value?.at)<(['ventes','annulations'].includes(source)?60000:180000))return {next:null,skipped:true}
   }
   const [kind,filters]=shopSources[source]
+  const at=new Date().toISOString()
   let page=await request(kind,{query:{...filters,limit:100,cursor}})
   if(!Array.isArray(page.data)||page.has_more&&(!page.next_cursor||page.next_cursor===cursor))throw new ScalencyError('Scalency a renvoyé une page incomplète.',502)
   if(kind==='orders')page=restrictOrderPage(page)
-  const at=new Date().toISOString()
-  if(kind==='item-refs'){
+  let summary
+  if(kind==='orders'){
+    summary=await saveOrderPage(db,page.data,at,{cancelled:source==='annulations'})
+  }else if(kind==='item-refs'){
     await cacheItemRefs(db,page.data)
   }else{
     if(kind==='items')await preserveShopCovers(db,page.data,request,at)
@@ -76,5 +80,5 @@ export async function refreshShopPage(db,source,cursor='',force=false,request=re
     if(rows.length)check(await db.from('scalency_records').upsert(rows,{onConflict:'kind,account,remote_id'}))
   }
   if(!page.has_more)check(await db.from('scalency_settings').upsert({id:key,value:{at}}))
-  return {next:page.has_more?page.next_cursor:null}
+  return {next:page.has_more?page.next_cursor:null,...(summary&&{summary})}
 }

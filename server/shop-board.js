@@ -1,3 +1,4 @@
+import {orderClosure,orderLabel,preferOrder} from '../src/lib/scalencyOrderStatus.js'
 import {readBoardRows} from './team-board.js'
 import {skuReferences,skuSourceRows} from './scalency-sku.js'
 import {buildSkuActivity} from '../src/lib/skuActivity.js'
@@ -55,7 +56,7 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
   for(const r of orders){
     if(!inSalesPeriod(r.order_date))continue
     const k=identity(login(r.account),r.vinted_transaction_id||r.id),prior=recent.get(k)
-    if(!prior||Date.parse(r.status_updated_at||r.order_date)>Date.parse(prior.status_updated_at||prior.order_date))recent.set(k,r)
+    if(preferOrder(r,prior))recent.set(k,r)
   }
   feeds.commandes=skuSourceRows('orders',[...recent.values()])
   for(const order of feeds.commandes)for(const line of order.lines){
@@ -84,14 +85,14 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
     const lines=(r.items||[]).map(i=>{
       const k=identity(account,r.id,i.id),ref=exactLines.get(k)
       const ad=listings.get(identity(account,i.vinted_id||ref?.listing))
-      const sku=posted('listing',account,i.vinted_id||ref?.listing)||posted('line',account,i.id)||manualLines.get(k)||soldLines.get(k)||i.sku||ref?.sku||i.product_sku||ad?.sku
+      const sku=posted('listing',account,i.vinted_id||ref?.listing)||posted('line',account,i.id)||i.sku||manualLines.get(k)||soldLines.get(k)||ref?.sku||i.product_sku||ad?.sku
       const url=supplierLink(i.supplier_link).product?.supplier_url||supplierLink(sku).product?.supplier_url||
         productUrls.get(String(sku||'').trim().toLowerCase())||supplierLink(listingUrls.get(identity(account,i.vinted_id||ref?.listing))).product?.supplier_url
       return {id:i.id,title:i.title||r.title,sku,supplierUrl:url,state:i.state,color:typeof i.color==='string'?i.color:null,
         photo:safePhoto(i.thumbnail)||ad?.photo,size:sizeFromLabel(i.size)||ad?.size||sizeFromTitle(i.title||r.title),quantity:i.quantity??1,location:i.location||ad?.location}
     })
-    return {id:r.id,accountId:r.account,account,title:r.title,date:r.order_date,estimated:!!r.order_date_estimated,status:r.normalized_status,state:r.state,
-      label:r.status_fr,deadline:r.deadline,hasLabel:r.has_label===true,printed:r.printed_at,packed:r.packed_at,
+    return {id:r.id,accountId:r.account,account,title:r.title,date:r.order_date,estimated:!!r.order_date_estimated,status:orderClosure(r)||r.normalized_status,state:r.state,
+      label:orderLabel(r),deadline:r.deadline,hasLabel:r.has_label===true,printed:r.printed_at,packed:r.packed_at,
       amount:r.subtotal,currency:r.currency,carrier:r.carrier,lines}
   })
   return {groups:report.rows,emptyOrders:report.emptyOrders,sales,drafts:drafts.map(d=>({...d,accountId:d.account,account:login(d.account)}))}
@@ -115,5 +116,6 @@ export async function readShopBoard(db,user,admin){
     orders:orderRows.map(r=>r.payload),references,listingCovers:media.map(r=>r.value),postedRefs:posted.map(r=>r.value),drafts:drafts.map(d=>({id:d.id,account:d.fields.account_id,sku:d.fields.sku,title:d.fields.title,
       size:d.fields.size_text,price:d.fields.price,photo:covers.get(d.photo)?.original,thumbnail:covers.get(d.photo)?.preview,status:'brouillon',seen:d.updated_at,isDraft:true}))})
   const stamps=check(sync).map(r=>r.value?.at).filter(Boolean).sort()
-  return {...dataset,checkedAt:stamps.length===5?stamps[0]:null}
+  const saleDates=check(sync).filter(r=>['dressing-read-v1:ventes','dressing-read-v1:annulations'].includes(r.id)).map(r=>r.value?.at).filter(Boolean).sort()
+  return {...dataset,salesCheckedAt:saleDates.length===2?saleDates[0]:null,checkedAt:stamps.length===6?stamps[0]:null}
 }

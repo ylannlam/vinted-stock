@@ -1,3 +1,4 @@
+import {syncArchiveSku} from '../server/scalency-sale-sync.js'
 import { readPage } from '../server/pagination.js'
 import { randomUUID } from 'node:crypto'
 import { authorize } from '../server/auth.js'
@@ -187,26 +188,31 @@ export default async function handler(req, res) {
       const sku = validateSaleSku(body)
       const { error } = await db.rpc('save_sales_sku', { p_id: body.id, p_version: body.updated_at, p_sku: sku, p_user: user.id })
       fail(error)
-      return res.json({ saved: true, sku })
+      return res.json({ saved: true, sku,...await syncArchiveSku(db,body.id,sku) })
     }
-    let edit = null, product = null, stage = null
+    let edit = null, product = null, stage = null, oldSku
+    const syncChangedSku=()=>edit?.sku_override&&edit.sku_override!==oldSku?syncArchiveSku(db,body.id,edit.sku_override):{}
     if (body.action === 'advance') {
       if (!STAGES.some(s=>s.id===body.stage) || typeof body.id !== 'string' || body.id.length>80 || !Number.isFinite(Date.parse(body.updated_at))) throw new AppError('Étape invalide.')
       stage = body.stage
     } else if (body.action === 'edit') {
-      ({ edit, product } = validateEdit(body))
+      ;({ edit, product } = validateEdit(body))
+      if(edit.sku_override){
+        const previous=await db.from('sales_lines').select('sku_override,source').eq('id',body.id).maybeSingle()
+        fail(previous.error);oldSku=previous.data?.sku_override||previous.data?.source?.sku
+      }
       if(body.finance_confirmed!==undefined){
         const finance=financeValues(body)
         const hasVariant=body.supplier_size!==undefined||body.supplier_color!==undefined
         const {error}=await db.rpc(hasVariant?'save_sale_details':'save_sales_workspace',{p_id:body.id,p_version:body.updated_at,p_edit:edit,p_product:product,p_fees:finance.fees,p_refund:finance.refund,p_confirmed:finance.confirmed,...(hasVariant?{p_variant:saleVariant(body)}:{}),p_user:user.id});fail(error)
-        return res.json({saved:true})
+        return res.json({saved:true,...await syncChangedSku()})
       }
     }
     else throw new AppError('Action inconnue.')
     const { error } = await db.rpc('save_sales_line', { p_id: body.id, p_version: body.updated_at,
       p_edit: edit, p_product: product, p_stage: stage, p_user: user.id })
     fail(error)
-    return res.json({ saved: true })
+    return res.json({ saved: true,...await syncChangedSku() })
   } catch (error) {
     console.error('sales_request_failed', { method: req.method, code: error.code || 'unknown', status: error.status || 500 })
     const key = Object.keys(errorMessages).find(key => error.message?.includes(key))

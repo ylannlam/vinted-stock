@@ -45,8 +45,9 @@ export async function receiveScalency(req,db){
   if(Number(event.timestamp)!==stamp)throw new ScalencyError('Date invalide.',401)
   const data=event.data||{}
   if(event.type==='sale.created'&&data.sale?.order_id){
+    const started=new Date().toISOString()
     const order=await remote('orders/'+remoteId(data.sale.order_id))
-    await saveRecords(db,'orders',[order])
+    await saveRecords(db,'orders',[order],started)
     const ids=[...new Set((order.items||[]).map(i=>i.vinted_id).filter(Boolean))]
     for(const id of ids){const item=await remote('items/'+remoteId(id),{query:{account_id:data.sale.account_id}});await saveRecords(db,'items',[item])}
   }else if(event.type.startsWith('job.')){

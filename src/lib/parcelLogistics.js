@@ -1,3 +1,4 @@
+import {closedLine} from './scalencyOrderStatus.js'
 import {purchaseDay,purchaseSize,shiftPurchaseDay} from './dailyPurchases.js'
 import {saleBucket} from './shopView.js'
 
@@ -10,7 +11,7 @@ export function sameVariant(a,b){
 }
 export function saleChoices(article,sales){
   return sales.filter(s=>saleBucket(s)==='dispatch').flatMap(s=>s.lines
-    .filter(l=>l.id!=null&&sameVariant(article,l)&&!['cancelled','refunded','returned','shipped'].includes(l.state))
+    .filter(l=>l.id!=null&&sameVariant(article,l)&&!closedLine(l)&&l.state!=='shipped')
     .map(l=>({account:String(s.accountId||s.account),sale:String(s.id),sale_line:String(l.id),login:s.account,
       size:l.size,color:l.color,title:l.title,quantity:Number(l.quantity||1),hasLabel:s.hasLabel,
       key:saleKey(s.accountId||s.account,s.id,l.id)})))

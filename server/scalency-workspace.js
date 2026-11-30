@@ -1,3 +1,5 @@
+import {saveOrderPage} from './scalency-order-store.js'
+import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {isId} from './dotb.js'
@@ -32,7 +34,8 @@ const table='scalency_records'
 const now=()=>new Date().toISOString()
 
 export async function saveRecords(db,kind,rows,stamp=now()){
-  if(rows.length) checked(await db.from(table).upsert(rows.map(r=>snapshot(kind,r,stamp)),{onConflict:'kind,account,remote_id'}))
+  if(kind==='orders')await saveOrderPage(db,rows,stamp)
+  else if(rows.length) checked(await db.from(table).upsert(rows.map(r=>snapshot(kind,r,stamp)),{onConflict:'kind,account,remote_id'}))
   if(rows.length&&(['items','orders'].includes(kind))){
     if(rows.some(r=>r.supplier_link||r.items?.some(i=>i.supplier_link)))checked(await db.rpc('scalency_import_references'))
     if(kind==='items')checked(await db.rpc('scalency_connect_pieces'))
@@ -77,14 +80,20 @@ async function collectionPage(db,kind,q,size=pageSize){
   if(kind==='orders')read=read.gte('sort_at',salesStart)
   const term=value(q,'search').replace(/[%_\\]/g,' ')
   if(term)read=read.ilike(kind==='accounts'?'payload->>login':'payload->>title','%'+term+'%')
-  if(q.account)read=read.eq('account',value(q,'account'))
+  if(q.account){
+    const acct=value(q,'account')
+    if(kind==='orders'&&/^vt-/.test(acct)){
+      const record=checked(await db.from(table).select('payload').eq('kind','accounts').eq('remote_id',acct).maybeSingle())
+      read=read.in('account',[...new Set([acct,record?.payload?.login].filter(Boolean))])
+    }else read=read.eq('account',acct)
+  }
   if(q.focus)read=read.eq('remote_id',remoteId(q.focus))
   if(kind==='items'&&q.filter==='unlinked')read=read.is('item_id',null)
   if(kind==='items'&&q.filter==='withdraw')read=read.eq('linked_sale',true).eq('payload->>status','active').eq('payload->>sold','false')
   if(kind==='accounts')read=read.order('payload->>linked',{ascending:false}).order('payload->>login')
   if(kind==='jobs'&&q.filter==='failed')read=read.in('payload->>status',['failed','error','attention','needs_review'])
   if(kind==='conversations'&&q.filter==='unread')read=read.eq('payload->>unread','true')
-  if(kind==='orders'&&q.filter==='prepare')read=read.is('payload->>packed_at',null).in('payload->>state',['ready','to_pack','to_order','waiting','to_prepare','preparing','partial','to_ship'])
+  if(kind==='orders'&&q.filter==='prepare')read=read.or('payload->>normalized_status.is.null,payload->>normalized_status.not.in.(cancelled,refunded,returning,returned,expired,suspended,completed,shipped,delivered,ready_for_pickup)').is('payload->>packed_at',null).in('payload->>state',['ready','to_pack','to_order','waiting','to_prepare','preparing','partial','to_ship'])
   const r=await read.order('sort_at',{ascending:false,nullsFirst:false}).order('remote_id').order('account').range(page*size,(page+1)*size-1)
   checked(r)
   return {rows:r.data,total:r.count,page,pageSize:size}
@@ -110,7 +119,7 @@ async function orderDetails(db,id,account){
     const line=entries.find(e=>e.line_id===String(item.id))
     const saved=local.find(e=>e.line_id===String(item.id)),old=oldLines.find(e=>e.id===line?.archive_line)
     const ad=line?.listing&&line.account_id?checked(await db.from('scalency_inventory').select('size,emplacement').eq('remote_id',line.listing).eq('account',line.account_id).maybeSingle()):null
-    return {...item,location:ad?.emplacement||old?.location||item.location,size:ad?.size||line?.size_text,sku:line?.sku||item.sku,notes:saved?.notes??old?.notes,actual_cost:saved?saved.actual_cost:old?.actual_cost,fees:saved?.fees_amount??old?.fees_amount,refund:saved?.refund_amount??old?.refund_amount,confirmed:saved?saved.finance_confirmed:old?.finance_confirmed}
+    return {...item,location:ad?.emplacement||old?.location||item.location,size:ad?.size||line?.size_text,sku:item.sku||line?.sku,notes:saved?.notes??old?.notes,actual_cost:saved?saved.actual_cost:old?.actual_cost,fees:saved?.fees_amount??old?.fees_amount,refund:saved?.refund_amount??old?.refund_amount,confirmed:saved?saved.finance_confirmed:old?.finance_confirmed}
   }))
   return {...order,items}
 }
@@ -260,7 +269,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       return res.json({rows:r.data,total:r.count,page,pageSize})
     }
     if(action==='order')return res.json(await orderDetails(db,remoteId(q.id),q.account))
-    if(action==='label'){const pdf=await remote('orders/'+remoteId(q.id)+'/label',{pdf:true});res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','attachment; filename="bordereau.pdf"');return res.send(pdf)}
+    if(action==='label'){const id=remoteId(q.id),order=await remote('orders/'+id);if(orderClosure(order))fail('Cette vente est annulée ou en incident.',409);const pdf=await remote('orders/'+id+'/label',{pdf:true});res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition','attachment; filename="bordereau.pdf"');return res.send(pdf)}
     if(action==='thread'){
       const id=remoteId(q.id),account=remoteId(q.account)
       const thread=await remote('conversations/'+id,{query:{account_id:account}})
@@ -338,6 +347,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   }
   if(action==='pack'){
     const id=remoteId(b.id), order=await remote('orders/'+id)
+    if(orderClosure(order))fail('Cette vente est annulée ou en incident. Actualise les ventes.',409)
     if(!order.packed_at&&(!Array.isArray(order.items)||!order.items.length||!order.items.every(i=>b.checks?.[i.id]==='visual')))fail('Vérifie chaque pièce avant de confirmer.')
     if(!order.packed_at)await remote('orders/'+id+'/pack',{method:'POST',body:{checks:Object.fromEntries(order.items.map(i=>[i.id,'visual']))}})
     await saveRecords(db,'orders',[await remote('orders/'+id)])

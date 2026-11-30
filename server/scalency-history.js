@@ -1,3 +1,4 @@
+import {saveOrderPage} from './scalency-order-store.js'
 import {remote,snapshot,collections} from './scalency-api.js'
 import {restrictOrderPage} from '../src/lib/shopPeriod.js'
 
@@ -15,7 +16,8 @@ export async function nextHistoryPage(db,kind){
   const page=kind==='orders'&&Array.isArray(response.data)?restrictOrderPage(response):response
   if(!Array.isArray(page.data)||page.has_more&&(!page.next_cursor||page.next_cursor===state.cursor_value))throw Error('Curseur Scalency invalide.')
   const rows=page.data.map(row=>snapshot(kind,row,seen))
-  if(rows.length) check(await db.from('scalency_records').upsert(rows,{onConflict:'kind,account,remote_id'}))
+  if(kind==='orders')await saveOrderPage(db,page.data,seen)
+  else if(rows.length) check(await db.from('scalency_records').upsert(rows,{onConflict:'kind,account,remote_id'}))
   let advance=db.from('scalency_sync').update({cursor_value:page.next_cursor||null,complete:!page.has_more}).eq('kind',kind).eq('complete',false)
   advance=state.cursor_value?advance.eq('cursor_value',state.cursor_value):advance.is('cursor_value',null)
   check(await advance)

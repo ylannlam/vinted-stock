@@ -1,3 +1,4 @@
+import {writeSaleSku} from '../server/scalency-sale-sync.js'
 import {enableWebhook} from '../server/scalency-webhook.js'
 import {createClient} from '@supabase/supabase-js'
 import {remote,collections,snapshot} from '../server/scalency-api.js'
@@ -25,6 +26,41 @@ if(process.env.VERCEL_ENV==='production' && process.env.SCALENCY_API_KEY){
   try{await enableWebhook(db);console.log('Scalency · notifications connectées')}catch(e){console.warn('Scalency · notifications à vérifier dans Comptes (',e.status||'connexion',')')}
   console.log('Catégories Scalency disponibles',await refreshListingCatalogs(db))
   await finishHistory(db)
+  // Reconcile existing sales after upgrading the sync, including earlier seller-entered references.
+  const reconciliation='sales-reconcile-v2'
+  const previous=check(await db.from('scalency_settings').select('id').eq('id',reconciliation).maybeSingle())
+  if(!previous){
+    const audit={}
+    for(const source of ['ventes','annulations']){
+      const totals={read:0,added:0,statusChanged:0},seen=new Set()
+      let cursor=''
+      do{
+        const result=await refreshShopPage(db,source,cursor,true)
+        for(const key of Object.keys(totals))totals[key]+=result.summary[key]
+        cursor=result.next
+        if(cursor&&seen.has(cursor))throw Error('Page de ventes Scalency répétée.')
+        seen.add(cursor)
+      }while(cursor)
+      audit[source]=totals
+    }
+    const sku={confirmed:0,transmitted:0,conflicts:0,pending:0}
+    for(let offset=0;;offset+=100){
+      const links=check(await db.from('scalency_settings').select('value').like('id','sku-link:%').order('id').range(offset,offset+99))
+      for(const {value} of links){
+        try{
+          const result=await writeSaleSku(db,value,remote,{backfill:true})
+          if(result.conflict)sku.conflicts++
+          else if(result.cachePending)sku.pending++
+          else if(result.already)sku.confirmed++
+          else sku.transmitted++
+        }catch(e){if(e.status===429)throw e;sku.pending++}
+      }
+      if(links.length<100)break
+    }
+    audit.sku=sku
+    console.log('Rapprochement ventes Scalency',JSON.stringify(audit))
+    if(!sku.pending)check(await db.from('scalency_settings').upsert({id:reconciliation,value:{...audit,at:new Date().toISOString()}}))
+  }
   // Warm the photo gallery once; subsequent refreshes run from the authenticated site.
   for(const source of Object.keys(shopSources)){
     const marker=check(await db.from('scalency_settings').select('id').eq('id','dressing-read-v1:'+source).maybeSingle())

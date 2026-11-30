@@ -33,9 +33,9 @@ export function SkuDetail({row,orders=[],onLink,salesOnly=false,skuOptions=[]}){
         <div>{dest&&<a href={dest} {...(isAd?{target:'_blank',rel:'noreferrer'}:{})}>{isAd?'Voir sur Vinted':'Voir la vente'}</a>}
         {match&&<button disabled={busy} onClick={()=>{const byListing=isAd||!r.lineId;setEditing({kind:byListing?'listing':'sale',account:r.account,id:byListing&&!isAd?r.listingId:r.id,line:byListing?'':r.lineId,title:r.title});setSku('');setError('')}}>Associer un SKU</button>}</div></div>
     })}
-    {editing&&<form className="sku-edit" onSubmit={save}><label>SKU de {editing.title||"l'article"}<input autoFocus required maxLength={150} list={skuOptions.length?suggestions:undefined} value={sku} onChange={e=>setSku(e.target.value)}/></label>
+    {editing&&<form className="sku-edit" onSubmit={save}><label>SKU de {editing.title||"l'article"}<input autoFocus required maxLength={200} list={skuOptions.length?suggestions:undefined} value={sku} onChange={e=>setSku(e.target.value)}/></label>
       {skuOptions.length>0&&<datalist id={suggestions}>{skuOptions.map(g=><option key={g.key} value={g.sku}>{g.title}</option>)}</datalist>}
-      <button disabled={busy}>Enregistrer</button><button type="button" disabled={busy} onClick={()=>setEditing(null)}>Annuler</button></form>}
+      <button disabled={busy}>Enregistrer sur Scalency</button><button type="button" disabled={busy} onClick={()=>setEditing(null)}>Annuler</button></form>}
     {error&&<p role="alert">{error}</p>}<Pager count={all.length} page={here} change={setPage}/>
   </section>
 }
