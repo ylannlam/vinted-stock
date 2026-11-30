@@ -22,8 +22,15 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
   // Publication receipts can outlive the account in the current Scalency directory.
   const logins=new Map([...publicationAccounts,...accounts].filter(r=>r.id&&r.login?.trim()).map(r=>[String(r.id),r.login.trim()]))
   const login=id=>logins.get(String(id))||id
-  const refs=new Map(postedRefs.map(r=>[identity(r.type,login(r.account),r.id),r.sku]))
-  const posted=(type,account,id)=>id&&(refs.get(identity(type,login(account),id))||refs.get(identity(type,'',id)))
+  const refs=new Map(postedRefs.map(r=>[identity(r.type,login(r.account),r.id),r]))
+  const reference=(type,account,id)=>id&&(refs.get(identity(type,login(account),id))||refs.get(identity(type,'',id)))
+  const posted=(type,account,id)=>reference(type,account,id)?.sku
+  const saleSku=(account,line,listing)=>{
+    const byLine=reference('line',account,line),byListing=reference('listing',account,listing)
+    if(!byLine?.sku)return byListing?.sku
+    if(!byListing?.sku)return byLine.sku
+    return (Date.parse(byListing.updatedAt)||0)>(Date.parse(byLine.updatedAt)||0)?byListing.sku:byLine.sku
+  }
   const saved=new Map(listingCovers.map(c=>[identity(c.account,c.id),c]))
   const feeds={comptes:Array.from(logins,([id,login])=>({id,login})),annonces:[],supprimees:[],publications:[],republications:[],commandes:[]}
   for(const record of inventory){
@@ -60,10 +67,10 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
   }
   feeds.commandes=skuSourceRows('orders',[...recent.values()])
   for(const order of feeds.commandes)for(const line of order.lines){
-    line.sku=posted('listing',order.account,line.listing)||posted('line',order.account,line.id)||line.sku
+    line.sku=saleSku(order.account,line.id,line.listing)||line.sku
   }
   const manual=references.manual.map(ref=>({...ref,account:login(ref.account)}))
-  const report=buildSkuActivity(feeds,{...references,manual,listingSku:(account,id)=>posted('listing',account,id)},'',true)
+  const report=buildSkuActivity(feeds,{...references,manual,saleSku,listingSku:(account,id)=>posted('listing',account,id)},'',true)
   const listings=new Map(),soldLines=new Map()
   for(const g of report.rows){
     for(const ad of g.listings){ad.photo=safePhoto(ad.photo);listings.set(identity(ad.account,ad.id),{...ad,sku:g.sku})}
@@ -85,7 +92,7 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
     const lines=(r.items||[]).map(i=>{
       const k=identity(account,r.id,i.id),ref=exactLines.get(k)
       const ad=listings.get(identity(account,i.vinted_id||ref?.listing))
-      const sku=posted('listing',account,i.vinted_id||ref?.listing)||posted('line',account,i.id)||i.sku||manualLines.get(k)||soldLines.get(k)||ref?.sku||i.product_sku||ad?.sku
+      const sku=saleSku(account,i.id,i.vinted_id||ref?.listing)||i.sku||manualLines.get(k)||soldLines.get(k)||ref?.sku||i.product_sku||ad?.sku
       const url=supplierLink(i.supplier_link).product?.supplier_url||supplierLink(sku).product?.supplier_url||
         productUrls.get(String(sku||'').trim().toLowerCase())||supplierLink(listingUrls.get(identity(account,i.vinted_id||ref?.listing))).product?.supplier_url
       return {id:i.id,title:i.title||r.title,sku,supplierUrl:url,state:i.state,color:typeof i.color==='string'?i.color:null,

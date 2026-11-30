@@ -50,7 +50,7 @@ export async function writeSaleSku(db,body,request=remote,{backfill=false}={}){
   }
   let cachePending=false
   try{
-    await cacheItemRefs(db,[{...ref,account_id:acct.id,item_id:lineId,vinted_id:line.vinted_id,sku,updated_at:ref?.updated_at||readAt}])
+    await cacheItemRefs(db,[{...ref,account_id:acct.id,item_id:lineId,vinted_id:ref?.vinted_id,sku,updated_at:ref?.updated_at||readAt}])
     await saveOrderPage(db,[order],readAt)
   }catch{cachePending=true}
   return {kind:'sale',account:body.account,id,line:lineId,sku,already,cachePending}

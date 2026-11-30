@@ -71,7 +71,7 @@ export function buildSkuActivity(feeds,references={},accountFilter='',periodOnly
       if(line.id)seen.add(clean(line.id))
       const ref=refLines.get(identity(key(account),r.id,line.id))
       const ad=listing(account,line.listing||ref?.listing||(lines.length===1&&linked.length===1?linked[0].id:null),line.title||r.title)
-      const sku=clean(ad&&references.listingSku?.(account,ad.id))||clean(line.sku)||clean(manual.get(identity('sale',key(account),r.id,line.id)))||clean(ref?.sku)||clean(line.productSku)
+      const sku=clean(references.saleSku?.(account,line.id,ad?.id))||clean(ad&&references.listingSku?.(account,ad.id))||clean(line.sku)||clean(manual.get(identity('sale',key(account),r.id,line.id)))||clean(ref?.sku)||clean(line.productSku)
       evidence(ad,sku)
       if(ad&&!ad.photo)ad.photo=line.photo
       if(ad){

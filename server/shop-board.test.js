@@ -227,3 +227,12 @@ test('les lectures détaillées du dressing enregistrent et peuvent effacer le s
   await preserveShopCovers(db,[{...data,sale:null}],request,recent)
   assert.equal([...saved.values()][0].sale,null)
 })
+
+test('les références d’une seule ligne de vente et celles de l’annonce respectent leur date',()=>{
+  const input={accounts:[{id:'a',login:'test-shop'}],inventory:[],jobs:[],drafts:[],references,orders:[
+    example('vendue',{items:[{id:'l1',vinted_id:'123'},{id:'l2',vinted_id:'123'}]})]}
+  const postedRefs=[{type:'listing',id:'123',account:'a',sku:'ARTICLE',updatedAt:recent},{type:'line',id:'l1',account:'a',sku:'PIECE',updatedAt:'2026-11-10'}]
+  assert.deepEqual(shopBoard({...input,postedRefs}).sales[0].lines.map(l=>l.sku),['PIECE','ARTICLE'])
+  postedRefs[0].updatedAt='2026-11-12'
+  assert.deepEqual(shopBoard({...input,postedRefs}).sales[0].lines.map(l=>l.sku),['ARTICLE','ARTICLE'])
+})
