@@ -5,8 +5,12 @@ export async function expandProductSection(section,expectedId,expectedSku) {
   if(/\/(?:risk\/challenge|captcha|challenge)(?:\/|$)/i.test(location.pathname)
     || /captcha|vérification de sécurité|not a robot|verify.{0,20}human|je ne suis pas un robot/i.test(text))return {error:'human_check'}
   const id=location.pathname.match(/-p-(\d+)\.html$/i)?.[1]
-  const sku=[...document.querySelectorAll('button')].map(e=>e.getAttribute('aria-label')||'').find(s=>/^Copy SKU /i.test(s))?.replace(/^Copy SKU /i,'').trim()
-    || text.match(/\bSKU:\s*([A-Za-z0-9_-]+)/)?.[1]
+  const labels=[...document.querySelectorAll('button')].map(e=>(e.getAttribute('aria-label')||'').trim())
+  const skuPattern=/^(?:copy (?:the )?sku|copier (?:le )?sku)\s*[:：]?\s+([A-Z0-9_-]+)$/i
+  const fromButtons=[...new Set(labels.map(label=>label.match(skuPattern)?.[1]).filter(Boolean))]
+  const fromText=[...new Set([...text.matchAll(/\bSKU\s*[:：]\s*([A-Za-z0-9_-]+)/gi)].map(m=>m[1]))]
+  const candidates=fromButtons.length?fromButtons:fromText
+  const sku=candidates.length===1?candidates[0]:''
   if(id!==expectedId||sku?.toLowerCase()!==expectedSku?.toLowerCase())return {error:'sku_mismatch'}
   const names=section==='description'?/^(?:description|description du produit)$/i:/^(?:tailles?\s*(?:&|et)\s*mesures?|size\s*(?:&|and)\s*fit)$/i
   const button=[...document.querySelectorAll('button')].find(e=>e.getClientRects().length&&names.test((e.querySelector('.head-left .title')?.innerText||e.innerText.split('\n')[0]).trim())&&e.getAttribute('aria-expanded')==='false')

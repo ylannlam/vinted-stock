@@ -6,7 +6,7 @@
   <main>
     <button id="sidepanel" class="secondary">Garder l’assistant ouvert sur le côté</button>
     <p id="error" role="alert" hidden></p>
-    <nav class="tabs" aria-label="Assistant Shein"><button data-panel="products" aria-pressed="true">Fiches</button><button data-panel="orders" aria-pressed="false">Commandes</button><button data-panel="shopping" aria-pressed="false">Achats & alertes</button></nav>
+    <nav class="tabs" aria-label="Assistant Shein"><button data-panel="products" aria-pressed="true">Fiches</button><button data-panel="parcels" aria-pressed="false">Colis</button><button data-panel="orders" aria-pressed="false">Commandes</button><button data-panel="shopping" aria-pressed="false">Achats & alertes</button></nav>
     <div id="panel-products">
     <section id="overview" class="status-card" aria-label="État de la récupération">
       <div class="status-line"><span class="status-dot" aria-hidden="true"></span><strong id="state-label">Connexion à l’extension…</strong><span id="live-label" class="live-label">EN DIRECT</span></div>
@@ -23,8 +23,20 @@
       <section class="card"><div class="section-heading"><h2>Activité récente</h2><span class="small">12 dernières fiches</span></div><p id="empty-history" class="small">Les prochaines fiches traitées apparaîtront ici.</p><ul id="history" class="history"></ul></section>
     </div>
     </div>
+    <section id="panel-parcels" hidden>
+      <div class="card"><h2>Réceptionner un colis</h2>
+        <form id="parcel-form" class="parcel-form">
+          <label for="parcel-space">Ouvrir dans mon espace</label>
+          <select id="parcel-space"><option value="ylann">Ylann</option><option value="alicia">Alicia</option></select>
+          <label for="parcel-tracking">Suivi sur le carton</label>
+          <input id="parcel-tracking" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Scanner ou saisir le numéro">
+          <button type="submit">Ouvrir la réception dans Stock Vinted</button>
+        </form>
+      </div>
+      <section class="card"><h2>Derniers suivis synchronisés</h2><p id="parcel-empty" class="small">Les suivis apparaîtront après la lecture de tes commandes dans ce navigateur.</p><ul id="parcel-recent" class="history"></ul></section>
+    </section>
     <section id="panel-orders" hidden>
-      <div class="card"><h2>Mes commandes Shein</h2><p id="orders-status" role="status">Lecture de l’état…</p><p id="orders-counts" class="small"></p>
+      <div class="card"><h2>Mes commandes Shein</h2><p id="orders-status" role="status">Lecture de l’état…</p><progress id="orders-progress" hidden aria-label="Avancement de la synchronisation"></progress><p id="orders-counts" class="small"></p><p id="orders-last" class="small"></p>
       <div class="actions"><button id="orders-start">Synchroniser</button><button id="orders-full" class="secondary">Vérification complète</button><button id="orders-pause" class="secondary">Pause</button><button id="orders-resume" hidden>J’ai vérifié · reprendre</button><button id="orders-open" class="secondary">Ouvrir Shein</button></div>
       <form id="find-order"><label for="order-reference">Retrouver une commande</label><input id="order-reference" maxlength="300" placeholder="Numéro G… ou lien de commande" required><button>Retrouver</button></form>
       <ul id="orders-errors" class="history"></ul></div>

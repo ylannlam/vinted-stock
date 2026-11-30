@@ -9,18 +9,24 @@ export function readSheinOrders(action='read') {
   if(/captcha|challenge|robot/.test(url.pathname)||[...document.querySelectorAll('iframe')].some(n=>/captcha|challenge/.test(n.src||'')))return {error:'human_check'}
   if(/auth|login|signin/.test(url.pathname))return {error:'login_required'}
   const date=value=>{
-    const iso=value.match(/\b(20\d{2})[-/](\d{2})[-/](\d{2})\b/)
-    if(iso)return `${iso[1]}-${iso[2]}-${iso[3]}`
-    const numeric=value.match(/\b(\d{2})[/.](\d{2})[/.](20\d{2})\b/)
-    if(numeric)return `${numeric[3]}-${numeric[2]}-${numeric[1]}`
-    const months=['janv','fevr','mars','avr','mai','juin','juil','aout','sept','oct','nov','dec']
+    const validated=(year,month,day)=>{
+      const result=new Date(Date.UTC(Number(year),Number(month)-1,Number(day)))
+      return result.getUTCFullYear()===Number(year)&&result.getUTCMonth()+1===Number(month)&&result.getUTCDate()===Number(day)?result.toISOString().slice(0,10):null
+    }
+    const iso=value.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/)
+    if(iso)return validated(iso[1],iso[2],iso[3])
+    const numeric=value.match(/\b(\d{1,2})[/.-](\d{1,2})[/.-](20\d{2})\b/)
+    if(numeric)return validated(numeric[3],numeric[2],numeric[1])
+    const months=['jan','fev','mar','avr','mai','juin','juil','aout','sep','oct','nov','dec']
     const m=norm(value).match(/(\d{1,2})\s+([a-z]+)\.?\s+(20\d{2})/)
     const month=m?months.findIndex(x=>m[2].startsWith(x)):-1
-    return month<0?null:`${m[3]}-${String(month+1).padStart(2,'0')}-${m[1].padStart(2,'0')}`
+    return month<0?null:validated(m[3],month+1,m[1])
   }
   // Only explicit return information on this article row is evidence.
   const returnTerms=row=>{
-    const value=norm(text(row))
+    const copy=row.cloneNode(true)
+    copy.querySelectorAll('[hidden],[aria-hidden="true"],script,style').forEach(n=>n.remove())
+    const value=norm(text(copy))
     const deadlineMatch=value.match(/(?:retour(?:nable|s)?(?: possible| accepte)? jusqu['’]au|date limite (?:de|du) retour)\s*:?\s*(\d{1,4}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\s+[a-z]+\.?\s+20\d{2})/)
     const deadline=deadlineMatch?date(deadlineMatch[1]):null
     const no=/\b(?:non retournable|non eligible au retour|ne peut pas etre retourne)/.test(value)
@@ -32,21 +38,20 @@ export function readSheinOrders(action='read') {
   const observed_at=new Date().toISOString()
   // Données que la page Shein embarque elle-même (var gbRawData / var gbOrdersTrackSsrData) : bien plus fiables que l'affichage.
   const embedded=name=>{
-    const marker=`var ${name} = `
+    const marker=new RegExp('\\b(?:var|let|const)\\s+'+name+'\\s*=\\s*(?=\\{)')
     for(const script of Array.from(document.scripts||document.querySelectorAll('script')||[])){
-      const t=script.textContent||'',at=t.indexOf(marker)
-      if(at<0)continue
-      const start=t.indexOf('{',at+marker.length)
-      if(start<0)return null
+      const t=script.textContent||'',match=marker.exec(t)
+      if(!match)continue
+      const start=match.index+match[0].length
+      if(t[start]!=='{')continue
       let depth=0,inString=false,escaped=false
       for(let k=start;k<t.length;k++){
         const c=t[k]
         if(inString){if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')inString=false;continue}
         if(c==='"')inString=true
         else if(c==='{')depth++
-        else if(c==='}'&&--depth===0){try{return JSON.parse(t.slice(start,k+1))}catch{return null}}
+        else if(c==='}'&&--depth===0){try{return JSON.parse(t.slice(start,k+1))}catch{break}}
       }
-      return null
     }
     return null
   }
@@ -68,7 +73,8 @@ export function readSheinOrders(action='read') {
       return empty?{kind:'list',orders:[],empty:true,has_next:false,observed_at}:{error:'page_unavailable'}
     }
     const orders=rows.map(n=>({ref:text(n.querySelector('[class*="order-number__"]')),order_date:date(text(n.querySelector('.time'))),status_text:text(n.querySelector('.status-text')),total:price(text(n.querySelector('.default-price')))}))
-    const next=document.querySelector('nav[aria-label="Pagination Navigation"] [aria-label="Next page"]')
+    const pagination=[...document.querySelectorAll('nav,[role="navigation"]')].find(n=>visible(n)&&/pag(?:e|ination)/i.test(n.getAttribute('aria-label')||''))
+    const next=pagination&&[...pagination.querySelectorAll('a,button,[role="button"]')].find(n=>visible(n)&&(/^(next( page)?|(?:page )?suivante?)$/i.test((n.getAttribute('aria-label')||text(n)).trim())||n.getAttribute('rel')==='next'))
     if(action==='next') {if(!next||next.disabled||next.getAttribute('aria-disabled')==='true')return {error:'no_next_page'};next.click();return {clicked:true}}
     return {kind:'list',orders,incomplete:candidates.length!==rows.length,has_next:!!next&&!next.disabled&&next.getAttribute('aria-disabled')!=='true',observed_at}
   }
@@ -83,11 +89,13 @@ export function readSheinOrders(action='read') {
     for(const p of sources){
       const tracking=String(p.track_num||'').replace(/\s/g,'').toUpperCase()
       if(!/^[A-Z0-9-]{6,40}$/.test(tracking)||!/\d/.test(tracking)||packages.some(x=>x.tracking_number===tracking))continue
-      const list=(Array.isArray(p.logistics_tracks_list)?p.logistics_tracks_list:[]).filter(e=>Number(e?.timestamp)>0)
+      const list=(Array.isArray(p.logistics_tracks_list)?p.logistics_tracks_list:[]).filter(e=>Number(e?.timestamp)>0&&Number(e.timestamp)<4102444800)
       const events=list.map(e=>({at:new Date(Number(e.timestamp)*1000).toISOString(),place:String(e.place||'').trim().slice(0,80),text:plain(e.details),code:String(e.mall_status_code??'')})).filter(e=>e.text).sort((a,b)=>b.at.localeCompare(a.at)).slice(0,40)
       const nodes=list.find(e=>Array.isArray(e.transit_nodes)&&e.transit_nodes.length)?.transit_nodes||[]
       const lit=nodes.filter(n=>n.lit_node),last=lit.at(-1)
-      const delivered=nodes.length>0&&nodes.at(-1).lit_node===true||events.some(e=>/^(livr[eé]|sign[eé]|d[eé]livr[eé])\b|a [eé]t[eé] livr[eé]|colis livr[eé]/i.test(e.text))
+      const finalNode=nodes.at(-1)
+      const confirmed=text=>/^(?:(?:le|votre) )?(?:colis |commande )?(?:(?:a ete|est) )?(?:livree?|distribuee?|delivered|delivery successful)(?:$|[ .,!:;-])/.test(norm(text))&&!/relais|retrait|pickup|attempt|tentative|echec|non livre|sera livre|pas livre/.test(norm(text))
+      const delivered=(finalNode?.lit_node===true&&confirmed(String(finalNode.node_name||'')))||events.some(e=>confirmed(e.text))
       let track_url=null
       try{const u=new URL(String(p.track_url||'').replace('[shippingNo]',encodeURIComponent(tracking)));if(u.protocol==='https:'&&!u.username&&!u.password)track_url=u.href.slice(0,300)}catch{}
       packages.push({tracking_number:tracking,package_no:String(p.package_no||'').slice(0,40),carrier:String(p.carrier_name||'').trim().slice(0,60),track_url,
@@ -95,7 +103,7 @@ export function readSheinOrders(action='read') {
     }
     return {kind:'track',ref:billno,packages,observed_at}
   }
-  const ref=url.pathname.match(/^\/user\/orders\/detail\/([A-Z0-9]{8,40})$/)?.[1]
+  const ref=url.pathname.match(/^\/user\/orders\/detail\/([A-Z0-9]{8,40})\/?$/)?.[1]
   const raw=ref?embedded('gbRawData'):null,info=raw?.orderInfo
   if(ref&&info&&info.billno===ref&&Array.isArray(info.orderGoodsList)&&info.orderGoodsList.length){
     const links=new Map([...document.querySelectorAll('a[href*="-p-"]')].map(a=>{const href=safeProduct(a.getAttribute('href'));return [href?.match(/-p-(\d+)\.html$/)?.[1],href]}).filter(([id,href])=>id&&href))
@@ -107,7 +115,11 @@ export function readSheinOrders(action='read') {
         const terms=returnTerms(row),prior=termsByVariant.get(key)
         termsByVariant.set(key,prior===undefined||JSON.stringify(prior)===JSON.stringify(terms)?terms:null)
       }
-      if(skuCell&&cells[4])domStatus.set(text(skuCell).replace(/^SKU\s*:?\s*/i,'').toLowerCase(),text(cells[4]))
+      if(skuCell&&visible(row)&&cells[4]){
+        const key=norm(text(skuCell).replace(/^SKU\s*:?\s*/i,'')+'|'+text(row.querySelector('.size-info'))).replace(/\s/g,'')
+        const prior=domStatus.get(key),value=text(cells[4])
+        domStatus.set(key,prior===undefined||prior===value?value:'')
+      }
     }
     const packages=new Map((info.order_package_info_list||[]).map(p=>[p.packageNo,p]))
     const items=[],parcels=new Map()
@@ -117,20 +129,25 @@ export function readSheinOrders(action='read') {
       const product_url=links.get(goodsId)||(/^\d{1,20}$/.test(goodsId)?`https://${url.hostname}/${slug}-p-${goodsId}.html`:null)
       if(!/^[a-z0-9_-]{1,200}$/i.test(sku)||!Number.isInteger(quantity)||quantity<1||quantity>100||!product_url)return {error:'order_unreadable'}
       const variant=String(g.goods_attr||g.sku_attrs_contact_str||'').trim(),parts=variant.split(/\s*\/\s*/)
-      const code=String(g.status??''),shipping=String(g.shipping_no||g.goods_pkg_rel_list?.find(r=>r.shipping_no)?.shipping_no||'').replace(/\s/g,'').toUpperCase()
-      const fallback=domStatus.get(sku.toLowerCase())||''
+      const code=String(g.status??'')
+      const variantKey=norm(sku+'|'+variant).replace(/\s/g,'')
+      const fallback=domStatus.get(variantKey)||''
       const status_text=SHIPPED.has(code)?'Expédiés':PROCESSING.has(code)?'En cours de traitement':code==='0'?'En attente de paiement':fallback||(g.refund_record_status_list?.length?'Remboursé':`Statut Shein ${code||'inconnu'}`)
       const pack=packages.get(g.reference_number),eta=etaRange(pack?.transport_info?.sub_transport_time)
       const unit=money(g.avgPrice),total=money(g.totalPrice)
       // Le prix moyen par unité est fiable s'il correspond au total de la ligne : chaque exemplaire porte alors son prix.
       const exact=unit!=null&&(total==null||Math.abs(unit*quantity-total)<0.011)
       const row={sku,product_url,title:String(product.goods_name||'').trim().slice(0,500),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:variant,status_text,photo:httpsImage(product.goods_img),eta,status_code:code}
-      const terms=termsByVariant.get(norm(sku+'|'+variant).replace(/\s/g,''))
+      const terms=termsByVariant.get(variantKey)
       if(terms)row.return_terms=terms
       if(exact)for(let k=0;k<quantity;k++)items.push({...row,quantity:1,unit_price:unit})
       else items.push({...row,quantity,unit_price:quantity===1?unit:null})
-      if(shipping&&/^[A-Z0-9-]{6,40}$/.test(shipping)&&/\d/.test(shipping)){
-        const parcel=parcels.get(shipping)||{tracking_number:shipping,package_no:String(g.reference_number||'').slice(0,40),carrier:text(document.querySelector('.order-detail-track-card__name')),skus:[],status_text:'',eta,delivered:false,events:[]}
+      const relations=Array.isArray(g.goods_pkg_rel_list)?g.goods_pkg_rel_list:[]
+      const labels=[{shipping_no:g.shipping_no,package_no:g.reference_number},...relations]
+      for(const label of labels){
+        const shipping=String(label?.shipping_no||'').replace(/\s/g,'').toUpperCase()
+        if(!/^[A-Z0-9-]{6,40}$/.test(shipping)||!/\d/.test(shipping))continue
+        const parcel=parcels.get(shipping)||{tracking_number:shipping,package_no:String(label.package_no||label.reference_number||(labels.length===1?g.reference_number:'')||'').slice(0,40),carrier:text(document.querySelector('.order-detail-track-card__name')),skus:[],status_text:'',eta,delivered:false,events:[]}
         if(!parcel.skus.includes(sku))parcel.skus.push(sku)
         parcels.set(shipping,parcel)
       }

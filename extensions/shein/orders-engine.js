@@ -1,7 +1,7 @@
 export const ORDER_LIST='https://fr.shein.com/user/orders/list?from=navTop'
 export const TRACK_EVERY=25*60000
 export const trackPage=ref=>`https://fr.shein.com/orders/track?billno=${encodeURIComponent(ref)}`
-export const orderState=()=>({enabled:false,needsConnection:false,phase:'idle',tabId:null,queue:[],seen:[],pages:0,cursor:0,done:0,total:0,errors:[],outbox:null,nextAt:0,retryAt:0,failures:0,message:'Active la lecture de tes commandes Shein.',lastCompletedAt:null,lastFullAt:null,trackedAt:{},pendingDetail:null})
+export const orderState=()=>({enabled:false,needsConnection:false,phase:'idle',tabId:null,queue:[],seen:[],pages:0,cursor:0,done:0,total:0,errors:[],outbox:null,nextAt:0,retryAt:0,failures:0,message:'Active la lecture de tes commandes Shein.',lastCompletedAt:null,lastFullAt:null,trackedAt:{},recentParcels:[],pendingDetail:null})
 const errors={login_required:'Connecte-toi à Shein, puis reprends ici.',human_check:'Shein demande une vérification. Termine-la dans l’onglet puis reprends ici.',order_unreadable:'Commande incomplète ou illisible.',page_unavailable:'Page indisponible.',reference_mismatch:'La page ne correspond pas à la commande attendue.'}
 export function orderReference(value) {
   const input=String(value||'').trim()
@@ -17,16 +17,28 @@ export function createOrderEngine(port) {
   function withTracking(detail,track){
     const parcels=new Map((detail.parcels||[]).map(p=>[p.tracking_number,{...p}]))
     for(const pkg of track?.packages||[]){
-      const known=parcels.get(pkg.tracking_number)||[...parcels.values()].find(p=>pkg.package_no&&p.package_no===pkg.package_no)
-      const skus=known?.skus||(track.packages.length===1&&parcels.size<=1?detail.items.filter(i=>i.status_text==='Expédiés').map(i=>i.sku):[])
+      const samePackage=[...parcels.values()].filter(p=>pkg.package_no&&p.package_no===pkg.package_no)
+      const uniqueOnTrack=pkg.package_no&&track.packages.filter(p=>p.package_no===pkg.package_no).length===1
+      const known=parcels.get(pkg.tracking_number)||(uniqueOnTrack&&samePackage.length===1?samePackage[0]:null)
+      const skus=known?.skus||[]
       if(known&&known.tracking_number!==pkg.tracking_number)parcels.delete(known.tracking_number)
       parcels.set(pkg.tracking_number,{...known,...pkg,skus:[...new Set(skus)],eta:pkg.eta||known?.eta||''})
     }
-    const delivered=new Set([...parcels.values()].filter(p=>p.delivered).flatMap(p=>p.skus))
-    const items=detail.items.map(i=>i.status_text==='Expédiés'&&delivered.has(i.sku)?{...i,status_text:'Livré'}:i)
-    return {...detail,items,parcels:[...parcels.values()],tracked:!!track}
+    const list=[...parcels.values()]
+    const items=(detail.items||[]).map(item=>{
+      if(item.status_text!=='Expédiés')return item
+      const packages=list.filter(p=>p.skus?.includes(item.sku))
+      if(!packages.length||list.some(p=>!p.skus?.length)||!packages.every(p=>p.delivered))return item
+      return {...item,status_text:'Livré'}
+    })
+    return {...detail,items,parcels:list,tracked:!!track?.packages?.length}
   }
-  const trackDue=(ref,detail)=>detail.parcels?.length>0&&(s.mode==='targeted'||!(s.trackedAt||{})[ref]||port.now()-s.trackedAt[ref]>TRACK_EVERY)
+  const trackDue=(ref,detail)=>(detail.parcels?.length||detail.items?.some(i=>/^(expédiés?|shipped|en transit)$/i.test(i.status_text)))&&(s.mode==='targeted'||!(s.trackedAt||{})[ref]||port.now()-s.trackedAt[ref]>TRACK_EVERY)
+  async function completeDetail(detail){
+    if(trackDue(detail.ref,detail))return readTracking(detail)
+    await save({outbox:detail,phase:'sending'})
+    return deliver()
+  }
   async function readTracking(detail){
     const ref=s.queue[s.cursor]
     await save({pendingDetail:detail,message:`Lecture du suivi ${s.cursor+1} / ${s.total}…`})
@@ -34,7 +46,7 @@ export function createOrderEngine(port) {
   }
   async function trackDone(detail,track){
     const ref=s.queue[s.cursor],stamps={...(s.trackedAt||{})}
-    if(track){stamps[ref]=port.now();for(const k of Object.keys(stamps).sort((a,b)=>stamps[a]-stamps[b]).slice(0,-300))delete stamps[k]}
+    if(track?.packages?.length){stamps[ref]=port.now();for(const k of Object.keys(stamps).sort((a,b)=>stamps[a]-stamps[b]).slice(0,-300))delete stamps[k]}
     await save({outbox:withTracking(detail,track),pendingDetail:null,trackedAt:stamps,phase:'sending'});await deliver()
   }
   const report=async(state='running')=>{if(s.runId)await port.api({action:'orders_report',run_id:s.runId,state,discovered:s.total,read:s.done,errors:s.errors,mode:s.mode})}
@@ -73,7 +85,11 @@ export function createOrderEngine(port) {
   }
   async function deliver() {
     await port.api({action:'orders_import',order:s.outbox,run_id:s.runId})
-    await save({outbox:null,done:s.done+1,cursor:s.cursor+1,retryAt:0,failures:0,phase:'advance'})
+    const recent=s.recentParcels||[]
+    const incoming=(s.outbox.parcels||[]).map(p=>({tracking:p.tracking_number,order:s.outbox.ref,carrier:p.carrier||''}))
+    const keys=new Set(incoming.map(p=>p.tracking))
+    const recentParcels=[...new Map(incoming.map(p=>[p.tracking,p])).values(),...recent.filter(p=>!keys.has(p.tracking))].slice(0,8)
+    await save({recentParcels,outbox:null,done:s.done+1,cursor:s.cursor+1,retryAt:0,failures:0,phase:'advance'})
     await nextOrder()
   }
   async function selectSection(){
@@ -127,12 +143,12 @@ export function createOrderEngine(port) {
       } else await nextOrder()
     } else if(s.phase==='detail') {
       if(result.kind!=='detail'||result.ref!==s.queue[s.cursor])return skip('reference_mismatch')
-      if(result.source==='json'){if(trackDue(result.ref,result))return readTracking(result);await save({outbox:withTracking(result,null),phase:'sending'});return deliver()}
+      if(result.source==='json')return completeDetail(result)
       if(result.sections?.length>1){
         if(result.sections.length>30||new Set(result.sections).size!==result.sections.length)return skip('order_unreadable')
         await save({sectionLabels:result.sections,sectionIndex:0,detailParts:[],phase:'section_click'});return selectSection()
       }
-      await save({outbox:result,phase:'sending'});await deliver()
+      return completeDetail(result)
     } else if(s.phase==='track') {
       if(!s.pendingDetail)return nextOrder()
       if(result.kind!=='track'||result.ref!==s.queue[s.cursor]){if(port.now()-s.since<45000)return;return trackDone(s.pendingDetail,null)}
@@ -144,7 +160,7 @@ export function createOrderEngine(port) {
       const parts=[...s.detailParts,result]
       if(parts.length<s.sectionLabels.length){await save({detailParts:parts,sectionIndex:s.sectionIndex+1,phase:'section_click'});return selectSection()}
       const merged={...parts[0],items:parts.flatMap(p=>p.items),parcels:parts.flatMap(p=>p.parcels||[]),payment:parts.find(p=>p.payment)?.payment||null,observed_at:result.observed_at,sections_read:s.sectionLabels}
-      await save({outbox:merged,phase:'sending',detailParts:null,sectionLabels:null});await deliver()
+      return completeDetail(merged)
     }
   }
   async function tick() {
@@ -163,10 +179,16 @@ export function createOrderEngine(port) {
     if(action==='pause')return save({enabled:false,message:'Lecture des commandes en pause.'})
     if(action==='start') {
       if(s.phase==='blocked'&&['human_check','login_required'].includes(s.blockedCode))throw Error('Termine la vérification dans l’onglet Shein, puis clique sur Reprendre.')
-      if(s.outbox||!['idle','done','partial','blocked'].includes(s.phase)){await save({enabled:true,retryAt:0});return tick()}
+      if(s.outbox||!['idle','done','partial','blocked'].includes(s.phase)){
+        if(options.mode)throw Error('Une synchronisation est déjà en cours. Reprends-la ou attends sa fin avant de lancer cette recherche.')
+        await save({enabled:true,retryAt:0});return tick()
+      }
       if(options.mode==='targeted'&&!orderReference(options.reference))throw Error('Colle un numéro ou un lien de commande Shein valide.')
       await save({enabled:true,retryAt:0,nextAt:0,phase:'idle',runId:null,request:options})
-    } else if(action==='resume')await save({enabled:true,retryAt:0,phase:s.resumePhase||s.phase,since:port.now(),blockedCode:null})
+    } else if(action==='resume'){
+      const phase=s.phase==='blocked'?s.resumePhase||'idle':s.phase
+      await save({enabled:true,retryAt:0,phase,since:port.now(),resumePhase:null,blockedCode:null})
+    }
     await tick()
   }
   return {tick,command}

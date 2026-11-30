@@ -37,6 +37,15 @@ test('Chrome adapter connects, wakes on tab completion, sends a result, rejects 
     local.state={...local.state,phase:'blocked',blockedCode:'color_unreadable',job,outbox:null}
     events.installed();await new Promise(resolve=>setImmediate(resolve))
     assert.equal(local.state.phase,'idle');assert.equal(local.state.job,null)
+    local.orders={...local.orders,recentParcels:[{tracking:'AA0000001',order:'GTEST0000001',carrier:'Test'}],done:4}
+    assert.equal((await send({action:'connect',token})).ok,true);assert.equal(local.orders.done,4)
+    assert.equal((await send({action:'status'})).state.orders.recentParcels.length,1)
+    const site={id:sender.id,url:'https://vinted-stock.vercel.app/',frameId:0,tab:{url:'https://vinted-stock.vercel.app/'}}
+    const publicStatus=await new Promise(resolve=>events.message({action:'status',fromSite:true},site,resolve))
+    assert.equal(publicStatus.state.orders.recentParcels,undefined)
+    assert.equal(events.message({action:'open_parcel',fromSite:true},site,()=>assert.fail()),false)
+    assert.equal((await send({action:'open_parcel',space:'alicia',tracking:'ab 123456'})).ok,true)
+    assert.equal(tab.url,'https://vinted-stock.vercel.app/#alicia/colis?tracking=AB123456')
     await send({action:'disconnect'});assert.equal(local.token,undefined);assert.equal(badge,'')
   } finally {globalThis.chrome=originalChrome;globalThis.fetch=originalFetch}
 })

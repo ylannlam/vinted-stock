@@ -9,10 +9,17 @@ export function readSheinPage() {
   const url=new URL(location.href),id=url.pathname.match(/-p-(\d{1,20})\.html$/i)?.[1]
   if(url.protocol!=='https:'||!['fr.shein.com','www.shein.com'].includes(url.hostname)||!id)return {error:'page_unavailable'}
   const title=document.querySelector('h1')?.innerText?.trim()||''
-  const copy=[...document.querySelectorAll('button')].map(e=>e.getAttribute('aria-label')||'').find(s=>/^Copy SKU /i.test(s))
-  const sku=copy?.replace(/^Copy SKU /i,'').trim()||text.match(/\bSKU:\s*([A-Za-z0-9_-]+)/)?.[1]||''
+  const labels=[...document.querySelectorAll('button')].map(e=>(e.getAttribute('aria-label')||'').trim())
+  const skuPattern=/^(?:copy (?:the )?sku|copier (?:le )?sku)\s*[:：]?\s+([A-Z0-9_-]+)$/i
+  const fromButtons=[...new Set(labels.map(label=>label.match(skuPattern)?.[1]).filter(Boolean))]
+  const fromText=[...new Set([...text.matchAll(/\bSKU\s*[:：]\s*([A-Za-z0-9_-]+)/gi)].map(m=>m[1]))]
+  const candidates=fromButtons.length?fromButtons:fromText
+  const sku=candidates.length===1?candidates[0]:''
   const priceNode=document.getElementById('productMainPriceId')
-  const priceText=(priceNode?.getAttribute('aria-label')||priceNode?.innerText||'').trim()
+  const label=(priceNode?.getAttribute('aria-label')||'').trim()
+  const shown=(priceNode?.innerText||'').trim()
+  const amount=/^(?:€|EUR)?\s*\d[\d\s]*(?:[.,]\d{1,2})?\s*(?:€|EUR)?$/i
+  const priceText=amount.test(label)&&/€|EUR/i.test(label)?label:shown
   const price=priceText.replace(/\s|\u00a0|\u202f/g,'').replace(/€|EUR/gi,'').replace(',','.')
   if(!title||!sku)return {error:'page_unavailable'}
   if(!/€|EUR/i.test(priceText)||!/^\d{1,5}(\.\d{1,2})?$/.test(price)||Number(price)<=0)return {error:'price_unreadable'}

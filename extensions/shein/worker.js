@@ -1,3 +1,4 @@
+import {parcelPage} from './dashboard.js'
 import {createEngine,initialState,callApi,SITE,allowedPage,jobUrl,productId,resultError} from './engine.js'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
 import {trustedSender,publicState} from './protocol.js'
@@ -21,11 +22,11 @@ async function badge() {
   await chrome.action.setBadgeBackgroundColor({color:warning?'#b45309':'#0f766e'})
 }
 async function tickBoth(){if(!humanHold(await orders()))await engine.tick();if(!humanHold(await state()))await orderEngine.tick()}
-const view=async()=>{
+const view=async(includeParcels=false)=>{
   const o=await orders()
   const safe=publicState(await state(),(await chrome.storage.local.get('token')).token,chrome.runtime.getManifest().version)
   return {...safe,connected:safe.connected&&!o.needsConnection,
-    orders:{enabled:o.enabled,phase:o.phase,message:o.message,done:o.done,total:o.total,cursor:o.cursor,errors:o.errors||[],mode:o.mode,retryAt:o.retryAt,blockedCode:o.blockedCode,lastCompletedAt:o.lastCompletedAt,lastFullAt:o.lastFullAt,hasTab:o.tabId!=null}}
+    orders:{...(includeParcels?{recentParcels:o.recentParcels||[],pages:o.pages||0,nextAt:o.nextAt||0}:{}),enabled:o.enabled,phase:o.phase,message:o.message,done:o.done,total:o.total,cursor:o.cursor,errors:o.errors||[],mode:o.mode,retryAt:o.retryAt,blockedCode:o.blockedCode,lastCompletedAt:o.lastCompletedAt,lastFullAt:o.lastFullAt,hasTab:o.tabId!=null}}
 }
 async function ownedOrdersTab(id) {
   if(id==null||(await chrome.storage.session.get('ownedOrdersTabId')).ownedOrdersTabId!==id)return null
@@ -108,25 +109,39 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
     return true
   }
   if(message.action==='status') {
-    ready.then(view).then(s=>respond({ok:true,state:s})).catch(()=>respond({ok:false,error:'Connexion indisponible.'}))
+    ready.then(()=>view(!message.fromSite)).then(s=>respond({ok:true,state:s})).catch(()=>respond({ok:false,error:'Connexion indisponible.'}))
     return true
   }
   serial(async()=>{
-    if(message.action==='connect') {
+    if(message.action==='open_parcel') {
+      const url=parcelPage(message.space,message.tracking)
+      await chrome.tabs.create({url,active:true})
+    } else if(message.action==='connect') {
       const token=String(message.token||'').trim()
       if(!/^svpc_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/.test(token))throw Error('Copie le code d’association affiché sur ton site.')
-      const current=await state()
-      if(!current.needsConnection&&(current.job||current.outbox))throw Error('Termine la fiche en cours ou déconnecte d’abord cet appareil.')
+      const current=await state(),order=await orders()
+      const previous=(await chrome.storage.local.get('token')).token
+      const sameDevice=!!previous&&previous.split('.')[0]===token.split('.')[0]
+      if(!sameDevice&&(current.job||current.outbox||order.runId||order.outbox))throw Error('Une récupération est en cours sur cet appareil. Termine-la avant de changer d’association.')
       const reply=await callApi(token,{action:'heartbeat'})
       if(!reply.enabled)throw Error('Cet appareil est en pause sur le site. Réactive-le avant de l’associer.')
-      await chrome.storage.local.set({token,state:{...initialState(),lastContactAt:Date.now(),message:'Navigateur connecté. Tu peux démarrer les imports.'}})
-      await chrome.storage.local.set({orders:orderState()})
+      if(sameDevice){
+        await chrome.storage.local.set({token,state:{...current,needsConnection:false,lastContactAt:Date.now()},orders:{...order,needsConnection:false}})
+      }else{
+        await chrome.storage.local.set({token,state:{...initialState(),lastContactAt:Date.now(),message:'Navigateur connecté. Tu peux démarrer les imports.'},orders:orderState()})
+      }
     } else if(['orders_start','orders_pause','orders_resume'].includes(message.action)){
       if(['orders_start','orders_resume'].includes(message.action)&&humanHold(await state()))throw Error('Une fiche Shein attend ta vérification. Reprends-la depuis Fiches avant de lancer les commandes.')
       await orderEngine.command(message.action.slice(7),message.options||{})
     }
     else if(message.action==='orders_open') {
-      const o=await orders(),tab=await ownedOrdersTab(o.tabId)
+      const o=await orders()
+      let tab=await ownedOrdersTab(o.tabId)
+      if(!tab&&humanHold(o)&&allowedPage(o.target)){
+        tab=await chrome.tabs.create({url:o.target,active:true})
+        await chrome.storage.session.set({ownedOrdersTabId:tab.id})
+        await chrome.storage.local.set({orders:{...o,tabId:tab.id}})
+      }
       if(!tab)throw Error('Lance d’abord la lecture des commandes.')
       await chrome.tabs.update(tab.id,{active:true});await chrome.windows.update(tab.windowId,{focused:true})
     } else if(['start','pause','resume','skip'].includes(message.action)){
@@ -147,6 +162,6 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
     } else if(message.action==='site')await chrome.tabs.create({url:SITE})
     const {token}=await chrome.storage.local.get('token')
     return {...await state(),connected:!!token}
-  }).then(async()=>respond({ok:true,state:await view()})).catch(error=>respond({ok:false,error:error.message||'Opération impossible.'}))
+  }).then(async()=>respond({ok:true,state:await view(!message.fromSite)})).catch(error=>respond({ok:false,error:error.message||'Opération impossible.'}))
   return true
 })

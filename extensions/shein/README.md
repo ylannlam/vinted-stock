@@ -1,4 +1,12 @@
-# Assistant Shein — 0.8.0
+# Assistant SHEIN — 0.9.0
+
+## Réception dans Stock Vinted
+
+Dans **Colis**, choisis **Ylann** ou **Alicia**, puis scanne le suivi imprimé sur le carton. Entrée ouvre la réception dans l’espace choisi. Tu peux aussi ouvrir l’un des huit derniers suivis enregistrés par ce navigateur. Vérifie les articles dans Stock Vinted avant de confirmer la réception.
+
+Dans **Commandes**, la progression indique les pages lues, les commandes enregistrées et l’heure du prochain passage. **Relire** reprend une commande en erreur quand le passage est terminé.
+
+Pour mettre à jour l’extension installée manuellement, mets les imports en pause, extrais le ZIP dans son dossier actuel, puis clique sur **Recharger** dans les extensions du navigateur. Actualise Stock Vinted et reprends la lecture.
 
 Les fiches se pilotent dans **Catalogue**, et les achats dans **Ventes → Commandes Shein**, sur https://vinted-stock.vercel.app. L’extension utilise ses propres onglets.
 

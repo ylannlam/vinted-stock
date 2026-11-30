@@ -77,3 +77,29 @@ test('an unreadable parcel tab never replaces a complete order with only its fir
   await e.command('start',{mode:'targeted',reference:'GTEST000001'});await e.tick();await e.tick();h.advance();await e.tick()
   assert.equal(h.calls.filter(c=>c.action==='orders_import').length,0);assert.equal(h.state.phase,'partial')
 })
+
+test('un SKU dans deux cartons attend les deux livraisons et les suivis sont retenus après import',async()=>{
+  const h=harness(),engine=createOrderEngine(h.port),ref='GTEST000001'
+  const parcels=['AA000011','BB000011'].map(tracking_number=>({tracking_number,skus:['SKU-X']}))
+  await engine.command('start',{mode:'targeted',reference:ref})
+  h.set({kind:'detail',ref,items:[{sku:'SKU-X',status_text:'Expédiés'}],parcels})
+  await engine.tick()
+  assert.equal(h.state.phase,'track')
+  h.set({kind:'track',ref,packages:parcels.map((p,i)=>({...p,delivered:i===0}))})
+  h.fail(b=>b.action==='orders_import');await engine.tick()
+  assert.deepEqual(h.state.recentParcels,[])
+  h.fail(null);h.advance();await createOrderEngine(h.port).tick()
+  const order=h.calls.filter(c=>c.action==='orders_import').at(-1).order
+  assert.equal(order.items[0].status_text,'Expédiés')
+  assert.deepEqual(h.state.recentParcels.map(p=>p.tracking),['AA000011','BB000011'])
+})
+
+test('pause après une vérification reprend la phase actuelle, une recherche concurrente est explicite',async()=>{
+  const h=harness(),engine=createOrderEngine(h.port)
+  await engine.command('start');h.set({error:'human_check'});await engine.tick()
+  h.set(list);await engine.command('resume');assert.equal(h.state.phase,'detail')
+  await engine.command('pause')
+  await assert.rejects(()=>engine.command('start',{mode:'targeted',reference:'GOTHER00001'}),/déjà en cours/)
+  h.set({kind:'detail',ref:'GTEST000001',items:[],parcels:[]});await engine.command('resume')
+  assert.equal(h.state.done,1);assert.equal(h.state.phase,'detail')
+})

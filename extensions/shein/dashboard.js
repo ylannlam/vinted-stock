@@ -18,3 +18,11 @@ export function diagnostic(s,now=new Date().toISOString()) {
     completed:s.completed||0,reviewed:s.reviewed||0,lastContactAt:s.lastContactAt||null,retryAt:s.retryAt||null,hasTab:!!s.hasTab,
     orders:{enabled:!!s.orders?.enabled,phase:s.orders?.phase||'idle',done:s.orders?.done||0,total:s.orders?.total||0,errors:s.orders?.errors?.length||0,lastCompletedAt:s.orders?.lastCompletedAt||null}}
 }
+
+export function parcelPage(space,value){
+  if(!['ylann','alicia'].includes(space))throw Error('Choisis ton espace de réception.')
+  const tracking=String(value||'').trim().replace(/\s+/g,'').toUpperCase()
+  if(tracking&&(!/^[A-Z0-9-]{6,40}$/.test(tracking)||!/[0-9]/.test(tracking)))throw Error('Vérifie le numéro de suivi imprimé sur le colis.')
+  const page=space==='alicia'?'alicia/colis':'colis-retours'
+  return 'https://vinted-stock.vercel.app/#'+page+(tracking?'?tracking='+encodeURIComponent(tracking):'')
+}

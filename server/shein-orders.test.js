@@ -150,9 +150,9 @@ test('expired snapshots restart discovery after explicit resume instead of retry
 })
 
 // Pages Shein réelles (anonymisées) : la page embarque ses données, lues sans dépendre de l'affichage.
-function page(file,href){
+function page(file,href,transform=html=>html){
   const old={document:globalThis.document,location:globalThis.location,DOMParser:globalThis.DOMParser}
-  const html=readFileSync(new URL(`../tests/fixtures/${file}`,import.meta.url),'utf8'),dom=parseHTML(html)
+  const html=readFileSync(new URL(`../tests/fixtures/${file}`,import.meta.url),'utf8'),dom=parseHTML(transform(html))
   globalThis.document=dom.document;globalThis.location={href};globalThis.DOMParser=class{parseFromString(s){return parseHTML(`<html><body>${s}</body></html>`).document}}
   try{return readSheinOrders()}finally{Object.assign(globalThis,old)}
 }
@@ -223,4 +223,24 @@ test('a delivered parcel marks its items as delivered',async()=>{
   const sent=h.calls.find(c=>c.action==='orders_import').order
   assert.deepEqual(sent.items.filter(i=>i.status_text==='Livré').map(i=>i.sku),['sz25092721773738883','sz2410092319181622'])
   assert.equal(validateSheinOrder({...sent,observed_at:new Date().toISOString()}).items.find(i=>i.sku==='sz2410092319181622').status,'delivered')
+})
+
+test('les relations d’une même ligne conservent tous les suivis, y compris avec un script compacté',()=>{
+  const result=page('shein-order-json.html','https://fr.shein.com/user/orders/detail/GTESTJSON0001/',html=>html.replace(/var gbRawData = (\{[^\n]+\});/,(_full,json)=>{
+    const data=JSON.parse(json),goods=data.orderInfo.orderGoodsList[0]
+    goods.goods_pkg_rel_list=[{shipping_no:'AA444444',package_no:'P2'},{shipping_no:'BB555555',package_no:'P3'}]
+    return 'const gbRawData='+JSON.stringify(data)+';'
+  }))
+  assert.equal(result.source,'json')
+  for(const code of ['AA444444','BB555555'])assert.ok(result.parcels.find(p=>p.tracking_number===code)?.skus.includes(result.items[0].sku))
+})
+
+test('disponible en relais et tentative de livraison ne valent pas remise au destinataire',()=>{
+  function observation(details,stage){
+    const data={billno:'GTESTJSON0001',trackInfo:{track_num:'AA444444',logistics_tracks_list:[{timestamp:1793969571,details,transit_nodes:[{node_name:stage,lit_node:true}]}]}}
+    return page('shein-track.html','https://fr.shein.com/orders/track?billno=GTESTJSON0001',()=>'<html><body><script>let gbOrdersTrackSsrData='+JSON.stringify(data)+';</script></body></html>').packages[0]
+  }
+  assert.equal(observation('Colis livré au point relais','Arrivée au relais').delivered,false)
+  assert.equal(observation('Tentative de livraison','En transit').delivered,false)
+  assert.equal(observation('Votre colis a été livré.','Livré').delivered,true)
 })

@@ -4,7 +4,8 @@ let busy=false,polling=false,currentState=null,historyKey='',request=0
 const time=value=>new Date(value).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})
 function showError(message='') {$('error').textContent=message;$('error').hidden=!message}
 function render(s) {
-  renderOrders(s.orders)
+  renderOrders(s.orders||{},s.connected)
+  renderParcels(s.orders?.recentParcels||[])
   currentState=s
   const view=presentation(s),connected=s.connected,blocked=s.phase==='blocked'
   $('version').textContent=`v${s.version||chrome.runtime.getManifest().version}`
@@ -50,7 +51,7 @@ async function act(action,extra={}) {
   if(busy)return;busy=true;showError()
   document.querySelectorAll('button').forEach(b=>b.disabled=true)
   try{await send(action,extra);if(action==='connect')$('code').value=''}catch(e){showError(e.message)}
-  finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+  finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);if(currentState)renderOrders(currentState.orders||{},currentState.connected)}
 }
 $('connect').addEventListener('submit',e=>{e.preventDefault();act('connect',{token:$('code').value})})
 for(const action of ['start','pause','resume','skip','open','site'])$(action).addEventListener('click',()=>act(action))
@@ -63,20 +64,62 @@ $('diagnostic').addEventListener('click',()=>{
   const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(diagnostic(currentState),null,2)],{type:'application/json'}))
   link.href=url;link.download='diagnostic-shein.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 })
+let parcelKey='',errorsKey=''
 act('status')
 setInterval(async()=>{if(busy||polling||document.hidden)return;polling=true;try{await send('status')}catch(e){showError(e.message)}finally{polling=false}},2000)
 
-function renderOrders(o={}) {
-  $('orders-status').textContent=o.message||'Active la synchronisation depuis ton site.'
-  $('orders-counts').textContent=`${o.done||0} enregistrée(s) / ${o.total||0} à lire · ${(o.errors||[]).length} à vérifier`
-  $('orders-resume').hidden=o.phase!=='blocked';$('orders-open').hidden=!o.hasTab
-  $('orders-pause').hidden=!o.enabled
-  $('orders-errors').replaceChildren()
-  for(const e of o.errors||[]){const li=document.createElement('li');li.textContent=(e.ref?e.ref+' · ':'')+e.message;li.className='warning';$('orders-errors').append(li)}
+function renderOrders(o,connected) {
+  const running=!['idle','done','partial','blocked'].includes(o.phase||'idle')
+  const errors=o.errors||[],progress=$('orders-progress')
+  const display=value=>new Date(value).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
+  $('orders-status').textContent=connected?(o.message||'Prêt à synchroniser.'):'Connecte ce navigateur depuis ton catalogue pour lire tes commandes.'
+  progress.hidden=!running;progress.max=Math.max(1,o.total||0)
+  if(o.total)progress.value=Math.min(o.cursor??o.done??0,o.total);else progress.removeAttribute('value')
+  $('orders-counts').textContent=`${o.done||0} enregistrée(s) sur ${o.total||0} · ${errors.length} à vérifier`+(o.pages?' · '+o.pages+' page(s) lue(s)':'')
+  const timing=o.retryAt&&o.enabled?'Nouvel essai à '+display(o.retryAt):o.enabled&&['done','partial'].includes(o.phase)&&o.nextAt?'Prochaine lecture à '+display(o.nextAt):''
+  $('orders-last').textContent=[o.lastCompletedAt?'Dernier passage le '+display(o.lastCompletedAt):'',timing].filter(Boolean).join(' · ')
+  $('orders-resume').hidden=o.phase!=='blocked'
+  $('orders-open').hidden=!o.hasTab&&!['human_check','login_required'].includes(o.blockedCode)
+  $('orders-pause').hidden=!o.enabled||o.phase==='blocked'
+  $('orders-start').textContent=running&&!o.enabled?'Reprendre la lecture':'Synchroniser'
+  $('orders-start').disabled=busy||!connected||o.phase==='blocked'||running&&o.enabled
+  for(const b of [$('orders-full'),$('find-order').querySelector('button')])b.disabled=busy||!connected||running||o.phase==='blocked'
+  const key=JSON.stringify([errors,connected,running,o.phase==='blocked'])
+  if(key!==errorsKey){
+    errorsKey=key;$('orders-errors').replaceChildren()
+    for(const e of errors){
+      const li=document.createElement('li');li.className='warning';li.textContent=(e.ref?e.ref+' · ':'')+e.message
+      if(e.ref&&connected&&!running&&o.phase!=='blocked'){const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Relire';b.onclick=()=>act('orders_start',{options:{mode:'targeted',reference:e.ref}});li.append(b)}
+      $('orders-errors').append(li)
+    }
+  }
+}
+function renderParcels(parcels){
+  const key=JSON.stringify(parcels)
+  if(parcelKey===key)return
+  parcelKey=key;$('parcel-empty').hidden=!!parcels.length;$('parcel-recent').replaceChildren()
+  for(const p of parcels){
+    const li=document.createElement('li'),b=document.createElement('button'),note=document.createElement('small')
+    b.type='button';b.textContent=p.tracking;note.textContent=[p.carrier,p.order].filter(Boolean).join(' · ')
+    b.append(note);b.onclick=()=>act('open_parcel',{space:$('parcel-space').value,tracking:p.tracking})
+    li.append(b);$('parcel-recent').append(li)
+  }
+}
+$('parcel-form').addEventListener('submit',event=>{
+  event.preventDefault();act('open_parcel',{space:$('parcel-space').value,tracking:$('parcel-tracking').value})
+})
+$('parcel-space').addEventListener('change',()=>localStorage.setItem('parcel-space',$('parcel-space').value))
+$('parcel-space').value=localStorage.getItem('parcel-space')==='alicia'?'alicia':'ylann'
+function selectPanel(name){
+  if(!['orders','parcels','products','shopping'].includes(name))name='parcels'
+  for(const other of document.querySelectorAll('[data-panel]')){
+    const selected=name===other.dataset.panel
+    other.setAttribute('aria-pressed',String(selected));$('panel-'+other.dataset.panel).hidden=!selected
+  }
+  if(name==='shopping')loadShopping()
 }
 for(const button of document.querySelectorAll('[data-panel]'))button.addEventListener('click',()=>{
-  for(const other of document.querySelectorAll('[data-panel]')){const selected=button===other;other.setAttribute('aria-pressed',String(selected));$('panel-'+other.dataset.panel).hidden=!selected}
-  if(button.dataset.panel==='shopping')loadShopping()
+  const name=button.dataset.panel;localStorage.setItem('shein-panel',name);selectPanel(name)
 })
 for(const action of ['start','pause','resume','open'])$('orders-'+action).addEventListener('click',()=>act('orders_'+action))
 $('orders-full').addEventListener('click',()=>act('orders_start',{options:{mode:'full'}}))
@@ -102,6 +145,8 @@ async function loadShopping(){
       if(g.url){const a=document.createElement('a');a.href=g.url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Voir sur Shein ↗';copy.append(a)}
       row.append(copy);$('shopping-items').append(row)
     }
-  }catch(e){$('shopping-status').textContent=e.message}finally{shoppingBusy=false}
+  }catch(e){$('shopping-alerts').replaceChildren();$('shopping-items').replaceChildren();$('shopping-status').textContent=e.message}finally{shoppingBusy=false}
 }
 $('shopping-refresh').addEventListener('click',loadShopping)
+
+selectPanel(localStorage.getItem('shein-panel'))
