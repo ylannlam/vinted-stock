@@ -18,6 +18,15 @@ export function readSheinOrders(action='read') {
     const month=m?months.findIndex(x=>m[2].startsWith(x)):-1
     return month<0?null:`${m[3]}-${String(month+1).padStart(2,'0')}-${m[1].padStart(2,'0')}`
   }
+  // Only explicit return information on this article row is evidence.
+  const returnTerms=row=>{
+    const value=norm(text(row))
+    const deadlineMatch=value.match(/(?:retour(?:nable|s)?(?: possible| accepte)? jusqu['’]au|date limite (?:de|du) retour)\s*:?\s*(\d{1,4}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\s+[a-z]+\.?\s+20\d{2})/)
+    const deadline=deadlineMatch?date(deadlineMatch[1]):null
+    const no=/\b(?:non retournable|non eligible au retour|ne peut pas etre retourne)/.test(value)
+    const yes=/\b(?:article retournable|eligible au retour)\b/.test(value)
+    return no||yes||deadline?{eligible:!no,deadline}:null
+  }
   const price=value=>{const m=value.replace(/\s/g,'').match(/(\d+(?:[,.]\d{2})?)€/);return m?Number(m[1].replace(',','.')):null}
   const safeProduct=value=>{try{const u=new URL(value,url);return u.protocol==='https:'&&['fr.shein.com','www.shein.com'].includes(u.hostname)&&/-p-\d+\.html$/.test(u.pathname)?u.origin+u.pathname:null}catch{return null}}
   const observed_at=new Date().toISOString()
@@ -90,9 +99,14 @@ export function readSheinOrders(action='read') {
   const raw=ref?embedded('gbRawData'):null,info=raw?.orderInfo
   if(ref&&info&&info.billno===ref&&Array.isArray(info.orderGoodsList)&&info.orderGoodsList.length){
     const links=new Map([...document.querySelectorAll('a[href*="-p-"]')].map(a=>{const href=safeProduct(a.getAttribute('href'));return [href?.match(/-p-(\d+)\.html$/)?.[1],href]}).filter(([id,href])=>id&&href))
-    const domStatus=new Map()
+    const domStatus=new Map(),termsByVariant=new Map()
     for(const row of document.querySelectorAll('table.new-order-table tbody > tr')){
       const cells=[...row.children].filter(n=>n.tagName==='TD'),skuCell=cells.find(n=>/^SKU/i.test(n.getAttribute('aria-label')||''))
+      if(skuCell&&visible(row)){
+        const key=norm(text(skuCell).replace(/^SKU\s*:?\s*/i,'')+'|'+text(row.querySelector('.size-info'))).replace(/\s/g,'')
+        const terms=returnTerms(row),prior=termsByVariant.get(key)
+        termsByVariant.set(key,prior===undefined||JSON.stringify(prior)===JSON.stringify(terms)?terms:null)
+      }
       if(skuCell&&cells[4])domStatus.set(text(skuCell).replace(/^SKU\s*:?\s*/i,'').toLowerCase(),text(cells[4]))
     }
     const packages=new Map((info.order_package_info_list||[]).map(p=>[p.packageNo,p]))
@@ -111,6 +125,8 @@ export function readSheinOrders(action='read') {
       // Le prix moyen par unité est fiable s'il correspond au total de la ligne : chaque exemplaire porte alors son prix.
       const exact=unit!=null&&(total==null||Math.abs(unit*quantity-total)<0.011)
       const row={sku,product_url,title:String(product.goods_name||'').trim().slice(0,500),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:variant,status_text,photo:httpsImage(product.goods_img),eta,status_code:code}
+      const terms=termsByVariant.get(norm(sku+'|'+variant).replace(/\s/g,''))
+      if(terms)row.return_terms=terms
       if(exact)for(let k=0;k<quantity;k++)items.push({...row,quantity:1,unit_price:unit})
       else items.push({...row,quantity,unit_price:quantity===1?unit:null})
       if(shipping&&/^[A-Z0-9-]{6,40}$/.test(shipping)&&/\d/.test(shipping)){
@@ -166,7 +182,7 @@ export function readSheinOrders(action='read') {
       const img=row.querySelector('.img-box img'),src=img?.currentSrc||img?.src||img?.getAttribute('src')||''
       const photo=/^https:\/\/[^/]*ltwebstatic\.com\//.test(src)?src:null
       if(!/^[a-z0-9_-]{1,200}$/i.test(sku)||!Number.isInteger(quantity)||quantity<1||quantity>100||!product_url)return {error:'order_unreadable'}
-      items.push({sku,quantity,product_url,title:text(row.querySelector('a.ga-order-goods')),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:sizeText,unit_price:price(text(cells[3])),status_text:inheritedStatus,photo,eta:text(table.querySelector('.delivery-time-item__message'))})
+      items.push({sku,quantity,product_url,...(returnTerms(row)&&{return_terms:returnTerms(row)}),title:text(row.querySelector('a.ga-order-goods')),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:sizeText,unit_price:price(text(cells[3])),status_text:inheritedStatus,photo,eta:text(table.querySelector('.delivery-time-item__message'))})
     }
   }
   if(!items.length||items.length>200)return {error:'order_unreadable'}

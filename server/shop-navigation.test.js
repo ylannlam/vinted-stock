@@ -26,6 +26,8 @@ test('dressing, sélection, fiches à imprimer et bordereaux sur demande',async(
   const rootDir=fileURLToPath(new URL('..',import.meta.url))
   const result=await build({stdin:{contents:"export {default as Wardrobe} from './src/components/Wardrobe';export {default as SalesDesk} from './src/components/SalesDesk'",resolveDir:rootDir},
     bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',loader:{'.css':'empty'},plugins:[{name:'private-board',setup(b){
+      b.onResolve({filter:/^\.\.\/lib\/logisticsRequest$/},()=>({path:'logistics',namespace:'parcel-mock'}))
+      b.onLoad({filter:/.*/,namespace:'parcel-mock'},()=>({contents:"export const logisticsRequest=async()=>({pieces:[]})"}))
       b.onResolve({filter:/^\.\.\/lib\/scalency$/},()=>({path:'scalency',namespace:'mock'}))
       b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:"export const query=(...args)=>globalThis.shopExample.query(...args);export const act=(...args)=>globalThis.shopExample.write(...args)"}))
     }}]})

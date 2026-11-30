@@ -1,0 +1,147 @@
+import {useCallback,useEffect,useRef,useState} from 'react'
+import {logisticsRequest} from '../lib/logisticsRequest'
+import {deliveryDay,orderPage,returnInfo,saleKey} from '../lib/parcelLogistics'
+import {purchaseSize} from '../lib/dailyPurchases'
+import {query} from '../lib/scalency'
+import {collectorBridge} from '../lib/collectorBridge'
+import BatchLabelsDialog from './BatchLabelsDialog'
+import './ParcelLogistics.css'
+
+const statuses={requested:'Demandé',deposited:'Déposé',refunded:'Remboursé'}
+const day=value=>value?value.split('-').reverse().join('/'):''
+const clean=v=>String(v||'').toLowerCase().trim()
+function group(piece,today){
+  if(piece.return_stage)return 'returns'
+  if(piece.physical.status==='envoye')return 'sent'
+  if(piece.physical.status==='vendu')return 'send'
+  return returnInfo(piece,today).due?'returns':'stock'
+}
+function Photo({article}){
+  return article.photo?<img className="log-photo" loading="lazy" src={article.photo} alt=""/>:null
+}
+function Choices({choices=[],value,onChange}){
+  return <label>Vente Vinted<select value={value} onChange={e=>onChange(e.target.value)}>
+    <option value="">Garder en stock</option>{choices.map(c=><option key={c.key} value={c.key}>
+      {c.login} · commande {c.sale} · {c.size||'taille à vérifier'} · {c.color||'couleur à vérifier'}
+    </option>)}</select></label>
+}
+function ReceiveLine({order,article,pieces,choices,associated=[],today,save,busy}){
+  const received=pieces.filter(p=>p.supplier_line===article.id)
+  const free=Array.from({length:article.quantity},(_,n)=>n+1).filter(n=>!received.some(p=>p.unit_no===n))
+  const known=choices.filter(c=>associated.some(a=>a.sale===c.sale&&a.line===c.sale_line&&(a.account===c.account||a.login===c.login)))
+  const [chosen,setChosen]=useState(null),[slot,setSlot]=useState(''),[location,setLocation]=useState('')
+  const [date,setDate]=useState(deliveryDay(order.parcel)),[verified,setVerified]=useState(false),[existing,setExisting]=useState('')
+  const legacy=order.legacy.filter(s=>(!s.sku||clean(s.sku)===clean(article.sku))&&purchaseSize(s.size)===purchaseSize(article.size))
+  const unit=free.includes(Number(slot))?Number(slot):free[0]
+  const choice=chosen===null?(known.length===1?known[0]:null):choices.find(c=>c.key===chosen),matched=legacy.find(l=>l.id===existing)
+  if(!free.length)return <div className="log-row"><Photo article={article}/><div><strong>{article.title}</strong><p>{article.sku} · {article.size} · {article.color} · {received.length} reçu(s)</p></div></div>
+  async function submit(e){
+    e.preventDefault()
+    const ok=await save({op:'receive',supplier_line:article.id,unit,tracking:order.parcel.tracking_number,
+      delivered_on:deliveryDay(order.parcel)||date,location:location.trim()||matched?.location||'',legacy:matched?.id,
+      separate:existing==='separate',verified,...(choice&&{account:choice.account,sale:choice.sale,sale_line:choice.sale_line})})
+    if(ok){setLocation('');setSlot('');setChosen(null);setExisting('');setVerified(false)}
+  }
+  return <form className="log-card" onSubmit={submit}><div className="log-row"><Photo article={article}/><div>
+    <h3>{article.title||article.sku}</h3><p>{article.sku} · {article.size||'Taille inconnue'} · {article.color||'Couleur inconnue'} · {received.length}/{article.quantity} reçu(s)</p>
+  </div></div>
+    {associated.map((a,n)=><p key={n}>Vente associée · {a.login||a.account} · {a.sale}{['cancelled','expired'].includes(a.status)?' · annulée':''}</p>)}
+    <fieldset disabled={busy}><div className="log-fields">
+    {article.quantity>1&&<label>Exemplaire<select value={unit} onChange={e=>setSlot(e.target.value)}>{free.map(n=><option key={n}>{n}</option>)}</select></label>}
+    <label>Livraison du colis<input type="date" required min={order.order_date} max={today} value={deliveryDay(order.parcel)||date} readOnly={!!deliveryDay(order.parcel)} onChange={e=>setDate(e.target.value)}/></label>
+    {!!legacy.length&&<label>Pièce dans Stock physique<select required value={existing} onChange={e=>setExisting(e.target.value)}>
+      <option value="">Choisir la pièce</option>{legacy.map(l=><option key={l.id} value={l.id}>{l.title||l.sku||'Pièce'} · {l.location||l.id.slice(0,8)}</option>)}
+      <option value="separate">J’ai reçu un exemplaire supplémentaire</option></select></label>}
+    <label>Emplacement<input required maxLength={40} value={location||matched?.location||''} placeholder="Ex. B3" onChange={e=>setLocation(e.target.value)}/></label>
+    <Choices choices={choices} value={choice?.key||''} onChange={setChosen}/>
+  </div>{order.parcel_count>1&&<label className="log-check"><input type="checkbox" required checked={verified} onChange={e=>setVerified(e.target.checked)}/>J’ai vérifié la référence et la variante sur le sachet de ce colis.</label>}
+    <button className="log-primary">Confirmer la réception</button></fieldset></form>
+}
+function Piece({piece:p,tab,today,choices,linked,save,busy,onLabel}){
+  const [chosen,setChosen]=useState(''),[terms,setTerms]=useState(false),[eligible,setEligible]=useState(''),[by,setBy]=useState('')
+  const info=returnInfo(p,today),article=p.article,choice=choices.find(c=>c.key===chosen)
+  const change=(op,fields={})=>save({op,id:p.stock_id,revision:p.revision,...fields})
+  function editTerms(){setBy(info.estimated?'':info.deadline);setEligible(info.eligible==null?'':String(info.eligible));setTerms(true)}
+  return <article className="log-card"><div className="log-row"><Photo article={article}/><div><h3>{article.title||article.sku}</h3>
+    <p>{[article.sku,article.size,article.color,p.physical.emplacement&&'Emplacement '+p.physical.emplacement].filter(Boolean).join(' · ')}</p>
+    <p>Commande SHEIN {article.order_ref} · exemplaire {p.unit_no} · livré le {day(p.delivered_on)}</p></div></div>
+    {p.sale&&<p>{linked?.login||p.account} · vente Vinted {p.sale}</p>}
+    {tab==='send'&&<div className="log-actions">{linked?.hasLabel&&<button onClick={()=>onLabel(p)}>Ouvrir le bordereau</button>}
+      {!linked?.hasLabel&&<span>Bordereau indisponible</span>}
+      {p.sale&&<button disabled={busy} onClick={()=>change('send')}>Confirmer la réexpédition</button>}</div>}
+    {p.return_stage?<p>Retour SHEIN · <strong>{statuses[p.return_stage]}</strong></p>:null}
+    {['stock','returns'].includes(tab)&&!p.return_stage&&<>
+      {info.eligible===false?<p>Article indiqué comme non retournable.</p>:<p><strong>{info.due?'Retour à traiter':'À remettre en vente jusqu’au '+day(info.actionDay)}</strong> · échéance {info.estimated?'estimée':'SHEIN'} le {day(info.deadline)}{info.eligible==null?' · éligibilité à vérifier':''}</p>}
+      <div className="log-actions"><a href={orderPage(article.order_ref)} target="_blank" rel="noreferrer">Ouvrir la commande et le retour SHEIN ↗</a><button disabled={busy} onClick={editTerms}>Renseigner les conditions</button></div>
+      {terms&&<form className="log-fields" onSubmit={async e=>{e.preventDefault();if(await change('terms',{eligible:eligible===''?null:eligible==='true',return_by:by||null}))setTerms(false)}}>
+        <label>Éligibilité indiquée<select value={eligible} onChange={e=>setEligible(e.target.value)}><option value="">À vérifier</option><option value="true">Retournable</option><option value="false">Non retournable</option></select></label>
+        <label>Date limite affichée par SHEIN<input type="date" min={p.delivered_on} value={by} onChange={e=>setBy(e.target.value)}/></label><button disabled={busy}>Enregistrer</button></form>}
+      {!!choices.length&&<div className="log-fields"><Choices choices={choices} value={choice?.key||''} onChange={setChosen}/>
+        <button disabled={busy||!choice} onClick={()=>change('assign',{account:choice.account,sale:choice.sale,sale_line:choice.sale_line})}>Affecter cette pièce à la vente</button></div>}
+      {info.eligible!==false&&<button disabled={busy} onClick={()=>change('requested')}>J’ai demandé le retour sur SHEIN</button>}
+    </>}
+    {p.return_stage==='requested'&&<button disabled={busy} onClick={()=>change('deposited')}>J’ai déposé le colis retour</button>}
+    {p.return_stage==='deposited'&&<button disabled={busy} onClick={()=>change('refunded')}>Remboursement reçu</button>}
+  </article>
+}
+
+export default function ParcelLogistics({canSync=false}){
+  const [tracking,setTracking]=useState(''),[search,setSearch]=useState(''),[tab,setTab]=useState(()=>new URLSearchParams(window.location.hash.split('?')[1]).get('view')==='stock'?'stock':'receive')
+  const [data,setData]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[label,setLabel]=useState(null)
+  const serial=useRef(0),write=useRef(false)
+  async function sync(){
+    if(write.current)return
+    write.current=true;setBusy(true);setError('');setNotice('')
+    try{
+      const state=await collectorBridge('status')
+      if(!state?.connected)throw new Error('Connecte l’extension dans le catalogue fournisseur, puis reprends ici.')
+      if(state.orders?.phase==='blocked')throw new Error('Ouvre l’onglet SHEIN pour terminer la vérification, puis reprends la synchronisation dans l’extension.')
+      const next=await collectorBridge('orders_start',{mode:'full'})
+      setNotice(next?.orders?.message||'Synchronisation lancée. Le suivi sera actualisé après la lecture des commandes.')
+    }catch(e){setError(e.message)}finally{write.current=false;setBusy(false)}
+  }
+  const load=useCallback(async()=>{
+    const id=++serial.current
+    try{const next=await logisticsRequest(search?{tracking:search}:{},null,new AbortController().signal)
+      if(id===serial.current){setData(next);setError('')}
+    }catch(e){if(id===serial.current)setError(e.message)}
+  },[search])
+  useEffect(()=>{load();const refresh=()=>{if(document.visibilityState==='visible'&&!write.current)load()}
+    const timer=setInterval(refresh,60000);window.addEventListener('focus',refresh)
+    return ()=>{serial.current++;clearInterval(timer);window.removeEventListener('focus',refresh)}
+  },[load])
+  async function save(body){
+    if(write.current)return false
+    write.current=true;setBusy(true);setNotice('');setError('')
+    try{await logisticsRequest({},body);setNotice('Enregistré pour les deux espaces.');await load();return true}
+    catch(e){setError(e.message);return false}
+    finally{write.current=false;setBusy(false)}
+  }
+  const pieces=data?.pieces||[],taken=new Map()
+  for(const p of pieces)if(p.sale){const key=saleKey(p.account,p.sale,p.sale_line);taken.set(key,(taken.get(key)||0)+1)}
+  const choices=id=>(data?.choices[id]||[]).filter(c=>(taken.get(c.key)||0)<c.quantity)
+  const groups={send:[],stock:[],returns:[],sent:[]}
+  if(data)for(const p of pieces)groups[group(p,data.today)].push(p)
+  groups.returns.sort((a,b)=>Number(!!a.return_stage)-Number(!!b.return_stage)||returnInfo(a,data.today).deadline.localeCompare(returnInfo(b,data.today).deadline))
+  return <main className="logistics"><h1>Colis et retours</h1>
+    <nav aria-label="Gestion des colis">{[['receive','Réception'],['send','À réexpédier'],['stock','Stock à revendre'],['returns','Retours SHEIN'],['sent','Réexpédiés']].map(([id,name])=><button key={id} aria-pressed={tab===id} onClick={()=>setTab(id)}>{name}{groups[id]&&data?' · '+groups[id].length:''}</button>)}</nav>
+    {error&&<p role="alert">{error} <button onClick={load}>Actualiser</button></p>}
+    {notice&&<p role="status">{notice}</p>}
+    {tab==='receive'&&<><form className="log-search" onSubmit={e=>{e.preventDefault();const next=tracking.trim().toUpperCase();setNotice('');if(next===search)load();else{setData(null);setSearch(next)}}}>
+      <label>Numéro de suivi SHEIN<input type="search" value={tracking} onChange={e=>setTracking(e.target.value)} placeholder="Saisir ou scanner le suivi du carton" required maxLength={40}/></label>
+      <button className="log-primary" disabled={busy}>Rechercher le colis</button></form>
+      <details className="log-connect"><summary>Connexion SHEIN</summary><p>La synchronisation utilise le navigateur connecté à SHEIN. Pour lire les conditions de retour affichées sur les articles, utilise l’extension 0.8.1.</p>
+      <div className="log-actions">{canSync&&<button disabled={busy} onClick={sync}>Synchroniser les commandes SHEIN</button>}<a download href="/downloads/shein-catalogue.zip?v=0.8.1">Télécharger l’extension</a><a href="#catalogue">Catalogue fournisseur</a></div></details>
+      {data&&search&&!data.orders.length&&<p>Aucun colis trouvé pour {search}. Vérifie le numéro et la synchronisation de l’extension SHEIN.</p>}
+      {data?.orders.map(order=>{
+        const skus=order.parcel.skus||[],articles=order.articles.filter(a=>!skus.length||skus.some(s=>clean(s)===clean(a.sku)))
+        return <section key={order.ref}><h2>Commande {order.ref}</h2>
+          {order.parcel_count>1&&<p>Commande en plusieurs colis. Confirme uniquement les exemplaires présents dans ce carton.</p>}
+          {!articles.length&&<p>Aucune ligne d’article identifiée sur cette commande.</p>}
+          {articles.map(a=><ReceiveLine key={order.parcel.tracking_number+a.id} order={order} article={a} pieces={pieces} associated={data.associated?.[a.id]||[]} choices={choices(a.id)} today={data.today} save={save} busy={busy}/>)}</section>
+      })}</>}
+    {!data&&!error&&<p role="status">Chargement…</p>}
+    {tab!=='receive'&&data&&(groups[tab].length?groups[tab].map(p=><Piece key={p.stock_id} piece={p} tab={tab} choices={choices(p.supplier_line)} linked={data.linked[p.stock_id]} today={data.today} save={save} busy={busy} onLabel={setLabel}/>):<p>Aucune pièce dans cette liste.</p>)}
+    {label&&<BatchLabelsDialog lines={[{id:label.sale,title:label.article.title}]} original request={async(_method,{id})=>({pdf:await (await query('label',{id})).arrayBuffer()})} onClose={()=>setLabel(null)}/>}
+  </main>
+}

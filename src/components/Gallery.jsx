@@ -32,10 +32,10 @@ export default function Gallery({ items, loading, lotSelected, onToggleLot, onMa
   },[supplierIds])
   if (loading) {
     return (
-      <div className="p-4 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]">
         {[...Array(6)].map((_, i) => (
           <div key={i} className="bg-white rounded-2xl overflow-hidden border border-gray-100 animate-pulse">
-            <div className="aspect-square bg-gray-200" />
+            <div className="h-32 sm:h-36 bg-gray-200" />
             <div className="px-3 py-2.5 flex gap-2">
               <div className="h-6 w-10 bg-gray-200 rounded-full" />
               <div className="h-6 w-16 bg-gray-200 rounded-full ml-auto" />
@@ -90,7 +90,7 @@ export default function Gallery({ items, loading, lotSelected, onToggleLot, onMa
 
   // Vue normale
   return (
-    <div><div className="p-4 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+    <div><div className="grid grid-cols-2 gap-3 p-3 sm:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]">
       {pageItems.map(item => (
         <ItemCard
           key={item.id}

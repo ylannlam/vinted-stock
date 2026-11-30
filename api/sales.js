@@ -53,6 +53,10 @@ export default async function handler(req, res) {
     const auth = await authorize(req, res, ['admin','stock'])
     if (!auth) return
     const { db, role, user } = auth
+    if(req.query?.scope==='logistique'){
+      const {parcelLogistics}=await import('../server/parcel-logistics.js')
+      return await parcelLogistics(req,res,auth)
+    }
     if(req.query?.scope==='scalency'){
       const {scalencyHandler}=await import('../server/scalency-workspace.js')
       try{return await scalencyHandler(req,res,auth)}

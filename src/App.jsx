@@ -1,6 +1,7 @@
 const AliciaSpace=lazy(()=>import('./components/AliciaSpace'))
 import SpaceChooser from './components/SpaceChooser'
-import {TAB_SPACES,TAB_ALICIA} from './constants'
+const ParcelLogistics=lazy(()=>import('./components/ParcelLogistics'))
+import {TAB_PARCELS,TAB_SPACES,TAB_ALICIA} from './constants'
 const AccountPhotos=lazy(()=>import('./components/AccountPhotos'))
 const VintedAccountsTab=lazy(()=>import('./components/VintedAccountsTab'))
 const ScalencyWorkspace=lazy(()=>import('./components/ScalencyWorkspace'))
@@ -131,6 +132,7 @@ export default function App({initialSpace}={}) {
 
   useEffect(() => {
     const role = profile?.role
+    if(activeTab===TAB_PARCELS||activeTab===TAB_ALICIA)stockLoadedFor.current=null
     if (user?.id && (role === 'stock' || role === 'admin') && [TAB_TOUT,TAB_A_RECEVOIR,TAB_A_ENVOYER,TAB_A_ENVOYER_LOT,TAB_ENVOYES].includes(activeTab) && stockLoadedFor.current!==user.id) {
       stockLoadedFor.current=user?.id
       fetchItems()
@@ -469,13 +471,13 @@ export default function App({initialSpace}={}) {
   const isAdmin = userRole === 'admin'
   const isEmploye = userRole === 'employe'
 
-  if (activeTab===TAB_ALICIA && !isAdmin){
+  if (activeTab===TAB_ALICIA && !isAdmin && userRole!=='stock'){
     return <main className="min-h-screen grid place-items-center"><div><p>Ce compte n’a pas accès à l’atelier de publication.</p><a href="#espaces">Changer d’espace</a></div></main>
   }
-  if (isAdmin && activeTab===TAB_ALICIA) {
+  if (activeTab===TAB_ALICIA) {
     return <div className="min-h-screen workspace-shell"><Header profile={profile} onLogout={handleLogout}/>
       <Suspense fallback={<p className="p-6">Chargement de l’espace Alicia…</p>}><PageBoundary>
-        <AliciaSpace params={navigationFilters}/>
+        <AliciaSpace params={navigationFilters} logisticsOnly={!isAdmin}/>
       </PageBoundary></Suspense></div>
   }
 
@@ -550,6 +552,7 @@ export default function App({initialSpace}={}) {
       {(stockError||commandeError)&&<div className="max-w-screen-2xl mx-auto p-4 space-y-3"><ErrorNotice error={stockError} retry={fetchItems} busy={itemsLoading}/><ErrorNotice error={commandeError} retry={fetchCommandes}/></div>}
       {stockNotice&&<div role="status" className="max-w-screen-2xl mx-auto p-3 bg-teal-50 text-sm text-teal-800 flex justify-between gap-3">{stockNotice}<button onClick={()=>setStockNotice('')}>Fermer</button></div>}
       <Suspense fallback={<p role="status" className="p-8 text-center text-gray-500">Chargement de l’écran…</p>}><PageBoundary key={activeTab}>
+      {activeTab===TAB_PARCELS && <ParcelLogistics canSync={isAdmin}/>}
       {activeTab===TAB_COMPTES_VINTED && isAdmin && <>
         <nav aria-label="Gestion des comptes" className="max-w-screen-2xl mx-auto flex flex-wrap gap-1 px-3 py-2 border-b">
           {[['registre','Fiches des comptes'],['creation','Suivi de création'],['scalency','Comptes Scalency'],['fonds','Fonds et prompts']].map(([id,label])=>

@@ -51,6 +51,14 @@ export function validateSheinOrder(body,now=Date.now()) {
     // The order column says "Montant". Only a one-unit row proves its unit cost.
     const unit_price=row.quantity===1&&typeof row.unit_price==='number'&&Number.isFinite(row.unit_price)&&row.unit_price>=0&&row.unit_price<=100000?row.unit_price:null
     const current=grouped.get(id)||{id,sku,product_url:product.supplier_url,supplier_id:product.supplier_id,title:clean(row.title,500),size,color,photo,eta:clean(row.eta,150),quantity:0,unit_price,paid_amounts:[],statuses:[],status_texts:[]}
+    const terms=row.return_terms
+    const deadline=terms?.deadline
+    const validDate=typeof deadline==='string'&&/^20\d\d-\d\d-\d\d$/.test(deadline)&&Number.isFinite(Date.parse(deadline))&&new Date(deadline).toISOString().slice(0,10)===deadline
+    if(terms&&typeof terms.eligible==='boolean'){
+      const observation={eligible:terms.eligible,deadline:validDate?deadline:null}
+      if(!Object.hasOwn(current,'return_observation'))current.return_observation=observation
+      else if(JSON.stringify(current.return_observation)!==JSON.stringify(observation))current.return_observation=null
+    }
     current.quantity+=row.quantity
     if(current.quantity>200)throw new AppError('Quantité de commande trop élevée.')
     if(current.unit_price!==unit_price)current.unit_price=null
@@ -82,6 +90,8 @@ export async function importSheinOrder(db,device,body) {
   if(r.error?.message?.includes('order_outside_period'))throw new AppError('Cette commande est antérieure au début de ton suivi.',409)
   if(r.error?.message?.includes('shein_items_missing'))throw new AppError('Des articles déjà relevés manquent dans cette lecture (un colis n’a peut-être pas été lu). Le relevé précédent est conservé : vérifie la commande sur Shein puis relis-la.',409)
   check(r.error)
+  const terms=order.items.filter(i=>Object.hasOwn(i,'return_observation')).map(i=>({id:i.id,observation:i.return_observation}))
+  if(terms.length)check((await db.rpc('shein_record_return_terms',{p_ref:order.ref,p_at:order.observed_at,p_terms:terms})).error)
   return {saved:true}
 }
 export async function readSheinOrders(db,query={}) {

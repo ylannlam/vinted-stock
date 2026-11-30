@@ -1,0 +1,20 @@
+.logistics{max-width:68rem;margin:auto;padding:1.25rem;color:#173032}
+.logistics h1{font-size:clamp(1.65rem,3vw,2.3rem);font-weight:750;margin:0 0 1rem}
+.logistics h2{font-size:1.3rem;font-weight:700;margin:1.1rem 0 .65rem}
+.logistics h3{font-weight:700;margin:0}
+.logistics nav,.log-actions,.log-fields,.log-search{display:flex;flex-wrap:wrap;align-items:end;gap:.65rem}
+.logistics nav{margin-bottom:1.2rem}
+.logistics button,.logistics .log-actions a{border:1px solid #b7ceca;border-radius:.55rem;background:white;padding:.45rem .75rem;font-size:.875rem;font-weight:600}
+.logistics button:disabled{opacity:.55;cursor:default}
+.logistics button[aria-pressed=true],.logistics .log-primary{background:#087b60;color:white;border-color:#087b60}
+.logistics label{display:grid;gap:.2rem;font-size:.86rem;font-weight:600}
+.logistics input:not([type=checkbox]),.logistics select{border:1px solid #b7ceca;padding:.45rem;border-radius:.45rem;background:white;max-width:100%;min-height:2.4rem}
+.log-search label{flex:1;min-width:12rem}
+.logistics .log-card{padding:.85rem;border:1px solid #cbdad6;border-radius:.7rem;background:#fff;margin:.65rem 0}
+.logistics .log-row{display:flex;gap:.75rem;align-items:center;padding:.35rem 0}
+.log-photo{width:3rem;height:4rem;object-fit:contain;background:#f4f2ee;border-radius:.3rem}
+.logistics p{margin:.35rem 0;font-size:.9rem}
+.logistics .log-fields,.logistics .log-actions{margin:.6rem 0}
+.logistics .log-check{display:flex;align-items:center;gap:.4rem;margin:.5rem 0}
+.logistics [role=alert]{padding:.75rem;background:#fff1e5}
+@media(max-width:600px){.logistics{padding:.8rem}.log-fields label{max-width:100%}.log-fields select{min-width:0}}

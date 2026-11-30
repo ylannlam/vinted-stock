@@ -103,7 +103,7 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
     >
 
       {/* Photo */}
-      <div className="aspect-square relative overflow-hidden bg-gray-100">
+      <div className="relative h-32 overflow-hidden bg-gray-100 sm:h-36">
         <StockPhoto key={JSON.stringify([item.id,item.photo_url,item.shein_url])} item={item}
           supplierPhoto={supplierPhoto} faded={!isStock&&!isOrdered} onEdit={onEdit}/>
 

@@ -24,3 +24,5 @@ export const TAB_PUBLICATION = '__publication__'
 export const TAB_SPACES = '__espaces__'
 export const TAB_ALICIA = '__alicia__'
 export const TAB_AGENT = '__agent__'
+
+export const TAB_PARCELS = '__colis_retours__'

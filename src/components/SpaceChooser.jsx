@@ -10,7 +10,7 @@ export default function SpaceChooser({onChoose}){
           <strong className="block text-2xl">YLANN</strong><span className="mt-2 block">Tableau de bord complet</span>
         </button>
         <button className="rounded-2xl border border-teal-300 bg-white p-7 text-left text-teal-900 hover:bg-teal-50" onClick={()=>onChoose('alicia')}>
-          <strong className="block text-2xl">ALICIA</strong><span className="mt-2 block">Annonces, fonds et prompts</span>
+          <strong className="block text-2xl">ALICIA</strong><span className="mt-2 block">Annonces, photos, colis et retours</span>
         </button>
       </div>
     </div>
