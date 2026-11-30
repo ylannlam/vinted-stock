@@ -8,7 +8,7 @@ import {collections,remote,remoteId,ScalencyError,snapshot,shippable,draftPayloa
 import {verifiedPhotos,listingFields,listingAiToken,generateListingText} from './listing-studio-core.js'
 import {ASSET_BUCKET} from './resources.js'
 import {readListingSettings} from './listing-settings.js'
-import {describeDraftCatalogIssues,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
+import {completeDraftOptions,describeDraftCatalogIssues,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
 import {bioCondition,conditionForCatalog,withBioCondition} from '../src/lib/scalencyQuick.js'
 import {listingFacts} from '../src/lib/library.js'
 import {catalogChoices,matchingSize} from '../src/lib/listingStudio.js'
@@ -378,7 +378,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       }),
       verifiedPhotos(db,user.id,b.photos)
     ])
-    const fields=applyCondition(input,options)
+    const fields=completeDraftOptions(applyCondition(input,options),options)
     if(input.catalog_id&&!options)fields.status_id=input.status_id
     if(action==='batch-create'){
       if(!isId(id))fail('Identifiant de brouillon invalide.',400)

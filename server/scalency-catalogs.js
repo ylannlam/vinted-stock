@@ -27,21 +27,38 @@ function confirmedOptionsWhileLoading(id){
     package_sizes:[{id:1,title:'Petit'}],size_groups:[{sizes:sizes.map(([id,title])=>({id,title}))}],attributes:[]}
 }
 
+// The public API identifies a category at the root. The detailed catalogue nests it under catalog.
+function categoryOptions(raw,id){
+  const catalog=raw?.catalog||raw
+  if(raw?.offline||Number(catalog?.id)!==Number(id))return null
+  const groups=raw.size_groups
+  if(!Array.isArray(raw.conditions)||!Array.isArray(raw.package_sizes)||!Array.isArray(groups))return null
+  const categoryWithSizes=publishedSizes.has(id)
+  if(categoryWithSizes&&(!groups.some(g=>g?.sizes?.length)||!raw.conditions.length||!raw.package_sizes.length))return null
+  const rows=[...raw.conditions,...raw.package_sizes,...groups.flatMap(g=>g?.sizes||[])]
+  if(rows.some(row=>!row||!Number.isSafeInteger(Number(row.id))||Number(row.id)<=0))return null
+  if(raw.catalog?.id===Number(id)&&rows.every(row=>Number.isSafeInteger(row.id)&&!(!row.title&&row.name)))return raw
+  const option=row=>({...row,id:Number(row.id),title:row.title||row.name})
+  const leaf=raw.ancestors?.findLast(node=>Number(node.id)===Number(id))
+  return {...raw,catalog:{...raw.catalog,id:Number(id),title:catalog.title||leaf?.title||''},
+    conditions:raw.conditions.map(option),package_sizes:raw.package_sizes.map(option),
+    size_groups:groups.map(group=>({...group,sizes:(group.sizes||[]).map(option)}))}
+}
+
 export async function readCategoryOptions(category,read=remote,secondary=listingMetadata,wait=ms=>new Promise(r=>setTimeout(r,ms))){
   const id=remoteId(category),path='catalogs/'+id
   const primary=async()=>{
-    const result=await read(path)
-    if(result?.offline)throw new CatalogTemporarilyUnavailable()
-    return result
+    const options=categoryOptions(await read(path),id)
+    if(!options)throw new CatalogTemporarilyUnavailable()
+    return options
   }
   try{return await primary()}
   catch(error){
     if(!temporaryReferenceError(error))throw error
     // Both sources describe the same French Vinted category. Never reuse another category's options.
     try{
-      const options=await secondary(path+'/options?country=FR&locale=fr')
-      if(options?.catalog?.id===Number(id)&&!options.offline&&Array.isArray(options.conditions)
-        &&Array.isArray(options.package_sizes)&&Array.isArray(options.size_groups))return options
+      const options=categoryOptions(await secondary(path+'/options?country=FR&locale=fr'),id)
+      if(options)return options
     }catch{/* Scalency may finish loading its reference data before the second read. */}
     if(error.status===429)return confirmedOptionsWhileLoading(id)
     await wait(2000)

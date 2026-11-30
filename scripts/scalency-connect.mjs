@@ -1,3 +1,4 @@
+import {repairDraftOptions} from './repair-draft-options.mjs'
 import {writeSaleSku} from '../server/scalency-sale-sync.js'
 import {enableWebhook} from '../server/scalency-webhook.js'
 import {createClient} from '@supabase/supabase-js'
@@ -25,6 +26,12 @@ if(process.env.VERCEL_ENV==='production' && process.env.SCALENCY_API_KEY){
   }
   try{await enableWebhook(db);console.log('Scalency · notifications connectées')}catch(e){console.warn('Scalency · notifications à vérifier dans Comptes (',e.status||'connexion',')')}
   console.log('Catégories Scalency disponibles',await refreshListingCatalogs(db))
+  const optionRepair='draft-options-public-catalog-v1'
+  if(!check(await db.from('scalency_settings').select('id').eq('id',optionRepair).maybeSingle())){
+    const audit=await repairDraftOptions(db)
+    console.log('Brouillons · vérification des options',JSON.stringify(audit))
+    if(!audit.concurrent&&!audit.unavailable)check(await db.from('scalency_settings').upsert({id:optionRepair,value:{...audit,at:new Date().toISOString()}}))
+  }
   await finishHistory(db)
   // Reconcile existing sales after upgrading the sync, including earlier seller-entered references.
   const reconciliation='sales-reconcile-v2'

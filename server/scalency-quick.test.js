@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {quickIssues} from '../src/lib/scalencyQuick.js'
-import {prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
+import {completeDraftOptions,needsCatalogRetry,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
 import {CatalogTemporarilyUnavailable,readCategoryOptions,workspaceCategoryOptions} from './scalency-catalogs.js'
 import {reviewMetadata} from './scalency-batch.js'
 import {draftPayload} from './scalency-api.js'
@@ -170,4 +170,28 @@ test('la taille par compte se relit et se retire indépendamment de la marque',a
   await assert.rejects(saveQuickSize(db,'compte-a','X'.repeat(81)),/taille/)
   await saveQuickSize(db,'compte-a','')
   assert.deepEqual((await read()).map(a=>[a.brand,a.default_size]),[['Atelier A',''],['','38']])
+})
+
+test('les robes de soirée et de bal en L se remplissent depuis le format public Scalency',async()=>{
+  for(const [id,title] of [[1778,'Robes de soirée'],[1777,"Robes de bal de fin d'année"]]){
+    const raw={id:String(id),ancestors:[{id:4,title:'Vêtements'},{id,title}],
+      conditions:[{id:'2',name:'Très bon état'}],size_groups:[{sizes:[{id:'1740',title:'L / 40 / 12'}]}],
+      package_sizes:[{id:'1',title:'Petit'}],attributes:[]}
+    const options=await readCategoryOptions(id,async()=>raw,()=>assert.fail('référentiel déjà complet'))
+    const draft=completeDraftOptions({...fields,catalog_id:id,size_text:'L',size_id:null,status_id:null,package_size_id:null},options)
+    assert.deepEqual(reviewMetadata(options,quickIssues(draft,options),draft),{status:'ready',missing:[],category:title,condition:'Très bon état'})
+    const outgoing=draftPayload({fields:draft},['https://example.org/photo'],fields.account_id)
+    assert.deepEqual([outgoing.catalog_id,outgoing.size_id,outgoing.package_size_id],[id,1740,1])
+    assert.deepEqual(completeDraftOptions(draft,options),draft)
+    assert.equal(completeDraftOptions({...draft,package_size_id:2},options).package_size_id,2)
+  }
+})
+test('un chemin seul ou des options d’une autre catégorie ne suffisent pas pour remplir une annonce',async()=>{
+  const full={...options,catalog:{id:1778,title:'Robes de soirée'}}
+  for(const raw of [{id:1778,ancestors:[{id:1778,title:'Robes de soirée'}]},{...full,catalog:{id:1777}},
+    {id:1778,conditions:[],size_groups:[],package_sizes:[]}]){
+    assert.equal(await readCategoryOptions(1778,async()=>raw,async()=>full),full)
+  }
+  assert.equal(needsCatalogRetry({missing:['Catégorie Vinted','Taille sur l’étiquette']}),true)
+  assert.equal(needsCatalogRetry({missing:['Couleur']}),false)
 })

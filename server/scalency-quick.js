@@ -94,14 +94,27 @@ export function describeDraftCatalogIssues(fields,options,issues){
   return {catalog_pending:true,catalog_issue:message,missing:issues.map(issue=>issue===field?message:issue)}
 }
 
+const catalogFields=['Catégorie Vinted','Taille sur l’étiquette','État','Petit colis indisponible pour cette catégorie']
+export function needsCatalogRetry(batch){
+  return !!batch?.catalog_pending||!!batch?.missing?.length&&batch.missing.every(issue=>catalogFields.includes(issue))
+}
+
+// Fill missing IDs from the category selected for this draft, retaining any choices made in the editor.
+export function completeDraftOptions(fields,options){
+  const inferred=applyListingPresets(fields,options,{condition:vintedCondition,package:'Petit'})
+  const next={...fields}
+  for(const key of ['size_id','package_size_id','status_id'])if(!next[key]&&inferred[key])next[key]=inferred[key]
+  return next
+}
+
 export async function prepareQuickDraft(db,user,req,row,photosFor,review){
   const {fields}=row
   if(!/^\d{1,5}(?:[.]\d{1,2})?$/.test(fields.price)||Number(fields.price)<=0||!row.photos.length)throw new ScalencyError('Ajoute les photos et un prix positif.')
   const [brand,presets]=await Promise.all([accountBrand(db,fields.account_id),readListingSettings(db,fields.account_id)])
   const settings={...presets.effective,condition:vintedCondition,package:'Petit',no_brand:false,description_footer:''}
   const batch=row.payload?.batch
-  const savedCategory=garmentCategory(fields.title,{ball:fields.catalog_id===1777,catalogId:fields.catalog_id})
-  const generated=review&&batch?.catalog_pending&&savedCategory&&fields.title&&fields.description
+  const savedCategory=fields.catalog_id||garmentCategory(fields.title)
+  const generated=review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description
     ?{fields:savedCategory===fields.catalog_id?fields:{...fields,catalog_id:savedCategory,size_id:null,item_attributes:[]},
       productId:row.catalog_product_id,model:batch.ai_model}
     :await generateQuickFields(db,req,row,photosFor,settings)
