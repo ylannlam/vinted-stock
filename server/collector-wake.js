@@ -14,7 +14,24 @@ export function wakeSettings(env=process.env) {
 export async function notifyCollector(db) {
   try {
     const settings=wakeSettings()
-    if(settings)await db.channel(settings.topic).httpSend('work',{}, {timeout:1000})
+    if(!settings)return
+    const channel=db.channel(settings.topic,{config:{broadcast:{ack:true}}})
+    try{
+      await channel.httpSend('work',{}, {timeout:800})
+    }catch{
+      // Older self-hosted Realtime versions can broadcast through the socket only.
+      const subscribed=await new Promise(resolve=>{
+        const timer=setTimeout(()=>resolve(false),1500)
+        channel.subscribe(status=>{
+          if(status==='SUBSCRIBED'||status==='CHANNEL_ERROR'||status==='TIMED_OUT'){
+            clearTimeout(timer);resolve(status==='SUBSCRIBED')
+          }
+        })
+      })
+      if(subscribed)await channel.send({type:'broadcast',event:'work',payload:{}},{timeout:800})
+    }finally{
+      await db.removeChannel(channel)
+    }
   }catch{
     // The transaction has committed. An offline PC will pick up the queue on its next poll.
   }

@@ -122,15 +122,42 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     try{const saved=await request('POST',{action:'product-meta',...body});setData(d=>({...d,products:d.products.map(p=>p.id===saved.product_id?{...p,category:saved.category,sale_price:saved.sale_price}:p)}));resolve()}catch(e){reject(e);throw e}
   }))
   const addingRef=useRef(false),[adding,setAdding]=useState(false)
+  const [following,setFollowing]=useState(null),[progress,setProgress]=useState('')
+  useEffect(()=>{
+    if(!following)return
+    let cancelled=false,timer,attempts=0
+    async function checkJob(){
+      try{
+        const {job}=await request('GET',undefined,'?view=collection-status&reference='+encodeURIComponent(following.reference))
+        if(cancelled)return
+        if(job?.status==='running')setProgress('Le robot lit la fiche SHEIN.')
+        if(job?.status==='completed'){
+          setProgress('Fiche enregistrée dans la bibliothèque.')
+          await run(load)
+          return
+        }
+        if(['failed','blocked','excluded'].includes(job?.status)){
+          setProgress(job.message||'Cette fiche est à vérifier.')
+          return
+        }
+      }catch{}
+      if(!cancelled&&++attempts<90)timer=setTimeout(checkJob,attempts<12?1400:5000)
+    }
+    void checkJob()
+    return()=>{cancelled=true;clearTimeout(timer)}
+  },[following,request])
   async function addReferences(text,quiet=false){
     if(addingRef.current)throw Error('Un ajout est déjà en cours.')
     addingRef.current=true
     setAdding(true)
+    setFollowing(null);setProgress('')
     setError('')
     setNotice('')
     try{
       const result=await request('POST',{action:'library-add',references:text})
       if(!alive.current)return
+      const refs=text.trim().split(/\r?\n/).filter(Boolean)
+      if(refs.length===1)setFollowing({reference:refs[0]})
       if(!quiet){setTab('added');setSearch('');setFilter('all');setCategory('all');setPage(0)}
       setNotice(<>{result.queued?`${result.queued} référence(s) en file pour le robot.`:'Ces références sont déjà dans la file de récupération.'}{' '}
         <button type="button" className="underline" onClick={()=>{setToolsOpen(true);setTab('collector')}}>Suivre la récupération</button></>)
@@ -192,7 +219,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     {panel==='add'&&<AddReferencesPanel busy={adding} onAdd={addReferences} onClose={()=>setPanel(null)}/>}
     {panel==='pricing'&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPanel(null)}/>}
     {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
-    {notice&&<p role="status" className="text-sm text-teal-800">{notice}</p>}
+    {notice&&<p role="status" className="text-sm text-teal-800">{notice} {progress}</p>}
     {toolsOpen&&<section id="catalog-tools" className="rounded-xl border bg-white p-4 space-y-4"><h2 className="text-sm font-semibold">Récupération et associations</h2><div className="flex flex-wrap gap-2">{[['collector','Connexion Shein'],['sku','Associer les SKU']].map(([key,label])=><button key={key} className={tab===key?primary:button} onClick={()=>{setTab(key);setSearch('');setFilter('all')}}>{label}</button>)}</div><TrackingPeriod period={data.tracking}/></section>}
     <nav aria-label="Vues des produits" className="workspace-view-tabs">{[['sold',`Vendus · ${data.products.filter(isSold).length}`],...(data.library_ready?[['posted',`Postés · ${postedGroups.length}`],['added',`À poster · ${data.products.filter(isAdded).length}`]]:[]),['fluctuations','Fluctuations'],['bestsellers','Meilleures ventes']].map(([key,label])=><button key={key} onClick={()=>{setTab(key);setSearch('');setFilter('all');setCategory('all')}} aria-pressed={tab===key} className={'whitespace-nowrap px-3 py-3 text-sm border-b-2 '+(tab===key?'border-teal-700 text-teal-800 font-semibold':'border-transparent text-slate-500')}>{label}</button>)}</nav>
     {tab==='collector'&&<section className="space-y-3"><h2 className="font-semibold">Connexion et récupération Shein</h2><CollectionManager isAdmin={isAdmin} full request={collectorRequest} bridge={collectorBridge} onCollected={()=>run(load)}/></section>}
@@ -210,7 +237,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
       {tab!=='bestsellers'&&pages>1&&<div className="flex justify-between items-center text-xs text-gray-500"><span>{visible.length} {productView||tab==='posted'?'articles':'SKU'} · Page {currentPage+1}/{pages}</span><div className="flex gap-2"><button className={button} disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>Précédente</button><button className={button} disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>Suivante</button></div></div>}
       <p className="text-xs text-gray-500">Ces produits sont ajoutés depuis tes ventes. Les prix relevés peuvent varier au panier.</p>
     </>}
-    {details&&<Dialog key="product" title={details.title} close={()=>setDetails(null)} busy={busy}><ScalencyRelations entity="product" id={details.id}/><ProductDetails onPreparePhoto={isAdmin&&onPreparePhoto?()=>{setDetails(null);onPreparePhoto({type:'catalog',id:details.id,title:details.title,photo_url:details.photo_url,sku:details.supplier_sku})}:undefined} product={details} items={data.items.filter(i=>data.links.some(l=>l.sku===i.sku&&l.product_id===details.id))}/><div className="flex flex-wrap gap-2 border-t pt-4"><button disabled={busy} className={button} onClick={()=>{const product=details;setDetails(null);run(()=>showHistory(product))}}>Historique des prix</button>{isAdmin&&<button disabled={busy} className={button} onClick={()=>run(async()=>{await collectorRequest('POST',{action:'enqueue',references:details.supplier_url});setDetails(null);setNotice('Actualisation demandée. Tu peux suivre son avancée dans Outils → Connexion Shein.');await load()})}>Actualiser la fiche Shein</button>}</div></Dialog>}
+    {details&&<Dialog key="product" title={details.title} close={()=>setDetails(null)} busy={busy}><ScalencyRelations entity="product" id={details.id}/><ProductDetails onPreparePhoto={isAdmin&&onPreparePhoto?()=>{setDetails(null);onPreparePhoto({type:'catalog',id:details.id,title:details.title,photo_url:details.photo_url,sku:details.supplier_sku})}:undefined} product={data.products.find(p=>p.id===details.id)||details} items={data.items.filter(i=>data.links.some(l=>l.sku===i.sku&&l.product_id===details.id))}/><div className="flex flex-wrap gap-2 border-t pt-4"><button disabled={busy} className={button} onClick={()=>{const product=details;setDetails(null);run(()=>showHistory(product))}}>Historique des prix</button>{isAdmin&&<button disabled={busy} className={button} onClick={()=>run(async()=>{await collectorRequest('POST',{action:'enqueue',references:details.supplier_url});setDetails(null);setNotice('Actualisation demandée. Tu peux suivre son avancée dans Outils → Connexion Shein.');await load()})}>Actualiser la fiche Shein</button>}</div></Dialog>}
     {editing&&<Dialog title="Vérifier le relevé Shein" close={closeDraft} busy={busy}><form onSubmit={e=>{e.preventDefault();run(saveObservation)}} className="space-y-4">
       <p className="text-sm text-gray-500">Vérifie la fiche ouverte sur Shein. Un prix illisible reste vide ; il ne devient jamais zéro.</p>
       <div className="grid sm:grid-cols-2 gap-3">{[['supplier_url','Lien complet de la fiche Shein',2000],['title','Nom du produit',500],['supplier_sku','SKU affiché sur Shein',200],['price','Prix affiché (€)',30],['size','Taille observée',80],['color','Couleur observée',100]].map(([key,label,max])=><label key={key} className="text-xs text-gray-600">{label}<input className={`${input} mt-1`} required={['title','supplier_url'].includes(key)} inputMode={key==='price'?'decimal':undefined} maxLength={max} value={editing[key]} onChange={e=>setEditing({...editing,[key]:e.target.value,confirmed:false})}/></label>)}

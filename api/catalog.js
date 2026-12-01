@@ -1,3 +1,4 @@
+import {collectionReferences} from '../src/lib/collector.js'
 import {notifyCollector} from '../server/collector-wake.js'
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
@@ -23,6 +24,14 @@ export default async function handler(req, res) {
     if(req.method==='GET'&&req.query?.view==='goals'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       return res.json(await preparationGoals(db,user))
+    }
+    if(req.method==='GET'&&req.query?.view==='collection-status'){
+      let ref
+      try{[ref]=collectionReferences(req.query.reference,1)}catch{throw new AppError('Référence SHEIN invalide.')}
+      res.setHeader('Cache-Control','no-store')
+      const result=await db.from('catalog_collection_jobs').select('status,message,product_id,started_at,finished_at').eq('reference_key',ref.reference_key).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(1).maybeSingle()
+      check(result.error)
+      return res.json({job:result.data})
     }
     if (req.method === 'GET') {
       if (req.query?.product_id) {

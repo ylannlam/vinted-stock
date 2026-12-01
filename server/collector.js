@@ -58,6 +58,39 @@ const clean = (value,max,name) => {
   if (typeof value !== 'string' || value.length > max) throw new AppError(`${name} invalide.`)
   return value.trim()
 }
+function collectedSize(input) {
+  const size=clean(input?.size,80,'Taille')
+  const availability=['available','unavailable'].includes(input?.availability)?input.availability:'unknown'
+  const result={size,availability}
+  if(input?.price_checked===true)result.price_checked=true
+  const quote=input?.quote
+  if(quote&&availability==='available'&&quote.size===size&&quote.currency==='EUR'&&typeof quote.display==='string'&&/€|EUR/i.test(quote.display)){
+    const price=parsePrice(quote.price)
+    if(Number.isFinite(price)&&price===parsePrice(quote.display))Object.assign(result,{price,currency:'EUR'})
+  }
+  if(Array.isArray(input?.measures)){
+    const measures=input.measures.slice(0,32).filter(m=>typeof m?.name==='string'&&m.name.trim()&&m.name.length<=100&&typeof m.value==='string'&&
+      /^\d{1,3}(?:[.,]\d{1,2})?(?:\s*[-–à~]\s*\d{1,3}(?:[.,]\d{1,2})?)?\s+(?:cm|in)$/.test(m.value)).map(m=>({name:m.name.trim(),value:m.value}))
+    if(measures.length)result.measures=measures
+  }
+  return result
+}
+// A legacy extension can still report availability. Keep earlier verified measurements and
+// dated quotes for the same product, colour and size when that client did not read them.
+export function preserveSizeReadings(result,prior){
+  if(!prior||prior.supplier_sku?.toLowerCase()!==result.supplier_sku.toLowerCase()||prior.color!==result.color)return result
+  const sizes=result.sizes.map(row=>{
+    const previous=prior.sizes?.find(p=>p.size===row.size)
+    if(!previous)return row
+    const saved={...row}
+    if(!saved.measures?.length&&previous.measures?.length)saved.measures=previous.measures
+    if(!row.price_checked&&row.availability!=='unavailable'&&previous.currency==='EUR'&&previous.price>0&&previous.price_observed_at){
+      Object.assign(saved,{price_checked:true,price:previous.price,currency:'EUR',price_observed_at:previous.price_observed_at})
+    }
+    return saved
+  })
+  return {...result,sizes}
+}
 export function validateCollection(body,job,now=Date.now()) {
   if (!body || typeof body!=='object' || JSON.stringify(body).length>100000) throw new AppError('Fiche récupérée trop volumineuse.')
   const product=sheinProduct(body.supplier_url)
@@ -72,7 +105,8 @@ export function validateCollection(body,job,now=Date.now()) {
   const color=clean(body.color,100,'Couleur')
   if (!color) throw new AppError('La couleur de la fiche est illisible. La comparaison de prix reste suspendue.',409)
   const images=[...new Set((Array.isArray(body.photos)?body.photos:[]).map(sheinPhotoUrl).filter(Boolean))].slice(0,15)
-  const sizes=(Array.isArray(body.sizes)?body.sizes:[]).slice(0,50).map(s=>({size:clean(s.size,80,'Taille'),availability:['available','unavailable'].includes(s.availability)?s.availability:'unknown'})).filter(s=>s.size)
+  const sizes=(Array.isArray(body.sizes)?body.sizes:[]).slice(0,50).map(collectedSize).filter(s=>s.size)
+  for(const size of sizes)if(size.price!=null)size.price_observed_at=new Date(at).toISOString()
   const details=(Array.isArray(body.details)?body.details:[]).slice(0,50).map(row=>({name:clean(row.name,100,'Détail'),value:clean(row.value,1000,'Valeur')}))
   return {...product,supplier_sku:sku,title,price,currency:'EUR',color,photos:images,sizes,details,
     description:clean(body.description,20000,'Description'),observed_at:new Date(at).toISOString(),price_scope:'product',

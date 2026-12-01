@@ -49,9 +49,30 @@ export function gridPrice(sheinPrice,pricing) {
   if(tier)return tier.price
   return pricing.above?Math.round(price*pricing.above):null
 }
-export function salePriceOf(product,pricing) {
+export function variantForSize(product,size) {
+  const key=String(size||'').trim().toUpperCase()
+  if(!key)return null
+  const rows=Array.isArray(product?.sizes)?product.sizes:[]
+  const exact=rows.filter(s=>String(s.size).trim().toUpperCase()===key)
+  if(exact.length)return exact.length===1?exact[0]:null
+  const matching=rows.filter(s=>{
+    const label=String(s.size).toUpperCase()
+    return !(/^\d+$/.test(key)&&/\b(?:US|UK|IT|DE)\b/.test(label))&&sizeTokens(label).includes(key)
+  })
+  return matching.length===1?matching[0]:null
+}
+export function supplierPriceForSize(product,size) {
+  if(!size)return product?.price??null
+  const variant=variantForSize(product,size)
+  if(variant?.currency==='EUR'&&Number(variant.price)>0)return Number(variant.price)
+  // Older collections have only a product-level price. Display it separately as such.
+  return null
+}
+export function salePriceOf(product,pricing,size) {
   if(product?.sale_price!=null)return {price:Number(product.sale_price),manual:true}
-  const price=gridPrice(product?.price,pricing)
+  const quoted=supplierPriceForSize(product,size)
+  const legacy=!(product?.sizes||[]).some(s=>s.price_checked||s.currency==='EUR')
+  const price=gridPrice(quoted??(legacy?product?.price:null),pricing)
   return price==null?null:{price,manual:false}
 }
 
@@ -98,6 +119,8 @@ export function sizeChart(product) {
 }
 const sizeTokens=text=>String(text||'').toUpperCase().replace(/TAILLE/g,' ').match(/[A-Z0-9]+(?:\/[A-Z0-9]+)?/g)||[]
 export function measuresForSize(product,size) {
+  const variant=variantForSize(product,size)
+  if(variant?.measures?.length)return variant.measures
   const wanted=sizeTokens(size)
   if(!wanted.length)return []
   const matches=sizeChart(product).filter(r=>[r.labels.taille,r.labels.size,r.labels.fr,r.labels.eu].filter(Boolean).some(v=>sizeTokens(v).some(t=>wanted.includes(t))))

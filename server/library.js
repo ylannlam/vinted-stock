@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {AppError,isId} from './dotb.js'
 import {readDotbItems,normalizeDotbItems} from './catalog.js'
-import {CATEGORIES,validatePricing,listingFacts,salePriceOf,productCategory} from '../src/lib/library.js'
+import {CATEGORIES,validatePricing,listingFacts,salePriceOf,productCategory,supplierPriceForSize} from '../src/lib/library.js'
 import {collectionReferences} from '../src/lib/collector.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -114,8 +114,8 @@ export async function lookupListingSku(db,user,{sku,size,queue=false}) {
     ])
     const full={...product,...(meta||{})},facts=listingFacts(full,size)
     return {status:'found',collector_online:online,refreshing:['queued','running'].includes(latest?.status),
-      product:{id:product.id,title:product.title,supplier_url:product.supplier_url,photo_url:product.photo_url,price:product.price,observed_at:product.observed_at,category:productCategory(full),sizes:product.sizes||[]},
-      sale_price:salePriceOf(full,settings?.pricing)?.price??null,measures:facts.measures,details:facts.details.length}
+      product:{id:product.id,title:product.title,supplier_url:product.supplier_url,photo_url:product.photo_url,price:product.price,size_price:supplierPriceForSize(full,size),observed_at:product.observed_at,category:productCategory(full),sizes:product.sizes||[]},
+      sale_price:salePriceOf(full,settings?.pricing,size)?.price??null,measures:facts.measures,details:facts.details.length}
   }
   if(['queued','running'].includes(latest?.status))return {status:'pending',collector_online:online}
   // Recherche automatique (saisie du SKU) : un échec n'est pas relancé tout seul.

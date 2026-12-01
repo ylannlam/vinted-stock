@@ -52,7 +52,7 @@ export async function taskDetails(db,id){
     readPhotos(db,t.account).catch(()=>null)
   ])
   const p={...check(item),...check(meta)}
-  return {sku:t.sku,size:t.size_label,price:salePriceOf(p,check(settings)?.pricing)?.price??null,
+  return {sku:t.sku,size:t.size_label,price:salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null,
     product:p,measures:measuresForSize(p,t.size_label),background:photo?.account?.original||null,
     front:photo?.account?.front||'',back:photo?.account?.back||''}
 }

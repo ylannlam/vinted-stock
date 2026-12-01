@@ -31,7 +31,7 @@ export default function ListingSheinHint({request,sku,size,price,description='',
   if(state.status==='found') {
     const sale=state.sale_price,differs=sale!=null&&Number(String(price||'').replace(',','.'))!==Number(sale)
     return <div className={box+'border-[#c9dccf] bg-[#f6faf7] text-[#2f4a3a]'}>
-      <p><strong>Fiche Shein trouvée</strong> · {state.product.price!=null?`${Number(state.product.price).toLocaleString('fr-FR')} € sur Shein`:'prix à relever'}{sale!=null&&<> · conseillé <strong>{sale} €</strong></>}
+      <p><strong>Fiche Shein trouvée</strong> · {size&&state.product.size_price!=null?`${Number(state.product.size_price).toLocaleString('fr-FR')} € en taille ${size}`:state.product.price!=null?`${Number(state.product.price).toLocaleString('fr-FR')} € avant sélection de taille`:'prix à relever'}{sale!=null&&<> · conseillé <strong>{sale} €</strong></>}
         {sale!=null&&differs&&<button type="button" className="ml-2 underline" onClick={()=>onPrice(String(sale))}>{price?'Mettre':'Utiliser'} {sale} €</button>}</p>
       {state.measures.length?<p className="mt-1">Mesures taille {size} : {state.measures.map(m=>`${m.name} ${m.value}`).join(' · ')}
         {!description.trim()?' (ajoutées à la description lors de la rédaction)':/^mesures\b/im.test(description)?' (dans la description)':onDescription&&<button type="button" className="ml-2 underline" onClick={()=>onDescription(withMeasures(description,{measures:state.measures,size}))}>Ajouter à la description</button>}</p>

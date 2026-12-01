@@ -4,6 +4,7 @@ import {stdin,stdout} from 'node:process'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
 import {queueWake} from './queue-wake.mjs'
+import {collectVariants} from './variants.mjs'
 import {expandProductSection} from './enrich.mjs'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
 
@@ -35,29 +36,36 @@ async function navigate(page,url) {
     throw error
   }
   if(!allowedPage(page.url()))return {error:'page_unavailable'}
-  await page.waitForFunction(()=>document.getElementById('productMainPriceId')||/humain|robot|captcha|verification|vérification/i.test(document.body?.innerText||'')||[...document.querySelectorAll('a[href]')].some(a=>/-p-\d+\.html/.test(a.href)),undefined,{timeout:20000}).catch(()=>{})
+  const product=/-p-\d+\.html$/i.test(new URL(url).pathname)
+  await page.waitForFunction(expectProduct=>{
+    const text=document.body?.innerText||''
+    if(/captcha|vérification de sécurité|je suis humain|verify.{0,30}human|security verification/i.test(text+' '+location.pathname))return true
+    if(expectProduct)return document.querySelector('h1')&&document.getElementById('productMainPriceId')&&(/\bSKU\s*[:：]/i.test(text)||document.querySelector('button[aria-label*="SKU" i]'))
+    return [...document.querySelectorAll('a[href]')].some(a=>/-p-\d+\.html/.test(a.href))
+  },product,{timeout:20000}).catch(()=>{})
   return null
 }
-async function openProduct(page,url) {
+async function openProduct(page,url,job) {
   if(!allowedPage(url))throw Object.assign(Error('Lien Shein invalide.'),{code:'page_unavailable'})
   const interrupted=await navigate(page,url)
   const first=interrupted||await page.evaluate(readSheinPage)
+  if(first.error)return first
+  const actualId=new URL(first.supplier_url).pathname.match(/-p-(\d+)\.html$/i)?.[1]
+  if(job.expected_supplier_id&&actualId!==job.expected_supplier_id||job.expected_sku&&first.supplier_sku.toLowerCase()!==job.expected_sku.toLowerCase())return {error:'sku_mismatch'}
   return readProductDetails(page,first)
 }
 async function readProductDetails(page,first){
   if(first.error||!first.supplier_sku)return first
   const id=new URL(first.supplier_url).pathname.match(/-p-(\d+)\.html$/i)?.[1]
-  for(const section of ['description','measures']){
-    const outcome=await page.evaluate(expandProductSection,{section,expectedId:id,expectedSku:first.supplier_sku})
-    if(outcome?.error)return outcome
-  }
+  const outcome=await page.evaluate(expandProductSection,{section:'description',expectedId:id,expectedSku:first.supplier_sku})
+  if(outcome?.error)return outcome
   const last=await page.evaluate(readSheinPage)
   if(last.error)return last
-  if(last.supplier_url!==first.supplier_url||last.supplier_sku!==first.supplier_sku||last.color!==first.color)return {error:'sku_mismatch'}
-  return last
+  if(last.supplier_url!==first.supplier_url||last.supplier_sku!==first.supplier_sku||first.color&&last.color!==first.color)return {error:'sku_mismatch'}
+  return collectVariants(page,last)
 }
 export async function collect(page,job) {
-  if(job.expected_supplier_id)return openProduct(page,job.input)
+  if(job.expected_supplier_id)return openProduct(page,job.input,job)
   const sku=job.expected_sku
   if(!/^[A-Za-z0-9_-]{1,200}$/.test(sku||''))return {error:'sku_not_found'}
   const interrupted=await navigate(page,`https://fr.shein.com/pdsearch/${encodeURIComponent(sku)}/`)
@@ -67,7 +75,7 @@ export async function collect(page,job) {
   const search=await page.evaluate(readSheinSearch)
   if(search.error)return search
   for(const url of search.urls) {
-    const result=await openProduct(page,url)
+    const result=await openProduct(page,url,job)
     if(result.error==='human_check')return result
     if(result.supplier_sku?.toLowerCase()===sku.toLowerCase())return result
     await wait(2000)
@@ -121,7 +129,7 @@ async function main() {
   }
   if(!context)throw Error('Installe Microsoft Edge ou Google Chrome puis relance run.bat.')
   const page=context.pages()[0]||await context.newPage()
-  let nextPreparationCheck=0
+  let nextPreparationCheck=0,preparationPending=false,nextScheduledClaim=0
   let stopping=false,currentJob=null,heartbeatBusy=false
   const wake=queueWake()
   let updateRequested=false
@@ -130,7 +138,7 @@ async function main() {
   const stop=()=>{stopping=true;wake.notify()}
   context.on('close',stop)
   // The persisted queue also works while Realtime is offline or the server is updating.
-  try{const settings=await apiCall(connection.token,{action:'wake_config'});await wake.connect(settings.wake)}catch{}
+  apiCall(connection.token,{action:'wake_config'}).then(settings=>wake.connect(settings.wake)).catch(()=>{})
   process.on('SIGINT',()=>{stopping=true;context.close().catch(()=>{})})
   const pulse=setInterval(async()=>{
     if(heartbeatBusy||stopping)return
@@ -139,7 +147,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.2.0 prêt. Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme le navigateur pour arrêter.')
+  console.log('Robot Windows 1.3.0 prêt. Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme le navigateur pour arrêter.')
   try {
     while(!stopping) {
       try {
@@ -158,12 +166,17 @@ async function main() {
           continue
         }
         if(updateRequested&&!currentJob){console.log('La file est enregistrée. Installation de la nouvelle version…');process.exitCode=75;break}
-        if(Date.now()>=nextPreparationCheck){
+        if(!preparationPending&&Date.now()>=nextPreparationCheck){
           nextPreparationCheck=Date.now()+180000
-          try{await apiCall(connection.token,{action:'preparation_tick'})}
-          catch(e){if([401,403].includes(e.status))throw e;console.log('Répartition à reprendre lors du prochain passage.')}
+          preparationPending=true
+          apiCall(connection.token,{action:'preparation_tick'}).catch(e=>{
+            if([401,403].includes(e.status))stop()
+            else console.log('Répartition à reprendre lors du prochain passage.')
+          }).finally(()=>{preparationPending=false})
         }
-        const {job,paused}=await apiCall(connection.token,{action:'claim'})
+        const checkSchedule=Date.now()>=nextScheduledClaim
+        const {job,paused}=await apiCall(connection.token,{action:'claim',queued_only:!checkSchedule&&!currentJob})
+        if(checkSchedule)nextScheduledClaim=Date.now()+60000
         if(!job){currentJob=null;if(paused)await wait(30000);else await wake.wait();continue}
         currentJob=job
         console.log(`Récupération : ${job.expected_sku||job.expected_supplier_id}`)
@@ -199,6 +212,7 @@ async function main() {
           await saveJSON('pending.json',{action:'complete',job_id:job.id,lease:currentJob.lease,result})
         }
       } catch(error) {
+        nextScheduledClaim=0
         if([401,403].includes(error.status)){console.log(error.message);break}
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }

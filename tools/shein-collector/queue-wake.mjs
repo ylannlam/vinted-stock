@@ -6,7 +6,7 @@ export function queueWake() {
   }
   async function wait(){
     if(!pending)await new Promise(resolve=>{
-      const timer=setTimeout(done,online?30000:5000)
+      const timer=setTimeout(done,online?8000:2000)
       function done(){clearTimeout(timer);listener=null;resolve()}
       listener=done
     })

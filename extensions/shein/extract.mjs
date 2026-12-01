@@ -19,7 +19,7 @@ export function readSheinPage() {
   const label=(priceNode?.getAttribute('aria-label')||'').trim()
   const shown=(priceNode?.innerText||'').trim()
   const amount=/^(?:€|EUR)?\s*\d[\d\s]*(?:[.,]\d{1,2})?\s*(?:€|EUR)?$/i
-  const priceText=amount.test(label)&&/€|EUR/i.test(label)?label:shown
+  const priceText=amount.test(shown)&&/€|EUR/i.test(shown)?shown:!/[€\d]|EUR/i.test(shown)&&amount.test(label)?label:shown
   const price=priceText.replace(/\s|\u00a0|\u202f/g,'').replace(/€|EUR/gi,'').replace(',','.')
   if(!title||!sku)return {error:'page_unavailable'}
   if(!/€|EUR/i.test(priceText)||!/^\d{1,5}(\.\d{1,2})?$/.test(price)||Number(price)<=0)return {error:'price_unreadable'}
@@ -56,8 +56,10 @@ export function readSheinPage() {
     if(values.length===1)color=values[0]
   }
   const sizeGroup=document.querySelector('[role="radiogroup"][aria-label="Taille"]')||document.querySelector('[role="radiogroup"][aria-label="Size"]')
-  const selectedSize=sizeGroup?.querySelector?.('[aria-checked="true"]')
-  const sizes=[...(sizeGroup?.querySelectorAll('[role="radio"]')||[])].map(e=>{
+    || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:tailles?|sizes?)(?:\s+(?:options?|disponibles?))?$/i.test(e.getAttribute('aria-label')||''))
+    || document.querySelector('.product-intro__size-choose, .product-intro__size .product-intro__size-radio-list')
+  const selectedSize=sizeGroup?.querySelector?.('[aria-checked="true"],[aria-pressed="true"],input:checked,.product-intro__size-radio_active,.product-intro__size-radio.active')
+  const sizes=[...(sizeGroup?.querySelectorAll('[role="radio"],button:not([role]),.product-intro__size-radio:not(:has([role="radio"],button))')||[])].map(e=>{
     const size=(e.getAttribute('aria-label')||e.innerText||'').trim()
     const unavailable=e.getAttribute('aria-disabled')==='true'||e.disabled===true||
       /(?:épuisé|indisponible|out of stock|sold out)/i.test(size)||/(?:^|[ _-])(?:disabled|soldout)(?:$|[ _-])/i.test(e.className||'')

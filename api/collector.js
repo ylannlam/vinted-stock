@@ -1,13 +1,25 @@
 import {wakeSettings,notifyCollector} from '../server/collector-wake.js'
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
-import { authorizeCollector, newCollectorToken, validateCollection, resumeOpenCollection, retryCollections } from '../server/collector.js'
+import { authorizeCollector, newCollectorToken, validateCollection, preserveSizeReadings, resumeOpenCollection, retryCollections } from '../server/collector.js'
 import { collectionReferences } from '../src/lib/collector.js'
 import {importSheinOrder} from '../server/shein-orders.js'
 import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from '../server/shein-assistant.js'
 
 export const config={maxDuration:30}
 const check=error=>{if(error)throw error}
+let retryManualClaimAt=0
+async function claimQueued(db,id){
+  if(Date.now()>=retryManualClaimAt){
+    const first=await db.rpc('claim_manual_catalog_collection',{p_device:id})
+    if(first.error?.code==='PGRST202'||first.error?.code==='42883')retryManualClaimAt=Date.now()+60000
+    else{check(first.error);if(first.data)return first.data}
+  }
+  const normal=await db.rpc('claim_catalog_collection',{p_device:id})
+  check(normal.error)
+  return normal.data
+}
+
 const deviceActions=new Set(['wake_config','claim','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
 
 export default async function handler(req,res) {
@@ -26,8 +38,13 @@ export default async function handler(req,res) {
         return res.json({ok:true})
       }
       if(body.action==='claim') {
-        const {data,error}=await db.rpc('claim_catalog_collection',{p_device:device.id});check(error)
-        return res.json(data)
+        if(!device.enabled)return res.json({paused:true,job:null})
+        if(body.queued_only===true){
+          const waiting=await db.from('catalog_collection_jobs').select('id').eq('status','queued').limit(1)
+          check(waiting.error)
+          if(!waiting.data.length)return res.json({paused:false,job:null})
+        }
+        return res.json(await claimQueued(db,device.id))
       }
       const seen=await db.from('catalog_collectors').update({last_seen_at:new Date().toISOString()}).eq('id',device.id);check(seen.error)
       if(body.action==='orders_context')return res.json(await sheinSyncContext(db,device,body))
@@ -57,7 +74,14 @@ export default async function handler(req,res) {
       }
       if(job.status==='completed')return res.json({saved:true,product_id:job.product_id})
       let result=null,failure=null,message=null
-      if(body.action==='complete')result=validateCollection(body.result,job)
+      if(body.action==='complete'){
+        result=validateCollection(body.result,job)
+        if(result.sizes.some(s=>!s.price_checked||!s.measures?.length)){
+          const prior=await db.from('catalog_product_summary').select('supplier_sku,color,sizes').eq('supplier_id',result.supplier_id).maybeSingle()
+          check(prior.error)
+          result=preserveSizeReadings(result,prior.data)
+        }
+      }
       else {
         failure=body.status==='blocked'?'blocked':'failed'
         const messages={human_check:'Vérification Shein requise : clique sur Ouvrir Shein, termine la vérification puis reprends ici.',
