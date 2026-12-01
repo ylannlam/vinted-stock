@@ -11,6 +11,7 @@ import ScalencyRelations from './ScalencyRelations'
 import {query as scalencyQuery} from '../lib/scalency'
 import {BestSellerList,ProductDetails} from './CatalogueLibrary'
 import {AddReferencesPanel,CategoryChips,LibraryCard,PostedCard,PricingPanel} from './LibraryParts'
+import {collectorBridge as wakeBridge} from '../lib/collectorBridge'
 import {groupPosted,productCategory,bestSellers} from '../lib/library'
 const defaultRequest = (...args) => import('../lib/api').then(m => m.catalogRequest(...args))
 const defaultCollectorRequest = (...args) => import('../lib/api').then(m => m.collectorRequest(...args))
@@ -146,6 +147,12 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     void checkJob()
     return()=>{cancelled=true;clearTimeout(timer)}
   },[following,request])
+  async function rereadProduct(product){
+    await collectorRequest('POST',{action:'enqueue',references:product.supplier_url})
+    setFollowing({reference:product.supplier_url})
+    setProgress('Relecture demandée. En attente du navigateur connecté à SHEIN.')
+    void (collectorBridge||wakeBridge)('wake').catch(()=>{})
+  }
   async function addReferences(text,quiet=false){
     if(addingRef.current)throw Error('Un ajout est déjà en cours.')
     addingRef.current=true
@@ -155,6 +162,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     setNotice('')
     try{
       const result=await request('POST',{action:'library-add',references:text})
+      void (collectorBridge||wakeBridge)('wake').catch(()=>{})
       if(!alive.current)return
       const refs=text.trim().split(/\r?\n/).filter(Boolean)
       if(refs.length===1)setFollowing({reference:refs[0]})
@@ -214,7 +222,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     <header className="flex flex-wrap justify-between items-center gap-4"><div><h1 className="text-2xl font-bold">Bibliothèque</h1><p className="text-sm text-slate-500 mt-1">Tes articles vendus, postés et à poster : photos, mesures, prix Shein et prix de vente.</p></div><div className="flex flex-wrap gap-2">{isAdmin&&data.library_ready&&<><button className={primary} onClick={()=>setPanel(panel==='add'?null:'add')}>+ SKU / liens Shein</button><button className={button} onClick={()=>setPanel(panel==='pricing'?null:'pricing')}>Grille tarifaire</button><a className={button} href="#dressing">Dressing Scalency</a></>}<button className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button><button className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>setToolsOpen(!toolsOpen)}>Outils</button></div></header>
     <details className="rounded-2xl border border-slate-200 bg-white [&[open]>summary]:border-b"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-teal-800">Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
-    {isAdmin&&<SheinRobot/>}
+    {isAdmin&&<div className="flex flex-wrap items-start gap-3"><button className={button} onClick={()=>{setToolsOpen(true);setTab('collector');requestAnimationFrame(()=>document.getElementById('catalog-tools')?.scrollIntoView({block:'start'}))}}>Utiliser Opera GX</button><SheinRobot/></div>}
     {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition par compte</summary>{goalsOpen&&<PreparationGoals/>}</details>}
     {panel==='add'&&<AddReferencesPanel busy={adding} onAdd={addReferences} onClose={()=>setPanel(null)}/>}
     {panel==='pricing'&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPanel(null)}/>}
@@ -237,7 +245,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
       {tab!=='bestsellers'&&pages>1&&<div className="flex justify-between items-center text-xs text-gray-500"><span>{visible.length} {productView||tab==='posted'?'articles':'SKU'} · Page {currentPage+1}/{pages}</span><div className="flex gap-2"><button className={button} disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>Précédente</button><button className={button} disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>Suivante</button></div></div>}
       <p className="text-xs text-gray-500">Ces produits sont ajoutés depuis tes ventes. Les prix relevés peuvent varier au panier.</p>
     </>}
-    {details&&<Dialog key="product" title={details.title} close={()=>setDetails(null)} busy={busy}><ScalencyRelations entity="product" id={details.id}/><ProductDetails onPreparePhoto={isAdmin&&onPreparePhoto?()=>{setDetails(null);onPreparePhoto({type:'catalog',id:details.id,title:details.title,photo_url:details.photo_url,sku:details.supplier_sku})}:undefined} product={data.products.find(p=>p.id===details.id)||details} items={data.items.filter(i=>data.links.some(l=>l.sku===i.sku&&l.product_id===details.id))}/><div className="flex flex-wrap gap-2 border-t pt-4"><button disabled={busy} className={button} onClick={()=>{const product=details;setDetails(null);run(()=>showHistory(product))}}>Historique des prix</button>{isAdmin&&<button disabled={busy} className={button} onClick={()=>run(async()=>{await collectorRequest('POST',{action:'enqueue',references:details.supplier_url});setDetails(null);setNotice('Actualisation demandée. Tu peux suivre son avancée dans Outils → Connexion Shein.');await load()})}>Actualiser la fiche Shein</button>}</div></Dialog>}
+    {details&&<Dialog key="product" title={details.title} close={()=>setDetails(null)} busy={busy}><ScalencyRelations entity="product" id={details.id}/><ProductDetails onRefresh={isAdmin?()=>run(()=>rereadProduct(details)):undefined} refreshing={busy} progress={following?.reference===details.supplier_url?progress:''} onPreparePhoto={isAdmin&&onPreparePhoto?()=>{setDetails(null);onPreparePhoto({type:'catalog',id:details.id,title:details.title,photo_url:details.photo_url,sku:details.supplier_sku})}:undefined} product={data.products.find(p=>p.id===details.id)||details} items={data.items.filter(i=>data.links.some(l=>l.sku===i.sku&&l.product_id===details.id))}/><div className="flex flex-wrap gap-2 border-t pt-4"><button disabled={busy} className={button} onClick={()=>{const product=details;setDetails(null);run(()=>showHistory(product))}}>Historique des prix</button></div></Dialog>}
     {editing&&<Dialog title="Vérifier le relevé Shein" close={closeDraft} busy={busy}><form onSubmit={e=>{e.preventDefault();run(saveObservation)}} className="space-y-4">
       <p className="text-sm text-gray-500">Vérifie la fiche ouverte sur Shein. Un prix illisible reste vide ; il ne devient jamais zéro.</p>
       <div className="grid sm:grid-cols-2 gap-3">{[['supplier_url','Lien complet de la fiche Shein',2000],['title','Nom du produit',500],['supplier_sku','SKU affiché sur Shein',200],['price','Prix affiché (€)',30],['size','Taille observée',80],['color','Couleur observée',100]].map(([key,label,max])=><label key={key} className="text-xs text-gray-600">{label}<input className={`${input} mt-1`} required={['title','supplier_url'].includes(key)} inputMode={key==='price'?'decimal':undefined} maxLength={max} value={editing[key]} onChange={e=>setEditing({...editing,[key]:e.target.value,confirmed:false})}/></label>)}

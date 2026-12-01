@@ -122,6 +122,11 @@ export function createEngine(port) {
         await save({candidates,candidate:0});await navigate(candidates[0],'product');return s
       }
       let problem=resultError(result,s.job)
+      if(s.phase==='validate'&&problem==='selected_size'){
+        // A suspended size sweep can leave its last size selected on the owned tab.
+        await navigate(result.supplier_url,'product')
+        return s
+      }
       // Single-color products expose the color only inside their description.
       // Identity and the absence of a selected size must already be confirmed.
       if(port.enrich&&(!problem||['color_unreadable','photos_unreadable'].includes(problem))) {

@@ -1,4 +1,4 @@
-# Assistant SHEIN — 0.9.1
+# Assistant SHEIN — 0.10.0
 
 ## Réception dans Stock Vinted
 

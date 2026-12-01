@@ -2,6 +2,7 @@ import {parcelPage} from './dashboard.js'
 import {createEngine,initialState,callApi,SITE,allowedPage,jobUrl,productId,resultError} from './engine.js'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
 import {trustedSender,publicState} from './protocol.js'
+import {collectBrowserVariants} from './browser-variants.js'
 import {expandProductSection} from './enrich.js'
 import {createOrderEngine,orderState} from './orders-engine.js'
 import {readSheinOrders} from './orders-dom.js'
@@ -79,11 +80,32 @@ const engine=createEngine({load:state,save:async s=>{
     collected={...current,description:current.description||collected.description,
       details:[...new Map([...(collected.details||[]),...(current.details||[])].map(d=>[JSON.stringify([d.name,d.value]),d])).values()].slice(0,50)}
   }
-  return collected
+  if(resultError(collected,job))return collected
+  let lastPulse=Date.now()
+  const run=async(func,arg)=>{
+    if(Date.now()-lastPulse>=45000){
+      await callApi((await chrome.storage.local.get('token')).token,{action:'heartbeat',job_id:job.id,lease:job.lease})
+      lastPulse=Date.now()
+    }
+    const tab=await ownedTab(id)
+    if(!tab||productId(tab.url)!==productId(original.supplier_url))throw Object.assign(Error('Fiche quittée.'),{code:'page_unavailable'})
+    const [frame]=await chrome.scripting.executeScript({target:{tabId:id},func,args:arg===undefined?[]:[arg]})
+    if(frame?.result==null)throw Error('Lecture SHEIN interrompue.')
+    return frame.result
+  }
+  return collectBrowserVariants(run,collected)
 }})
 
 // Register all listeners synchronously so they wake a suspended service worker.
-chrome.alarms.onAlarm.addListener(a=>{if(a.name==='collect')serial(tickBoth).catch(()=>{})})
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='collect')serial(async()=>{
+  await tickBoth()
+  const s=await state()
+  if(!s.enabled||s.needsConnection||s.phase==='blocked')return
+  const {nextAllocation}=await chrome.storage.session.get('nextAllocation')
+  if((nextAllocation||0)>Date.now())return
+  await chrome.storage.session.set({nextAllocation:Date.now()+180000})
+  await callApi((await chrome.storage.local.get('token')).token,{action:'preparation_tick'})
+}).catch(()=>{})})
 chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='complete')serial(async()=>{
   const s=await state(),o=await orders();if(s.tabId===id&&s.job&&s.enabled&&s.phase!=='blocked'&&!humanHold(o))await engine.tick()
   if(o.tabId===id&&!humanHold(await state()))await orderEngine.tick()
@@ -106,6 +128,11 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(!trustedSender(sender,message,chrome.runtime))return false
   if(message.action==='assistant_summary'){
     ready.then(async()=>callApi((await chrome.storage.local.get('token')).token,{action:'assistant_summary',day:message.day,include_earlier:true})).then(assistant=>respond({ok:true,assistant})).catch(e=>respond({ok:false,error:e.message||'Panier indisponible.'}))
+    return true
+  }
+  if(message.action==='wake'){
+    // A site paste wakes an already-enabled reader, including when the background worker was asleep.
+    serial(async()=>{if(!humanHold(await orders()))await engine.tick()}).then(()=>respond({ok:true})).catch(()=>respond({ok:false}))
     return true
   }
   if(message.action==='status') {

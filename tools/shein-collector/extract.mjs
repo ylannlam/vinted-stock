@@ -24,7 +24,12 @@ export function readSheinPage() {
   if(!title||!sku)return {error:'page_unavailable'}
   if(!/€|EUR/i.test(priceText)||!/^\d{1,5}(\.\d{1,2})?$/.test(price)||Number(price)<=0)return {error:'price_unreadable'}
   const descriptionButton=[...document.querySelectorAll('button')].find(e=>e.innerText.trim().startsWith('Description')&&e.getAttribute('aria-expanded')==='true')
+  const detailName=/^(?:détails (?:du produit|de l['’]article)|description(?: du produit)?|product (?:details|description)|caractéristiques du produit)$/i
+  const headed=[...document.querySelectorAll('h2,h3,h4,[role="heading"]')].find(e=>e.getClientRects?.().length&&detailName.test(e.innerText?.trim()||''))
+  const controlled=descriptionButton?.getAttribute('aria-controls')
   const descriptionRegion=descriptionButton?.parentElement?.querySelector('[role="group"][aria-label="Description"]')
+    ||(controlled&&document.getElementById(controlled))||[...document.querySelectorAll('[role="region"],[role="group"],section')].find(e=>e.getClientRects?.().length&&detailName.test(e.getAttribute('aria-label')||''))
+    ||(headed?.nextElementSibling?.matches('table,dl,[class*="attr"],[class*="detail"]')?headed.nextElementSibling:null)
   const description=descriptionRegion?.innerText?.trim().slice(0,20000)||''
   const details=[]
   for(const item of descriptionRegion?.querySelectorAll('[role="listitem"]')||[]) {
@@ -34,6 +39,20 @@ export function readSheinPage() {
     const name=nameNode.innerText?.trim().replace(/:\s*$/,'')
     const value=valueNode.innerText?.trim()
     if(name&&value&&name!=='SKU')details.push({name:name.slice(0,100),value:value.slice(0,1000)})
+  }
+  if(descriptionRegion?.querySelectorAll&&!details.length){
+    const pairs=new Map()
+    const add=(a,b)=>{
+      if(!a?.getClientRects?.().length||!b?.getClientRects?.().length)return
+      const k=a.innerText?.trim().replace(/[:：]\s*$/,''),v=b.innerText?.trim()
+      if(k&&v&&k.length<=100&&v.length<=1000&&!/^(sku|taille|size)$/i.test(k))pairs.set(k,v)
+    }
+    for(const row of descriptionRegion.querySelectorAll('tr,[role="row"],[class*="attr-list-item"]')){
+      const cells=row.querySelectorAll?.('th,td,[role="rowheader"],[role="cell"],.product-intro__attr-list-textname,.product-intro__attr-list-textval')
+      if(cells?.length===2)add(cells[0],cells[1])
+    }
+    for(const term of descriptionRegion.querySelectorAll('dt'))if(term.nextElementSibling?.matches('dd'))add(term,term.nextElementSibling)
+    for(const [name,value] of pairs)details.push({name,value})
   }
   const colors=document.querySelector('[role="radiogroup"][aria-label="Color options"]')
     || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:couleurs?|colou?rs?(?: options)?)$/i.test(e.getAttribute('aria-label')||''))

@@ -18,8 +18,8 @@ test('diagnostic never exports credentials, references, article titles or histor
   assert.equal(result.includes('SECRET'),false);assert.equal(result.includes('PRIVATE'),false)
 })
 test('update notice compares full numeric versions and leaves newer builds alone',()=>{
-  for(const version of ['0.9.0','0.8.1','0.8.0','0.5.0','0.4.0','0.3.9',undefined,'invalid'])assert.equal(extensionNeedsUpdate(version),true)
-  for(const version of ['0.9.1','0.10.0','1.0.0'])assert.equal(extensionNeedsUpdate(version),false)
+  for(const version of ['0.9.1','0.9.0','0.8.1','0.8.0','0.5.0','0.4.0','0.3.9',undefined,'invalid'])assert.equal(extensionNeedsUpdate(version),true)
+  for(const version of ['0.10.0','1.0.0'])assert.equal(extensionNeedsUpdate(version),false)
 })
 
 test('un scan ouvre le suivi normalisé dans le bon espace et un champ vide ouvre la réception',()=>{
