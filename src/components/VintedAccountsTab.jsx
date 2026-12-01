@@ -77,7 +77,7 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
     },`${account.pseudo} est maintenant dans les comptes prêts.`)
   }
   async function remove(id){
-    const ok=await mutate(async()=>{const {error}=await client.from('vinted_accounts').update({deleted_at:new Date().toISOString()}).eq('id',id);if(error)throw error;setAccounts(prev=>prev.filter(a=>a.id!==id))},'Compte placé dans la corbeille. Tu peux le restaurer depuis Historique & corbeille.')
+    const ok=await mutate(async()=>{const {error}=await client.from('vinted_accounts').update({deleted_at:new Date().toISOString()}).eq('id',id);if(error)throw error;setAccounts(prev=>prev.filter(a=>a.id!==id))},<>Compte placé dans la corbeille. <a href="#historique" className="underline">Voir l’historique</a></>)
     if(ok){setSelectedId(null);setDeleteId(null)}
   }
   async function archive(account){

@@ -326,28 +326,30 @@ test('the section lists accounts in service, links existing profiles and deletes
   }finally{await act(async()=>root.unmount())}
 })
 
-test('the « Plus » menu shows sized pills and names the open section',async()=>{
+test('the central navigation exposes each permitted section directly',async()=>{
   const {window}=parseHTML('<html><body><div id="app"></div></body></html>')
   globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
   const require=createRequire(import.meta.url),React=require('react'),{act}=React,{createRoot}=require('react-dom/client')
   const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/components/CategoryTabs.jsx',import.meta.url))],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external'})
   const mod=new Module(fileURLToPath(import.meta.url));mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,fileURLToPath(import.meta.url))
-  const {TAB_COMPTES_VINTED,TAB_BUDGET,TAB_HOME}=await import('../src/constants.js')
+  const {TAB_COMPTES_VINTED,TAB_BUDGET,TAB_PARCELS}=await import('../src/constants.js')
   const CategoryTabs=mod.exports.default,root=createRoot(document.getElementById('app'))
-  const render=active=>act(async()=>root.render(React.createElement(CategoryTabs,{active,onChange:()=>{},userRole:'admin'})))
+  const changes=[]
+  const render=(active,userRole='admin')=>act(async()=>root.render(React.createElement(CategoryTabs,{active,userRole,onChange:id=>changes.push(id)})))
+  const buttons=()=>[...document.querySelectorAll('nav[aria-label="Navigation principale"] button')]
   try{
     await render(TAB_COMPTES_VINTED)
-    const more=document.querySelector('[aria-controls="navigation-more"]')
-    const primary=document.querySelector('nav[aria-label="Navigation principale"]')
-    assert.equal([...primary.querySelectorAll('button')].find(b=>b.textContent==='Comptes').getAttribute('aria-current'),'page')
-    assert.equal(more.hasAttribute('aria-current'),false)
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Stock physique','Ventes','Annonces','Publication','Comptes','Catalogue fournisseur','Budget'])
+    assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Comptes')
+    await act(async()=>buttons().find(b=>b.textContent==='Budget').click())
+    assert.deepEqual(changes,[TAB_BUDGET])
     await render(TAB_BUDGET)
-    assert.match(more.textContent,/Plus · Budget/);assert.equal(more.getAttribute('aria-current'),'page')
-    await act(async()=>more.click())
-    const menu=document.getElementById('navigation-more')
-    assert.equal(menu.className,'workspace-nav-menu','no stretching grid on desktop')
-    assert.equal([...menu.querySelectorAll('button')].find(b=>b.textContent==='Budget').getAttribute('aria-current'),'page')
-    await render(TAB_HOME)
-    assert.match(document.querySelector('[aria-controls="navigation-more"]').textContent,/^Menu.*Plus/)
+    assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Budget')
+    await render(TAB_PARCELS,'stock')
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Stock physique','Ventes','Catalogue fournisseur'])
+    assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Stock physique')
+    assert.equal(document.querySelector('nav[aria-label="Étapes du stock physique"] [aria-current="page"]').textContent,'Colis et retours')
+    await render(TAB_PARCELS,'employe')
+    assert.equal(buttons().length,0)
   }finally{await act(async()=>root.unmount())}
 })

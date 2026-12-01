@@ -10,10 +10,11 @@ test('chaque ouverture propose les deux espaces et reprend le lien du bon espace
   const bundle=await build({stdin:{contents:`
     import {useNavigation} from './src/lib/navigation'
     import SpaceChooser from './src/components/SpaceChooser'
+    import Header from './src/components/Header'
     import {TAB_SPACES} from './src/constants'
     export default function Entry({capture,initialSpace}){
       const [tab,,filters,choose]=useNavigation(capture,initialSpace)
-      return tab===TAB_SPACES?<SpaceChooser onChoose={choose}/>:<output>{JSON.stringify([tab,filters])}</output>
+      return tab===TAB_SPACES?<SpaceChooser onChoose={choose}/>: <><Header profile={{pseudo:'ylann',role:'admin'}} canSwitchSpace/><output>{JSON.stringify([tab,filters])}</output></>
     }`,resolveDir:rootDir,loader:'jsx'},bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic'})
   const {window}=parseHTML('<html><body><div id="root"></div></body></html>')
   globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
@@ -34,7 +35,10 @@ test('chaque ouverture propose les deux espaces et reprend le lien du bon espace
       }
       assert.deepEqual(JSON.parse(document.querySelector('output').textContent),[expected,filters])
       if(Object.keys(filters).length)assert.equal(window.location.hash,hash)
-      await React.act(async()=>{window.location.hash='#espaces';window.dispatchEvent(new window.Event('hashchange'))})
+      const profileLink=document.querySelector('header a')
+      assert.equal(profileLink.textContent,'ylann')
+      assert.equal(profileLink.getAttribute('href'),'#espaces')
+      await React.act(async()=>{window.location.hash=profileLink.getAttribute('href');window.dispatchEvent(new window.Event('hashchange'))})
       assert.equal(document.querySelectorAll('button').length,2)
     }finally{await React.act(async()=>root.unmount())}
   }

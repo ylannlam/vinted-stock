@@ -1,6 +1,6 @@
 import Logo from './Logo'
 
-export default function Header({ onLogout, profile }) {
+export default function Header({ onLogout, profile, canSwitchSpace = false }) {
   const roleConfig = {
     admin:   { label: 'Admin',   color: 'text-teal-600 bg-teal-50' },
     stock:   { label: 'Stock',   color: 'text-orange-600 bg-orange-50' },
@@ -17,8 +17,13 @@ export default function Header({ onLogout, profile }) {
       </div>
 
       <div className="workspace-header-account flex items-center gap-3">
-        {profile?.pseudo && (
-          <span className="text-sm font-medium text-gray-700">{profile.pseudo}</span>
+        {canSwitchSpace ? (
+          <a href="#espaces" className="workspace-profile-link text-sm font-semibold text-teal-800"
+            title="Changer d’espace" aria-label={profile?.pseudo ? `${profile.pseudo} · Changer d’espace` : 'Changer d’espace'}>
+            {profile?.pseudo || 'Changer d’espace'}
+          </a>
+        ) : profile?.pseudo && (
+          <span className="workspace-profile-name text-sm font-medium text-gray-700">{profile.pseudo}</span>
         )}
         {roleCfg && (
           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${roleCfg.color}`}>
@@ -27,7 +32,7 @@ export default function Header({ onLogout, profile }) {
         )}
         {onLogout&&<button
           onClick={onLogout}
-          className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 transition-colors"
+          className="workspace-logout flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 transition-colors"
         >
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}

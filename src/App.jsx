@@ -157,7 +157,7 @@ export default function App({initialSpace}={}) {
   async function trash(kind,id){
     const {error}=await supabase.rpc('set_stock_trash',{p_kind:kind,p_id:id,p_restore:false})
     if(error){setStockError('La mise à la corbeille a échoué. Réessaie.');return false}
-    setStockNotice('Élément placé dans la corbeille. Tu peux le restaurer depuis Plus → Historique & corbeille.')
+    setStockNotice(<>Élément placé dans la corbeille. <a className="underline" href="#historique">Voir l’historique</a></>)
     setItems(prev=>prev.filter(i=>kind==='items'?i.id!==id:i.commande_id!==id))
     if(kind==='commandes'){setCommandes(prev=>prev.filter(c=>c.id!==id));setSelectedCommandeId(null)}
     return true
@@ -470,12 +470,13 @@ export default function App({initialSpace}={}) {
   const accountSection = ['registre','creation','fonds'].includes(navigationFilters.section) ? navigationFilters.section : 'scalency'
   const isAdmin = userRole === 'admin'
   const isEmploye = userRole === 'employe'
+  const header = <Header profile={profile} onLogout={handleLogout} canSwitchSpace={isAdmin || userRole === 'stock'} />
 
   if (activeTab===TAB_ALICIA && !isAdmin && userRole!=='stock'){
     return <main className="min-h-screen grid place-items-center"><div><p>Ce compte n’a pas accès à l’atelier de publication.</p><a href="#espaces">Changer d’espace</a></div></main>
   }
   if (activeTab===TAB_ALICIA) {
-    return <div className="min-h-screen workspace-shell"><Header profile={profile} onLogout={handleLogout}/>
+    return <div className="min-h-screen workspace-shell">{header}
       <Suspense fallback={<p className="p-6">Chargement de l’espace Alicia…</p>}><PageBoundary>
         <AliciaSpace params={navigationFilters} logisticsOnly={!isAdmin}/>
       </PageBoundary></Suspense></div>
@@ -485,7 +486,7 @@ export default function App({initialSpace}={}) {
   if (isEmploye) {
     return (
       <div className="min-h-screen workspace-shell">
-        <Header onLogout={handleLogout} profile={profile} />
+        {header}
         <div className="px-0 py-0">
           <div className="bg-teal-50 border-b border-teal-100 px-4 py-2.5">
             <span className="text-sm font-semibold text-teal-700">Espace de travail</span>
@@ -539,7 +540,7 @@ export default function App({initialSpace}={}) {
 
   return (
     <div className="min-h-screen workspace-shell">
-      <Header onLogout={handleLogout} profile={profile} />
+      {header}
       <CategoryTabs
         active={activeTab}
         onChange={tab=>setActiveTab(tab,tab===TAB_COMPTES_VINTED?{section:'registre'}:{})}
