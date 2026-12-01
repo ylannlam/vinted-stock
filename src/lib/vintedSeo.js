@@ -63,13 +63,13 @@ export function composeVintedSeo(parts,{size,condition,measures=[]}={}){
 }
 
 // Actualise uniquement les champs du gabarit, sans réécrire le texte édité à la main.
-export function updateSeoDetails(fields,{size,condition}){
+export function updateSeoDetails(fields,{size,condition,measures}){
   const match=fields.description?.match(/^Taille : ([^\n|]+?) \| État : ([^\n|]+?) \| Mesures : ([^\n]+)$/m)
   if(!match||!fields.description.includes(bundleSentence))return {}
   const nextSize=sizeValue(size===undefined?match[1]:size)
   const nextCondition=condition===undefined?match[2]:publishedCondition(condition)
   const sizeChanged=nextSize!==match[1]
-  const nextLine='Taille : '+nextSize+' | État : '+nextCondition+' | Mesures : '+(sizeChanged?'sur demande':match[3])
+  const nextLine='Taille : '+nextSize+' | État : '+nextCondition+' | Mesures : '+(measures?measures.map(m=>m.name+' '+m.value).join(', ')||'sur demande':sizeChanged?'sur demande':match[3])
   let description=fields.description.replace(match[0],()=>nextLine)
   if(sizeChanged)description=description.split(/\s+/).includes(sizeTag(match[1]))?description.replace(/#[\p{L}\p{N}_]+/gu,t=>t===sizeTag(match[1])?sizeTag(nextSize):t):description
   const previousSuffix=' taille '+match[1]

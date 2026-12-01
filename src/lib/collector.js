@@ -1,6 +1,6 @@
 import { supplierLink, sheinSearchUrl } from './catalog.js'
 
-export const extensionVersion='0.9.0'
+export const extensionVersion='0.9.1'
 export function extensionNeedsUpdate(version) {
   if(!/^\d+\.\d+\.\d+$/.test(version||''))return true
   const installed=version.split('.').map(Number),current=extensionVersion.split('.').map(Number)
@@ -23,15 +23,15 @@ export function latestCollections(jobs) {
   })
 }
 
-export function collectionReferences(value) {
-  if (typeof value !== 'string' || value.length > 30000) throw Error('Colle au maximum 50 SKU ou liens, un par ligne.')
+export function collectionReferences(value,maximum=50) {
+  if (typeof value !== 'string' || value.length > maximum*2000) throw Error('Colle au maximum '+maximum+' SKU ou liens, un par ligne.')
   const lines = value.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-  if (!lines.length || lines.length > 50) throw Error('Colle entre 1 et 50 SKU ou liens, un par ligne.')
+  if (!lines.length || lines.length > maximum) throw Error('Colle entre 1 et '+maximum+' SKU ou liens, un par ligne.')
   const refs = new Map()
   for (const line of lines) {
     const product = supplierLink(line).product
     if (product) refs.set(`product:${product.supplier_id}`, { reference_key: `product:${product.supplier_id}`, input: product.supplier_url, expected_supplier_id: product.supplier_id, expected_sku: null })
-    else if (sheinSearchUrl(line)) refs.set(`sku:${line}`, { reference_key: `sku:${line}`, input: line, expected_sku: line, expected_supplier_id: null })
+    else if (sheinSearchUrl(line)) refs.set(`sku:${line.toLowerCase()}`, { reference_key: `sku:${line.toLowerCase()}`, input: line, expected_sku: line, expected_supplier_id: null })
     else throw Error(`Cette ligne n’est pas un SKU ou un lien produit Shein complet : ${line.slice(0,100)}`)
   }
   return [...refs.values()]

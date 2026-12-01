@@ -7,7 +7,7 @@ import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from 
 
 export const config={maxDuration:30}
 const check=error=>{if(error)throw error}
-const deviceActions=new Set(['claim','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
+const deviceActions=new Set(['claim','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
 
 export default async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -17,6 +17,12 @@ export default async function handler(req,res) {
     if(req.headers.authorization?.startsWith('Bearer svpc_')) {
       if(req.method!=='POST' || !deviceActions.has(req.body?.action))throw new AppError('Ce PC ne peut accéder qu’à ses récupérations Shein.',403)
       const {db,device}=await authorizeCollector(req), body=req.body
+      if(body.action==='preparation_tick'){
+        if(!device.enabled)return res.json({paused:true})
+        const {allocatePreparations}=await import('../server/shein-preparations.js')
+        await allocatePreparations(db,null,null)
+        return res.json({ok:true})
+      }
       if(body.action==='claim') {
         const {data,error}=await db.rpc('claim_catalog_collection',{p_device:device.id});check(error)
         return res.json(data)

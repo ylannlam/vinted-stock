@@ -46,9 +46,9 @@ export function validateMeta(body) {
 // Actions de la bibliothèque (administrateur). Renvoie undefined si l'action n'est pas d'ici.
 export async function handleLibraryAction(db,user,body,{sync=syncDotbLibrary}={}) {
   if(body.action==='library-add') {
-    let refs;try{refs=collectionReferences(body.references)}catch(e){throw new AppError(e.message)}
+    let refs;try{refs=collectionReferences(body.references,250)}catch(e){throw new AppError(e.message)}
     const source=body.source==='listing'?'listing':'manual'
-    return {queued:check(await db.rpc('library_add_references',{p_refs:refs,p_source:source,p_user:user.id})),references:refs.length}
+    return {queued:check(await db.rpc(refs.length>100?'shein_add_batch':'library_add_references',{p_refs:refs,p_source:source,p_user:user.id})),references:refs.length}
   }
   if(body.action==='library-sync')return sync(db)
   if(body.action==='product-meta') {
@@ -121,7 +121,7 @@ export async function lookupListingSku(db,user,{sku,size,queue=false}) {
   // Recherche automatique (saisie du SKU) : un échec n'est pas relancé tout seul.
   if(!queue||queue==='auto'&&['failed','blocked'].includes(latest?.status))return {status:latest&&['failed','blocked'].includes(latest.status)?'failed':'unknown',message:latest?.message||null,collector_online:online}
   const refs=[{reference_key:`sku:${sku.toLowerCase()}`,input:sku,expected_sku:sku,expected_supplier_id:null}]
-  const r=await db.rpc('library_add_references',{p_refs:refs,p_source:'listing',p_user:user.id})
+  const r=await db.rpc(refs.length>100?'shein_add_batch':'library_add_references',{p_refs:refs,p_source:'listing',p_user:user.id})
   if(r.error){if(missingRelation(r.error))return {status:'unavailable',collector_online:online,message:'Active la bibliothèque (migration Supabase) pour chercher un nouveau SKU sur Shein.'};throw r.error}
   return {status:'pending',queued:r.data,collector_online:online}
 }

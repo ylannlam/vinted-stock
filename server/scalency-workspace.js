@@ -311,7 +311,9 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(size!==fields.size_text){
       const sizeId=matchingSize(size,options)
       if(!sizeId)fail('Choisis une taille proposée pour cette catégorie dans le formulaire détaillé.')
-      Object.assign(fields,updateSeoDetails(fields,{size}),{size_text:size,size_id:sizeId})
+      const source=await draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku)
+      const measures=listingFacts(source.product,size)?.measures||[]
+      Object.assign(fields,updateSeoDetails(fields,{size,measures}),{size_text:size,size_id:sizeId})
     }
     await verifyQuickFields(db,fields,options)
     const saved=checked(await db.from('listing_drafts').update({version:row.version+1,fields,updated_at:now()})
@@ -389,6 +391,10 @@ export async function scalencyHandler(req,res,{db,user,role}){
     }
     const row={fields,photos,updated_at:now()}
     const previous=b.version==null?null:await getDraft(db,user,id)
+    if(previous&&previous.fields.size_text!==fields.size_text&&(previous.catalog_product_id||fields.sku)){
+      const source=await draftSource(db,previous.stock_item_id,previous.catalog_product_id,fields.sku)
+      Object.assign(fields,updateSeoDetails(fields,{size:fields.size_text,measures:listingFacts(source.product,fields.size_text)?.measures||[]}))
+    }
     if(action==='save-review'||previous?.payload?.batch){
       const review=await reviewEditedDraft(db,fields,photos,options)
       const batch={...review,...describeDraftCatalogIssues(fields,options,review.missing)}

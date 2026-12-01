@@ -1,49 +1,10 @@
-STOCK VINTED — RECUPERATION SHEIN SUR PC — 1.0.1
-
-1. Décompresse tout le dossier dans un emplacement à conserver.
-2. Sur ton site, ouvre Catalogue > Récupération > Associer mon PC.
-3. Double-clique sur run.bat et colle le code d'association demandé.
-
-Le programme utilise Edge, ou Chrome si Edge n'est pas installé, dans une fenêtre séparée.
-Il ne récupère pas tes cookies ni les mots de passe de ton navigateur habituel.
-La clé Dotb et la clé de base de données restent sur le serveur du site.
-
-Ajoute tes SKU ou liens sur le site, depuis ton PC ou ton téléphone.
-Le programme récupère les fiches une par une. Les produits sont revérifiés six heures
-après chaque récupération réussie. Si le PC est éteint, ils attendent son prochain lancement.
-Une association seule ne signifie pas que le prix a été récupéré : le site affiche le résultat.
-
-Si Shein demande une vérification humaine ou si une page ne charge pas, tout le programme
-attend ton intervention sans naviguer vers l'article suivant. Termine la vérification
-toi-même, puis ouvre le produit demandé. Reviens dans le programme et appuie sur Entrée :
-la fiche ouverte est lue sans rechargement. Un mauvais SKU reste refusé.
-P permet de passer l'article ; Q arrête le programme. Une taille sélectionnée doit être
-désélectionnée pour relever le prix de fiche, sinon utilise un relevé via l'extension.
-Les sections Description et Mesures ne sont plus ouvertes automatiquement.
-
-SI LA VERIFICATION RESTE BLOQUEE
-N'insiste pas en relançant le programme. Ferme-le et ouvre Shein dans ton Edge ou Chrome
-habituel. Sur le site, Catalogue > Récupération > Navigateur habituel donne accès à
-l'extension de relevé. Elle prépare les informations à ton clic et demande de les
-vérifier dans le catalogue avant l'enregistrement. Elle n'a pas besoin de run.bat ni de
-code d'association, et ne réalise pas de surveillance automatique en arrière-plan.
-Si Shein affiche aussi une vérification dans le navigateur habituel, termine-la toi-même.
-
-MISE A JOUR DEPUIS 1.0.0
-Ferme l'ancien programme. Remplace les fichiers par ceux du nouveau ZIP dans le même
-dossier. Conserve le sous-dossier .data pour garder l'association. Relance run.bat,
-puis utilise Réessayer sur le site pour les anciennes récupérations en échec.
-Les prix sont ceux affichés dans cette session Shein, hors coupons du panier. Les tailles
-proposées sont enregistrées, sans acheter ni ajouter d'article au panier. Les mesures
-non affichées ne sont pas inventées. Les prix Dotb ne sont pas modifiés par ce programme.
-
-Pour arrêter : ferme la fenêtre du navigateur ou appuie sur Ctrl+C dans le programme.
-Pour reprendre : relance run.bat. Tu peux mettre le PC en pause ou le déconnecter sur le site.
-Si le code a expiré ou a été révoqué, lance « run.bat --associer » pour associer à nouveau.
-L'association expire au bout de 90 jours.
-
-Le sous-dossier .data contient l'association, la session dédiée et un éventuel résultat en
-attente d'envoi. Garde-le privé et ne le partage pas. Il n'est pas inclus dans le ZIP fourni.
-
-Prérequis : Windows, Node.js 20 ou plus récent, Microsoft Edge ou Google Chrome, Internet.
-Le premier lancement installe la bibliothèque Playwright depuis le registre officiel npm.
+Stock Vinted — robot SHEIN pour Windows
+Décompresse tous les fichiers dans un dossier que tu peux conserver. Node.js 20 ou plus et Microsoft Edge ou Chrome sont nécessaires.
+Utilise le PC qui héberge ta base Stock Vinted. L’installateur active la bibliothèque dans Ubuntu-24.04 et le conteneur supabase-db, puis vérifie la migration. Tu peux le relancer après une interruption.
+Dans Stock Vinted, ouvre Catalogue fournisseur, puis Robot Windows et Associer le robot. Copie le code sur ton PC et garde-le privé.
+Lance installer.cmd pour activer le démarrage à l’ouverture de ta session Windows, puis colle le code dans la fenêtre du robot. Une seule association est nécessaire.
+Pour lancer le robot manuellement, utilise run.bat. Pour désactiver son démarrage automatique, ouvre PowerShell dans ce dossier et lance .\demarrage.ps1 -Retirer.
+Le navigateur du robot utilise son propre profil. Si SHEIN demande une vérification, termine-la dans cette fenêtre. Tu peux reprendre ou passer la fiche depuis le terminal.
+Sur le site, colle des liens produit ou des SKU. Le robot les traite et revérifie les fiches toutes les 6 à 10 heures environ quand le PC est éveillé. Après un arrêt, il reprend la file conservée sur le site.
+Les prix affichés sur SHEIN sont des prix fournisseur. Ton prix de vente reste réglable dans la bibliothèque.
+Pour changer l’association de ce dossier, lance run.bat --associer. Pour révoquer un appareil, utilise les réglages de connexion sur le site.

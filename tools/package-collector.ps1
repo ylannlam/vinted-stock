@@ -3,9 +3,16 @@ $repoRoot = Split-Path $PSScriptRoot -Parent
 $sourceDir = Join-Path $PSScriptRoot 'shein-collector'
 $archivePath = Join-Path $repoRoot 'public/downloads/shein-collector.zip'
 # An explicit allowlist prevents browser profiles, credentials and dependencies entering the archive.
-$names = @('package.json', 'package-lock.json', 'collector.mjs', 'extract.mjs', 'run.bat', 'LIRE-MOI.txt')
+$names = @('package.json', 'package-lock.json', 'collector.mjs', 'extract.mjs', 'enrich.mjs', 'run.bat', 'installer.cmd', 'demarrage.ps1', 'activer-base.cmd', 'activer-base.sh', 'LIRE-MOI.txt')
 $files = $names | ForEach-Object { Join-Path $sourceDir $_ }
 Compress-Archive -LiteralPath $files -DestinationPath $archivePath -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$package = [IO.Compression.ZipFile]::Open($archivePath,'Update')
+try {
+  $schema = Join-Path $repoRoot 'supabase/migrations/20261201182544_shein_library_work.sql'
+  [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($package,$schema,'shein-library.sql') | Out-Null
+} finally { $package.Dispose() }
+$names += 'shein-library.sql'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
 try {

@@ -2,6 +2,8 @@ import {useCachedState} from '../lib/useCachedState'
 import { useEffect, useRef, useState } from 'react'
 import { availabilityLabels, isStale, missingProductFields, observationChange, sheinProduct, sheinSearchUrl, variantLabel } from '../lib/catalog'
 import { safeUrl } from '../lib/fulfillment'
+import SheinRobot from './SheinRobot'
+import {PreparationGoals} from './SheinPreparations'
 import CollectionManager from './CollectionManager'
 import TrackingPeriod from './TrackingPeriod'
 import CoefficientSimulator from './CoefficientSimulator'
@@ -63,6 +65,7 @@ function SkuRow({group,data,isAdmin,busy,onLink,onHistory}) {
 }
 
 export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequest,collectorRequest=defaultCollectorRequest,collectorBridge,onPreparePhoto,onCreateListing}) {
+  const [goalsOpen,setGoalsOpen]=useState(false)
   const [data,setData]=useCachedState(request,'catalog',{products:[],items:[],links:[],sales:[],posted:[],pricing:null,library_ready:false}), [tab,setTab]=useState('sold')
   const [category,setCategory]=useState('all'),[panel,setPanel]=useState(null)
   const [search,setSearch]=useState(''), [filter,setFilter]=useState('all'), [page,setPage]=useState(0)
@@ -171,6 +174,8 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     <header className="flex flex-wrap justify-between items-center gap-4"><div><h1 className="text-2xl font-bold">Bibliothèque</h1><p className="text-sm text-slate-500 mt-1">Tes articles vendus, postés et à poster : photos, mesures, prix Shein et prix de vente.</p></div><div className="flex flex-wrap gap-2">{isAdmin&&data.library_ready&&<><button className={primary} onClick={()=>setPanel(panel==='add'?null:'add')}>+ SKU / liens Shein</button><button className={button} onClick={()=>setPanel(panel==='pricing'?null:'pricing')}>Grille tarifaire</button><a className={button} href="#dressing">Dressing Scalency</a></>}<button className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button><button className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>setToolsOpen(!toolsOpen)}>Outils</button></div></header>
     <details className="rounded-2xl border border-slate-200 bg-white [&[open]>summary]:border-b"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-teal-800">Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
+    {isAdmin&&<SheinRobot/>}
+    {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition par compte</summary>{goalsOpen&&<PreparationGoals/>}</details>}
     {panel==='add'&&<AddReferencesPanel busy={busy} onAdd={addReferences} onClose={()=>setPanel(null)}/>}
     {panel==='pricing'&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPanel(null)}/>}
     {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}

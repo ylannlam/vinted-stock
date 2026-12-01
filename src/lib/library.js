@@ -84,10 +84,11 @@ const SIZE_COLUMNS=/^(fr|eu|uk|us|it|de|es|taille|size|tailles)$/i
 const clean=v=>String(v).trim().replace(/(\d+)\.0\b/g,'$1')
 export function sizeChart(product) {
   const rows=[],details=Array.isArray(product?.details)?product.details:[]
-  const unit=details.find(d=>/unit[ée] des mesures/i.test(d?.name||''))?.value?.trim().toLowerCase()||'cm'
+  const unit=details.find(d=>d?.name==='Mesures du vêtement')?.value?.trim().toLowerCase()
+  if(!['cm','in','inch','inches','pouce','pouces'].includes(unit))return rows
   for(const d of details) {
     const head=String(d?.name||'').split(' · ').map(x=>x.trim()),values=String(d?.value||'').split(' · ').map(x=>x.trim())
-    if(head.length<3||values.length<3||!head.some(h=>/^(taille|size)$/i.test(h)))continue
+    if(head.length<2||values.length<2||!head.some(h=>/^(taille|size)$/i.test(h)))continue
     const usable=head.length<values.length?head.slice(0,-1):head
     const labels={},measures=[]
     usable.forEach((h,i)=>{if(values[i]===undefined||values[i]==='')return;if(SIZE_COLUMNS.test(h))labels[h.toLowerCase()]=values[i];else measures.push({name:h,value:`${clean(values[i])} ${unit}`})})
@@ -99,13 +100,13 @@ const sizeTokens=text=>String(text||'').toUpperCase().replace(/TAILLE/g,' ').mat
 export function measuresForSize(product,size) {
   const wanted=sizeTokens(size)
   if(!wanted.length)return []
-  const matches=sizeChart(product).filter(r=>Object.values(r.labels).some(v=>sizeTokens(v).some(t=>wanted.includes(t))))
+  const matches=sizeChart(product).filter(r=>[r.labels.taille,r.labels.size,r.labels.fr,r.labels.eu].filter(Boolean).some(v=>sizeTokens(v).some(t=>wanted.includes(t))))
   // Plusieurs guides (ex. haut et bas d'un ensemble) : leurs mesures s'additionnent, sans doublon.
   const seen=new Set()
   return matches.flatMap(r=>r.measures).filter(m=>!seen.has(m.name.toLowerCase())&&seen.add(m.name.toLowerCase()))
 }
 // Caractéristiques utiles à la rédaction (le guide des tailles et le marketing Shein sont retirés).
-const NOT_FOR_LISTING=/^(festivals|unit[ée] des mesures|instructions d'entretien|origine|type)$/i
+const NOT_FOR_LISTING=/^(festivals|mesures du vêtement|unit[ée] des mesures|instructions d'entretien|origine|type)$/i
 export function listingFacts(product,size) {
   if(!product)return null
   const details=(Array.isArray(product.details)?product.details:[]).filter(d=>d?.name&&d?.value&&!d.name.includes(' · ')&&!NOT_FOR_LISTING.test(d.name.trim()))

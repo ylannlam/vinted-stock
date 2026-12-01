@@ -89,12 +89,12 @@ test('expanded product details support display:contents rows and exclude unrelat
   const item={getClientRects:()=>[],querySelector:q=>cell(q.endsWith('textname')?'Composition:':'100% Polyester')}
   const region={innerText:'Composition: 100% Polyester',querySelectorAll:()=>[item]}
   const button={innerText:'Description\n#Looks festifs',getAttribute:k=>k==='aria-expanded'?'true':null,parentElement:{querySelector:()=>region}}
-  const table={getClientRects:()=>[{}],querySelector:()=>({}),querySelectorAll:()=>[['Taille','Poitrine'],['S','82']].map(row=>({querySelectorAll:()=>row.map(cell)}))}
+  const table={caption:{innerText:'Mesures du produit'},getClientRects:()=>[{}],querySelector:()=>({}),querySelectorAll:()=>[['Taille','Poitrine'],['S','82']].map(row=>({querySelectorAll:()=>row.map(cell)}))}
   const measures={getClientRects:()=>[{}],getAttribute:()=> 'Tailles & Mesures',querySelector:()=>cell('CM'),querySelectorAll:()=>[table]}
   context.document.querySelectorAll=q=>q==='button'?[...all(q),button]:q==='[role="group"]'?[measures]:q==='table'?assert.fail('must not read unrelated tables'):all(q)
   const value=vm.runInNewContext(`(${readSheinPage.toString()})()`,context)
   assert.equal(value.description,region.innerText)
-  assert.deepEqual(JSON.parse(JSON.stringify(value.details)),[{name:'Composition',value:'100% Polyester'},{name:'Unité des mesures',value:'CM'},{name:'Taille · Poitrine',value:'S · 82'}])
+  assert.deepEqual(JSON.parse(JSON.stringify(value.details)),[{name:'Mesures du vêtement',value:'cm'},{name:'Composition',value:'100% Polyester'},{name:'Taille · Poitrine',value:'S · 82'}])
   const query=context.document.querySelector
   context.document.querySelector=q=>q.includes('Color options')?null:query(q)
   item.querySelector=q=>cell(q.endsWith('textname')?'Couleur:':'Nude')

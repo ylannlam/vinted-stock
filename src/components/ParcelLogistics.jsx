@@ -133,8 +133,8 @@ export default function ParcelLogistics({canSync=false}){
     {tab==='receive'&&<><form className="log-search" onSubmit={e=>{e.preventDefault();const next=tracking.trim().toUpperCase();setNotice('');if(next===search)load();else{setData(null);setSearch(next)}}}>
       <label>Numéro de suivi SHEIN<input type="search" value={tracking} onChange={e=>setTracking(e.target.value)} placeholder="Saisir ou scanner le suivi du carton" required maxLength={40}/></label>
       <button className="log-primary" disabled={busy}>Rechercher le colis</button></form>
-      <details className="log-connect"><summary>Connexion SHEIN</summary><p>La synchronisation utilise le navigateur connecté à SHEIN. Pour lire les conditions de retour affichées sur les articles, utilise l’extension 0.9.0.</p>
-      <div className="log-actions">{canSync&&<button disabled={busy} onClick={sync}>Synchroniser les commandes SHEIN</button>}<a download href="/downloads/shein-catalogue.zip?v=0.9.0">Télécharger l’extension</a><a href="#catalogue">Catalogue fournisseur</a></div></details>
+      <details className="log-connect"><summary>Connexion SHEIN</summary><p>La synchronisation utilise le navigateur connecté à SHEIN. Pour lire les conditions de retour affichées sur les articles, utilise l’extension 0.9.1.</p>
+      <div className="log-actions">{canSync&&<button disabled={busy} onClick={sync}>Synchroniser les commandes SHEIN</button>}<a download href="/downloads/shein-catalogue.zip?v=0.9.1">Télécharger l’extension</a><a href="#catalogue">Catalogue fournisseur</a></div></details>
       {data&&search&&!data.orders.length&&<p>Aucun colis trouvé pour {search}. Vérifie le numéro et la synchronisation de l’extension SHEIN.</p>}
       {data?.orders.map(order=>{
         const skus=order.parcel.skus||[],articles=order.articles.filter(a=>!skus.length||skus.some(s=>clean(s)===clean(a.sku)))

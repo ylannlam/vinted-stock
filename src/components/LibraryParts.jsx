@@ -62,6 +62,7 @@ export function LibraryCard({product,sales=0,skus=[],pricing,isAdmin,busy,onDeta
         <SalePrice product={product} pricing={pricing} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/>
       </div>
       <div className="catalog-sizes" aria-label="Tailles proposées">{(product.sizes||[]).slice(0,8).map(s=><span key={s.size} className={s.availability==='unavailable'?'is-unavailable':s.availability==='unknown'?'is-unknown':''}>{s.size}</span>)}{!product.sizes?.length&&<span className="sizes-pending">{pending?'Récupération en cours…':'Tailles à récupérer'}</span>}</div>
+      <p className="text-xs text-gray-600">{product.last_checked_at?'Dernière vérification · '+new Date(product.last_checked_at).toLocaleString('fr-FR'):'En attente du premier relevé'}{['failed','blocked'].includes(product.collection_status)&&' · Prix à revérifier'}</p>
       <CopyLine label="SKU" value={sku}/>
       <div className="catalog-card-footer">
         {onCreateListing&&sku?<button className="article-open-button" onClick={()=>onCreateListing(sku)}>Créer une annonce</button>:<button className="article-open-button" onClick={()=>onDetails(product)}>Ouvrir la fiche</button>}
@@ -101,9 +102,9 @@ export function AddReferencesPanel({busy,onAdd,onClose}) {
   const [text,setText]=useState('')
   const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length
   return <section className="rounded-2xl border border-teal-100 bg-white p-4 space-y-3">
-    <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">Ajouter des SKU ou liens Shein</h2><p className="text-xs text-slate-500 mt-1">Un par ligne (50 au maximum). Le PC avec l’extension Shein récupère photos, prix, tailles, description et mesures, puis l’article apparaît dans « À poster ».</p></div><button className={button} onClick={onClose}>Fermer</button></div>
+    <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">Ajouter des SKU ou liens Shein</h2><p className="text-xs text-slate-500 mt-1">Un par ligne (250 au maximum). Le robot Windows récupère photos, prix, tailles, description et mesures, puis l’article apparaît dans « À poster ».</p></div><button className={button} onClick={onClose}>Fermer</button></div>
     <textarea aria-label="SKU ou liens Shein" rows={5} spellCheck={false} className={field+' w-full font-mono text-xs'} placeholder={'sz2603311904347259290072\nhttps://fr.shein.com/robe-p-12345678.html'} value={text} onChange={e=>setText(e.target.value)}/>
-    <div className="flex justify-end"><button className={primary} disabled={busy||!lines||lines>50} onClick={()=>onAdd(text).then(()=>setText(''),()=>{})}>{busy?'Envoi…':`Ajouter ${lines||''} article${lines>1?'s':''}`}</button></div>
+    <div className="flex justify-end"><button className={primary} disabled={busy||!lines||lines>250} onClick={()=>onAdd(text).then(()=>setText(''),()=>{})}>{busy?'Envoi…':`Ajouter ${lines||''} article${lines>1?'s':''}`}</button></div>
   </section>
 }
 

@@ -57,7 +57,13 @@ export function readSheinPage() {
   }
   const sizeGroup=document.querySelector('[role="radiogroup"][aria-label="Taille"]')||document.querySelector('[role="radiogroup"][aria-label="Size"]')
   const selectedSize=sizeGroup?.querySelector?.('[aria-checked="true"]')
-  const sizes=[...(sizeGroup?.querySelectorAll('[role="radio"]')||[])].map(e=>({size:e.getAttribute('aria-label')||e.innerText.trim(),availability:e.getAttribute('aria-disabled')==='true'?'unavailable':e.getAttribute('aria-disabled')==='false'?'available':'unknown'}))
+  const sizes=[...(sizeGroup?.querySelectorAll('[role="radio"]')||[])].map(e=>{
+    const size=(e.getAttribute('aria-label')||e.innerText||'').trim()
+    const unavailable=e.getAttribute('aria-disabled')==='true'||e.disabled===true||
+      /(?:épuisé|indisponible|out of stock|sold out)/i.test(size)||/(?:^|[ _-])(?:disabled|soldout)(?:$|[ _-])/i.test(e.className||'')
+    const enabled=e.getAttribute('aria-disabled')==='false'||e.tagName==='BUTTON'||e.tagName==='INPUT'||e.getAttribute('tabindex')==='0'
+    return {size,availability:unavailable?'unavailable':enabled?'available':'unknown'}
+  })
   const photos=new Map()
   for(const img of document.querySelectorAll('img')) {
     if(!img.alt?.startsWith(title)||!img.alt.includes(` - ${color} - `))continue
@@ -66,19 +72,32 @@ export function readSheinPage() {
     const key=src.replace(/_thumbnail_[^/.]+(?=\.)/,'')
     if(!photos.has(key)||/_900x|_1200x/.test(src))photos.set(key,src)
   }
+  if(!photos.size&&color){
+    const hero=document.querySelector('meta[property="og:image"]')?.getAttribute('content')
+    try{
+      const primary=new URL(hero)
+      if(primary.protocol==='https:'&&/(^|\.)ltwebstatic\.com$/i.test(primary.hostname))photos.set(primary.href,primary.href)
+    }catch{}
+  }
   const measures=[...document.querySelectorAll('[role="group"]')].find(e=>e.getClientRects().length&&/^(?:tailles?\s*(?:&|et)\s*mesures?|size\s*(?:&|and)\s*fit)$/i.test(e.getAttribute('aria-label')||''))
+    || [...document.querySelectorAll('[role="dialog"]')].find(e=>e.getClientRects().length&&/guide des tailles|size guide/i.test(e.getAttribute('aria-label')||e.querySelector('h2,h3')?.innerText||''))
   const unit=measures?.querySelector('.bsc-size-unit-switch .unit-active')?.innerText?.trim()
-  if(unit)details.push({name:'Unité des mesures',value:unit.slice(0,20)})
+  const garment=/(?:mesures?|mensurations?|dimensions?) (?:du |de l['’])(?:produit|vêtement|article)|(?:product|garment|item) measurements/i
+  const bodyChart=/corps|corporel|body measurements/i
   for(const table of measures?.querySelectorAll('table')||[]) {
-    if(!table.getClientRects().length)continue
+    if(!table.getClientRects().length||!unit||!/^(cm|in|inch|inches|pouces?)$/i.test(unit))continue
+    // Prefer a table's own label. A selected tab is relevant only within the size guide.
+    const panel=table.closest?.('[role="tabpanel"]')
+    const tabId=panel?.getAttribute('aria-labelledby')
+    const label=table.caption?.innerText||table.getAttribute?.('aria-label')||
+      (tabId&&document.getElementById(tabId)?.innerText)||panel?.getAttribute('aria-label')||
+      measures.querySelector('[role="tab"][aria-selected="true"],button[aria-pressed="true"]')?.innerText||''
+    if(!garment.test(label)||bodyChart.test(label))continue
     const rows=[...table.querySelectorAll('tr')].map(row=>[...row.querySelectorAll('th,td')].map(c=>c.innerText.trim()))
-    if(!rows.length||rows.length>50)continue
-    if(!table.querySelector('th,thead')&&rows.every(row=>row.length===2)) {
-      for(const row of rows)details.push({name:row[0].slice(0,100),value:row[1].slice(0,1000)})
-    } else {
-      const name=rows[0].join(' · ').slice(0,100)
-      for(const row of rows.slice(1))details.push({name,value:row.join(' · ').slice(0,1000)})
-    }
+    if(rows.length<2||rows.length>50||!rows[0].some(h=>/^(taille|size)$/i.test(h)))continue
+    if(!details.some(d=>d.name==='Mesures du vêtement'))details.unshift({name:'Mesures du vêtement',value:unit.toLowerCase()})
+    const name=rows[0].join(' · ').slice(0,100)
+    for(const row of rows.slice(1))details.push({name,value:row.join(' · ').slice(0,1000)})
   }
   return {supplier_url:`https://${url.hostname}${url.pathname}`,supplier_sku:sku,title:title.slice(0,500),price,price_text:priceText,
     currency:'EUR',color,selected_size:selectedSize?.getAttribute('aria-label')||selectedSize?.innerText||'',photos:[...photos.values()].slice(0,15),sizes,description,details:details.slice(0,50),observed_at:new Date().toISOString()}

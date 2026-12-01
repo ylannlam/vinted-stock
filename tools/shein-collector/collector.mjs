@@ -3,6 +3,7 @@ import {createInterface} from 'node:readline/promises'
 import {stdin,stdout} from 'node:process'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
+import {expandProductSection} from './enrich.mjs'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=path.join(root,'.data')
@@ -39,8 +40,17 @@ async function navigate(page,url) {
 async function openProduct(page,url) {
   if(!allowedPage(url))throw Object.assign(Error('Lien Shein invalide.'),{code:'page_unavailable'})
   const interrupted=await navigate(page,url)
-  // Read only what is already displayed; expanding sections can interrupt a valid page.
-  return interrupted||page.evaluate(readSheinPage)
+  const first=interrupted||await page.evaluate(readSheinPage)
+  if(first.error||!first.supplier_sku)return first
+  const id=new URL(first.supplier_url).pathname.match(/-p-(\d+)\.html$/i)?.[1]
+  for(const section of ['description','measures']){
+    const outcome=await page.evaluate(expandProductSection,{section,expectedId:id,expectedSku:first.supplier_sku})
+    if(outcome?.error)return outcome
+  }
+  const last=await page.evaluate(readSheinPage)
+  if(last.error)return last
+  if(last.supplier_url!==first.supplier_url||last.supplier_sku!==first.supplier_sku||last.color!==first.color)return {error:'sku_mismatch'}
+  return last
 }
 export async function collect(page,job) {
   if(job.expected_supplier_id)return openProduct(page,job.input)
@@ -89,7 +99,7 @@ async function main() {
   const terminal=createInterface({input:stdin,output:stdout})
   let connection=process.argv.includes('--associer')?null:await loadJSON('connection.json')
   if(!tokenPattern.test(connection?.token||'')) {
-    console.log('Stock Vinted — récupération Shein\nSur le site : Catalogue > Récupération > Associer mon PC.\nCopie le code d’association (ce n’est pas ta clé Dotb).')
+    console.log('Stock Vinted — récupération Shein\nSur le site : Catalogue fournisseur > Robot Windows > Associer le robot.\nCopie le code d’association (ce n’est pas ta clé Dotb).')
     const token=(await terminal.question('Code d’association : ')).trim()
     if(!tokenPattern.test(token))throw Error('Code invalide. Relance le programme puis copie le code complet.')
     await apiCall(token,{action:'heartbeat'})
@@ -102,6 +112,7 @@ async function main() {
   }
   if(!context)throw Error('Installe Microsoft Edge ou Google Chrome puis relance run.bat.')
   const page=context.pages()[0]||await context.newPage()
+  let nextPreparationCheck=0
   let stopping=false,currentJob=null,heartbeatBusy=false
   const promptAbort=new AbortController()
   context.on('close',()=>{stopping=true;promptAbort.abort()})
@@ -113,7 +124,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stopping=true;promptAbort.abort()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Programme prêt. Ajoute des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 h.\nGarde ce programme ouvert et le PC éveillé. Ferme le navigateur pour arrêter.')
+  console.log('Programme prêt. Ajoute des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme le navigateur pour arrêter.')
   try {
     while(!stopping) {
       try {
@@ -130,6 +141,11 @@ async function main() {
           }
           currentJob=null;if(process.argv.includes('--once'))break
           await wait(3000);continue
+        }
+        if(Date.now()>=nextPreparationCheck){
+          nextPreparationCheck=Date.now()+180000
+          try{await apiCall(connection.token,{action:'preparation_tick'})}
+          catch(e){if([401,403].includes(e.status))throw e;console.log('Répartition à reprendre lors du prochain passage.')}
         }
         const {job,paused}=await apiCall(connection.token,{action:'claim'})
         if(!job){currentJob=null;await wait(paused?30000:15000);continue}

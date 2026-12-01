@@ -5,6 +5,9 @@ import { readPage } from '../server/pagination.js'
 import {readTrackingPeriod} from '../server/tracking.js'
 import {handleLibraryAction,readLibraryExtras,missingRelation} from '../server/library.js'
 
+import {ScalencyError} from '../server/scalency-api.js'
+import {allocatePreparations,preparationGoals,preparationList,taskDetails,taskAction} from '../server/shein-preparations.js'
+
 export const config = { maxDuration: 60 }
 const check = error => { if (error) throw error }
 export default async function handler(req, res) {
@@ -13,6 +16,13 @@ export default async function handler(req, res) {
     const auth = await authorize(req,res,['admin','stock'])
     if (!auth) return
     const { db,user,role } = auth
+    if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0)))
+    if(req.method==='GET'&&req.query?.view==='task')return res.json(await taskDetails(db,req.query.id))
+    if(req.method==='POST'&&['task-upload','task-submit'].includes(req.body?.action))return res.json(await taskAction(db,req,req.body))
+    if(req.method==='GET'&&req.query?.view==='goals'){
+      if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
+      return res.json(await preparationGoals(db,user))
+    }
     if (req.method === 'GET') {
       if (req.query?.product_id) {
         if (!isId(req.query.product_id)) throw new AppError('Produit invalide.')
@@ -45,6 +55,7 @@ export default async function handler(req, res) {
     }
     if (role!=='admin') throw new AppError('Seul un administrateur peut modifier le catalogue.',403)
     const body=req.body
+    if(req.method==='POST'&&body?.action==='allocate')return res.json(await allocatePreparations(db,user,body.goals))
     if(body?.action==='library-sync')return res.status(410).json({error:'Ouvre le dressing Scalency pour synchroniser les annonces.'})
     if (!body || typeof body!=='object') throw new AppError('Formulaire invalide.')
     if(req.method==='POST' && body.action==='supplier') {
@@ -78,6 +89,6 @@ export default async function handler(req, res) {
     if(error.message?.includes('unsold_reference'))return res.status(409).json({error:'Seuls les articles ayant une vente depuis le début du suivi peuvent être enregistrés.'})
     const setup=['42P01','PGRST202','PGRST205'].includes(error.code)
     console.error('catalog_request_failed',{code:error.code||'unknown',status:error.status||500})
-    return res.status(setup?503:error.status||500).json({error:setup?'Le catalogue est en cours d’activation. Réessayez dans un instant.':error instanceof AppError?error.message:'Impossible d’enregistrer. Vos données existantes sont conservées.'})
+    return res.status(setup?503:error.status||500).json({error:setup?'Le catalogue est en cours d’activation. Réessayez dans un instant.':(error instanceof AppError||error instanceof ScalencyError)?error.message:'Impossible d’enregistrer. Vos données existantes sont conservées.'})
   }
 }

@@ -45,7 +45,7 @@ test('posted Dotb items are grouped by SKU, without sold SKUs, with their linked
   assert.equal(groups[0].product.id,'p1');assert.equal(groups[0].title,'Robe longue Shein');assert.equal(groups[0].photo_url,'https://img/a2.jpg','latest listing photo')
 })
 
-const chartProduct={title:'Robe longue',details:[{name:'Composition',value:'100% Polyester'},{name:'Festivals',value:'Noël'},{name:'Unité des mesures',value:'CM'},
+const chartProduct={title:'Robe longue',details:[{name:'Composition',value:'100% Polyester'},{name:'Festivals',value:'Noël'},{name:'Mesures du vêtement',value:'CM'},
   {name:'FR · Taille · Tour de poitrine · Tour de taille · Longueur',value:'34 · XS · 84 · 66 · 144'},{name:'FR · Taille · Tour de poitrine · Tour de taille · Longueur',value:'36 · S · 88.0 · 70 · 145'},
   {name:'FR · Taille · Tour de poitrine · Tour de taille · Longueur',value:'40/42 · L · 98 · 80 · 147'},
   {name:'FR · Taille · Carrure · Longueur de',value:'36 · S · 61 · 108 · 66-96'}]}
@@ -55,7 +55,7 @@ test('the Shein size chart gives the measurements of the listed size only',()=>{
   assert.deepEqual(measuresForSize({details:chartProduct.details.slice(0,6)},'40/42').map(m=>m.value),['98 cm','80 cm','147 cm'])
   assert.deepEqual(measuresForSize({details:chartProduct.details.slice(0,6)},'38'),[],'unknown size: nothing invented')
   assert.deepEqual(measuresForSize(chartProduct,''),[])
-  assert.deepEqual(measuresForSize({details:[chartProduct.details.at(-1)]},'S'),[{name:'Carrure',value:'61 cm'}],'a cut header drops its last column')
+  assert.deepEqual(measuresForSize({details:[chartProduct.details.at(-1)]},'S'),[],'a legacy chart without a confirmed garment unit is omitted')
   const facts=listingFacts({...chartProduct,details:chartProduct.details.slice(0,6)},'S')
   assert.deepEqual(facts.details,[{name:'Composition',value:'100% Polyester'}],'no size chart, units or marketing in details')
   const text=withMeasures('Robe longue fleurie.\n– Coupe trapèze\nTaille : S\nMots-clés : robe longue, robe soirée',facts)
