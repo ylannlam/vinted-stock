@@ -1,3 +1,4 @@
+import {wakeSettings,notifyCollector} from '../server/collector-wake.js'
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
 import { authorizeCollector, newCollectorToken, validateCollection, resumeOpenCollection, retryCollections } from '../server/collector.js'
@@ -7,7 +8,7 @@ import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from 
 
 export const config={maxDuration:30}
 const check=error=>{if(error)throw error}
-const deviceActions=new Set(['claim','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
+const deviceActions=new Set(['wake_config','claim','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
 
 export default async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -17,6 +18,7 @@ export default async function handler(req,res) {
     if(req.headers.authorization?.startsWith('Bearer svpc_')) {
       if(req.method!=='POST' || !deviceActions.has(req.body?.action))throw new AppError('Ce PC ne peut accéder qu’à ses récupérations Shein.',403)
       const {db,device}=await authorizeCollector(req), body=req.body
+      if(body.action==='wake_config')return res.json({wake:wakeSettings()})
       if(body.action==='preparation_tick'){
         if(!device.enabled)return res.json({paused:true})
         const {allocatePreparations}=await import('../server/shein-preparations.js')
@@ -87,13 +89,15 @@ export default async function handler(req,res) {
     if(!body||typeof body!=='object')throw new AppError('Formulaire invalide.')
     if(body.action==='enqueue') {
       let refs;try{refs=collectionReferences(body.references)}catch(e){throw new AppError(e.message)}
-      const {data,error}=await db.rpc('enqueue_catalog_collection',{p_refs:refs});check(error);return res.json({queued:data})
+      const {data,error}=await db.rpc('enqueue_catalog_collection',{p_refs:refs});check(error);await notifyCollector(db);return res.json({queued:data})
     }
     if(body.action==='queue_due') {
       const {data,error}=await db.rpc('queue_catalog_sources');check(error);return res.json({queued:data})
     }
     if(body.action==='retry') {
-      return res.json(await retryCollections(db,body.ids===undefined?[body.id]:body.ids))
+      const result=await retryCollections(db,body.ids===undefined?[body.id]:body.ids)
+      if(result.queued)await notifyCollector(db)
+      return res.json(result)
     }
     if(body.action==='create_device') {
       const name=typeof body.name==='string'?body.name.trim():''

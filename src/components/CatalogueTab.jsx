@@ -121,9 +121,22 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   const saveMeta=body=>new Promise((resolve,reject)=>run(async()=>{
     try{const saved=await request('POST',{action:'product-meta',...body});setData(d=>({...d,products:d.products.map(p=>p.id===saved.product_id?{...p,category:saved.category,sale_price:saved.sale_price}:p)}));resolve()}catch(e){reject(e);throw e}
   }))
-  const addReferences=(text,quiet)=>new Promise((resolve,reject)=>run(async()=>{
-    try{const r=await request('POST',{action:'library-add',references:text});if(!quiet)setPanel(null);setNotice(r.queued?`${r.queued} article${r.queued>1?'s':''} envoyé${r.queued>1?'s':''} au PC pour la récupération Shein. Ils apparaîtront ici dès qu’ils sont lus.`:'Déjà dans la bibliothèque ou déjà en cours de récupération.');await load();resolve()}catch(e){reject(e);throw e}
-  }))
+  const addingRef=useRef(false),[adding,setAdding]=useState(false)
+  async function addReferences(text,quiet=false){
+    if(addingRef.current)throw Error('Un ajout est déjà en cours.')
+    addingRef.current=true
+    setAdding(true)
+    setError('')
+    setNotice('')
+    try{
+      const result=await request('POST',{action:'library-add',references:text})
+      if(!alive.current)return
+      if(!quiet){setTab('added');setSearch('');setFilter('all');setCategory('all');setPage(0)}
+      setNotice(<>{result.queued?`${result.queued} référence(s) en file pour le robot.`:'Ces références sont déjà dans la file de récupération.'}{' '}
+        <button type="button" className="underline" onClick={()=>{setToolsOpen(true);setTab('collector')}}>Suivre la récupération</button></>)
+    }catch(e){if(quiet&&alive.current)setError(e.message);throw e}
+    finally{addingRef.current=false;if(alive.current)setAdding(false)}
+  }
   const savePricing=pricing=>run(async()=>{const r=await request('POST',{action:'pricing',pricing});setData(d=>({...d,pricing:r.pricing}));setPanel(null);setNotice('Grille tarifaire enregistrée.')})
   async function saveObservation() {
     const saved=await request('POST',{...editing,action:'observe'})
@@ -176,7 +189,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
     {isAdmin&&<SheinRobot/>}
     {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition par compte</summary>{goalsOpen&&<PreparationGoals/>}</details>}
-    {panel==='add'&&<AddReferencesPanel busy={busy} onAdd={addReferences} onClose={()=>setPanel(null)}/>}
+    {panel==='add'&&<AddReferencesPanel busy={adding} onAdd={addReferences} onClose={()=>setPanel(null)}/>}
     {panel==='pricing'&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPanel(null)}/>}
     {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
     {notice&&<p role="status" className="text-sm text-teal-800">{notice}</p>}

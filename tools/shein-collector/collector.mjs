@@ -3,10 +3,11 @@ import {createInterface} from 'node:readline/promises'
 import {stdin,stdout} from 'node:process'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
+import {queueWake} from './queue-wake.mjs'
 import {expandProductSection} from './enrich.mjs'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
 
-const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=path.join(root,'.data')
+const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const tokenPattern=/^svpc_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/
@@ -41,6 +42,9 @@ async function openProduct(page,url) {
   if(!allowedPage(url))throw Object.assign(Error('Lien Shein invalide.'),{code:'page_unavailable'})
   const interrupted=await navigate(page,url)
   const first=interrupted||await page.evaluate(readSheinPage)
+  return readProductDetails(page,first)
+}
+async function readProductDetails(page,first){
   if(first.error||!first.supplier_sku)return first
   const id=new URL(first.supplier_url).pathname.match(/-p-(\d+)\.html$/i)?.[1]
   for(const section of ['description','measures']){
@@ -81,16 +85,21 @@ export async function readOpenProduct(page,job) {
   return value
 }
 
-export async function waitForOpenProduct(page,job,ask,log=console.log) {
-  // No navigation, clicks or timed retry while the user is handling Shein.
-  while(true) {
-    const command=(await ask('Entrée : lire la fiche ouverte | P : passer cet article | Q : arrêter : ')).trim().toLowerCase()
-    if(command==='q')return {stop:true}
-    if(command==='p')return {skip:true}
-    const result=await readOpenProduct(page,job)
-    if(!result.error)return {result}
-    log(result.error==='sku_mismatch'?'Ce n’est pas le produit attendu. Ouvre la fiche du SKU demandé.':result.error==='variant_selected'?'Une taille est sélectionnée. Désélectionne-la pour relever le prix de fiche, ou utilise l’extension pour un relevé de cette taille.':'La fiche est encore inaccessible ou incomplète. Ouvre le produit après la vérification, puis appuie sur Entrée. Le programme reste en pause.')
+export async function waitForHuman(page,stopped,pause=wait) {
+  // Observe only the page the user is verifying. No click, navigation or reload.
+  let previousUrl=null
+  while(!stopped()){
+    await pause(1200)
+    if(stopped())return false
+    const url=page.url()
+    const ready=allowedPage(url)&&await page.evaluate(()=>document.readyState==='complete'&&Boolean(document.body?.innerText?.trim())).catch(()=>false)
+    const snapshot=ready?await page.evaluate(readSheinPage).catch(()=>null):null
+    if(snapshot&&snapshot.error!=='human_check'&&url===page.url()){
+      if(previousUrl===url)return true
+      previousUrl=url
+    }else previousUrl=null
   }
+  return false
 }
 
 async function main() {
@@ -114,17 +123,23 @@ async function main() {
   const page=context.pages()[0]||await context.newPage()
   let nextPreparationCheck=0
   let stopping=false,currentJob=null,heartbeatBusy=false
-  const promptAbort=new AbortController()
-  context.on('close',()=>{stopping=true;promptAbort.abort()})
+  const wake=queueWake()
+  let updateRequested=false
+  const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
+  if(process.send)process.on('message',onMessage)
+  const stop=()=>{stopping=true;wake.notify()}
+  context.on('close',stop)
+  // The persisted queue also works while Realtime is offline or the server is updating.
+  try{const settings=await apiCall(connection.token,{action:'wake_config'});await wake.connect(settings.wake)}catch{}
   process.on('SIGINT',()=>{stopping=true;context.close().catch(()=>{})})
   const pulse=setInterval(async()=>{
     if(heartbeatBusy||stopping)return
     heartbeatBusy=true
     try{await apiCall(connection.token,{action:'heartbeat',...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})}
-    catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stopping=true;promptAbort.abort()}}
+    catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Programme prêt. Ajoute des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme le navigateur pour arrêter.')
+  console.log('Robot Windows 1.2.0 prêt. Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme le navigateur pour arrêter.')
   try {
     while(!stopping) {
       try {
@@ -140,42 +155,54 @@ async function main() {
             }else throw e
           }
           currentJob=null;if(process.argv.includes('--once'))break
-          await wait(3000);continue
+          continue
         }
+        if(updateRequested&&!currentJob){console.log('La file est enregistrée. Installation de la nouvelle version…');process.exitCode=75;break}
         if(Date.now()>=nextPreparationCheck){
           nextPreparationCheck=Date.now()+180000
           try{await apiCall(connection.token,{action:'preparation_tick'})}
           catch(e){if([401,403].includes(e.status))throw e;console.log('Répartition à reprendre lors du prochain passage.')}
         }
         const {job,paused}=await apiCall(connection.token,{action:'claim'})
-        if(!job){currentJob=null;await wait(paused?30000:15000);continue}
+        if(!job){currentJob=null;if(paused)await wait(30000);else await wake.wait();continue}
         currentJob=job
         console.log(`Récupération : ${job.expected_sku||job.expected_supplier_id}`)
-        let result
-        try {result=await collect(page,job)}catch(e){result={error:e.code||'page_unavailable'}}
-        if(!result.error && job.expected_sku && result.supplier_sku?.toLowerCase()!==job.expected_sku.toLowerCase())result={error:'sku_mismatch'}
-        if(result.error) {
-          const needsHelp=['human_check','page_unavailable','price_unreadable'].includes(result.error)
-          await apiCall(connection.token,{action:'fail',job_id:job.id,lease:job.lease,status:needsHelp?'blocked':'failed',code:result.error})
+        // A visible human verification always takes precedence over opening the next link.
+        const existing=allowedPage(page.url())?await page.evaluate(readSheinPage).catch(()=>null):null
+        const readJob=async()=>{
+          try{return await collect(page,job)}catch(e){return {error:e.code||'page_unavailable'}}
+        }
+        let result=existing?.error==='human_check'?existing:await readJob()
+        while(result.error==='human_check'&&!stopping){
+          await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'blocked',code:'human_check'})
+          const blockedJob=currentJob
           currentJob=null
-          if(needsHelp) {
-            console.log('Récupération en pause. La page ne changera pas toute seule.\nSi Shein demande une vérification, termine-la toi-même puis ouvre le produit demandé.\nSi elle reste bloquée, utilise l’extension dans ton navigateur habituel : Catalogue > Récupération > Navigateur habituel.')
-            const recovered=await waitForOpenProduct(page,job,prompt=>terminal.question(prompt,{signal:promptAbort.signal}))
-            if(recovered.stop){stopping=true;break}
-            if(recovered.result&&!stopping) {
-              const resumed=await apiCall(connection.token,{action:'resume_blocked',job_id:job.id,lease:job.lease,keep_page:true})
-              currentJob=resumed.job
-              await saveJSON('pending.json',{action:'complete',job_id:currentJob.id,lease:currentJob.lease,result:recovered.result})
-            }
-          } else console.log(`Fiche à vérifier (${result.error}). Le détail est visible sur le site.`)
-        } else await saveJSON('pending.json',{action:'complete',job_id:job.id,lease:job.lease,result})
-        if(process.argv.includes('--once')&&!await loadJSON('pending.json'))break
-        await wait(4000)
+          console.log('SHEIN demande une vérification humaine. Valide-la dans la fenêtre SHEIN ouverte par le robot. La lecture reprendra automatiquement.')
+          if(!await waitForHuman(page,()=>stopping))break
+          const resumed=await apiCall(connection.token,{action:'resume_blocked',job_id:job.id,lease:blockedJob.lease,keep_page:true})
+          currentJob=resumed.job
+          const open=await readOpenProduct(page,job)
+          if(open.error==='human_check')result=open
+          else if(!open.error)result=await readProductDetails(page,open)
+          else result=await readJob()
+        }
+        if(stopping)break
+        if(!result.error&&job.expected_sku&&result.supplier_sku?.toLowerCase()!==job.expected_sku.toLowerCase())result={error:'sku_mismatch'}
+        if(!result.error&&!result.color)result={error:'color_unreadable'}
+        if(!result.error&&result.selected_size)result={error:'selected_size'}
+        if(result.error){
+          await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'failed',code:result.error})
+          console.log(`Fiche à vérifier (${result.error}). Le robot passe à la suivante.`)
+          currentJob=null
+          if(process.argv.includes('--once'))break
+        }else{
+          await saveJSON('pending.json',{action:'complete',job_id:job.id,lease:currentJob.lease,result})
+        }
       } catch(error) {
         if([401,403].includes(error.status)){console.log(error.message);break}
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {clearInterval(pulse);terminal.close();await context.close().catch(()=>{})}
+  } finally {clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await context.close().catch(()=>{});if(process.connected)process.disconnect()}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1})

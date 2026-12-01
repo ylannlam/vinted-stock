@@ -14,13 +14,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if not exist "node_modules\playwright-core\package.json" (
-  call npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-  if errorlevel 1 (
-    echo Installation interrompue. Verifie ta connexion Internet puis relance run.bat.
-    pause
-    exit /b 1
-  )
-)
-node collector.mjs %*
-pause
+node launcher.cjs %*
+if errorlevel 1 pause

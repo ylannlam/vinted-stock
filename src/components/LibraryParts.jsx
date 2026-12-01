@@ -1,4 +1,5 @@
 import {useState} from 'react'
+import {collectionReferences} from '../lib/collector'
 import ArticlePhotos from './ArticlePhotos'
 import {CATEGORIES,categoryLabel,postedStatus,productCategory,salePriceOf,validatePricing} from '../lib/library'
 import {observationChange} from '../lib/catalog'
@@ -99,12 +100,29 @@ export function PostedCard({group,pricing,isAdmin,busy,onDetails,onMeta,onCollec
 }
 
 export function AddReferencesPanel({busy,onAdd,onClose}) {
-  const [text,setText]=useState('')
-  const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).length
+  const [text,setText]=useState(''),[error,setError]=useState('')
+  const lines=text.split(/\r?\n/).filter(line=>line.trim()).length
+  async function submit(value){
+    setError('')
+    try{
+      collectionReferences(value,250)
+      await onAdd(value)
+      setText('')
+    }catch(e){setError(e.message)}
+  }
+  function paste(event){
+    const value=event.clipboardData.getData('text/plain')
+    const field=event.currentTarget
+    if(busy||!value||field.selectionEnd-field.selectionStart!==field.value.length)return
+    event.preventDefault()
+    setText(value)
+    void submit(value)
+  }
   return <section className="rounded-2xl border border-teal-100 bg-white p-4 space-y-3">
-    <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">Ajouter des SKU ou liens Shein</h2><p className="text-xs text-slate-500 mt-1">Un par ligne (250 au maximum). Le robot Windows récupère photos, prix, tailles, description et mesures, puis l’article apparaît dans « À poster ».</p></div><button className={button} onClick={onClose}>Fermer</button></div>
-    <textarea aria-label="SKU ou liens Shein" rows={5} spellCheck={false} className={field+' w-full font-mono text-xs'} placeholder={'sz2603311904347259290072\nhttps://fr.shein.com/robe-p-12345678.html'} value={text} onChange={e=>setText(e.target.value)}/>
-    <div className="flex justify-end"><button className={primary} disabled={busy||!lines||lines>250} onClick={()=>onAdd(text).then(()=>setText(''),()=>{})}>{busy?'Envoi…':`Ajouter ${lines||''} article${lines>1?'s':''}`}</button></div>
+    <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">Ajouter des SKU ou liens Shein</h2><p className="text-xs text-slate-500 mt-1">Colle jusqu’à 250 liens produit ou SKU dans le champ vide, un par ligne. Le collage les met en file automatiquement. Si tu écris à la main, clique sur Ajouter.</p></div><button className={button} onClick={onClose}>Fermer</button></div>
+    <textarea aria-label="SKU ou liens Shein" rows={5} spellCheck={false} readOnly={busy} className={field+' w-full font-mono text-xs'} placeholder={'sz2603311904347259290072\nhttps://fr.shein.com/robe-p-12345678.html'} value={text} onPaste={paste} onChange={e=>{setText(e.target.value);setError('')}}/>
+    {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
+    <div className="flex justify-end"><button className={primary} disabled={busy||!lines||lines>250} onClick={()=>submit(text)}>{busy?'Mise en file…':`Ajouter ${lines||''} article${lines>1?'s':''}`}</button></div>
   </section>
 }
 

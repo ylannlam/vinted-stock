@@ -4,7 +4,9 @@ import vm from 'node:vm'
 import {newCollectorToken,readCollectorToken,sameToken,validateCollection,resumeOpenCollection,retryCollections} from './collector.js'
 import {collectionReferences,collectorOnline} from '../src/lib/collector.js'
 import {readSheinPage,readSheinSearch} from '../tools/shein-collector/extract.mjs'
-import {allowedPage,apiCall,collect,waitForOpenProduct} from '../tools/shein-collector/collector.mjs'
+import {allowedPage,apiCall,collect,waitForHuman,readOpenProduct} from '../tools/shein-collector/collector.mjs'
+import {queueWake} from '../tools/shein-collector/queue-wake.mjs'
+import {wakeSettings} from './collector-wake.js'
 import handler from '../api/collector.js'
 const now=Date.parse('2026-10-31T14:00:00Z'),sku='sz25052272411726746',url='https://fr.shein.com/Dress-p-90176146.html'
 const result=()=>({supplier_url:url,supplier_sku:sku,title:'Robe',price:'32.64',price_text:'32,64€',currency:'EUR',color:'Nude',observed_at:new Date(now).toISOString(),photos:['https://img.ltwebstatic.com/product.webp'],sizes:[{size:'M',availability:'available'}]})
@@ -144,15 +146,26 @@ test('navigation timeout preserves a visible human verification instead of chang
   assert.equal(navigations,1)
 })
 
-test('manual recovery waits for a matching open product without any navigation or clicks',async()=>{
-  const values=[{error:'human_check'},{...result(),supplier_sku:'wrong'},{...result(),supplier_url:'https://fr.shein.com/Other-p-1.html'},result()]
-  let reads=0,prompts=0
-  const page={url:()=>url,evaluate:async()=>values[reads++]}
-  const recovered=await waitForOpenProduct(page,job,async()=>{prompts++;return ''},()=>{})
-  assert.equal(recovered.result.supplier_sku,sku);assert.equal(reads,4);assert.equal(prompts,4)
-  assert.deepEqual(await waitForOpenProduct(page,job,async()=>'Q'),{stop:true})
-  assert.deepEqual(await waitForOpenProduct(page,job,async()=>'P'),{skip:true})
-  assert.equal(reads,4)
+test('the Windows collector waits passively until the human check clears and the same page settles',async()=>{
+  const values=[{error:'human_check'},null,result(),{error:'human_check'},result(),result()]
+  let reads=0
+  const page={url:()=>url,evaluate:async fn=>fn===readSheinPage?values[reads++]:true}
+  assert.equal(await waitForHuman(page,()=>false,async()=>{}),true)
+  assert.equal(reads,6)
+  assert.equal(await waitForHuman(page,()=>true,async()=>{}),false)
+  assert.equal((await readOpenProduct({url:()=>url,evaluate:async()=>({...result(),supplier_sku:'wrong'})},job)).error,'sku_mismatch')
+})
+
+test('work notifications wake an idle collector and persist across an in-flight claim',async()=>{
+  const signal=queueWake()
+  const waiting=signal.wait();signal.notify();await waiting
+  signal.notify();signal.notify();await signal.wait()
+  const settings=wakeSettings({VITE_SUPABASE_URL:'https://example.test/',VITE_SUPABASE_ANON_KEY:'public-fixture',SUPABASE_SERVICE_ROLE_KEY:'server-fixture'})
+  assert.equal(settings.endpoint,'wss://example.test/realtime/v1')
+  assert.match(settings.topic,/^catalog-wake-[0-9a-f]{64}$/)
+  assert.equal(Object.values(settings).includes('server-fixture'),false)
+  assert.equal(wakeSettings({}),null)
+  signal.close()
 })
 
 test('resume renews only the blocked job owned by this PC, refusing paused or superseded jobs',async()=>{

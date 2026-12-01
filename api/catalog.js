@@ -1,3 +1,4 @@
+import {notifyCollector} from '../server/collector-wake.js'
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
 import { validateObservation, validateSupplierAssociation } from '../server/catalog.js'
@@ -66,7 +67,11 @@ export default async function handler(req, res) {
       check(error);return res.json({saved:true,product_id:data})
     }
     if (req.method==='POST') {
-      try { const done=await handleLibraryAction(db,user,body); if(done!==undefined)return res.json(done) }
+      try {
+        const done=await handleLibraryAction(db,user,body)
+        if(body.action==='library-add')await notifyCollector(db)
+        if(done!==undefined)return res.json(done)
+      }
       catch(e) { if(missingRelation(e))throw new AppError('La bibliothèque doit d’abord être activée dans Supabase (migration 20261106130000_library.sql).',503); throw e }
     }
     if (req.method==='POST' && body.action==='observe') {
