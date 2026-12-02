@@ -52,16 +52,16 @@ async function navigate(page,url) {
   },product,{timeout:20000}).catch(()=>{})
   return null
 }
-async function openProduct(page,url,job) {
+async function openProduct(page,url,job,timings) {
   if(!allowedPage(url))throw Object.assign(Error('Lien Shein invalide.'),{code:'page_unavailable'})
   const interrupted=await navigate(page,url)
   const first=interrupted||await page.evaluate(readSheinPage)
   if(first.error)return first
   const actualId=new URL(first.supplier_url).pathname.match(/-p-(\d+)\.html$/i)?.[1]
   if(job.expected_supplier_id&&actualId!==job.expected_supplier_id||job.expected_sku&&first.supplier_sku.toLowerCase()!==job.expected_sku.toLowerCase())return {error:'sku_mismatch'}
-  return readProductDetails(page,first)
+  return readProductDetails(page,first,timings)
 }
-async function readProductDetails(page,first){
+async function readProductDetails(page,first,timings){
   if(first.error||!first.supplier_sku)return first
   const id=new URL(first.supplier_url).pathname.match(/-p-(\d+)\.html$/i)?.[1]
   const outcome=await page.evaluate(expandProductSection,{section:'description',expectedId:id,expectedSku:first.supplier_sku})
@@ -69,10 +69,10 @@ async function readProductDetails(page,first){
   const last=await page.evaluate(readSheinPage)
   if(last.error)return last
   if(last.supplier_url!==first.supplier_url||last.supplier_sku!==first.supplier_sku||first.color&&last.color!==first.color)return {error:'sku_mismatch'}
-  return collectVariants(page,last,navigate)
+  return collectVariants(page,last,timings)
 }
-export async function collect(page,job) {
-  if(job.expected_supplier_id)return openProduct(page,job.input,job)
+export async function collect(page,job,timings={}) {
+  if(job.expected_supplier_id)return openProduct(page,job.input,job,timings)
   const sku=job.expected_sku
   if(!/^[A-Za-z0-9_-]{1,200}$/.test(sku||''))return {error:'sku_not_found'}
   const interrupted=await navigate(page,`https://fr.shein.com/pdsearch/${encodeURIComponent(sku)}/`)
@@ -82,7 +82,7 @@ export async function collect(page,job) {
   const search=await page.evaluate(readSheinSearch)
   if(search.error)return search
   for(const [index,url] of search.urls.entries()) {
-    const result=await openProduct(page,url,job)
+    const result=await openProduct(page,url,job,timings)
     if(result.error==='human_check'||result.refused)return result
     if(result.supplier_sku?.toLowerCase()===sku.toLowerCase())return result
     if(index+1<search.urls.length)await wait(2000)
@@ -149,7 +149,7 @@ async function main() {
     if(explicitBrowser)await saveJSON('browser.json',{mode:explicitBrowser})
   }catch(error){terminal.close();await session?.close().catch(()=>{});throw error}
   const page=session.page
-  let readingStarted=0,readingFinished=0,gatedHelper=null
+  let readingStarted=0,readingFinished=0,timings={}
   let nextPreparationCheck=0,preparationPending=false,nextScheduledClaim=0
   let stopping=false,currentJob=null,heartbeatBusy=false
   const wake=queueWake()
@@ -169,23 +169,19 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.2 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.3 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {
-        // A failed network acknowledgement must not leave the helper's challenge behind.
-        if(gatedHelper){
-          if(!await waitForHuman(gatedHelper,()=>stopping||gatedHelper.isClosed())){stop();break}
-          await gatedHelper.close().catch(()=>{})
-          gatedHelper=null
-        }
         const pending=await loadJSON('pending.json')
         if(pending) {
           try {
             await apiCall(connection.token,pending)
             await unlink(path.join(dataDir,'pending.json'))
             const timing=readingFinished?' Lecture SHEIN '+((readingFinished-readingStarted)/1000).toFixed(1)+' s, total '+((performance.now()-readingStarted)/1000).toFixed(1)+' s.':''
-            console.log('Fiche enregistrée sur le site.'+timing)
+            const seconds=ms=>(ms/1000).toFixed(1)
+            const detail=timings.sizesMs===undefined?'':' Ouverture et description '+seconds(readingFinished-readingStarted-timings.guideMs-timings.sizesMs)+' s, guide '+seconds(timings.guideMs)+' s, tailles '+seconds(timings.sizesMs)+' s. Prix '+timings.prices+'/'+timings.priceTotal+', mesures '+timings.measures+'/'+timings.measureTotal+'.'
+            console.log('Fiche enregistrée sur le site.'+timing+detail)
           }
           catch(e){
             if([401,403].includes(e.status))throw e
@@ -212,36 +208,25 @@ async function main() {
         if(checkSchedule)nextScheduledClaim=Date.now()+60000
         if(!job){currentJob=null;if(paused)await wait(30000);else await wake.wait();continue}
         currentJob=job
-        readingStarted=performance.now();readingFinished=0
+        readingStarted=performance.now();readingFinished=0;timings={}
         console.log(`Récupération : ${job.expected_sku||job.expected_supplier_id}`)
         // A visible human verification always takes precedence over opening the next link.
         const existing=allowedPage(page.url())?await page.evaluate(readSheinPage).catch(()=>null):null
         const readJob=async()=>{
-          try{return await collect(page,job)}catch(e){return {error:e.code||'page_unavailable'}}
+          try{return await collect(page,job,timings)}catch(e){return {error:e.code||'page_unavailable'}}
         }
         let result=existing?.error==='human_check'?existing:await readJob()
         while(result.error==='human_check'&&!stopping){
-          gatedHelper=result.verificationPage||null
           await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'blocked',code:'human_check'})
           const blockedJob=currentJob
           currentJob=null
           console.log('SHEIN demande une vérification humaine. Valide-la dans la fenêtre SHEIN ouverte par le robot. La lecture reprendra automatiquement.')
-          const verificationPage=result.verificationPage||page
-          try{
-            if(verificationPage!==page)await verificationPage.bringToFront().catch(()=>{})
-            if(!await waitForHuman(verificationPage,()=>stopping||verificationPage.isClosed())){
-              stop()
-              break
-            }
-          }finally{
-            if(verificationPage!==page)await verificationPage.close().catch(()=>{})
-            gatedHelper=null
-          }
+          if(!await waitForHuman(page,()=>stopping||page.isClosed())){stop();break}
           const resumed=await apiCall(connection.token,{action:'resume_blocked',job_id:job.id,lease:blockedJob.lease,keep_page:true})
           currentJob=resumed.job
           const open=await readOpenProduct(page,job)
           if(open.error==='human_check')result=open
-          else if(!open.error)result=await readProductDetails(page,open)
+          else if(!open.error)result=await readProductDetails(page,open,timings)
           else result=await readJob()
         }
         if(stopping)break
@@ -263,6 +248,6 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await gatedHelper?.close().catch(()=>{});await session.close().catch(()=>{});if(process.connected)process.disconnect()}
+  } finally {clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await session.close().catch(()=>{});if(process.connected)process.disconnect()}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1})

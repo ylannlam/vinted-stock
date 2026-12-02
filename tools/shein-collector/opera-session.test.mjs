@@ -70,7 +70,7 @@ test('Windows robot shares the Opera session, collects five garment rows and clo
     assert.deepEqual(saved.sizes.map(s=>s.size), options)
     assert.deepEqual(saved.sizes.map(s=>s.price),options.map(()=>40))
     assert.deepEqual(clicks.map(x=>x.size).sort(),[...options].sort())
-    assert.equal(new Set(clicks.map(x=>x.page)).size,2)
+    assert.equal(new Set(clicks.map(x=>x.page)).size,1)
     for (const [i,row] of rows.entries()) {
       const expected = headers.map((name,j)=>({name,value:row[j+2]+' cm'}))
       assert.deepEqual(measuresForSize(saved, options[i]), expected)

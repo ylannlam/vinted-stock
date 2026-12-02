@@ -43,7 +43,8 @@ async function readMeasurements(page,base,{defer=false,until,stopped=()=>false}=
   }
   const scope=page.locator(scopeSelector).filter({visible:true})
   // Some guides display the garment table immediately and have no tab at all.
-  if(guide&&!rows.length)rows=await chartSnapshot(page,[],Date.now()+6000,tabLabel,stopped)
+  let rowsUntil=guide?Date.now()+6000:until
+  if(guide&&!rows.length)rows=await chartSnapshot(page,[],rowsUntil,tabLabel,stopped)
   if(stopped())return {rows}
   const garmentTab=await firstVisible(scope.getByRole('tab',{name:garmentName}))||await firstVisible(scope.getByText(garmentName,{exact:true}))||await firstVisible(exact(garmentName))
   let previousBodyTables=[]
@@ -62,10 +63,11 @@ async function readMeasurements(page,base,{defer=false,until,stopped=()=>false}=
           .map(e=>e.innerText.replace(/\s+/g,' ').trim())
       })
       await garmentTab.click({timeout:2500}).catch(()=>{})
+      rowsUntil=Date.now()+5000
       rows=[]
     }
   }
-  if(!rows.length)rows=await chartSnapshot(page,previousBodyTables,guide||garmentTab?undefined:until,null,stopped)
+  if(!rows.length)rows=await chartSnapshot(page,previousBodyTables,rowsUntil,null,stopped)
   // Two-piece sets can have a separate table per garment.
   const guideScopes=page.locator('[role="dialog"],dialog,[class*="size-guide"],[class*="sizeGuide"],[class*="size-chart"],[aria-label="Tailles & mesures"],[aria-label="Size & Fit"]').filter({visible:true})
   const pieces=guideScopes.locator('[role="tab"],button').filter({hasText:/^(?:hauts?|bas|chemises?|pantalons?|tops?|shirts?|pants|trousers|bottoms?)$/i})
@@ -110,7 +112,14 @@ async function readSize(page,base,item,measures,stopped) {
   if(stopped())return
   const pending=new Set()
   let lastActivity=0
-  const started=r=>{if(['fetch','xhr'].includes(r.resourceType())){pending.add(r);lastActivity=Date.now()}}
+  const started=request=>{
+    if(!['fetch','xhr'].includes(request.resourceType()))return
+    const {hostname,pathname}=new URL(request.url())
+    // Ignore analytics collection only. An unknown endpoint may supply a late price.
+    if(/(?:^|\.)google-analytics\.com$/i.test(hostname)&&/^\/(?:g\/|j\/|mp\/)?collect\/?$/i.test(pathname))return
+    pending.add(request)
+    lastActivity=Date.now()
+  }
   const ended=r=>{if(pending.delete(r))lastActivity=Date.now()}
   page.on('request',started);page.on('requestfinished',ended);page.on('requestfailed',ended)
   try{
@@ -126,10 +135,6 @@ async function readSize(page,base,item,measures,stopped) {
         stableSince=now
       }
       lastPrice=state.price_text
-      if(state.selected_size===item.size&&!state.pending_price&&!measures.length&&now-start>=950&&!item.measures){
-        const inline=await page.evaluate(readInlineMeasurements)
-        if(inline.length)item.measures=inline.slice(0,32)
-      }
       // Only the price element's own busy cycle confirms a same-price refresh.
       // Without it retain the longer window for delayed size-specific prices.
       const minimum=sawPriceBusy&&measures.length?0:state.price===before.price?1650:950
@@ -141,84 +146,33 @@ async function readSize(page,base,item,measures,stopped) {
       }
       await pause(100)
     }
+    if(!measures.length){
+      const current=await verified(page,base)
+      if(current.error&&current.error!=='price_unreadable')return current
+      if(current.selected_size===item.size&&!current.pending_price){
+        const inline=await page.evaluate(readInlineMeasurements)
+        if(inline.length)item.measures=inline.slice(0,32)
+      }
+    }
   }finally{
     page.off('request',started);page.off('requestfinished',ended);page.off('requestfailed',ended)
   }
 }
 
-export async function collectVariants(page,base,navigate) {
+export async function collectVariants(page,base,timings={}) {
   if(base.selected_size)return {error:'selected_size'}
   const until=Date.now()+5000
-  const variants=(base.sizes||[]).slice(0,50).map(s=>({...s,price_checked:true}))
-  const pending=variants.filter(item=>item.availability!=='unavailable')
-  const retry=[]
-  let chart={rows:[]},failure=null,helper=null,helperReading=false,mainDone=false
-  const stopped=()=>Boolean(failure)||page.isClosed()
-
-  async function consume(tab,queue,secondary=false) {
-    while(!stopped()&&queue.length){
-      const item=queue.shift(),reading={...item}
-      const measures=measuresForOption(item.size,chart.rows)
-      try{
-        const result=await readSize(tab,base,reading,measures,stopped)
-        if(result?.error==='human_check'){
-          failure=secondary?{error:'human_check',verificationPage:tab}:result
-          return
-        }
-        if(secondary&&(result?.error||!reading.quote)){
-          retry.push(item)
-          return
-        }
-        if(result?.error){failure??=result;return}
-        Object.assign(item,reading)
-      }catch(error){
-        if(!secondary)throw error
-        retry.push(item)
-        return
-      }
-    }
+  const started=performance.now()
+  let chart=await readMeasurements(page,base,{defer:Boolean(base.sizes?.length)})
+  if(chart.error)return chart
+  const variants=(base.sizes?.length?base.sizes:chartOptions([],chart.rows)).slice(0,50).map(s=>({...s,price_checked:true}))
+  const guideFinished=performance.now()
+  for(const item of variants){
+    if(item.availability==='unavailable')continue
+    const error=await readSize(page,base,item,measuresForOption(item.size,chart.rows),()=>page.isClosed())
+    if(error)return error
   }
-
-  async function help() {
-    helper=await page.context().newPage()
-    if(mainDone||stopped())return
-    const interrupted=await navigate(helper,base.supplier_url)
-    if(mainDone||stopped())return
-    const initial=interrupted||await verified(helper,base)
-    if(initial.error==='human_check'){
-      failure={error:'human_check',verificationPage:helper}
-      return
-    }
-    if(initial.refused){failure=initial;return}
-    // Both views must show the exact same item, colour and initial displayed price.
-    if(initial.error||initial.selected_size||Number(initial.price)!==Number(base.price))return
-    helperReading=true
-    await consume(helper,pending,true)
-  }
-  // Only one extra tab in the same browser session. Its loading overlaps the size guide.
-  const helping=navigate&&pending.length>=4?help().catch(()=>{}):Promise.resolve()
-  try{
-    chart=await readMeasurements(page,base,{defer:Boolean(variants.length),stopped})
-    if(chart.error)failure??=chart
-    if(!variants.length&&!failure){
-      for(const size of chartOptions([],chart.rows).slice(0,50)){
-        const item={...size,price_checked:true}
-        variants.push(item)
-        pending.push(item)
-      }
-    }
-    await consume(page,pending)
-  }catch(error){
-    failure??={error:'page_unavailable'}
-  }finally{
-    mainDone=true
-    if(helper&&!helperReading&&helper!==failure?.verificationPage)await helper.close().catch(()=>{})
-    await helping
-    if(helper&&helper!==failure?.verificationPage)await helper.close().catch(()=>{})
-  }
-  if(failure)return failure
-  await consume(page,retry)
-  if(failure)return failure
+  const sizesFinished=performance.now()
   if(chart.deferred){
     chart=await readMeasurements(page,base,{until})
     if(chart.error)return chart
@@ -227,5 +181,11 @@ export async function collectVariants(page,base,navigate) {
     const measures=measuresForOption(item.size,chart.rows)
     if(measures.length)item.measures=measures
   }
+  timings.guideMs=guideFinished-started+(performance.now()-sizesFinished)
+  timings.sizesMs=sizesFinished-guideFinished
+  timings.priceTotal=variants.filter(item=>item.availability!=='unavailable').length
+  timings.prices=variants.filter(item=>item.quote).length
+  timings.measureTotal=variants.length
+  timings.measures=variants.filter(item=>item.measures?.length).length
   return {...base,sizes:variants}
 }
