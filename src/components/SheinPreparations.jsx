@@ -3,7 +3,7 @@ import {catalogRequest,uploadListingPhoto} from '../lib/api'
 import {safeUrl} from '../lib/fulfillment'
 import {variantForSize} from '../lib/library'
 import {usePersistedState} from '../lib/usePersistedState'
-import PreparationPhotos from './PreparationPhotos'
+import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
 import {preparationLink} from './PreparationGoals'
 export {default as PreparationGoals} from './PreparationGoals'
 import './SheinPreparations.css'
@@ -104,18 +104,15 @@ function Task({row,login,tray,onLock,onSaved,onNext}){
   if(!info)return <section className="sh-focus sh-empty" aria-live="polite">{loadError?<><p role="alert">{loadError}</p><button onClick={()=>setRevision(n=>n+1)}>Réessayer</button></>:'Ouverture de la fiche…'}</section>
   const warning=sizeState(info.product,row.size_label)
   const refs=[...new Set([info.product.photo_url,...(info.product.photos||[])].map(safeUrl).filter(Boolean))]
-  const cover=imageOf(info.product),available=info.measures||[]
+  const cover=imageOf(info.product)
   return <article className="sh-focus">
     <header className="sh-product">{cover&&<a href={cover} target="_blank" rel="noreferrer"><img src={cover} alt="" referrerPolicy="no-referrer"/></a>}
       <div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
     {loadError&&<p role="alert">{loadError}</p>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form className="sh-editor" onSubmit={finish}>
-      <PreparationPhotos items={items} change={change} disabled={busy} onImporting={setImporting}/>
-      <div className="sh-measures"><div className="sh-section-head"><h3>Mesures pour la bio</h3><span>Taille {row.size_label}</span></div>
-        {available.length?<dl>{available.map(m=><div key={m.name}><dt>{m.name}</dt><dd>{m.value}</dd></div>)}</dl>:
-        <p>Aucune mesure produit relevée pour cette taille. La bio sera rédigée avec les informations disponibles.</p>}</div>
-      {(warning||!available.length)&&<div className="sh-warning">{warning&&<p>{warning} Tu peux déjà déposer tes photos.</p>}
+      <PreparationPhotos items={items} change={change} disabled={busy} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
+      {warning&&<div className="sh-warning"><p>{warning} Tu peux déjà déposer tes photos.</p>
         {checkSince?<p role="status">Vérification demandée au robot. La fiche s’actualise automatiquement.</p>:
         <button type="button" disabled={checking||busy} onClick={recheck}>{checking?'Demande en cours…':'Revérifier cette fiche sur SHEIN'}</button>}</div>}
       <div className="sh-save"><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} disabled={busy}
@@ -135,6 +132,15 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
   const [account,setAccount]=useState(initialAccount||stored),[order,setOrder]=useState(initialOrder),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
   const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [mobileList,setMobileList]=useState(false),[notice,setNotice]=useState('')
+  useEffect(()=>{
+    function guard(event){
+      if(event.defaultPrevented||!acceptsPhotoDrag(event.dataTransfer))return
+      event.preventDefault()
+      if(event.type==='drop')setNotice('Ouvre un article dans « À préparer » pour y déposer tes photos.')
+    }
+    window.addEventListener('dragover',guard);window.addEventListener('drop',guard)
+    return ()=>{window.removeEventListener('dragover',guard);window.removeEventListener('drop',guard)}
+  },[])
   const trays=useRef(new Map())
   useEffect(()=>{if(initialAccount){setAccount(initialAccount);setOrder(initialOrder);setId('');setStage('pending');setPage(0)}},[initialAccount,initialOrder])
   useEffect(()=>{

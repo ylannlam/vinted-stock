@@ -1,66 +1,82 @@
-import {useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
-export const preparationLink=(account,lot)=>'#alicia/preparations'+(account?'?'+new URLSearchParams(lot?{account,lot}:{account}):'')
-const fresh=(account={})=>({key:crypto.randomUUID(),account:account.id||'',size:account.default_size||'',quantity:'1'})
+import {parisDay} from '../lib/publications'
 
-function requestKey(entry){
-  const key='shein-distribution-retry:'+JSON.stringify([entry.account,entry.size.trim(),Number(entry.quantity)])
-  let id
-  try{id=sessionStorage.getItem(key)}catch{}
-  id=id||entry.key
-  try{sessionStorage.setItem(key,id)}catch{}
-  return {key,id}
-}
+export const preparationLink=(account,lot)=>'#alicia/preparations'+(account?'?'+new URLSearchParams(lot?{account,lot}:{account}):'')
+const dayLabel=day=>new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Paris'}).format(new Date(day+'T12:00:00Z'))
+
 export default function PreparationGoals(){
-  const [accounts,setAccounts]=useState([]),[entries,setEntries]=useState([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[results,setResults]=useState({})
-  const working=useRef(false)
-  useEffect(()=>{let live=true
-    catalogRequest('GET',undefined,'?view=goals').then(rows=>{if(live){setAccounts(rows);if(rows.length)setEntries([fresh(rows.find(r=>r.default_size)||rows[0])])}})
-      .catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)})
-    return ()=>{live=false}
-  },[])
-  function edit(i,values){
-    setEntries(rows=>rows.map((r,j)=>i===j?{...r,...values,key:crypto.randomUUID()}:r));setError('')
-  }
-  async function submit(e){
-    e.preventDefault();if(working.current)return
-    working.current=true;setBusy(true);setError('')
+  const [plan,setPlan]=useState(null),[sizes,setSizes]=useState({}),[results,setResults]=useState({}),[errors,setErrors]=useState({})
+  const [error,setError]=useState(''),[refreshing,setRefreshing]=useState(false),[active,setActive]=useState('')
+  const running=useRef(false),revision=useRef(0),mounted=useRef(true)
+  const refresh=useCallback(async()=>{
+    const version=++revision.current
+    setRefreshing(true)
     try{
-      for(const row of entries){
-        if(results[row.key])continue
-        const {key,id}=requestKey(row)
-        const result=await catalogRequest('POST',{action:'distribute',account:row.account,size:row.size.trim(),quantity:Number(row.quantity),request_id:id})
-        setResults(old=>({...old,[row.key]:{...result,lot:id}}))
-        try{sessionStorage.removeItem(key)}catch{}
+      const data=await catalogRequest('GET',undefined,'?view=daily-goals')
+      if(mounted.current&&version===revision.current){setPlan(data);setError('')}
+    }catch(e){if(mounted.current&&version===revision.current)setError(e.message)}
+    finally{if(mounted.current&&version===revision.current)setRefreshing(false)}
+  },[])
+  useEffect(()=>{
+    mounted.current=true
+    refresh()
+    const resume=()=>{if(!running.current&&document.visibilityState==='visible')refresh()}
+    const timer=setInterval(resume,60000)
+    document.addEventListener('visibilitychange',resume)
+    return ()=>{mounted.current=false;revision.current++;clearInterval(timer);document.removeEventListener('visibilitychange',resume)}
+  },[refresh])
+  const accounts=plan?.accounts||[],key=a=>plan.day+'/'+a.account
+  const sizeOf=a=>a.size||(sizes[a.account]||'').trim()
+  const fresh=plan?.day===parisDay()
+  const actionable=a=>a.needed>0&&sizeOf(a)&&results[key(a)]?.request_id!==a.request_id
+  const eligible=accounts.filter(actionable)
+  async function assign(rows){
+    if(running.current||!rows.length)return
+    if(!fresh){await refresh();return}
+    running.current=true;revision.current++;setRefreshing(false)
+    setActive(rows.length===1?rows[0].account:'all')
+    setError('');setErrors({})
+    try{
+      const payload=rows.map(row=>({account:row.account,request_id:row.request_id,...(!row.size?{size:sizeOf(row)}:{})}))
+      const report=await catalogRequest('POST',{action:'distribute-today',day:plan.day,accounts:payload})
+      if(mounted.current){
+        const byId=new Map(rows.map(row=>[row.account,row]))
+        const saved={},failed={}
+        for(const result of report){
+          const row=byId.get(result.account)
+          if(result.error)failed[key(row)]=result.error
+          else saved[key(row)]={...result,request_id:row.request_id}
+        }
+        setResults(old=>({...old,...saved}));setErrors(failed)
       }
-    }catch(e){setError(e.message)}finally{working.current=false;setBusy(false)}
+    }catch(e){if(mounted.current)setErrors(Object.fromEntries(rows.map(row=>[key(row),e.message])))}
+    finally{
+      if(mounted.current){await refresh();if(mounted.current)setActive('')}
+      running.current=false
+    }
   }
-  const done=entries.length>0&&entries.every(e=>results[e.key])
-  return <section className="sh-prep sh-distribute"><h2>Répartir des articles</h2><p className="sh-muted">Choisis le compte, sa taille et le nombre d’articles à ajouter à sa file.</p>
-    {loading?<p role="status">Chargement des comptes…</p>:!!entries.length&&<form onSubmit={submit}>
-      {entries.map((row,i)=>{
-        const account=accounts.find(a=>a.id===row.account),result=results[row.key]
-        return <div key={i} className="sh-order"><fieldset disabled={busy||!!result}>
-          <label>Compte<select value={row.account} onChange={e=>{const a=accounts.find(x=>x.id===e.target.value);edit(i,{account:a.id,size:a.default_size||''})}}>
-            {accounts.filter(a=>a.id===row.account||!entries.some(e=>e.account===a.id)).map(a=><option key={a.id} value={a.id}>{a.login||a.id}</option>)}</select></label>
-          <label>Taille<input value={row.size} list="sh-usual-sizes" maxLength={80} required placeholder="Ex. L" onChange={e=>edit(i,{size:e.target.value})}/></label>
-          <label>Articles à ajouter<input type="number" min="1" max="250" step="1" required value={row.quantity} onChange={e=>edit(i,{quantity:e.target.value})}/></label>
-          {entries.length>1&&<button type="button" className="sh-quiet" onClick={()=>setEntries(entries.filter((_,j)=>i!==j))}>Retirer</button>}
-        </fieldset>
-        {!result&&account&&<p className="sh-account-link"><a href={preparationLink(row.account)}>Voir la file de {account.login||row.account} ({account.pending_count||0}) →</a>{account.waiting>0&&' · '+account.waiting+' en attente de référence'}</p>}
-        {result&&<div className={'sh-result'+(!result.assigned?' sh-wait':'')} role="status">
-          <strong>{result.assigned} sur {result.quantity} ajouté{result.assigned>1?'s':''} à la file de {account.login||account.id}</strong>
-          {result.missing>0&&<p>{result.missing} en attente. {result.catalog_count===0?'Le catalogue ne contient encore aucune fiche reconnue.':[
-            result.skipped?.already>0&&result.skipped.already+' déjà utilisé(s) sur ce compte',result.skipped?.size>0&&result.skipped.size+' sans taille '+row.size+' disponible',
-            result.skipped?.unverified>0&&result.skipped.unverified+' à vérifier par le robot'].filter(Boolean).join(' · ')} La demande sera reprise automatiquement.</p>}
-          <a href={preparationLink(row.account,result.lot)}>Ouvrir les articles de {account.login||account.id} →</a>
-        </div>}</div>
-      })}
-      <datalist id="sh-usual-sizes">{['XS','S','M','L','XL','2XL','3XL','4XL'].map(s=><option key={s}>{s}</option>)}</datalist>
-      <div className="sh-actions">{!done&&entries.length<accounts.length&&<button type="button" disabled={busy} onClick={()=>setEntries([...entries,fresh(accounts.find(a=>!entries.some(e=>e.account===a.id)))])}>Ajouter un compte</button>}
-        {done?<button className="sh-secondary" type="button" onClick={()=>{setEntries([fresh(accounts.find(a=>a.id===entries[0].account))]);setResults({})}}>Nouvelle répartition</button>:
-        <button className="sh-primary" disabled={busy}>{busy?'Répartition en cours…':'Répartir les articles'}</button>}</div>
-    </form>}
-    {!loading&&!entries.length&&!error&&<p>Aucun compte actif disponible.</p>}{error&&<p role="alert">{error}</p>}
+  return <section className="sh-prep sh-day" aria-label="Répartition du jour">
+    <div className="sh-day-head"><div><h2>{plan?dayLabel(plan.day):'Aujourd’hui'}</h2><p>Le planning déduit les publications, les réservations et les articles déjà en préparation.</p></div>
+      <div className="sh-day-buttons"><button type="button" className="sh-secondary" disabled={!!active||refreshing} onClick={refresh} aria-label="Actualiser le planning">Actualiser</button>
+      <button type="button" className="sh-primary" disabled={!!active||!fresh||!eligible.length} onClick={()=>assign(eligible)}>
+        {active?'Répartition en cours…':'Répartir pour tous'}{!active&&eligible.length>0&&' · '+eligible.reduce((n,a)=>n+Math.min(250,a.needed),0)}</button></div></div>
+    {error&&<p role="alert">{error}</p>}
+    {plan?.sync_delayed&&<p className="sh-warning">Synchronisation Scalency retardée. Les quantités utilisent le dernier planning disponible.</p>}
+    {!plan&&!error&&<p role="status">Lecture du planning…</p>}
+    {plan&&!accounts.length&&<p>Aucun compte actif disponible.</p>}
+    {!!accounts.length&&<div className="sh-day-scroll"><table className="sh-day-table"><thead><tr><th>Compte</th><th>Taille</th><th>À ajouter</th><th><span className="sr-only">Action</span></th></tr></thead>
+      <tbody>{accounts.map(a=>{
+        const result=results[key(a)],lot=result?.lot||a.latest_lot
+        return <tr key={a.account}><th scope="row"><a href={preparationLink(a.account)}>{a.login}</a>
+          {(a.pending+a.drafts>0||a.waiting>0)&&<small>{[a.pending+a.drafts>0&&(a.pending+a.drafts)+' en préparation',a.waiting>0&&a.waiting+' en attente du robot'].filter(Boolean).join(' · ')}</small>}
+          {result&&<small role="status">{result.assigned} attribué{result.assigned>1?'s':''} lors de la dernière répartition</small>}
+          {errors[key(a)]&&<small role="alert">{errors[key(a)]}</small>}</th>
+          <td>{a.size?<span className="sh-default-size">{a.size}</span>:a.needed>0?<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder="Taille" value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>:<span>—</span>}</td>
+          <td><strong className={'sh-amount'+(a.needed?'':' sh-zero')}>{a.needed}</strong></td>
+          <td><div className="sh-day-actions">{a.needed>0&&<button type="button" disabled={!!active||!fresh||!actionable(a)} onClick={()=>assign([a])} aria-label={'Répartir pour '+a.login}>{active===a.account?'En cours…':'Répartir'}</button>}
+            {lot&&<a href={preparationLink(a.account,lot)}>Ouvrir le lot →</a>}</div></td></tr>
+      })}</tbody></table></div>}
+    <datalist id="sh-day-sizes">{['XS','S','M','L','XL','2XL','3XL','4XL'].map(s=><option key={s}>{s}</option>)}</datalist>
   </section>
 }

@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {distribute,allocatePreparations,allocationPool} from './preparation-allocation.js'
+import {distribute,allocatePreparations,allocationPool,dailyGoals,distributeToday} from './preparation-allocation.js'
 import {preparationList} from './shein-preparations.js'
 import {variantForSize,measuresForSize} from '../src/lib/library.js'
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
+
+import {parisDay} from '../src/lib/publications.js'
 
 const now=new Date().toISOString()
 const makeProduct=n=>({id:'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:'SZ'+n,sizes:[{size:'40/42 (L)',availability:'available'}],collection_status:'completed',created_at:now,last_checked_at:now})
@@ -41,6 +43,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
    assert.match(String(url),/\/accounts/);return Response.json({data:[{id:account,login:'Bobby Alicia',linked:true,agent:{paused:false}}]})
  })
  const products=[1,2,3,4,5].map(makeProduct),members=new Set(['1','2','3']),settings=new Map(),tasks=new Map()
+ let remaining=19
  const response=(data,init)=>Response.json(data,init)
  const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
    const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop(),method=init.method,body=init.body?JSON.parse(init.body):null
@@ -48,15 +51,18 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
    if(table==='vinted_accounts')return response([],{headers:{'content-range':'*/0'}})
    if(table==='scalency_settings'){
      const key=eq('id')
-     if(method==='POST'){if(!settings.has(body.id))settings.set(body.id,body);return new Response(null,{status:201})}
+     if(method==='POST'){for(const item of Array.isArray(body)?body:[body])if(!settings.has(item.id))settings.set(item.id,item);return new Response(null,{status:201})}
      if(method==='PATCH'){settings.set(key,{id:key,value:body.value});return new Response(null,{status:204})}
      if(key)return response(settings.get(key)||null)
+     if(q.get('id')?.startsWith('in.'))return response([...settings.values()].filter(r=>inside('id').includes(r.id)))
+     if(q.get('id')?.includes('listing-size:'))return response([{id:'listing-size:'+account,value:{size:'L'}}])
      if(q.get('id')?.includes('supplier-catalog-entry:'))return response([...members].map(v=>({id:'supplier-catalog-entry:product:'+v})))
-     if(q.get('id')?.includes('shein-allocation:'))return response([...settings.values()].filter(r=>r.value.status==='pending'))
+     if(q.get('id')?.includes('shein-allocation:'))return response([...settings.values()].filter(r=>r.value.status==='pending'||q.has('or')&&r.value.day===parisDay()))
      return response([])
    }
    if(table==='catalog_products')return response(products.filter(p=>q.has('supplier_id')?inside('supplier_id').includes(p.supplier_id):inside('id').includes(p.id)))
-   if(table==='listing_drafts')return response([{sku:'sz1',catalog_product_id:products[0].id}])
+   if(table==='listing_drafts')return response([{account,sku:'sz1',catalog_product_id:products[0].id}])
+   if(table==='scalency_daily_capacity'){assert.equal(body.p_account,account);return response({day:body.p_day,day_limit:20,posted:1,reserved:19-remaining,remaining})}
    if(table==='scalency_records')return response(eq('kind')==='accounts'?[{remote_id:account,login:'Bobby Alicia'}]:[])
    if(table==='shein_task_counts')return response({[account]:tasks.size})
    if(table==='shein_preparations'){
@@ -68,6 +74,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      }
      if(init.method==='HEAD')return new Response(null,{headers:{'content-range':'*/0'}})
      let rows=[...tasks.values()]
+     if(eq('id'))rows=rows.filter(r=>r.id===eq('id'))
      if(q.get('id')?.startsWith('in.'))rows=rows.filter(r=>inside('id').includes(r.id))
      if(eq('account'))rows=rows.filter(r=>r.account===eq('account'))
      if(q.has('submitted_at'))return response(rows,{headers:{'content-range':'0-1/'+rows.length}})
@@ -94,4 +101,32 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.deepEqual(batch.rows.map(r=>r.sku).sort(),['SZ4','SZ5'])
  assert.equal(batch.order.pending,2);assert.equal(batch.total,2)
  await assert.rejects(preparationList(db,'autre',0,'pending',null,next.request_id),/introuvable pour ce compte/)
+ // The planning has 19 free slots, four assigned garments and one independent draft.
+ const plan=await dailyGoals(db),card=plan.accounts[0]
+ assert.deepEqual([card.limit,card.remaining,card.pending,card.drafts,card.needed],[20,19,4,1,14])
+ const request={day:plan.day,accounts:[{account,request_id:card.request_id,quantity:100,size:'XL'}]}
+ const [partial]=await distributeToday(db,owner,request)
+ assert.equal(partial.quantity,14);assert.equal(partial.assigned,0);assert.equal(partial.missing,14)
+ const after=await dailyGoals(db)
+ assert.equal(after.accounts[0].needed,0);assert.equal(after.accounts[0].waiting,14)
+ assert.equal((await distributeToday(db,owner,request))[0].lot,partial.lot)
+ // Capacity falls while the robot is waiting. Only three of the fourteen slots are still needed.
+ remaining=8
+ for(let n=6;n<=25;n++){products.push(makeProduct(n));members.add(String(n))}
+ await allocatePreparations(db,null,null)
+ const [final]=await distributeToday(db,owner,request)
+ assert.equal(final.assigned,3);assert.equal(final.effective,3);assert.equal(final.missing,0)
+ assert.equal(tasks.size,7);assert.ok([...tasks.values()].every(t=>t.size_label==='L'))
+ assert.equal((await dailyGoals(db)).accounts[0].needed,0)
+ remaining=12
+ const more=(await dailyGoals(db)).accounts[0]
+ assert.equal(more.needed,4);assert.notEqual(more.request_id,card.request_id)
+ const extra={day:plan.day,accounts:[{account,request_id:more.request_id}]}
+ const [click1,click2]=await Promise.all([distributeToday(db,owner,extra),distributeToday(db,owner,extra)])
+ assert.equal(click1[0].assigned,4);assert.equal(click2[0].assigned,4);assert.equal(tasks.size,11)
+ await assert.rejects(distributeToday(db,owner,{...request,day:'2000-01-01'}),/jour a changé/)
+ const id='shein-allocation:44444444-4444-4444-8444-444444444444'
+ settings.set(id,{id,value:{account,owner:owner.id,size:'L',day:'2000-01-01',quantity:14,sequence:1,status:'pending'}})
+ await allocatePreparations(db,null,null)
+ assert.equal(settings.get(id).value.status,'completed');assert.equal(settings.get(id).value.result.effective,0);assert.equal(tasks.size,11)
 })

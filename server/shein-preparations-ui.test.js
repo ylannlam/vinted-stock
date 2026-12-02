@@ -4,6 +4,7 @@ import {build} from 'esbuild'
 import {parseHTML} from 'linkedom'
 import {Module,createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
+import {parisDay} from '../src/lib/publications.js'
 
 test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche dans les photos déposées',async()=>{
  const file=fileURLToPath(import.meta.url),require=createRequire(file)
@@ -15,10 +16,16 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
  const draft={status:'review',title:'Robe bleue taille L',description:bio,missing:['Catégorie Vinted']}
  globalThis.preparationRequest=async(method,body,query)=>{
-   if(body?.action==='distribute'){assert.equal(body.account,'b');assert.equal(body.quantity,2);assert.equal(body.size,'L');assert.ok(body.request_id);return {account:'b',assigned:2,quantity:2,missing:0}}
+   if(body?.action==='distribute-today'){
+     assert.equal(body.day,parisDay())
+     assert.deepEqual(body.accounts,[{account:'b',request_id:'11111111-1111-4111-8111-111111111111'}])
+     return [{account:'b',assigned:14,quantity:14,missing:0,lot:body.accounts[0].request_id}]
+   }
    if(method==='POST'){assert.equal(body.id,row.id);saved=true;return draft}
    const q=new URLSearchParams(query)
-   if(q.get('view')==='goals')return [{id:'a',login:'Alpha',default_size:'S',target:99},{id:'b',login:'Beta',default_size:'L',target:45}]
+   if(q.get('view')==='daily-goals')return {day:parisDay(),accounts:[
+     {account:'a',login:'Alpha',size:'S',needed:0,pending:1,drafts:0,waiting:0},
+     {account:'b',login:'Beta',size:'L',needed:14,pending:0,drafts:0,waiting:0,request_id:'11111111-1111-4111-8111-111111111111'}]}
    if(q.get('view')==='task')return {product,price:42,draft:saved?draft:null,measures:[{name:'Buste',value:'98 cm'}]}
    const account=q.get('account')||'a',submitted=q.get('stage')==='submitted'
    const rows=account==='b'&&submitted===saved?[{...row,submitted_at:saved?'2026-12-01':null,draft_status:saved?'review':null}]:[]
@@ -38,7 +45,8 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>root.render(createElement(mod.exports.default)))
    await act(async()=>props(document.querySelector('select')).onChange({target:{value:'b'}}))
    assert.match(document.querySelector('.sh-product').textContent,/Beta.*Taille L.*SKU-B/)
-   assert.match(document.querySelector('.sh-measures').textContent,/Buste98 cm/)
+   assert.equal(document.querySelector('.sh-measures'),null)
+   assert.doesNotMatch(document.querySelector('form').textContent,/Buste|98 cm|Mesures pour la bio/)
    const frontFile=new File([new Uint8Array(150)],'robe.jpg',{type:'image/jpeg'})
    const file2=new File([new Uint8Array(150)],'dos.jpg',{type:'image/jpeg'})
    await act(async()=>props(document.querySelector('.sh-photos')).onDrop({preventDefault(){},stopPropagation(){},dataTransfer:{files:[frontFile,file2],getData:()=>''}}))
@@ -56,11 +64,12 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>button('Photos déposées').click())
    assert.match(document.body.textContent,/SKU-B/)
    await act(async()=>root.render(createElement(mod.exports.PreparationGoals)))
-   await act(async()=>props(document.querySelector('select')).onChange({target:{value:'b'}}))
-   await act(async()=>props(document.querySelector('input[type=number]')).onChange({target:{value:'2'}}))
-   await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
-   assert.match(document.body.textContent,/2 sur 2 ajoutés à la file de Beta/)
-   assert.match(document.querySelector('.sh-result a').getAttribute('href'),/^#alicia\/preparations\?account=b&lot=[a-f0-9-]{36}$/)
+   assert.equal(document.querySelector('input[type=number]'),null)
+   assert.match(button('Répartir pour tous').textContent,/14/)
+   await act(async()=>button('Répartir pour tous').click())
+   assert.match(document.body.textContent,/14 attribués/)
+   assert.match([...document.querySelectorAll('a')].find(a=>a.textContent==='Ouvrir le lot →').getAttribute('href'),/^#alicia\/preparations\?account=b&lot=[a-f0-9-]{36}$/)
+
  }finally{
    await act(async()=>root.unmount())
    delete globalThis.window;delete globalThis.document;delete globalThis.preparationRequest;delete globalThis.IS_REACT_ACT_ENVIRONMENT

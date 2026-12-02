@@ -1,3 +1,4 @@
+import {dayInputs,accountDay,todayInParis,dayOrderPrefix} from './preparation-day.js'
 import {createHash} from 'node:crypto'
 import {AppError,isId} from './dotb.js'
 import {notifyCollector} from './collector-wake.js'
@@ -7,7 +8,7 @@ import {variantForSize} from '../src/lib/library.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
-const prefix='shein-allocation:'
+const prefix=dayOrderPrefix
 const activeJobs=['queued','pending','waiting','scheduled','planned','running','sent','retry']
 
 async function pages(query){
@@ -82,21 +83,23 @@ export async function allocationTasks(db,account,id){
   const key=prefix+id
   const order=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value
   if(!order||order.account!==account)throw new AppError('Cette répartition est introuvable pour ce compte.',404)
-  return Array.from({length:order.quantity},(_,i)=>allocationSlot(key,i))
+  return Array.from({length:order.result?.effective??order.quantity},(_,i)=>allocationSlot(key,i))
 }
 
-async function fill(db,command,key,candidates){
+async function fill(db,command,key,candidates,budget=null){
   const {account,owner,size,quantity}=command
   const previous=await priorWork(db,account)
   const present=new Set(previous.map(p=>p.id).filter(Boolean))
   const ids=Array.from({length:quantity},(_,i)=>allocationSlot(key,i))
+  const existing=ids.filter(id=>present.has(id)).length
+  const effective=budget===null?quantity:Math.max(existing,Math.min(command.result?.effective??quantity,existing+budget))
   const {pool,skipped,stale}=allocationPool(candidates,previous,size)
-  const remaining=ids.filter(id=>!present.has(id))
-  while(remaining.length&&pool.length){
+  const remaining=ids.slice(0,effective).filter(id=>!present.has(id))
+  while(remaining.length&&pool.length&&(!command.day||command.day===todayInParis())){
     const choices=pool.splice(0,Math.min(remaining.length,pool.length,32))
     const rows=choices.map(({product,size},i)=>({id:remaining[i],account,owner_id:owner,product_id:product.id,sku:product.supplier_sku,size_label:size}))
     const batch=await db.from('shein_preparations').insert(rows)
-    if(!batch.error){remaining.splice(0,rows.length);continue}
+    if(!batch.error){for(const choice of choices)choice.product.uses=(choice.product.uses||0)+1;remaining.splice(0,rows.length);continue}
     if(batch.error.code!=='23505')throw batch.error
     // A conflicting batch is rolled back by PostgreSQL. Reuse available products for the next free slot.
     for(const row of rows){
@@ -113,7 +116,9 @@ async function fill(db,command,key,candidates){
     assigned+=check(await db.from('shein_preparations').select('id').in('id',ids.slice(i,i+75))).length
   }
   let refreshing=0,refresh_failed=false
-  if(assigned<quantity&&stale.length){
+  const closed=command.day&&command.day!==todayInParis()
+  const target=closed?assigned:Math.max(assigned,effective)
+  if(assigned<target&&stale.length){
     try{
       const latest=new Date(Date.now()-8*3600000).toISOString()
       const refs=stale.slice().sort((a,b)=>String(a.last_checked_at||'').localeCompare(String(b.last_checked_at||''))).filter(p=>/^\d+$/.test(p.supplier_id)).slice(0,20).map(p=>({reference_key:'product:'+p.supplier_id,
@@ -128,16 +133,94 @@ async function fill(db,command,key,candidates){
       }
     }catch{refresh_failed=true}
   }
-  return {account,assigned,missing:quantity-assigned,quantity,skipped,catalog_count:candidates.length,refreshing,refresh_failed}
+  return {account,assigned,missing:target-assigned,quantity,...(command.day?{effective:target}:{}),skipped,catalog_count:candidates.length,refreshing,refresh_failed}
 }
 
 async function runOrder(db,entry,products){
   const command=entry.value
   if(command.status==='completed')return command.result
-  const result=await fill(db,command,entry.id,products??await catalogCandidates(db))
+  let budget=null
+  if(command.day){
+    if(command.day!==todayInParis())budget=0
+    else{
+      const inputs=await dayInputs(db,command.day,command.account)
+      budget=(await accountDay(db,inputs,command.account,command.sequence)).needed
+    }
+  }
+  const result=await fill(db,command,entry.id,budget===0?[]:(products??await catalogCandidates(db)),budget)
   const value={...command,status:result.missing?'pending':'completed',result,attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').update({value}).eq('id',entry.id).eq('value->>status','pending'))
   return result
+}
+
+const dailyId=(day,account,sequence)=>allocationSlot('daily:'+day+':'+account,sequence)
+
+export async function dailyGoals(db){
+  const day=todayInParis()
+  const [inputs,health]=await Promise.all([dayInputs(db,day),readAccountHealth(db)])
+  const active=health.accounts.filter(a=>a.linked&&!a.block)
+  const accounts=[]
+  for(let i=0;i<active.length;i+=8){
+    const cards=await Promise.all(active.slice(i,i+8).map(async a=>{
+      const row=await accountDay(db,inputs,a.id)
+      return {...row,login:a.login||a.id,request_id:dailyId(day,a.id,row.sequence)}
+    }))
+    accounts.push(...cards)
+  }
+  accounts.sort((a,b)=>Number(b.needed>0)-Number(a.needed>0)||a.login.localeCompare(b.login,'fr'))
+  return {day,accounts}
+}
+
+// Record the selected accounts together before collecting products. The PC can finish a saved lot after the page closes.
+export async function distributeToday(db,user,body){
+  const {day,accounts}=body
+  if(day!==todayInParis())throw new AppError('Le jour a changé. Actualise le planning.',409)
+  if(!Array.isArray(accounts)||!accounts.length||accounts.length>150||accounts.some(a=>typeof a?.account!=='string'||!a.account||a.account.length>150||!isId(a.request_id))
+    ||new Set(accounts.map(a=>a.account)).size!==accounts.length||new Set(accounts.map(a=>a.request_id)).size!==accounts.length)throw new AppError('Sélection de comptes invalide.')
+  const [inputs,health]=await Promise.all([dayInputs(db,day),readAccountHealth(db)])
+  const allowed=new Set(health.accounts.filter(a=>a.linked&&!a.block).map(a=>a.id))
+  const known=new Map(inputs.orders.map(o=>[o.id,o])),commands=[],results=new Map()
+  for(let i=0;i<accounts.length;i+=8){
+    const part=await Promise.all(accounts.slice(i,i+8).map(async row=>{
+      const {account,request_id}=row,id=prefix+request_id
+      if(!allowed.has(account))return {account,error:'Ce compte est suspendu ou indisponible.'}
+      const existing=known.get(id)
+      if(existing){
+        if(existing.value.account!==account||existing.value.day!==day)return {account,error:'Le planning a changé. Actualise les quantités.'}
+        return {entry:existing}
+      }
+      const plan=await accountDay(db,inputs,account)
+      if(request_id!==dailyId(day,account,plan.sequence))return {account,error:'Le planning a changé. Actualise les quantités.'}
+      if(!plan.needed)return {account,quantity:0,effective:0,assigned:0,missing:0,lot:null}
+      const size=plan.size||String(row.size||'').trim()
+      if(!size||size.length>80||/[\x00-\x1f]/.test(size))return {account,error:'Renseigne la taille de ce compte.'}
+      return {entry:{id,value:{account,owner:user.id,size,sequence:plan.sequence,day,quantity:Math.min(250,plan.needed),status:'pending',attempt:new Date().toISOString()}}}
+    }))
+    for(const result of part){if(result.entry)commands.push(result.entry);else results.set(result.account,result)}
+  }
+  if(day!==todayInParis())throw new AppError('Le jour a changé. Actualise le planning.',409)
+  if(commands.length){
+    const newOrders=commands.filter(o=>!known.has(o.id))
+    if(newOrders.length)check(await db.from('scalency_settings').upsert(newOrders,{onConflict:'id',ignoreDuplicates:true}))
+    const byId=new Map()
+    for(let i=0;i<commands.length;i+=50){
+      const rows=check(await db.from('scalency_settings').select('id,value').in('id',commands.slice(i,i+50).map(o=>o.id)))
+      for(const row of rows)byId.set(row.id,row)
+    }
+    const until=Date.now()+45000
+    let products
+    for(const command of commands){
+      const entry=byId.get(command.id),account=command.value.account,lot=command.id.slice(prefix.length)
+      if(!entry||entry.value.day!==day||entry.value.account!==account)throw new AppError('La répartition a changé. Actualise les quantités.',409)
+      let result=entry.value.result||{quantity:entry.value.quantity,assigned:0,missing:entry.value.quantity}
+      if(entry.value.status==='pending'&&Date.now()<until){
+        products??=await catalogCandidates(db)
+        result=await runOrder(db,entry,products)
+      }
+      results.set(account,{...result,account,lot})
+    }
+  }
+  return accounts.map(a=>results.get(a.account))
 }
 
 export async function distribute(db,user,body){
@@ -168,7 +251,7 @@ export async function allocatePreparations(db,user,goals){
   }
   const products=await catalogCandidates(db),report=[]
   for(const order of orders){
-    if(allowed.has(order.value.account))report.push(await runOrder(db,order,products))
+    if(allowed.has(order.value.account)||order.value.day&&order.value.day!==todayInParis())report.push(await runOrder(db,order,products))
     else check(await db.from('scalency_settings').update({value:{...order.value,attempt:new Date().toISOString()}}).eq('id',order.id).eq('value->>status','pending'))
   }
   for(const g of legacy.filter(g=>allowed.has(g.account))){
