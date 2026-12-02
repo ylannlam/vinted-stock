@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { createClient } from '@supabase/supabase-js'
 import { AppError, isId } from './dotb.js'
 import { sheinProduct, sheinPhotoUrl, parsePrice } from '../src/lib/catalog.js'
+import {mergeGalleryPhotos} from '../tools/shein-collector/photos.mjs'
 
 export async function retryCollections(db,ids) {
   if(!Array.isArray(ids)||!ids.length||ids.length>100||!ids.every(isId))throw new AppError('Sélectionne entre 1 et 100 articles à relancer.')
@@ -90,6 +91,11 @@ export function preserveSizeReadings(result,prior){
     return saved
   })
   return {...result,sizes}
+}
+export function preserveGallery(result,prior){
+  if(!prior||prior.supplier_sku?.toLowerCase()!==result.supplier_sku.toLowerCase()||
+    (prior.color&&result.color&&prior.color!==result.color))return result
+  return {...result,photos:mergeGalleryPhotos(result.photos,[prior.photo_url],prior.photos)}
 }
 export function validateCollection(body,job,now=Date.now()) {
   if (!body || typeof body!=='object' || JSON.stringify(body).length>100000) throw new AppError('Fiche récupérée trop volumineuse.')

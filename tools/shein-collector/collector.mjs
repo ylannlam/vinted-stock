@@ -7,6 +7,7 @@ import {queueWake} from './queue-wake.mjs'
 import {collectVariants} from './variants.mjs'
 import {expandProductSection} from './enrich.mjs'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
+import {mergeGalleryPhotos} from './photos.mjs'
 import {openOperaTab} from './opera-session.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
@@ -18,8 +19,12 @@ export function allowedPage(value) {
 }
 export async function apiCall(token,body,fetcher=fetch) {
   const response=await fetcher(apiUrl,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)})
-  const result=await response.json().catch(()=>({}))
-  if(!response.ok){const e=new Error(result.error||`Serveur indisponible (${response.status}).`);e.status=response.status;throw e}
+  const result=await response.json().catch(()=>null)
+  if(!response.ok){const e=new Error(result?.error||`Serveur indisponible (${response.status}).`);e.status=response.status;throw e}
+  if(!result||typeof result!=='object')throw Error('Réponse du site illisible. Nouvelle tentative nécessaire.')
+  if(body.action==='complete'&&(result.saved!==true||!(result.product_id===null||typeof result.product_id==='string'&&result.product_id.length>0))){
+    throw Error('Enregistrement non confirmé par le site. Le résultat reste en attente.')
+  }
   return result
 }
 async function saveJSON(name,value) {
@@ -59,7 +64,8 @@ async function openProduct(page,url,job,timings) {
   if(first.error)return first
   const actualId=new URL(first.supplier_url).pathname.match(/-p-(\d+)\.html$/i)?.[1]
   if(job.expected_supplier_id&&actualId!==job.expected_supplier_id||job.expected_sku&&first.supplier_sku.toLowerCase()!==job.expected_sku.toLowerCase())return {error:'sku_mismatch'}
-  return readProductDetails(page,first,timings)
+  const result=await readProductDetails(page,first,timings)
+  return result.error?{...result,supplier_sku:first.supplier_sku}:result
 }
 async function readProductDetails(page,first,timings){
   if(first.error||!first.supplier_sku)return first
@@ -76,7 +82,23 @@ async function readProductDetails(page,first,timings){
     await wait(180)
   }
   const result=await collectVariants(page,last,timings)
-  if(!result.error&&!result.color)result.color_status='unavailable'
+  if(result.error)return result
+  if(!result.color)result.color_status='unavailable'
+  result.photos=mergeGalleryPhotos(first.photos,last.photos)
+  // The gallery may load while sizes are being checked. Keep the original
+  // unselected price, and only take photos from the same product and selection.
+  const galleryDeadline=Date.now()+1500
+  do{
+    const snapshot=await page.evaluate(readSheinPage)
+    if(snapshot.error&&snapshot.error!=='price_unreadable')return snapshot
+    if(!snapshot.error){
+      if(snapshot.supplier_url!==last.supplier_url||snapshot.supplier_sku!==last.supplier_sku||
+        (last.color&&snapshot.color&&last.color!==snapshot.color)||(last.color_choice&&snapshot.color_choice!==last.color_choice))return {error:'sku_mismatch'}
+      result.photos=mergeGalleryPhotos(result.photos,snapshot.photos)
+    }
+    if(result.photos.length||Date.now()>=galleryDeadline)break
+    await wait(180)
+  }while(true)
   return result
 }
 export async function collect(page,job,timings={}) {
@@ -180,26 +202,29 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.5 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.6 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {
         const pending=await loadJSON('pending.json')
         if(pending) {
           try {
-            await apiCall(connection.token,pending)
+            const receipt=await apiCall(connection.token,pending)
             await unlink(path.join(dataDir,'pending.json'))
             const timing=readingFinished?' Lecture SHEIN '+((readingFinished-readingStarted)/1000).toFixed(1)+' s, total '+((performance.now()-readingStarted)/1000).toFixed(1)+' s.':''
             const seconds=ms=>(ms/1000).toFixed(1)
             const detail=timings.sizesMs===undefined?'':' Ouverture et description '+seconds(readingFinished-readingStarted-timings.guideMs-timings.sizesMs)+' s, guide '+seconds(timings.guideMs)+' s, tailles '+seconds(timings.sizesMs)+' s. Prix '+timings.prices+'/'+timings.priceTotal+', mesures '+timings.measures+'/'+timings.measureTotal+'.'
             const colorNote=pending.result?.color_status==='unavailable'?' Couleur non renseignée par le robot.':''
-            console.log('Fiche enregistrée sur le site.'+colorNote+timing+detail)
+            const count=pending.result?.photos?.length||0
+            const photoNote=count?' Photos lues : '+count+'.':' Aucune photo SHEIN lue sur ce passage.'
+            if(receipt.product_id)console.log('Fiche enregistrée sur le site.'+photoNote+colorNote+timing+detail)
+            else console.log('Fiche retirée du suivi avant son enregistrement.')
           }
           catch(e){
             if([401,403].includes(e.status))throw e
             if([400,409].includes(e.status)) {
               console.log(`Résultat non enregistré : ${e.message}`)
-              await apiCall(connection.token,{action:'fail',job_id:pending.job_id,lease:pending.lease,status:'failed',code:'price_unreadable'}).catch(err=>{if(err.status!==409)throw err})
+              await apiCall(connection.token,{action:'fail',job_id:pending.job_id,lease:pending.lease,status:'failed',code:'result_rejected'}).catch(err=>{if(err.status!==409)throw err})
               await unlink(path.join(dataDir,'pending.json'))
             }else throw e
           }

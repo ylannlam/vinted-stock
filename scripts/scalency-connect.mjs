@@ -1,4 +1,3 @@
-import {restoreReportedGalleries} from './repair-reported-galleries.mjs'
 import {repairDraftOptions} from './repair-draft-options.mjs'
 import {writeSaleSku} from '../server/scalency-sale-sync.js'
 import {enableWebhook} from '../server/scalency-webhook.js'
@@ -8,8 +7,6 @@ import {refreshListingCatalogs} from '../server/scalency-catalogs.js'
 import {finishHistory} from '../server/scalency-history.js'
 import {restrictOrderPage} from '../src/lib/shopPeriod.js'
 import {refreshShopPage,shopSources} from '../server/shop-refresh.js'
-
-await restoreReportedGalleries().catch(error=>console.warn('Photo repair unavailable:', error.message))
 
 // Populate an empty workspace once. Later refreshes and history imports run in the app.
 if(process.env.VERCEL_ENV==='production' && process.env.SCALENCY_API_KEY){

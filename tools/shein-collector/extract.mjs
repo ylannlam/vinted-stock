@@ -127,26 +127,72 @@ export function readSheinPage(mode) {
     return {size,availability:unavailable?'unavailable':enabled?'available':'unknown'}
   })
   const photos=new Map()
-  for(const img of document.querySelectorAll('img')) {
-    if(!img.alt?.startsWith(title)||outsideProduct(img))continue
-    if(color){
-      if(!img.alt.includes(` - ${color} - `))continue
-    }else{
-      if(img.alt!==title&&!img.alt.startsWith(title+' - '))continue
-      if(!img.closest?.('.product-intro__gallery,.product-intro__main-image,.product-intro__thumbs,[data-testid="product-gallery"]'))continue
+  function candidate(raw,width=0) {
+    if(typeof raw!=='string'||!raw.trim()||raw.length>2000)return null
+    try{
+      const u=new URL(raw,url)
+      if(u.protocol!=='https:'||u.port||u.username||u.password||!/(^|\.)ltwebstatic\.com$/i.test(u.hostname))return null
+      if(!/\.(?:webp|jpe?g|png|avif)(?:$|\/)/i.test(u.pathname)||/(?:^|[/_.-])(?:placeholder|sprite|loading|transparent|logo|icon)(?:[/_.-]|$)/i.test(u.pathname))return null
+      const thumb=u.pathname.match(/_thumbnail_(\d+)x\d*[^/.]*(?=\.)/i)
+      const key=u.origin+u.pathname.replace(/_thumbnail_[^/.]+(?=\.)/i,'')
+      return {url:u.href,key,width:thumb?Number(thumb[1]):width||10000}
+    }catch{return null}
+  }
+  function add(photo){
+    if(photo&&(!photos.has(photo.key)||photos.get(photo.key).width<photo.width))photos.set(photo.key,photo)
+  }
+  const norm=s=>(s||'').replace(/\s+/g,' ').trim().toLowerCase()
+  const name=norm(title)
+  const gallerySelector='.product-intro__gallery,.product-intro__main-image,.product-intro__thumbs,.product-intro__thumbs-item,.product-intro__head-image,[data-testid*="product-gallery" i],[class*="product-gallery" i],[class*="goods-gallery" i],[aria-label="Product images" i],[aria-label="Photos du produit" i]'
+  const excludedMedia='[class*="review" i],[id*="review" i],[class*="recommend" i],[id*="recommend" i],[class*="similar" i],[class*="swatch" i],[role="radiogroup"],[class*="product-intro__color" i]'
+  for(const img of document.querySelectorAll('img')){
+    if(img.closest?.(excludedMedia))continue
+    const gallery=img.closest?.(gallerySelector),alt=norm(img.alt)
+    const tail=alt.startsWith(name+' - ')?alt.slice(name.length+3):''
+    const view=tail.match(/^(?:(.+?)\s+-\s+)?(?:view|vue|voir|photo|image)\s*(?:n[°o]\s*)?\d+$/i)
+    if(!gallery&&(!view||img.closest?.('aside')))continue
+    if(view?.[1]&&color&&norm(view[1])!==norm(color)&&!gallery)continue
+    const linked=img.closest?.('a[href]')?.href?.match(/-p-(\d+)\.html/i)?.[1]
+    if(linked&&linked!==id)continue
+    const choices=[]
+    for(const node of [img,...(img.closest?.('picture')?.querySelectorAll('source')||[])]){
+      for(const field of ['data-original','data-src','data-lazy-src','data-zoom-image','src']){
+        choices.push(candidate(node.getAttribute?.(field)))
+      }
+      for(const field of ['srcset','data-srcset']){
+        for(const entry of (node.getAttribute?.(field)||'').split(',')){
+          const [src,size]=entry.trim().split(/\s+/)
+          choices.push(candidate(src,/^\d+w$/.test(size)?parseInt(size,10):0))
+        }
+      }
     }
-    const src=img.currentSrc||img.src
-    if(!/^https:\/\//.test(src))continue
-    const key=src.replace(/_thumbnail_[^/.]+(?=\.)/,'')
-    if(!photos.has(key)||/_900x|_1200x/.test(src))photos.set(key,src)
+    choices.push(candidate(img.currentSrc),candidate(img.src))
+    add(choices.filter(Boolean).sort((a,b)=>b.width-a.width)[0])
+  }
+  // Merchant-published Product metadata can supply the gallery before lazy images render.
+  // Match the exact SKU or product ID and skip other products in the same graph.
+  function productId(link){try{return new URL(link,url).pathname.match(/-p-(\d+)\.html$/i)?.[1]}catch{return null}}
+  function structuredProduct(node){
+    if(!node||typeof node!=='object')return
+    if(Array.isArray(node)){node.forEach(structuredProduct);return}
+    if([node['@type']].flat().some(t=>t==='Product'||t==='https://schema.org/Product')){
+      const linked=productId(node.url||node['@id']),code=norm(String(node.sku||''))
+      if((!linked||linked===id)&&(!code||code===norm(sku))&&(linked===id||code===norm(sku))&&
+        (!node.color||typeof node.color!=='string'||!color||norm(node.color)===norm(color))){
+        for(const image of [node.image||[]].flat())add(candidate(typeof image==='string'?image:image?.contentUrl||image?.url))
+      }
+    }
+    for(const field of ['@graph','mainEntity','hasVariant'])if(node[field])structuredProduct(node[field])
+  }
+  if(photos.size<15)for(const ld of document.querySelectorAll('script[type="application/ld+json"]')){
+    const source=ld.textContent||''
+    if(source.length<=500000&&source.includes('Product'))try{structuredProduct(JSON.parse(source))}catch{}
   }
   if(!photos.size){
-    const hero=document.querySelector('meta[property="og:image"]')?.getAttribute('content')
-    try{
-      const primary=new URL(hero),canonical=document.querySelector('link[rel="canonical"]')?.href
-      const sameProduct=!canonical||new URL(canonical,url).pathname.match(/-p-(\d{1,20})\.html$/i)?.[1]===id
-      if(sameProduct&&primary.protocol==='https:'&&/(^|\.)ltwebstatic\.com$/i.test(primary.hostname))photos.set(primary.href,primary.href)
-    }catch{}
+    const canonical=document.querySelector('link[rel="canonical"]')?.href
+    if(!canonical||productId(canonical)===id){
+      for(const sel of ['meta[property="og:image"]','meta[name="twitter:image"]'])add(candidate(document.querySelector(sel)?.getAttribute('content')))
+    }
   }
   const measures=[...document.querySelectorAll('[role="group"]')].find(e=>e.getClientRects().length&&/^(?:tailles?\s*(?:&|et)\s*mesures?|size\s*(?:&|and)\s*fit)$/i.test(e.getAttribute('aria-label')||''))
     || [...document.querySelectorAll('[role="dialog"]')].find(e=>e.getClientRects().length&&/guide des tailles|size guide/i.test(e.getAttribute('aria-label')||e.querySelector('h2,h3')?.innerText||''))
@@ -169,7 +215,7 @@ export function readSheinPage(mode) {
     for(const row of rows.slice(1))details.push({name,value:row.join(' · ').slice(0,1000)})
   }
   return {supplier_url:`https://${url.hostname}${url.pathname}`,supplier_sku:sku,title:title.slice(0,500),price,price_text:priceText,
-    currency:'EUR',color,color_choice,selected_size,photos:[...photos.values()].slice(0,15),sizes,description,details:details.slice(0,50),observed_at:new Date().toISOString()}
+    currency:'EUR',color,color_choice,selected_size,photos:[...photos.values()].slice(0,15).map(p=>p.url),sizes,description,details:details.slice(0,50),observed_at:new Date().toISOString()}
 }
 
 export function readSheinSearch() {

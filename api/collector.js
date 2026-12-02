@@ -2,7 +2,7 @@ import {wakeSettings,notifyCollector} from '../server/collector-wake.js'
 import {retryManualColorFailures,unreadableColorMessage} from '../server/manual-catalog.js'
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
-import { authorizeCollector, newCollectorToken, validateCollection, preserveSizeReadings, resumeOpenCollection, retryCollections } from '../server/collector.js'
+import { authorizeCollector, newCollectorToken, validateCollection, preserveSizeReadings, preserveGallery, resumeOpenCollection, retryCollections } from '../server/collector.js'
 import { collectionReferences } from '../src/lib/collector.js'
 import {importSheinOrder} from '../server/shein-orders.js'
 import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from '../server/shein-assistant.js'
@@ -78,9 +78,10 @@ export default async function handler(req,res) {
       let result=null,failure=null,message=null
       if(body.action==='complete'){
         result=validateCollection(body.result,job)
-        if(result.color&&result.sizes.some(s=>!s.price_checked||!s.measures?.length)){
-          const prior=await db.from('catalog_product_summary').select('supplier_sku,color,sizes').eq('supplier_id',result.supplier_id).maybeSingle()
+        if(result.photos.length||result.color&&result.sizes.some(s=>!s.price_checked||!s.measures?.length)){
+          const prior=await db.from('catalog_product_summary').select('supplier_sku,color,sizes,photo_url,photos').eq('supplier_id',result.supplier_id).maybeSingle()
           check(prior.error)
+          result=preserveGallery(result,prior.data)
           result=preserveSizeReadings(result,prior.data)
         }
       }
@@ -93,6 +94,7 @@ export default async function handler(req,res) {
           selected_size:'Une taille est sélectionnée. Désélectionne-la dans l’onglet puis reprends le relevé du prix de fiche.',
           color_unreadable:unreadableColorMessage,
           photos_unreadable:'Photos non récupérées sur cette fiche. Vérifie ce produit puis relance-le.',
+          result_rejected:'Le site n’a pas pu valider ce relevé. Le robot affiche le motif retourné par le site.',
           page_unavailable:'La fiche Shein est inaccessible. Clique sur Ouvrir Shein puis reprends ici après vérification.'}
         message=messages[body.code]||'Cet article n’a pas pu être récupéré. Vérifie sa fiche puis relance-le.'
       }
