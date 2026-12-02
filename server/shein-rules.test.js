@@ -65,6 +65,19 @@ test('un prix absent, périmé, d’un autre coloris ou une tranche personnalis�
  assert.equal(checkVariant(p,'L',{now,exclusions:[{sku:'sz-1',color:'noir'}]}).reason,undefined)
  assert.equal(checkVariant(p,'L',{now,exclusions:[{sku:'sz-1',until:'2000-01-01'}]}).reason,undefined)
 })
+test('le coefficient exact passe au centime près à la répartition et avant publication',()=>{
+ const rules=normalizeRules({...ruleDefaults,minCoefficient:'2,20'})
+ const p=product([size('L',8)])
+ for(const stage of ['allocation','publication']){
+   assert.equal(checkVariant(p,'L',{now,stage,rules,salePrice:17.60}).reason,undefined)
+   assert.equal(checkVariant(p,'L',{now,stage,rules,salePrice:17.59}).reason,'margin')
+   assert.equal(checkVariant(p,'L',{now,stage,rules,salePrice:17.61}).reason,undefined)
+ }
+ // 8,01 × 2,20 = 17,622 €. The first price high enough is 17,63 €.
+ p.sizes[0].price=8.01
+ assert.equal(checkVariant(p,'L',{now,rules,salePrice:17.62}).reason,'margin')
+ assert.equal(checkVariant(p,'L',{now,rules,salePrice:17.63}).reason,undefined)
+})
 test('le premier prix survit aux hausses cumulées, tailles retirées, changements de coloris et relectures',async()=>{
  const {db}=database()
  const time=n=>new Date(now+n*3600000).toISOString()

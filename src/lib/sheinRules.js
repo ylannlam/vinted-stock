@@ -32,6 +32,7 @@ export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],sale
   const ceiling=moneyCents(byCategory.maxCost??rules.maxCost)
   if(ceiling&&current>ceiling)return block('ceiling',money(current)+' pour un plafond de '+money(ceiling))
   const min=byCategory.minCoefficient??rules.minCoefficient
-  if(min&&salePrice!=null&&moneyCents(salePrice)<current*min)return block('margin','Prix de vente insuffisant pour un coefficient de '+min)
+  // The configurable coefficient has at most two decimals. Compare scaled integers at the exact threshold.
+  if(min&&salePrice!=null&&moneyCents(salePrice)*100<current*Math.round(min*100))return block('margin','Prix de vente insuffisant pour un coefficient de '+min)
   return {price:current/100,stable:(row.price_record?.streak||1)>=3,variant:row}
 }
