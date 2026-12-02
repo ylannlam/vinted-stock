@@ -4,7 +4,7 @@ import {stdin,stdout} from 'node:process'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
 import {queueWake} from './queue-wake.mjs'
-import {collectVariants} from './variants.mjs'
+import {clearSelectedSize,collectVariants} from './variants.mjs'
 import {expandProductSection} from './enrich.mjs'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
 import {mergeGalleryPhotos} from './photos.mjs'
@@ -52,7 +52,7 @@ async function navigate(page,url) {
   await page.waitForFunction(expectProduct=>{
     const text=document.body?.innerText||''
     if(/captcha|vérification de sécurité|je suis humain|verify.{0,30}human|security verification/i.test(text+' '+location.pathname))return true
-    if(expectProduct)return document.querySelector('h1')&&document.getElementById('productMainPriceId')&&(/\bSKU\s*[:：]/i.test(text)||document.querySelector('button[aria-label*="SKU" i]'))
+    if(expectProduct||/-p-\d+\.html$/i.test(location.pathname))return document.querySelector('h1')&&document.getElementById('productMainPriceId')&&(/\bSKU\s*[:：]/i.test(text)||document.querySelector('button[aria-label*="SKU" i],[itemprop="sku"],[data-testid="product-sku"]'))
     return [...document.querySelectorAll('a[href]')].some(a=>/-p-\d+\.html/.test(a.href))
   },product,{timeout:20000}).catch(()=>{})
   return null
@@ -80,6 +80,10 @@ async function readProductDetails(page,first,timings){
     if(last.supplier_url!==first.supplier_url||last.supplier_sku!==first.supplier_sku||first.color&&last.color&&last.color!==first.color)return {error:'sku_mismatch'}
     if(last.color||Date.now()>=deadline)break
     await wait(180)
+  }
+  if(last.selected_size){
+    last=await clearSelectedSize(page,last)
+    if(last.error)return last
   }
   const result=await collectVariants(page,last,timings)
   if(result.error)return result
@@ -109,6 +113,11 @@ export async function collect(page,job,timings={}) {
   if(interrupted)return interrupted
   const gate=await page.evaluate(readSheinPage)
   if(gate.error==='human_check')return gate
+  if(/-p-\d+\.html$/i.test(new URL(page.url()).pathname)){
+    if(gate.error)return gate
+    if(gate.supplier_sku?.toLowerCase()!==sku.toLowerCase())return {error:'sku_mismatch'}
+    return readProductDetails(page,gate,timings)
+  }
   const search=await page.evaluate(readSheinSearch)
   if(search.error)return search
   for(const [index,url] of search.urls.entries()) {
@@ -202,7 +211,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.6 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.7 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {

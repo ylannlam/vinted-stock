@@ -5,11 +5,14 @@ export async function expandProductSection({section,expectedId,expectedSku}) {
   if(/\/(?:risk\/challenge|captcha|challenge)(?:\/|$)/i.test(location.pathname)
     || /captcha|vérification de sécurité|not a robot|verify.{0,20}human|je ne suis pas un robot/i.test(text))return {error:'human_check'}
   const id=location.pathname.match(/-p-(\d+)\.html$/i)?.[1]
-  const labels=[...document.querySelectorAll('button')].map(e=>(e.getAttribute('aria-label')||'').trim())
+  const primaryNode=e=>(!e.getClientRects||e.getClientRects().length)&&!e.closest?.('a[href],[role="link"],[hidden],[aria-hidden="true"],[class*="recommend" i],[class*="review" i],[data-fit-link],.product-intro__size-choose,[role="radiogroup"]')
+  const labels=[...document.querySelectorAll('button')].filter(primaryNode).map(e=>(e.getAttribute('aria-label')||'').trim())
+  const tagged=[...new Set([...document.querySelectorAll('.product-intro__head-sku,.product-intro__sku,[data-testid="product-sku"],[itemprop="sku"]')].filter(primaryNode)
+    .map(e=>(e.innerText||'').trim().match(/^(?:SKU\s*[:：]?\s*)?([a-z0-9_-]+)$/i)?.[1]).filter(Boolean))]
   const skuPattern=/^(?:copy (?:the )?sku|copier (?:le )?sku)\s*[:：]?\s+([A-Z0-9_-]+)$/i
   const fromButtons=[...new Set(labels.map(label=>label.match(skuPattern)?.[1]).filter(Boolean))]
   const fromText=[...new Set([...text.matchAll(/\bSKU\s*[:：]\s*([A-Za-z0-9_-]+)/gi)].map(m=>m[1]))]
-  const candidates=fromButtons.length?fromButtons:fromText
+  const candidates=fromButtons.length||tagged.length?[...new Set([...fromButtons,...tagged])]:fromText
   const sku=candidates.length===1?candidates[0]:''
   if(id!==expectedId||sku?.toLowerCase()!==expectedSku?.toLowerCase())return {error:'sku_mismatch'}
   const names=section==='description'?/^(?:description(?: du produit)?|détails (?:du produit|de l['’]article)|caractéristiques du produit|product (?:details|description))$/i:/^(?:tailles?\s*(?:&|et)\s*mesures?|size\s*(?:&|and)\s*fit|guide des tailles|size guide)$/i

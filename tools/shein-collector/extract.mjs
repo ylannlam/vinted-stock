@@ -9,11 +9,14 @@ export function readSheinPage(mode) {
   const url=new URL(location.href),id=url.pathname.match(/-p-(\d{1,20})\.html$/i)?.[1]
   if(url.protocol!=='https:'||!['fr.shein.com','www.shein.com'].includes(url.hostname)||!id)return {error:'page_unavailable'}
   const title=document.querySelector('h1')?.innerText?.trim()||''
-  const labels=[...document.querySelectorAll('button')].map(e=>(e.getAttribute('aria-label')||'').trim())
+  const primaryNode=e=>(!e.getClientRects||e.getClientRects().length)&&!e.closest?.('a[href],[role="link"],[hidden],[aria-hidden="true"],[class*="recommend" i],[class*="review" i],[data-fit-link],.product-intro__size-choose,[role="radiogroup"]')
+  const labels=[...document.querySelectorAll('button')].filter(primaryNode).map(e=>(e.getAttribute('aria-label')||'').trim())
+  const tagged=[...new Set([...document.querySelectorAll('.product-intro__head-sku,.product-intro__sku,[data-testid="product-sku"],[itemprop="sku"]')].filter(primaryNode)
+    .map(e=>(e.innerText||'').trim().match(/^(?:SKU\s*[:：]?\s*)?([a-z0-9_-]+)$/i)?.[1]).filter(Boolean))]
   const skuPattern=/^(?:copy (?:the )?sku|copier (?:le )?sku)\s*[:：]?\s+([A-Z0-9_-]+)$/i
   const fromButtons=[...new Set(labels.map(label=>label.match(skuPattern)?.[1]).filter(Boolean))]
   const fromText=[...new Set([...text.matchAll(/\bSKU\s*[:：]\s*([A-Za-z0-9_-]+)/gi)].map(m=>m[1]))]
-  const candidates=fromButtons.length?fromButtons:fromText
+  const candidates=fromButtons.length||tagged.length?[...new Set([...fromButtons,...tagged])]:fromText
   const sku=candidates.length===1?candidates[0]:''
   const priceNode=document.getElementById('productMainPriceId')
   const label=(priceNode?.getAttribute('aria-label')||'').trim()
@@ -109,23 +112,58 @@ export function readSheinPage(mode) {
     if(!sawIdentifiedTable)for(const d of descriptionData.details)if(colorField.test(d.name))found.add(d.value)
     if(found.size===1)color=[...found][0]
   }
-  const sizeGroup=document.querySelector('[role="radiogroup"][aria-label="Taille"]')||document.querySelector('[role="radiogroup"][aria-label="Size"]')
-    || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:tailles?|sizes?)(?:\s+(?:options?|disponibles?))?$/i.test(e.getAttribute('aria-label')||''))
-    || document.querySelector('.product-intro__size-choose, .product-intro__size .product-intro__size-radio-list')
-  const selectedSize=sizeGroup?.querySelector?.('[aria-checked="true"],[aria-pressed="true"],input:checked,.product-intro__size-radio_active,.product-intro__size-radio.active')
-  const selected_size=(selectedSize?.getAttribute('aria-label')||selectedSize?.innerText||'').trim()
+  // SHEIN mixes actual sizes with links to other fits in this section. The
+  // same eligible nodes provide the size list, selected size, and click target.
+  const isSize=label=>{
+    if(typeof label!=='string'||!label.trim()||label.length>80)return false
+    if(/^(?:taille unique|one[\s-]*size(?: fits all)?|TU|OSFA|OS|unique)$/i.test(label.trim()))return true
+    const tokens=label.trim().split(/[\s()[\]\/–—-]+/).filter(Boolean)
+    const code=/^(?:(?:\d{1,2})?X{1,6}[SL]|[SML]|small|medium|large|(?:[WL])?\d{1,3}(?:[.,]\d{1,2})?(?:[A-K]{1,3}|[YMT]|cm)?)$/i
+    return tokens.some(t=>code.test(t))&&tokens.every(t=>code.test(t)||/^(?:FR|EU|EUR|UK|US|IT|DE|CN|ans?|mois|years?|months?|cm)$/i.test(t))
+  }
+  if(mode?.guideSizes)return mode.guideSizes.filter(isSize)
+  const visible=e=>e&&(!e.getClientRects||e.getClientRects().length)&&!e.closest?.('[hidden],[aria-hidden="true"],[inert]')
+  const groupName=/^(?:tailles?|sizes?)(?:\s+(?:options?|disponibles?))?$/i
+  const groups=[document.querySelector('[role="radiogroup"][aria-label="Taille"]'),document.querySelector('[role="radiogroup"][aria-label="Size"]'),
+    ...[...document.querySelectorAll('[role="radiogroup"]')].filter(e=>groupName.test(e.getAttribute('aria-label')||'')),
+    ...document.querySelectorAll('.product-intro__size-choose,.product-intro__size-radio-list')]
+  const nav='a[href],[role="link"],[data-href],[data-url],[aria-haspopup]:not([aria-haspopup="false"]),[data-fit-link],[class*="fit-switch"],[class*="size-type-switch"]'
+  const controls='[role="radio"],button,[role="button"],input[type="radio"],label,.product-intro__size-radio'
+  const active='[aria-checked="true"],[aria-pressed="true"],[aria-selected="true"],input:checked,.product-intro__size-radio_active,.product-intro__size-radio.active'
+  function option(e,group){
+    if(!visible(e)||e.closest?.(nav)||e.querySelector?.(nav))return null
+    const owner=e.closest?.('[role="radiogroup"]')
+    if(owner&&owner!==group&&!groupName.test(owner.getAttribute('aria-label')||''))return null
+    const original=(e.getAttribute('aria-label')||e.innerText||e.value||'').trim()
+    const size=original.replace(/^(?:taille|size)\s*[:：]\s*/i,'')
+      .replace(/[\s,:·(-]*(?:épuisé[e]?|indisponible|out of stock|sold out)\)?$/i,'').trim()
+    if(!isSize(size))return null
+    const unavailable=e.getAttribute('aria-disabled')==='true'||e.disabled===true||e.closest?.('[aria-disabled="true"]')||e.querySelector?.('input:disabled')||/(?:épuisé|indisponible|out of stock|sold out)/i.test(original)||
+      /(?:^|[ _-])(?:disabled|soldout)(?:$|[ _-])/i.test(e.className||'')
+    const enabled=e.getAttribute('aria-disabled')==='false'||e.tagName==='BUTTON'||e.tagName==='INPUT'||e.getAttribute('tabindex')==='0'
+    const ancestor=e.parentElement?.closest(active)
+    const selected=Boolean(e.matches?.(active)||e.querySelector?.(active)||(ancestor&&ancestor!==group&&group.contains(ancestor)))
+    return {element:e,size,availability:unavailable?'unavailable':enabled?'available':'unknown',selected}
+  }
+  let choices=[]
+  for(const group of new Set(groups.filter(visible))){
+    if(group.closest?.('dialog,[role="dialog"],aside,[class*="recommend" i],[class*="review" i]'))continue
+    choices=[...group.querySelectorAll(controls)].map(e=>option(e,group)).filter(Boolean)
+    choices=choices.filter(c=>!choices.some(child=>child!==c&&child.size===c.size&&c.element.contains?.(child.element)))
+    if(!choices.length)choices=[...group.querySelectorAll('span,li,div')].filter(e=>!e.childElementCount).map(e=>option(e,group)).filter(Boolean)
+    if(choices.length)break
+  }
+  if(mode?.control){
+    if(mode.sku!==sku||mode.url!==url.origin+url.pathname)return null
+    return choices.find(c=>c.size===mode.control&&c.availability!=='unavailable')?.element||null
+  }
+  const selected_size=choices.find(c=>c.selected)?.size||''
   if(mode==='variant')return {
     supplier_url:url.origin+url.pathname,supplier_sku:sku,color,color_choice,selected_size,price,price_text:priceText,currency:'EUR',
     price_busy:priceNode?.getAttribute('aria-busy')==='true',pending_price:Boolean(priceNode?.closest('[aria-busy="true"]'))
   }
   const {description,details}=descriptionData
-  const sizes=[...(sizeGroup?.querySelectorAll('[role="radio"],button:not([role]),.product-intro__size-radio:not(:has([role="radio"],button))')||[])].map(e=>{
-    const size=(e.getAttribute('aria-label')||e.innerText||'').trim()
-    const unavailable=e.getAttribute('aria-disabled')==='true'||e.disabled===true||
-      /(?:épuisé|indisponible|out of stock|sold out)/i.test(size)||/(?:^|[ _-])(?:disabled|soldout)(?:$|[ _-])/i.test(e.className||'')
-    const enabled=e.getAttribute('aria-disabled')==='false'||e.tagName==='BUTTON'||e.tagName==='INPUT'||e.getAttribute('tabindex')==='0'
-    return {size,availability:unavailable?'unavailable':enabled?'available':'unknown'}
-  })
+  const sizes=[...new Map(choices.map(({size,availability})=>[size,{size,availability}])).values()]
   const photos=new Map()
   function candidate(raw,width=0) {
     if(typeof raw!=='string'||!raw.trim()||raw.length>2000)return null
@@ -224,6 +262,8 @@ export function readSheinSearch() {
     || [...document.querySelectorAll('iframe')].some(e=>e.getClientRects?.().length&&/captcha|challenge|verification/i.test([e.title,e.src].join(' '))))return {error:'human_check',urls:[]}
   const urls=[]
   for(const link of document.querySelectorAll('a[href]')) {
+    if(link.closest?.('[role="radiogroup"],.product-intro__size-choose,.product-intro__size-radio-list,[data-fit-link]')||
+      /^(?:tall|curvy|curve|petite|maternity|plus size|grande taille)\s*[>›»→]?$/i.test((link.innerText||'').trim()))continue
     try {const u=new URL(link.href);if(u.protocol==='https:'&&['fr.shein.com','www.shein.com'].includes(u.hostname)&&/-p-\d{1,20}\.html$/i.test(u.pathname))urls.push(`${u.origin}${u.pathname}`)}catch{}
   }
   return {urls:[...new Set(urls)].slice(0,5)}

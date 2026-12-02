@@ -20,6 +20,35 @@ async function verified(page,base) {
 async function firstVisible(locator) {
   for(const node of await locator.all())if(await node.isVisible())return node
 }
+async function clickSize(page,base,size){
+  const handle=await page.evaluateHandle(readSheinPage,{control:size,sku:base.supplier_sku,url:base.supplier_url})
+  try{
+    const option=handle.asElement()
+    if(!option||!await option.isVisible()||!await option.isEnabled())return false
+    await option.click({timeout:1800})
+    return true
+  }catch{return false}finally{await handle.dispose()}
+}
+export async function clearSelectedSize(page,base){
+  if(!await clickSize(page,base,base.selected_size))return {error:'selected_size'}
+  const deadline=Date.now()+4500
+  let stableSince=0,lastPrice=''
+  do{
+    const state=await verified(page,{...base})
+    if(state.error&&state.error!=='price_unreadable')return state
+    if(state.error||state.selected_size||state.pending_price){stableSince=0;lastPrice=''}
+    else if(!stableSince||state.price_text!==lastPrice){stableSince=Date.now();lastPrice=state.price_text}
+    else if(Date.now()-stableSince>=1650){
+      const full=await page.evaluate(readSheinPage)
+      if(full.error)return full
+      if(full.supplier_url!==base.supplier_url||full.supplier_sku!==base.supplier_sku)return {error:'sku_mismatch'}
+      if(!full.selected_size&&full.price_text===lastPrice)return full
+      stableSince=0
+    }
+    await pause(120)
+  }while(Date.now()<deadline)
+  return {error:'selected_size'}
+}
 async function chartSnapshot(page,previousBodyTables=[],until=Date.now()+5000,tab=null,stopped=()=>false) {
   do{
     if(stopped())return []
@@ -110,9 +139,7 @@ async function readMeasurements(page,base,{defer=false,until,stopped=()=>false}=
 }
 
 async function readSize(page,base,item,measures,stopped) {
-  const group=page.getByRole('radiogroup',{name:/^(?:tailles?|sizes?)(?:\s+(?:options?|disponibles?))?$/i}).or(page.locator('.product-intro__size-choose, .product-intro__size .product-intro__size-radio-list'))
-  const option=await firstVisible(group.getByRole('radio',{name:item.size,exact:true}).or(group.getByRole('button',{name:item.size,exact:true})))||await firstVisible(group.getByText(item.size,{exact:true}))
-  if(!option||!await option.isEnabled()||stopped())return
+  if(stopped())return
   const before=await verified(page,base)
   if(before.error)return before
   if(stopped())return
@@ -129,7 +156,7 @@ async function readSize(page,base,item,measures,stopped) {
   const ended=r=>{if(pending.delete(r))lastActivity=Date.now()}
   page.on('request',started);page.on('requestfinished',ended);page.on('requestfailed',ended)
   try{
-    try{await option.click({timeout:1800})}catch{return}
+    if(!await clickSize(page,base,item.size))return
     const start=Date.now()
     let stableSince=start,lastPrice=null,sawPriceBusy=false
     while(!stopped()&&Date.now()-start<5500){
@@ -172,7 +199,13 @@ export async function collectVariants(page,base,timings={}) {
   const started=performance.now()
   let chart=await readMeasurements(page,identity,{defer:Boolean(base.sizes?.length)})
   if(chart.error)return chart
-  const variants=(base.sizes?.length?base.sizes:chartOptions([],chart.rows)).slice(0,50).map(s=>({...s,price_checked:true}))
+  let options=base.sizes||[]
+  if(!options.length&&chart.rows.length){
+    const names=await page.evaluate(readSheinPage,{guideSizes:chartOptions([],chart.rows).map(row=>row.size)})
+    if(!Array.isArray(names))return names
+    options=names.map(size=>({size,availability:'unknown'}))
+  }
+  const variants=options.slice(0,50).map(s=>({...s,price_checked:true}))
   const guideFinished=performance.now()
   for(const item of variants){
     if(item.availability==='unavailable')continue
