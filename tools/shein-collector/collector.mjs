@@ -72,11 +72,12 @@ async function readProductDetails(page,first,timings){
     last=await page.evaluate(readSheinPage)
     if(last.error)return last
     if(last.supplier_url!==first.supplier_url||last.supplier_sku!==first.supplier_sku||first.color&&last.color&&last.color!==first.color)return {error:'sku_mismatch'}
-    if(last.color)break
-    if(Date.now()>=deadline)return {error:'color_unreadable',supplier_sku:first.supplier_sku}
+    if(last.color||Date.now()>=deadline)break
     await wait(180)
   }
-  return collectVariants(page,last,timings)
+  const result=await collectVariants(page,last,timings)
+  if(!result.error&&!result.color)result.color_status='unavailable'
+  return result
 }
 export async function collect(page,job,timings={}) {
   if(job.expected_supplier_id)return openProduct(page,job.input,job,timings)
@@ -168,6 +169,9 @@ async function main() {
   page.context().once('close',stop)
   // The persisted queue also works while Realtime is offline or the server is updating.
   apiCall(connection.token,{action:'wake_config'}).then(settings=>wake.connect(settings.wake)).catch(()=>{})
+  apiCall(connection.token,{action:'retry_missing_colors'}).then(({queued})=>{
+    if(queued){console.log('Fiches remises en file après un échec de lecture de couleur : '+queued+'.');wake.notify()}
+  }).catch(()=>console.log('Reprise des anciennes fiches indisponible. Tu peux recoller leurs SKU dans le catalogue.'))
   process.once('SIGINT',()=>{stop();session.close().catch(()=>{})})
   const pulse=setInterval(async()=>{
     if(heartbeatBusy||stopping)return
@@ -176,7 +180,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.4 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.5 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {
@@ -188,7 +192,8 @@ async function main() {
             const timing=readingFinished?' Lecture SHEIN '+((readingFinished-readingStarted)/1000).toFixed(1)+' s, total '+((performance.now()-readingStarted)/1000).toFixed(1)+' s.':''
             const seconds=ms=>(ms/1000).toFixed(1)
             const detail=timings.sizesMs===undefined?'':' Ouverture et description '+seconds(readingFinished-readingStarted-timings.guideMs-timings.sizesMs)+' s, guide '+seconds(timings.guideMs)+' s, tailles '+seconds(timings.sizesMs)+' s. Prix '+timings.prices+'/'+timings.priceTotal+', mesures '+timings.measures+'/'+timings.measureTotal+'.'
-            console.log('Fiche enregistrée sur le site.'+timing+detail)
+            const colorNote=pending.result?.color_status==='unavailable'?' Couleur non renseignée par le robot.':''
+            console.log('Fiche enregistrée sur le site.'+colorNote+timing+detail)
           }
           catch(e){
             if([401,403].includes(e.status))throw e
@@ -238,7 +243,6 @@ async function main() {
         }
         if(stopping)break
         if(!result.error&&job.expected_sku&&result.supplier_sku?.toLowerCase()!==job.expected_sku.toLowerCase())result={error:'sku_mismatch'}
-        if(!result.error&&!result.color)result={error:'color_unreadable'}
         if(!result.error&&result.selected_size)result={error:'selected_size'}
         if(result.error){
           await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'failed',code:result.error})

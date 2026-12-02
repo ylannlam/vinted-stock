@@ -78,7 +78,7 @@ function collectedSize(input) {
 // A legacy extension can still report availability. Keep earlier verified measurements and
 // dated quotes for the same product, colour and size when that client did not read them.
 export function preserveSizeReadings(result,prior){
-  if(!prior||prior.supplier_sku?.toLowerCase()!==result.supplier_sku.toLowerCase()||prior.color!==result.color)return result
+  if(!result.color||!prior||prior.supplier_sku?.toLowerCase()!==result.supplier_sku.toLowerCase()||prior.color!==result.color)return result
   const sizes=result.sizes.map(row=>{
     const previous=prior.sizes?.find(p=>p.size===row.size)
     if(!previous)return row
@@ -103,12 +103,14 @@ export function validateCollection(body,job,now=Date.now()) {
   const price=parsePrice(body.price), shown=parsePrice(body.price_text)
   if (body.currency!=='EUR' || price==null || Number.isNaN(price) || price!==shown || !/€|EUR/i.test(body.price_text||'')) throw new AppError('Le prix affiché en euros n’a pas pu être confirmé. La fiche reste à vérifier.',409)
   const color=clean(body.color,100,'Couleur')
-  if (!color) throw new AppError('La couleur de la fiche est illisible. La comparaison de prix reste suspendue.',409)
+  const missingColor=body.color===''&&body.color_status==='unavailable'&&Boolean(job.expected_sku||job.expected_supplier_id)
+  if (!color&&!missingColor) throw new AppError('La couleur de la fiche est illisible. La comparaison de prix reste suspendue.',409)
   const images=[...new Set((Array.isArray(body.photos)?body.photos:[]).map(sheinPhotoUrl).filter(Boolean))].slice(0,15)
   const sizes=(Array.isArray(body.sizes)?body.sizes:[]).slice(0,50).map(collectedSize).filter(s=>s.size)
   for(const size of sizes)if(size.price!=null)size.price_observed_at=new Date(at).toISOString()
   const details=(Array.isArray(body.details)?body.details:[]).slice(0,50).map(row=>({name:clean(row.name,100,'Détail'),value:clean(row.value,1000,'Valeur')}))
   return {...product,supplier_sku:sku,title,price,currency:'EUR',color,photos:images,sizes,details,
     description:clean(body.description,20000,'Description'),observed_at:new Date(at).toISOString(),price_scope:'product',
-    note:'Prix affiché sur la fiche pour cette couleur, avant sélection de taille et hors coupons du panier.'}
+    note:color?'Prix affiché sur la fiche pour cette couleur, avant sélection de taille et hors coupons du panier.':
+      'Prix affiché avant sélection de taille, hors coupons du panier. Couleur non renseignée.'}
 }

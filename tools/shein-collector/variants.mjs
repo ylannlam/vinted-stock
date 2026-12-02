@@ -9,7 +9,13 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 async function verified(page,base) {
   const state=await page.evaluate(readSheinPage,'variant')
   if(state.error)return state
-  return state.supplier_sku===base.supplier_sku&&state.supplier_url===base.supplier_url&&(!base.color||state.color===base.color)?state:{error:'sku_mismatch'}
+  if(state.supplier_sku!==base.supplier_sku||state.supplier_url!==base.supplier_url||
+      (base.color&&state.color!==base.color)||(base.color_choice&&state.color_choice!==base.color_choice))return {error:'sku_mismatch'}
+  // A label or selected swatch may first appear after the guide opens. Pin it
+  // for the remaining size checks without relabelling earlier readings.
+  if(!base.color&&state.color)base.color=state.color
+  if(!base.color_choice&&state.color_choice)base.color_choice=state.color_choice
+  return state
 }
 async function firstVisible(locator) {
   for(const node of await locator.all())if(await node.isVisible())return node
@@ -161,20 +167,21 @@ async function readSize(page,base,item,measures,stopped) {
 
 export async function collectVariants(page,base,timings={}) {
   if(base.selected_size)return {error:'selected_size'}
+  const identity={...base}
   const until=Date.now()+5000
   const started=performance.now()
-  let chart=await readMeasurements(page,base,{defer:Boolean(base.sizes?.length)})
+  let chart=await readMeasurements(page,identity,{defer:Boolean(base.sizes?.length)})
   if(chart.error)return chart
   const variants=(base.sizes?.length?base.sizes:chartOptions([],chart.rows)).slice(0,50).map(s=>({...s,price_checked:true}))
   const guideFinished=performance.now()
   for(const item of variants){
     if(item.availability==='unavailable')continue
-    const error=await readSize(page,base,item,measuresForOption(item.size,chart.rows),()=>page.isClosed())
+    const error=await readSize(page,identity,item,measuresForOption(item.size,chart.rows),()=>page.isClosed())
     if(error)return error
   }
   const sizesFinished=performance.now()
   if(chart.deferred){
-    chart=await readMeasurements(page,base,{until})
+    chart=await readMeasurements(page,identity,{until})
     if(chart.error)return chart
   }
   for(const item of variants){
@@ -187,5 +194,6 @@ export async function collectVariants(page,base,timings={}) {
   timings.prices=variants.filter(item=>item.quote).length
   timings.measureTotal=variants.length
   timings.measures=variants.filter(item=>item.measures?.length).length
-  return {...base,sizes:variants}
+  const {color_choice,...product}=base
+  return {...product,sizes:variants}
 }

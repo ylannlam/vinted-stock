@@ -1,4 +1,5 @@
 import {wakeSettings,notifyCollector} from '../server/collector-wake.js'
+import {retryManualColorFailures,unreadableColorMessage} from '../server/manual-catalog.js'
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
 import { authorizeCollector, newCollectorToken, validateCollection, preserveSizeReadings, resumeOpenCollection, retryCollections } from '../server/collector.js'
@@ -20,7 +21,7 @@ async function claimQueued(db,id){
   return normal.data
 }
 
-const deviceActions=new Set(['wake_config','claim','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
+const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
 
 export default async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -31,6 +32,7 @@ export default async function handler(req,res) {
       if(req.method!=='POST' || !deviceActions.has(req.body?.action))throw new AppError('Ce PC ne peut accéder qu’à ses récupérations Shein.',403)
       const {db,device}=await authorizeCollector(req), body=req.body
       if(body.action==='wake_config')return res.json({wake:wakeSettings()})
+      if(body.action==='retry_missing_colors')return res.json({queued:device.enabled?await retryManualColorFailures(db,device.id):0})
       if(body.action==='preparation_tick'){
         if(!device.enabled)return res.json({paused:true})
         const {allocatePreparations}=await import('../server/shein-preparations.js')
@@ -76,7 +78,7 @@ export default async function handler(req,res) {
       let result=null,failure=null,message=null
       if(body.action==='complete'){
         result=validateCollection(body.result,job)
-        if(result.sizes.some(s=>!s.price_checked||!s.measures?.length)){
+        if(result.color&&result.sizes.some(s=>!s.price_checked||!s.measures?.length)){
           const prior=await db.from('catalog_product_summary').select('supplier_sku,color,sizes').eq('supplier_id',result.supplier_id).maybeSingle()
           check(prior.error)
           result=preserveSizeReadings(result,prior.data)
@@ -89,7 +91,7 @@ export default async function handler(req,res) {
           price_unreadable:'Le prix affiché en euros n’a pas pu être lu. Aucun ancien prix n’a été remplacé.',
           sku_mismatch:'La fiche ne porte pas le SKU attendu. Vérifie le lien et le SKU.',
           selected_size:'Une taille est sélectionnée. Désélectionne-la dans l’onglet puis reprends le relevé du prix de fiche.',
-          color_unreadable:'Couleur non reconnue sur cette fiche. Les autres articles peuvent continuer ; vérifie ce produit puis relance-le.',
+          color_unreadable:unreadableColorMessage,
           photos_unreadable:'Photos non récupérées sur cette fiche. Vérifie ce produit puis relance-le.',
           page_unavailable:'La fiche Shein est inaccessible. Clique sur Ouvrir Shein puis reprends ici après vérification.'}
         message=messages[body.code]||'Cet article n’a pas pu être récupéré. Vérifie sa fiche puis relance-le.'

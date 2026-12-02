@@ -4,6 +4,28 @@ const prefix='supplier-catalog-entry:'
 const check=r=>{if(r.error)throw r.error;return r.data}
 const unique=values=>[...new Set(values.filter(Boolean))]
 const normalize=v=>String(v||'').trim().toLowerCase()
+export const unreadableColorMessage='Couleur non reconnue sur cette fiche. Les autres articles peuvent continuer ; vérifie ce produit puis relance-le.'
+
+export async function retryManualColorFailures(db,deviceId){
+  const recent=new Date(Date.now()-48*60*60*1000).toISOString()
+  const failed=check(await db.from('catalog_collection_jobs').select('id,reference_key,input,expected_sku,expected_supplier_id')
+    .eq('collector_id',deviceId).eq('status','failed').eq('message',unreadableColorMessage)
+    .gte('finished_at',recent).order('finished_at',{ascending:false}).limit(25))
+  const keys=unique(failed.map(r=>r.reference_key))
+  if(!keys.length)return 0
+  const [registered,jobs]=await Promise.all([
+    db.from('scalency_settings').select('id').in('id',keys.map(k=>prefix+k)),
+    db.from('catalog_collection_jobs').select('id,reference_key').in('reference_key',keys)
+      .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(100),
+  ])
+  const allowed=new Set(check(registered).map(row=>row.id.slice(prefix.length)))
+  const latest=new Map()
+  for(const job of check(jobs))if(!latest.has(job.reference_key))latest.set(job.reference_key,job.id)
+  const refs=failed.filter(row=>allowed.has(row.reference_key)&&latest.get(row.reference_key)===row.id)
+    .map(({reference_key,input,expected_sku,expected_supplier_id})=>({reference_key,input,expected_sku,expected_supplier_id}))
+  if(!refs.length)return 0
+  return check(await db.rpc('enqueue_catalog_collection',{p_refs:refs}))
+}
 
 export async function registerCatalogRefs(db,refs){
   if(!refs.length)return

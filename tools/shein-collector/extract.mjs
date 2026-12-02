@@ -64,6 +64,8 @@ export function readSheinPage(mode) {
     || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:couleurs?|colou?rs?(?: options)?)$/i.test(e.getAttribute('aria-label')||''))
     || [...document.querySelectorAll('.product-intro__color,.product-intro__color-choose')].find(e=>e.getClientRects().length&&!outsideProduct(e))
   const selectedColor=colors?.querySelector('[aria-checked="true"],[aria-pressed="true"],[aria-selected="true"],.product-intro__color-radio_active')
+  const swatches=selectedColor?.parentElement?.children
+  const color_choice=swatches?`${Array.prototype.indexOf.call(swatches,selectedColor)}/${swatches.length}`:''
   let color=(selectedColor?.getAttribute('aria-label')||selectedColor?.getAttribute('title')||selectedColor?.innerText||selectedColor?.querySelector?.('img[alt]')?.alt||'').trim().replace(colorPrefix,'').trim()
   if(colorField.test(color)||color.length>100)color=''
   if(!color) {
@@ -113,7 +115,7 @@ export function readSheinPage(mode) {
   const selectedSize=sizeGroup?.querySelector?.('[aria-checked="true"],[aria-pressed="true"],input:checked,.product-intro__size-radio_active,.product-intro__size-radio.active')
   const selected_size=(selectedSize?.getAttribute('aria-label')||selectedSize?.innerText||'').trim()
   if(mode==='variant')return {
-    supplier_url:url.origin+url.pathname,supplier_sku:sku,color,selected_size,price,price_text:priceText,currency:'EUR',
+    supplier_url:url.origin+url.pathname,supplier_sku:sku,color,color_choice,selected_size,price,price_text:priceText,currency:'EUR',
     price_busy:priceNode?.getAttribute('aria-busy')==='true',pending_price:Boolean(priceNode?.closest('[aria-busy="true"]'))
   }
   const {description,details}=descriptionData
@@ -126,17 +128,24 @@ export function readSheinPage(mode) {
   })
   const photos=new Map()
   for(const img of document.querySelectorAll('img')) {
-    if(!img.alt?.startsWith(title)||!img.alt.includes(` - ${color} - `))continue
+    if(!img.alt?.startsWith(title)||outsideProduct(img))continue
+    if(color){
+      if(!img.alt.includes(` - ${color} - `))continue
+    }else{
+      if(img.alt!==title&&!img.alt.startsWith(title+' - '))continue
+      if(!img.closest?.('.product-intro__gallery,.product-intro__main-image,.product-intro__thumbs,[data-testid="product-gallery"]'))continue
+    }
     const src=img.currentSrc||img.src
     if(!/^https:\/\//.test(src))continue
     const key=src.replace(/_thumbnail_[^/.]+(?=\.)/,'')
     if(!photos.has(key)||/_900x|_1200x/.test(src))photos.set(key,src)
   }
-  if(!photos.size&&color){
+  if(!photos.size){
     const hero=document.querySelector('meta[property="og:image"]')?.getAttribute('content')
     try{
-      const primary=new URL(hero)
-      if(primary.protocol==='https:'&&/(^|\.)ltwebstatic\.com$/i.test(primary.hostname))photos.set(primary.href,primary.href)
+      const primary=new URL(hero),canonical=document.querySelector('link[rel="canonical"]')?.href
+      const sameProduct=!canonical||new URL(canonical,url).pathname.match(/-p-(\d{1,20})\.html$/i)?.[1]===id
+      if(sameProduct&&primary.protocol==='https:'&&/(^|\.)ltwebstatic\.com$/i.test(primary.hostname))photos.set(primary.href,primary.href)
     }catch{}
   }
   const measures=[...document.querySelectorAll('[role="group"]')].find(e=>e.getClientRects().length&&/^(?:tailles?\s*(?:&|et)\s*mesures?|size\s*(?:&|and)\s*fit)$/i.test(e.getAttribute('aria-label')||''))
@@ -160,7 +169,7 @@ export function readSheinPage(mode) {
     for(const row of rows.slice(1))details.push({name,value:row.join(' · ').slice(0,1000)})
   }
   return {supplier_url:`https://${url.hostname}${url.pathname}`,supplier_sku:sku,title:title.slice(0,500),price,price_text:priceText,
-    currency:'EUR',color,selected_size,photos:[...photos.values()].slice(0,15),sizes,description,details:details.slice(0,50),observed_at:new Date().toISOString()}
+    currency:'EUR',color,color_choice,selected_size,photos:[...photos.values()].slice(0,15),sizes,description,details:details.slice(0,50),observed_at:new Date().toISOString()}
 }
 
 export function readSheinSearch() {

@@ -6,11 +6,40 @@ import {collectionReferences,collectorOnline} from '../src/lib/collector.js'
 import {readSheinPage,readSheinSearch} from '../tools/shein-collector/extract.mjs'
 import {allowedPage,apiCall,collect,waitForHuman,readOpenProduct} from '../tools/shein-collector/collector.mjs'
 import {queueWake} from '../tools/shein-collector/queue-wake.mjs'
+import {retryManualColorFailures,unreadableColorMessage} from './manual-catalog.js'
 import {wakeSettings} from './collector-wake.js'
 import handler from '../api/collector.js'
 const now=Date.parse('2026-10-31T14:00:00Z'),sku='sz25052272411726746',url='https://fr.shein.com/Dress-p-90176146.html'
 const result=()=>({supplier_url:url,supplier_sku:sku,title:'Robe',price:'32.64',price_text:'32,64€',currency:'EUR',color:'Nude',observed_at:new Date(now).toISOString(),photos:['https://img.ltwebstatic.com/product.webp'],sizes:[{size:'M',availability:'available'}]})
 const job={expected_supplier_id:'90176146',expected_sku:sku}
+
+test('update recovery retries only the latest color failure on this PC for a reference still in the manual catalog',async()=>{
+  const keys=['current','removed','fixed','wrong-error','other-pc','old']
+  const stamp=new Date().toISOString()
+  const jobs=keys.map((sku,i)=>({id:String(i),reference_key:'sku:'+sku,input:sku,expected_sku:sku,expected_supplier_id:null,
+    status:'failed',collector_id:'pc',message:unreadableColorMessage,finished_at:stamp,created_at:stamp}))
+  jobs[3].message='Le prix est illisible'
+  jobs[4].collector_id='other'
+  jobs[5].finished_at='2020-01-01T00:00:00Z'
+  jobs.unshift({...jobs[2],id:'9',status:'completed',created_at:new Date(Date.now()+1).toISOString()})
+  const registered=keys.filter(k=>k!=='removed').map(key=>({id:'supplier-catalog-entry:sku:'+key}))
+  function from(table){
+    let rows=[...(table==='scalency_settings'?registered:jobs)]
+    const orders=[]
+    const query={select:()=>query,eq:(k,v)=>(rows=rows.filter(r=>r[k]===v),query),
+      in:(k,vs)=>(rows=rows.filter(r=>vs.includes(r[k])),query),gte:(k,v)=>(rows=rows.filter(r=>r[k]>=v),query),
+      order:k=>(orders.push(k),query),limit:n=>(rows=rows.sort((a,b)=>{for(const k of orders){const c=b[k].localeCompare(a[k]);if(c)return c}return 0}).slice(0,n),query),
+      then:resolve=>resolve({data:rows})}
+    return query
+  }
+  const db={from,rpc:async(name,{p_refs})=>{
+    assert.equal(name,'enqueue_catalog_collection');assert.deepEqual(p_refs.map(r=>r.reference_key),['sku:current'])
+    jobs.push({...jobs.find(r=>r.reference_key==='sku:current'),id:'20',created_at:new Date(Date.now()+2).toISOString(),status:'queued'})
+    return {data:1}
+  }}
+  assert.equal(await retryManualColorFailures(db,'pc'),1)
+  assert.equal(await retryManualColorFailures(db,'pc'),0)
+})
 
 test('bulk retry sends only selected failed jobs once and keeps the whole batch atomic',async()=>{
   const ids=[1,2,3].map(n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`)

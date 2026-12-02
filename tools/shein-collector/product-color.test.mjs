@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import {collect} from './collector.mjs'
 import {readSheinPage} from './extract.mjs'
-import {validateCollection} from '../../server/collector.js'
+import {preserveSizeReadings,validateCollection} from '../../server/collector.js'
 
 // Public product references from the report. Prices and measurements are fixtures.
 const fixtures=[
@@ -57,5 +57,50 @@ test('ignores reviews, hidden values, unidentified tables and conflicting produc
     assert.equal((await page.evaluate(readSheinPage)).color,'')
     await page.evaluate(html=>document.body.insertAdjacentHTML('beforeend',html),spec(f.sku,'Couleur','Orange')+spec(f.sku,'Couleur','Vert'))
     assert.equal((await page.evaluate(readSheinPage)).color,'')
+  }finally{await browser.close()}
+})
+
+test('a confirmed product with no readable color still submits photos, independent size prices and garment measurements',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  try{
+    for(const [index,f] of fixtures.entries()){
+      const page=await browser.newPage()
+      const url='https://fr.shein.com/Test-p-'+f.id+'.html'
+      const photo='https://img.ltwebstatic.com/'+f.id+'.webp'
+      const image=index?'<meta property="og:image" content="'+photo+'">':
+        '<div class="product-intro__gallery"><img alt="Robe de test" src="'+photo+'"></div>'
+      const html=image+product({...f,late:false}).replace(spec(f.sku,f.field,f.color),'')
+      await page.route('**/*',r=>{
+        if(r.request().resourceType()==='image')return r.abort()
+        return r.fulfill({contentType:'text/html; charset=utf-8',body:r.request().url().includes('/pdsearch/')?'<a href="'+url+'">Robe</a>':html})
+      })
+      const job=index?{input:url,expected_supplier_id:f.id}:{input:f.sku,expected_sku:f.sku}
+      const result=await collect(page,job)
+      assert.equal(result.error,undefined)
+      assert.equal(result.color_status,'unavailable')
+      const saved=validateCollection(result,job)
+      assert.deepEqual([saved.supplier_id,saved.supplier_sku,saved.color],[f.id,f.sku,''])
+      assert.deepEqual(saved.photos,[photo])
+      assert.deepEqual(saved.sizes.map(s=>[s.size,s.price,s.measures[0].value]),[['S',20,'84 cm'],['L',22,'94 cm']])
+      assert.throws(()=>validateCollection(result,{expected_sku:'wrong-sku'}))
+      assert.throws(()=>validateCollection(result,{expected_supplier_id:'111111'}))
+      assert.throws(()=>validateCollection(result,{}))
+      const noMeasures={...saved,sizes:[{size:'S',availability:'available'}]}
+      assert.deepEqual(preserveSizeReadings(noMeasures,saved).sizes,noMeasures.sizes)
+      await page.close()
+    }
+  }finally{await browser.close()}
+})
+
+test('size clicks cannot silently switch between two unnamed color swatches on the same SKU',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  try{
+    const page=await browser.newPage(),f=fixtures[0],url='https://fr.shein.com/Test-p-'+f.id+'.html'
+    const swatches='<div role="radiogroup" aria-label="Color options"><button aria-checked="true"></button><button aria-checked="false"></button></div>'
+    const html=swatches+product(f).replace(spec(f.sku,f.field,f.color),'')+
+      '<script>document.querySelectorAll("[aria-label=Taille] button")[1].addEventListener("click",()=>{const c=document.querySelectorAll("[aria-label=\\"Color options\\"] button");c[0].setAttribute("aria-checked","false");c[1].setAttribute("aria-checked","true")})</script>'
+    await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:html}))
+    const result=await collect(page,{input:url,expected_supplier_id:f.id})
+    assert.equal(result.error,'sku_mismatch')
   }finally{await browser.close()}
 })
