@@ -9,7 +9,7 @@ import {collect} from './collector.mjs'
 import {validateCollection} from '../../server/collector.js'
 import {measuresForSize} from '../../src/lib/library.js'
 
-test('Windows robot shares the Opera session, collects five garment rows and closes only its tab', async () => {
+test('Windows robot shares the Opera session, collects five garment rows and closes only its tab', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'robot-gx-test-'))
   let context, session
   try {
@@ -25,6 +25,8 @@ test('Windows robot shares the Opera session, collects five garment rows and clo
     await original.evaluate(() => localStorage.setItem('test-session', 'session-simulee'))
     const initialPages = context.pages()
     session = await openOperaTab(chromium, dir)
+    const clicks=[]
+    await session.page.context().exposeBinding('recordTestSize',({page},size)=>clicks.push({page,size}))
     const options = ['34 (XS)', '36 (S)', '38 (M)', '40/42 (L)', '44 (XL)']
     const headers = ['Carrure', 'Tour de poitrine', 'Tour de taille', 'Tour de hanches', 'Longueur']
     const rows = [
@@ -52,17 +54,23 @@ test('Windows robot shares the Opera session, collects five garment rows and clo
         }
         closeGuide.onclick=()=>dialog.close()
         document.querySelectorAll('[role=radio]').forEach(button=>button.onclick=()=>{
+          window.recordTestSize(button.textContent)
           document.querySelectorAll('[role=radio]').forEach(b=>b.setAttribute('aria-checked','false'))
           button.setAttribute('aria-checked','true')
         })
       </script>`
-    await session.page.route('**/*', route => route.request().url() === url
+    await session.page.context().route('**/*', route => route.request().url() === url
       ? route.fulfill({contentType:'text/html; charset=utf-8',body:html}) : route.abort())
     const job = {input:url, expected_supplier_id:'42973367', expected_sku:'robe-test'}
+    const start = performance.now()
     const result = await collect(session.page, job)
+    t.diagnostic('Cinq tailles sans signal de prix : '+((performance.now()-start)/1000).toFixed(2)+' s')
     assert.equal(result.error, undefined)
     const saved = validateCollection(result, job)
     assert.deepEqual(saved.sizes.map(s=>s.size), options)
+    assert.deepEqual(saved.sizes.map(s=>s.price),options.map(()=>40))
+    assert.deepEqual(clicks.map(x=>x.size).sort(),[...options].sort())
+    assert.equal(new Set(clicks.map(x=>x.page)).size,2)
     for (const [i,row] of rows.entries()) {
       const expected = headers.map((name,j)=>({name,value:row[j+2]+' cm'}))
       assert.deepEqual(measuresForSize(saved, options[i]), expected)

@@ -21,7 +21,7 @@ test('four size prices remain correct when the guide opens directly on the garme
       'const buttons=[...document.querySelectorAll("[role=radio]")];buttons.forEach((b,i)=>b.onclick=()=>{'+
       'buttons.forEach(x=>x.setAttribute("aria-checked",String(x===b)));productMainPriceId.setAttribute("aria-busy","true");'+
       'setTimeout(()=>{productMainPriceId.textContent='+JSON.stringify(prices)+'[i]+" €";productMainPriceId.setAttribute("aria-busy","false")},i===2?1100:120)});</script>'
-    await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:html}))
+    await page.context().route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:html}))
     const start=performance.now()
     const result=await collect(page,{input:url,expected_sku:sku,expected_supplier_id:'260326280'})
     t.diagnostic('Collecte des quatre tailles : '+((performance.now()-start)/1000).toFixed(2)+' s')
@@ -36,7 +36,7 @@ test('a late garment guide and a silent delayed size price are both retained',as
   try{
     const page=await browser.newPage()
     const input='https://fr.shein.com/Test-p-42973367.html'
-    await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:
+    await page.context().route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:
       '<h1>Robe de test</h1><h2>Couleur : Bleu</h2><button aria-label="Copier le SKU sz12345678">SKU</button>'+
       '<strong id="productMainPriceId">15,99 €</strong><section role="radiogroup" aria-label="Taille">'+
       '<button role="radio" aria-checked="false" id="size">L</button></section>'+
