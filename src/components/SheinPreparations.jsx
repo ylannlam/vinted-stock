@@ -4,6 +4,8 @@ import {safeUrl} from '../lib/fulfillment'
 import {variantForSize} from '../lib/library'
 import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
+import PreparationPhotoFolder from './PreparationPhotoFolder'
+import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {preparationLink} from './PreparationGoals'
 export {default as PreparationGoals} from './PreparationGoals'
 import './SheinPreparations.css'
@@ -48,7 +50,7 @@ function AccountResources({id}){
     {resources.front&&<><h4>Vue de face</h4><p>{resources.front}</p></>}{resources.back&&<><h4>Vue de dos</h4><p>{resources.back}</p></>}
     {!resources.front&&!resources.back&&!resources.background&&<p>Aucun fond ou prompt enregistré pour ce compte.</p>}</>}</details>
 }
-function Task({row,login,tray,onLock,onSaved,onNext}){
+function Task({row,login,tray,onLock,onSaved,onNext,watchSince}){
   const [info,setInfo]=useState(null),[loadError,setLoadError]=useState(''),[revision,setRevision]=useState(0),[receipt,setReceipt]=useState(null)
   const [price,setPrice]=useState(tray.price??''),[busy,setBusy]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState('')
   const [importing,setImporting]=useState(false),[checking,setChecking]=useState(false),[checkSince,setCheckSince]=useState(null)
@@ -67,6 +69,12 @@ function Task({row,login,tray,onLock,onSaved,onNext}){
     const timer=setTimeout(()=>setRevision(n=>n+1),checkSince?10000:6000)
     return ()=>clearTimeout(timer)
   },[checkSince,receipt?.status,revision])
+  useEffect(()=>{
+    if(watchSince===undefined||!info||Date.parse(info.product.last_checked_at)>(Date.parse(watchSince)||0))return
+    const timer=setInterval(()=>setRevision(n=>n+1),15000)
+    const stop=setTimeout(()=>clearInterval(timer),180000)
+    return ()=>{clearInterval(timer);clearTimeout(stop)}
+  },[watchSince,info?.product.last_checked_at,!!info])
   async function recheck(){
     setChecking(true);setError('')
     try{await post('task-recheck',{id:row.id});setCheckSince(Date.now())}
@@ -103,13 +111,16 @@ function Task({row,login,tray,onLock,onSaved,onNext}){
   }
   if(!info)return <section className="sh-focus sh-empty" aria-live="polite">{loadError?<><p role="alert">{loadError}</p><button onClick={()=>setRevision(n=>n+1)}>Réessayer</button></>:'Ouverture de la fiche…'}</section>
   const warning=sizeState(info.product,row.size_label)
-  const refs=[...new Set([info.product.photo_url,...(info.product.photos||[])].map(safeUrl).filter(Boolean))]
+  const refs=mergeGalleryPhotos([info.product.photo_url],info.product.photos)
   const cover=imageOf(info.product)
   return <article className="sh-focus">
     <header className="sh-product">{cover&&<a href={cover} target="_blank" rel="noreferrer"><img src={cover} alt="" referrerPolicy="no-referrer"/></a>}
       <div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
     {loadError&&<p role="alert">{loadError}</p>}
     {info.rule_warning&&<p className="sh-warning" role="status">Répartition en pause pour cette taille · {info.rule_warning}</p>}
+    {!!info.measure_conflicts?.length&&<details className="sh-warning"><summary>Mesures contradictoires pour cette taille · écartées de la bio</summary>
+      {info.measure_conflicts.map(m=><p key={m.name}>{m.name} · {m.values.join(' / ')}</p>)}</details>}
+    {!row.submitted_at&&!receipt&&<PreparationPhotoFolder id={row.id} login={login} sku={row.sku} size={row.size_label} photos={refs} getResources={id=>get('task-resources',{id})}/>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form className="sh-editor" onSubmit={finish}>
       <PreparationPhotos items={items} change={change} disabled={busy} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
@@ -143,6 +154,16 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     return ()=>{window.removeEventListener('dragover',guard);window.removeEventListener('drop',guard)}
   },[])
   const trays=useRef(new Map())
+  const [lotCheck,setLotCheck]=useState(null)
+  const pendingLot=stage==='pending'&&order&&list?.requestOrder===order&&list?.requestAccount===account&&list?.order?.pending>0
+  useEffect(()=>{
+    if(!pendingLot)return
+    let current=true
+    post('refresh-preparation-lot',{account,lot:order}).then(r=>{if(current)setLotCheck({order,account,...r})})
+      .catch(()=>{if(current)setLotCheck({order,account,error:'Le contrôle anticipé des prix n’a pas pu démarrer.'})})
+    return ()=>{current=false}
+  },[account,order,!!pendingLot])
+  const activeCheck=order&&lotCheck?.order===order&&lotCheck?.account===account?lotCheck:null
   useEffect(()=>{if(initialAccount){setAccount(initialAccount);setOrder(initialOrder);setId('');setStage('pending');setPage(0)}},[initialAccount,initialOrder])
   useEffect(()=>{
     let live=true;setError('')
@@ -169,6 +190,8 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
     {order&&<div className="sh-lot"><span><strong>Articles de cette répartition</strong>{loaded&&list.order&&' · '+list.order.assigned+' sur '+list.order.requested+' attribués'}</span><a href={preparationLink(account)} onClick={()=>chooseAccount(account)}>Voir toute la file</a></div>}
+    {activeCheck?.error&&<p role="status">{activeCheck.error}</p>}
+    {!!Object.keys(activeCheck?.watching||{}).length&&stage==='pending'&&<p role="status" className="text-sm">Contrôle anticipé demandé pour les prix du lot à actualiser.</p>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&!rows.length&&<div className="sh-empty"><h2>{group?(stage==='pending'?(order?(list.order?.assigned<list.order?.requested?'Le robot recherche les articles restants.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
@@ -180,6 +203,6 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
         {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
         <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
-    </aside><Task key={row.id} row={row} login={login} tray={trays.current.get(row.id)} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
+    </aside><Task key={row.id} row={row} login={login} watchSince={activeCheck?.watching?.[row.id]} tray={trays.current.get(row.id)} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
   </main>
 }

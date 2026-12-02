@@ -1,3 +1,5 @@
+import {refreshPreparationLot} from '../server/preparation-refresh.js'
+import {readPreparationImage} from '../server/preparation-image.js'
 import {collectionReferences} from '../src/lib/collector.js'
 import {notifyCollector} from '../server/collector-wake.js'
 import { authorize } from '../server/auth.js'
@@ -22,6 +24,12 @@ export default async function handler(req, res) {
     const auth = await authorize(req,res,['admin','stock'])
     if (!auth) return
     const { db,user,role } = auth
+    if(req.method==='GET'&&req.query?.view==='task-image'){
+      const image=await readPreparationImage(db,req.query.id,req.query.image)
+      res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type',image.type)
+      return res.status(200).send(image.data)
+    }
+    if(req.method==='POST'&&req.body?.action==='refresh-preparation-lot')return res.json(await refreshPreparationLot(db,req.body.account,req.body.lot,user.id))
     if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0),req.query.stage,role==='admin'?user.id:null,req.query.lot))
     if(req.method==='GET'&&req.query?.view==='task')return res.json(await taskDetails(db,req.query.id,req.query.resources!=='lazy'))
     if(req.method==='GET'&&req.query?.view==='task-resources')return res.json(await taskResources(db,req.query.id))

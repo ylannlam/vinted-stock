@@ -2,6 +2,7 @@ import {useCachedState} from '../lib/useCachedState'
 import { useEffect, useRef, useState } from 'react'
 import { availabilityLabels, isStale, missingProductFields, observationChange, sheinProduct, sheinSearchUrl, variantLabel } from '../lib/catalog'
 import { safeUrl } from '../lib/fulfillment'
+import CollectionReceipts from './CollectionReceipts'
 import SheinRobot from './SheinRobot'
 import {ProductExclusion} from './SupplierRules'
 import {PreparationGoals} from './SheinPreparations'
@@ -253,6 +254,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
         {isAdmin&&<SheinRobot/>}
         <button type="button" className={tab==='sku'?primary:button} onClick={()=>{setTab('sku');setSearch('');setFilter('all')}}>Associer les SKU</button>
       </div>
+      {isAdmin&&<CollectionReceipts products={data.products} busy={busy} progress={progress} retry={p=>run(()=>rereadProduct(p))}/>} 
       {tab==='collector'&&<CollectionManager isAdmin={isAdmin} full request={collectorRequest} bridge={collectorBridge} onCollected={()=>run(load)}/>}
       <TrackingPeriod period={data.tracking}/>
     </section>}

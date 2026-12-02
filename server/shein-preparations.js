@@ -6,7 +6,7 @@ import {batchImages,reviewMetadata} from './scalency-batch.js'
 import {listingFields,verifiedPhotos} from './listing-studio-core.js'
 import {ASSET_BUCKET,uploadTarget} from './resources.js'
 import {readPhotos} from './account-photos.js'
-import {salePriceOf,measuresForSize} from '../src/lib/library.js'
+import {salePriceOf,measurementAssessment} from '../src/lib/library.js'
 import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
@@ -106,8 +106,9 @@ export async function taskDetails(db,id,includeResources=true){
   const p={...item,...check(meta)}
   const suggested=salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null
   const assessment=await inspectSupplier(db,{...p,supplier_sku:p.supplier_sku||t.sku},t.size_label,suggested,'allocation')
+  const measured=measurementAssessment(p,t.size_label)
   return {rule_warning:assessment.reason?assessment.detail:null,sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:suggested,
-    product:p,measures:measuresForSize(p,t.size_label),...(photo||{})}
+    product:p,measures:measured.measures,measure_conflicts:measured.conflicts,...(photo||{})}
 }
 export async function taskAction(db,req,body){
   const task=await getTask(db,body.id)

@@ -159,8 +159,28 @@ export function sizeChart(product){
   }
   return rows
 }
-export function measuresForSize(product,size){
-  if(!String(size??'').trim())return []
+const measurementAliases=new Map([
+  ['poitrine',['poitrine','buste','tour de buste','tour de poitrine','bust','chest','bust circumference']],
+  ['hanches',['hanches','tour de hanches','tour de hanche','hips','hip size','hip circumference']],
+  ['tour de taille',['tour de taille','taille','waist','waist size','waist circumference']],
+  ['carrure',['carrure','largeur des epaules','shoulder width']],
+].flatMap(([key,labels])=>labels.map(label=>[label,key])))
+
+function measurementKey(label){
+  const key=label.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/\s+/g,' ').trim()
+  return measurementAliases.get(key)||key
+}
+function equivalentMeasurement(left,right){
+  const parts=value=>{
+    const inches=!value.endsWith(' cm')
+    return {inches,values:(value.match(/\d+(?:[.,]\d+)?/g)||[]).map(n=>Number(n.replace(',','.'))*(inches?2.54:1))}
+  }
+  const a=parts(left),b=parts(right)
+  const tolerance=a.inches===b.inches?0.00001:0.15
+  return a.values.length===b.values.length&&a.values.every((n,i)=>Math.abs(n-b.values[i])<=tolerance)
+}
+export function measurementAssessment(product,size){
+  if(!String(size??'').trim())return {measures:[],conflicts:[]}
   const variant=variantForSize(product,size)
   const fromVariant=(Array.isArray(variant?.measures)?variant.measures:[]).map(m=>({name:String(m?.name||'').trim(),value:measuredValue(m?.value)}))
   const wanted=sizeTokens(variant?.size||size)
@@ -169,14 +189,21 @@ export function measuresForSize(product,size){
     return sameSize(wanted,sizeTokens([labels.taille||labels.size,regional&&region.toUpperCase(),regional].filter(Boolean).join(' ')))
   })
   const ambiguous=['fr','eu','taille','size'].some(k=>new Set(matches.map(r=>r.labels[k]?.toUpperCase()).filter(Boolean)).size>1)
-  const seen=new Set(),result=[]
+  const groups=new Map(),measures=[],conflicts=[]
   for(const m of [...fromVariant,...(ambiguous?[]:matches.flatMap(r=>r.measures))]){
-    const key=m.name.toLocaleLowerCase('fr')
-    if(!key||!m.value||seen.has(key))continue
-    seen.add(key);result.push(m)
+    if(!m.name||!m.value)continue
+    const key=measurementKey(m.name)
+    if(!groups.has(key))groups.set(key,[])
+    groups.get(key).push(m)
   }
-  return result
+  for(const entries of groups.values()){
+    const first=entries[0]
+    if(entries.every(e=>equivalentMeasurement(first.value,e.value)))measures.push(first)
+    else conflicts.push({name:first.name,values:[...new Set(entries.map(e=>e.value))]})
+  }
+  return {measures,conflicts}
 }
+export function measuresForSize(product,size){return measurementAssessment(product,size).measures}
 // Caractéristiques utiles à la rédaction (le guide des tailles et le marketing Shein sont retirés).
 const NOT_FOR_LISTING=/^(festivals|mesures du vêtement|mesures produits?|mesures (?:du )?corps|body measurements|product measurements|unit[ée] des mesures|instructions d'entretien|origine|type)$/i
 export function listingFacts(product,size) {
