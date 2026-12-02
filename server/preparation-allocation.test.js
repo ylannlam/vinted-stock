@@ -90,4 +90,8 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  await allocatePreparations(db,null,null)
  assert.equal(tasks.size,4)
  assert.equal((await distribute(db,owner,next)).missing,0)
+ const batch=await preparationList(db,account,0,'pending',null,next.request_id)
+ assert.deepEqual(batch.rows.map(r=>r.sku).sort(),['SZ4','SZ5'])
+ assert.equal(batch.order.pending,2);assert.equal(batch.total,2)
+ await assert.rejects(preparationList(db,'autre',0,'pending',null,next.request_id),/introuvable pour ce compte/)
 })

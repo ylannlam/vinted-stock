@@ -4,6 +4,7 @@ import {safeUrl} from '../lib/fulfillment'
 import {variantForSize} from '../lib/library'
 import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos from './PreparationPhotos'
+import {preparationLink} from './PreparationGoals'
 export {default as PreparationGoals} from './PreparationGoals'
 import './SheinPreparations.css'
 
@@ -129,39 +130,40 @@ function Task({row,login,tray,onLock,onSaved,onNext}){
   </article>
 }
 
-export default function SheinPreparations({initialAccount=''}){
+export default function SheinPreparations({initialAccount='',initialOrder=''}){
   const [stored,setStored]=usePersistedState('shein-preparation-account','')
-  const [account,setAccount]=useState(initialAccount||stored),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
+  const [account,setAccount]=useState(initialAccount||stored),[order,setOrder]=useState(initialOrder),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
   const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [mobileList,setMobileList]=useState(false),[notice,setNotice]=useState('')
   const trays=useRef(new Map())
-  useEffect(()=>{if(initialAccount){setAccount(initialAccount);setId('');setStage('pending');setPage(0)}},[initialAccount])
+  useEffect(()=>{if(initialAccount){setAccount(initialAccount);setOrder(initialOrder);setId('');setStage('pending');setPage(0)}},[initialAccount,initialOrder])
   useEffect(()=>{
     let live=true;setError('')
-    get('tasks',{account,page:String(page),stage}).then(r=>{
+    get('tasks',{account,page:String(page),stage,...(order?{lot:order}:{})}).then(r=>{
       if(!live)return
       const last=Math.max(0,Math.ceil(r.total/24)-1)
       if(page>last)setPage(last)
-      else{setList({...r,requestAccount:account,page,stage});if(r.account)setStored(r.account)}
+      else{setList({...r,requestAccount:account,requestOrder:order,page,stage});if(r.account)setStored(r.account)}
     }).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
-  },[account,page,stage,revision,setStored])
+  },[account,order,page,stage,revision,setStored])
   const active=list?.account,group=list?.groups.find(a=>a.remote_id===active),login=group?.login||active
-  const loaded=list&&list.requestAccount===account&&list.stage===stage&&list.page===page
+  const loaded=list&&list.requestAccount===account&&list.requestOrder===order&&list.stage===stage&&list.page===page
   const rows=loaded?list.rows:[],row=rows.find(r=>r.id===id)||rows[0]
   if(row&&!trays.current.has(row.id))trays.current.set(row.id,{files:[]})
-  function chooseAccount(value){setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
+  function chooseAccount(value){if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
   function chooseStage(value){setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
   return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Prépare les photos et le texte de chaque annonce par compte.</p></div>
     <button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button></header>
     {error&&<p role="alert">{error}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
-    {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} value={account||active} onChange={e=>chooseAccount(e.target.value)}>
+    {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={account||active} onChange={e=>chooseAccount(e.target.value)}>
       {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}</option>)}</select></label>
-      <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
+      <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
+    {order&&<div className="sh-lot"><span><strong>Articles de cette répartition</strong>{loaded&&list.order&&' · '+list.order.assigned+' sur '+list.order.requested+' attribués'}</span><a href={preparationLink(account)} onClick={()=>chooseAccount(account)}>Voir toute la file</a></div>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
-    {loaded&&!rows.length&&<div className="sh-empty"><h2>{group?(stage==='pending'?'Tous les articles de ce compte sont à jour.':'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
+    {loaded&&!rows.length&&<div className="sh-empty"><h2>{group?(stage==='pending'?(order?(list.order?.assigned<list.order?.requested?'Le robot recherche les articles restants.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
     {!!rows.length&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
       <div className="sh-queue-head"><h2>{stage==='pending'?'File du compte':'Articles traités'}</h2><span>{list.total}</span>

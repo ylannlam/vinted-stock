@@ -10,6 +10,7 @@ import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
+import {allocationTasks} from './preparation-allocation.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 export async function preparationGoals(db,user){
   const [sizes,health,goals,counts,orders]=await Promise.all([
@@ -31,7 +32,7 @@ const getTask=async(db,id)=>{
   if(!task)throw new AppError('Tâche introuvable.',404)
   return task
 }
-export async function preparationList(db,account,page=0,stage='pending',editorId=null){
+export async function preparationList(db,account,page=0,stage='pending',editorId=null,orderId=null){
   if(!Number.isSafeInteger(page)||page<0||page>10000)throw new AppError('Page invalide.')
   if(!['pending','submitted'].includes(stage))throw new AppError('Étape de préparation invalide.')
   const [accounts,counts]=await Promise.all([
@@ -46,14 +47,28 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     Number(b.count>0)-Number(a.count>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
   const selected=groups.find(a=>a.remote_id===account)?.remote_id||groups[0]?.remote_id
   if(!selected)return {groups,rows:[],total:0,submitted:0,account:null}
-  const query=db.from('shein_preparations').select('id,account,sku,size_label,submitted_at,product:catalog_products(title,photo_url,first_photo:photos->>0,sizes,last_checked_at,collection_status)',{count:'exact'}).eq('account',selected)
+  const columns='id,account,sku,size_label,submitted_at,product:catalog_products(title,photo_url,first_photo:photos->>0)'
   const submitted=stage==='submitted'
-  const [result,history]=await Promise.all([
-    (submitted?query.not('submitted_at','is',null).order('submitted_at',{ascending:false}):query.is('submitted_at',null).order('created_at')).order('id').range(page*24,page*24+23),
-    submitted?null:db.from('shein_preparations').select('id',{head:true,count:'exact'}).eq('account',selected).not('submitted_at','is',null)
-  ])
-  if(history)check(history)
-  const rows=check(result)
+  let rows,total,historyCount,order=null
+  if(orderId){
+    const ids=await allocationTasks(db,selected,orderId),queries=[]
+    for(let i=0;i<ids.length;i+=75)queries.push(db.from('shein_preparations').select(columns).eq('account',selected).in('id',ids.slice(i,i+75)).then(check))
+    const found=(await Promise.all(queries)).flat(),byId=new Map(found.map(r=>[r.id,r]))
+    const scoped=ids.map(id=>byId.get(id)).filter(Boolean)
+    const relevant=scoped.filter(r=>Boolean(r.submitted_at)===submitted)
+    if(submitted)relevant.sort((a,b)=>String(b.submitted_at).localeCompare(String(a.submitted_at)))
+    historyCount=scoped.filter(r=>r.submitted_at).length
+    total=relevant.length;rows=relevant.slice(page*24,page*24+24)
+    order={id:orderId,requested:ids.length,assigned:scoped.length,pending:scoped.length-historyCount}
+  }else{
+    const query=db.from('shein_preparations').select(columns,{count:'exact'}).eq('account',selected)
+    const [result,history]=await Promise.all([
+      (submitted?query.not('submitted_at','is',null).order('submitted_at',{ascending:false}):query.is('submitted_at',null).order('created_at')).order('id').range(page*24,page*24+23),
+      submitted?null:db.from('shein_preparations').select('id',{head:true,count:'exact'}).eq('account',selected).not('submitted_at','is',null)
+    ])
+    if(history)check(history)
+    rows=check(result);total=result.count;historyCount=submitted?total:history.count
+  }
   if(submitted&&rows.length){
     const drafts=check(await db.from('listing_drafts').select('id,owner_id,state,batch_status:payload->batch->>status').in('id',rows.map(r=>r.id)))
     const byId=new Map(drafts.map(d=>[d.id,d]))
@@ -63,7 +78,7 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
       row.can_open_draft=!!editorId&&draft?.state==='draft'&&draft.owner_id===editorId
     }
   }
-  return {groups,rows,total:result.count,submitted:submitted?result.count:history.count,account:selected}
+  return {groups,rows,total,submitted:historyCount,account:selected,order}
 }
 const taskProduct=(db,task)=>db.from('catalog_product_summary').select('*').eq('id',task.product_id).single().then(check)
 const draftByTask=(db,task)=>db.from('listing_drafts').select('*').eq('id',task.id).eq('owner_id',task.owner_id).maybeSingle().then(check)

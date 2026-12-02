@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
-export const preparationLink=account=>'#alicia/preparations'+(account?'?'+new URLSearchParams({account}):'')
+export const preparationLink=(account,lot)=>'#alicia/preparations'+(account?'?'+new URLSearchParams(lot?{account,lot}:{account}):'')
 const fresh=(account={})=>({key:crypto.randomUUID(),account:account.id||'',size:account.default_size||'',quantity:'1'})
 
 function requestKey(entry){
@@ -30,7 +30,7 @@ export default function PreparationGoals(){
         if(results[row.key])continue
         const {key,id}=requestKey(row)
         const result=await catalogRequest('POST',{action:'distribute',account:row.account,size:row.size.trim(),quantity:Number(row.quantity),request_id:id})
-        setResults(old=>({...old,[row.key]:result}))
+        setResults(old=>({...old,[row.key]:{...result,lot:id}}))
         try{sessionStorage.removeItem(key)}catch{}
       }
     }catch(e){setError(e.message)}finally{working.current=false;setBusy(false)}
@@ -53,7 +53,7 @@ export default function PreparationGoals(){
           {result.missing>0&&<p>{result.missing} en attente. {result.catalog_count===0?'Le catalogue ne contient encore aucune fiche reconnue.':[
             result.skipped?.already>0&&result.skipped.already+' déjà utilisé(s) sur ce compte',result.skipped?.size>0&&result.skipped.size+' sans taille '+row.size+' disponible',
             result.skipped?.unverified>0&&result.skipped.unverified+' à vérifier par le robot'].filter(Boolean).join(' · ')} La demande sera reprise automatiquement.</p>}
-          <a href={preparationLink(row.account)}>Ouvrir les articles de {account.login||account.id} →</a>
+          <a href={preparationLink(row.account,result.lot)}>Ouvrir les articles de {account.login||account.id} →</a>
         </div>}</div>
       })}
       <datalist id="sh-usual-sizes">{['XS','S','M','L','XL','2XL','3XL','4XL'].map(s=><option key={s}>{s}</option>)}</datalist>

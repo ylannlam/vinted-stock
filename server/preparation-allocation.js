@@ -77,6 +77,14 @@ export function allocationSlot(key,index){
   return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32)
 }
 
+export async function allocationTasks(db,account,id){
+  if(!isId(id))throw new AppError('Répartition invalide.')
+  const key=prefix+id
+  const order=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value
+  if(!order||order.account!==account)throw new AppError('Cette répartition est introuvable pour ce compte.',404)
+  return Array.from({length:order.quantity},(_,i)=>allocationSlot(key,i))
+}
+
 async function fill(db,command,key,candidates){
   const {account,owner,size,quantity}=command
   const previous=await priorWork(db,account)

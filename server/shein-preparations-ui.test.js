@@ -60,7 +60,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>props(document.querySelector('input[type=number]')).onChange({target:{value:'2'}}))
    await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
    assert.match(document.body.textContent,/2 sur 2 ajoutés à la file de Beta/)
-   assert.equal(document.querySelector('.sh-result a').getAttribute('href'),'#alicia/preparations?account=b')
+   assert.match(document.querySelector('.sh-result a').getAttribute('href'),/^#alicia\/preparations\?account=b&lot=[a-f0-9-]{36}$/)
  }finally{
    await act(async()=>root.unmount())
    delete globalThis.window;delete globalThis.document;delete globalThis.preparationRequest;delete globalThis.IS_REACT_ACT_ENVIRONMENT

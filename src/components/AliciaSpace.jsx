@@ -28,7 +28,7 @@ export default function AliciaSpace({params,logisticsOnly=false}){
   return <div className="alicia-space">
     <header className="alicia-bar"><strong>Espace Alicia</strong><nav aria-label="Espace Alicia">{tabs.map(([id,label])=>
       <a key={id} aria-current={id===section?'page':undefined} href={'#alicia/'+id}>{label}</a>)}</nav></header>
-    <Suspense fallback={<p role="status" className="p-6">Chargement…</p>}>{section==='preparations'?<SheinPreparations initialAccount={params.account||''}/>:section==='colis'?<ParcelLogistics canSync={!logisticsOnly}/>:section==='planning'?<AliciaPlanning/>:section==='fonds'?<AccountPhotos account={params.account} base="#alicia/fonds"/>:
+    <Suspense fallback={<p role="status" className="p-6">Chargement…</p>}>{section==='preparations'?<SheinPreparations initialAccount={params.account||''} initialOrder={params.lot||''}/>:section==='colis'?<ParcelLogistics canSync={!logisticsOnly}/>:section==='planning'?<AliciaPlanning/>:section==='fonds'?<AccountPhotos account={params.account} base="#alicia/fonds"/>:
       section==='suivi'?<main className="sc-work"><h1>Suivi des lots</h1><PublicationLots key={params.lot||''} focused account="" lotId={params.lot||''}/></main>:
       <ScalencyBatchStudio key={JSON.stringify(params)} focused params={params}/>}</Suspense>
   </div>
