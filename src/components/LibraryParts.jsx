@@ -99,7 +99,7 @@ export function PostedCard({group,pricing,isAdmin,busy,onDetails,onMeta,onCollec
   </article>
 }
 
-export function AddReferencesPanel({busy,onAdd,onClose}) {
+export function AddReferencesPanel({busy,onAdd}) {
   const [text,setText]=useState(''),[error,setError]=useState('')
   const lines=text.split(/\r?\n/).filter(line=>line.trim()).length
   async function submit(value){
@@ -119,10 +119,11 @@ export function AddReferencesPanel({busy,onAdd,onClose}) {
     void submit(value)
   }
   return <section className="rounded-2xl border border-teal-100 bg-white p-4 space-y-3">
-    <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">Ajouter des SKU ou liens Shein</h2><p className="text-xs text-slate-500 mt-1">Colle jusqu’à 250 liens produit ou SKU dans le champ vide, un par ligne. Le collage les met en file automatiquement. Si tu écris à la main, clique sur Ajouter.</p></div><button className={button} onClick={onClose}>Fermer</button></div>
-    <textarea aria-label="SKU ou liens Shein" rows={5} spellCheck={false} readOnly={busy} className={field+' w-full font-mono text-xs'} placeholder={'sz2603311904347259290072\nhttps://fr.shein.com/robe-p-12345678.html'} value={text} onPaste={paste} onChange={e=>{setText(e.target.value);setError('')}}/>
+    <label htmlFor="supplier-references" className="block font-semibold">Ajouter des SKU ou des liens SHEIN</label>
+    <p id="supplier-references-help" className="text-xs text-slate-600">Colle jusqu’à 250 références, une par ligne, pour les ajouter automatiquement. Si tu les saisis au clavier, clique sur Ajouter.</p>
+    <textarea id="supplier-references" aria-describedby="supplier-references-help" rows={3} spellCheck={false} readOnly={busy} className={field+' w-full font-mono text-xs'} placeholder={'sz2603311904347259290072\nhttps://fr.shein.com/robe-p-12345678.html'} value={text} onPaste={paste} onChange={e=>{setText(e.target.value);setError('')}}/>
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
-    <div className="flex justify-end"><button className={primary} disabled={busy||!lines||lines>250} onClick={()=>submit(text)}>{busy?'Mise en file…':`Ajouter ${lines||''} article${lines>1?'s':''}`}</button></div>
+    <div className="flex justify-end"><button className={primary} disabled={busy||!lines||lines>250} onClick={()=>submit(text)}>{busy?'Mise en file…':lines>0?`Ajouter ${lines} article${lines>1?'s':''}`:'Ajouter'}</button></div>
   </section>
 }
 

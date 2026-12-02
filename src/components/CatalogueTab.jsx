@@ -68,12 +68,11 @@ function SkuRow({group,data,isAdmin,busy,onLink,onHistory}) {
 export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequest,collectorRequest=defaultCollectorRequest,collectorBridge,onPreparePhoto,onCreateListing}) {
   const [goalsOpen,setGoalsOpen]=useState(false)
   const [data,setData]=useCachedState(request,'manual-supplier-catalog',{products:[],items:[],links:[],sales:[],posted:[],pricing:null,library_ready:false}), [tab,setTab]=useState('added')
-  const [category,setCategory]=useState('all'),[panel,setPanel]=useState(null)
+  const [category,setCategory]=useState('all'),[pricingOpen,setPricingOpen]=useState(false)
   const [search,setSearch]=useState(''), [filter,setFilter]=useState('all'), [page,setPage]=useState(0)
   const [busy,setBusy]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('')
   const [editing,setEditing]=useState(null),[linking,setLinking]=useState(null),[history,setHistory]=useState(null)
   const [historyFilter,setHistoryFilter]=useState('all')
-  const [dressPreview,setDressPreview]=useState(null)
   const [details,setDetails]=useState(null),[toolsOpen,setToolsOpen]=useState(false)
   const openedProduct=useRef(null)
   useEffect(()=>{
@@ -124,20 +123,10 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     return()=>{alive.current=false}
   },[])
   useEffect(()=>{
-    if(busy||editing||linking||history||dressPreview)return
+    if(busy||editing||linking||history)return
     const timer=setInterval(()=>{if(document.visibilityState==='visible')run(load)},15000)
     return()=>clearInterval(timer)
-  },[busy,editing,linking,history,dressPreview])
-  async function countDresses(){
-    const preview=await request('POST',{action:'catalog-preview-dresses'})
-    if(alive.current){setNotice('');setDressPreview(preview)}
-  }
-  async function confirmDresses(){
-    const result=await request('POST',{action:'catalog-remove-dresses',token:dressPreview.token})
-    setDressPreview(null)
-    setNotice(result.removed===1?'1 robe retirée du catalogue.':result.removed+' robes retirées du catalogue.')
-    await load()
-  }
+  },[busy,editing,linking,history])
   useEffect(()=>setPage(0),[tab,search,filter,category])
   // Bibliothèque : catégorie / prix choisis, ajout de références, grille, relevé Dotb.
   const saveMeta=body=>new Promise((resolve,reject)=>run(async()=>{
@@ -145,30 +134,6 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   }))
   const addingRef=useRef(false),[adding,setAdding]=useState(false)
   const [following,setFollowing]=useState(null),[progress,setProgress]=useState('')
-  const verification=useRef(null)
-  const [verifying,setVerifying]=useState(false)
-  async function verifyAll() {
-    const batch=verification.current||{after:null,queued:0,active:0,skipped:0}
-    verification.current=batch
-    setFollowing(null);setProgress('');setVerifying(true)
-    setNotice('Préparation de la vérification des prix et des mesures par taille…')
-    try {
-      do {
-        const page=await request('POST',{action:'library-verify',after:batch.after})
-        batch.queued+=page.queued
-        batch.active+=page.active
-        batch.skipped+=page.skipped
-        batch.after=page.next
-        if(alive.current)setNotice(`Mise en file en cours · ${batch.queued} ajoutées · ${batch.active} déjà en file ou en cours.`)
-      } while(batch.after)
-      verification.current=null
-      if(alive.current)setNotice(<>Fiches SHEIN · {batch.queued} en plus dans la file · {batch.active} déjà en file ou en cours · {batch.skipped} sans correspondance SKU fiable.{' '}
-        <button type="button" className="underline" onClick={()=>{setToolsOpen(true);setTab('collector')}}>Suivre la vérification</button></>)
-    } catch(e) {
-      if(alive.current)setNotice(`Mise en file interrompue après ${batch.queued} ajout(s) confirmé(s). Clique de nouveau sur « Vérification complète » pour reprendre.`)
-      throw e
-    } finally {if(alive.current)setVerifying(false)}
-  }
   useEffect(()=>{
     if(!following)return
     let cancelled=false,timer,attempts=0
@@ -212,13 +177,12 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
       const refs=text.trim().split(/\r?\n/).filter(Boolean)
       if(refs.length===1)setFollowing({reference:refs[0]})
       if(!quiet){setTab('added');setSearch('');setFilter('all');setCategory('all');setPage(0)}
-      setNotice(<>{result.queued?`${result.queued} référence(s) en file pour le robot.`:'Ces références sont déjà dans la file de récupération.'}{' '}
-        <button type="button" className="underline" onClick={()=>{setToolsOpen(true);setTab('collector')}}>Suivre la récupération</button></>)
+      setNotice(result.queued ? result.queued+' référence(s) en file de récupération.' : 'Ces références sont déjà dans la file de récupération.')
       await load()
     }catch(e){if(quiet&&alive.current)setError(e.message);throw e}
     finally{addingRef.current=false;if(alive.current)setAdding(false)}
   }
-  const savePricing=pricing=>run(async()=>{const r=await request('POST',{action:'pricing',pricing});setData(d=>({...d,pricing:r.pricing}));setPanel(null);setNotice('Grille tarifaire enregistrée.')})
+  const savePricing=pricing=>run(async()=>{const r=await request('POST',{action:'pricing',pricing});setData(d=>({...d,pricing:r.pricing}));setPricingOpen(false);setNotice('Grille tarifaire enregistrée.')})
   async function saveObservation() {
     const saved=await request('POST',{...editing,action:'observe'})
     if(editing.sku) {
@@ -263,25 +227,35 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   const withoutSku=data.items.filter(i=>!i.sku).length
   const historyRows=history?.observations.filter(o=>historyFilter==='all'||JSON.stringify([o.size,o.color])===historyFilter)||[]
   return <main className="workspace-page max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
-    <header className="flex flex-wrap justify-between items-center gap-4"><div><h1 className="text-2xl font-bold">Catalogue fournisseur</h1><p className="text-sm text-slate-500 mt-1">Ajoute tes articles avec leur SKU ou leur lien SHEIN.</p></div><div className="flex flex-wrap gap-2">{isAdmin&&data.library_ready&&<><button className={primary} onClick={()=>setPanel(panel==='add'?null:'add')}>+ SKU / liens Shein</button><button type="button" className={button} disabled={busy||adding} title="Relire les prix et les mesures par taille des fiches avec un SKU SHEIN identifié" onClick={()=>run(verifyAll)}>{verifying?'Mise en file…':'Vérification complète'}</button><button type="button" className={button} disabled={busy||adding} onClick={()=>run(countDresses)}>Supprimer les robes sans SKU</button><button className={button} onClick={()=>setPanel(panel==='pricing'?null:'pricing')}>Grille tarifaire</button><a className={button} href="#dressing">Dressing Scalency</a></>}<button className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button><button className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>setToolsOpen(!toolsOpen)}>Outils</button></div></header>
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-2xl font-bold">Catalogue fournisseur</h1>
+      <div className="flex flex-wrap gap-2">
+        {isAdmin&&data.library_ready&&<button type="button" className={button} aria-expanded={pricingOpen} onClick={()=>setPricingOpen(!pricingOpen)}>Grille tarifaire</button>}
+        <button type="button" className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button>
+        <button type="button" className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>{
+          if(toolsOpen&&['collector','sku'].includes(tab))setTab('added')
+          setToolsOpen(!toolsOpen)
+        }}>Outils</button>
+      </div>
+    </header>
+    {isAdmin&&<AddReferencesPanel busy={adding} onAdd={addReferences}/>}
     <details className="rounded-2xl border border-slate-200 bg-white [&[open]>summary]:border-b"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-teal-800">Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
-    {isAdmin&&<div className="flex flex-wrap items-start gap-3"><button className={button} onClick={()=>{setToolsOpen(true);setTab('collector');requestAnimationFrame(()=>document.getElementById('catalog-tools')?.scrollIntoView({block:'start'}))}}>Utiliser Opera GX</button><SheinRobot/></div>}
     {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition par compte</summary>{goalsOpen&&<PreparationGoals/>}</details>}
-    {panel==='add'&&<AddReferencesPanel busy={adding} onAdd={addReferences} onClose={()=>setPanel(null)}/>}
-    {panel==='pricing'&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPanel(null)}/>}
-    {isAdmin&&dressPreview&&<Dialog title="Supprimer les robes sans SKU" close={()=>{setDressPreview(null);setError('')}} busy={busy}>
-      <p>{dressPreview.count===0?'Aucune robe sans SKU dans le catalogue.':dressPreview.count===1?'1 robe sans SKU sera retirée du catalogue.':dressPreview.count+' robes sans SKU seront retirées du catalogue.'}</p>
-      <p className="text-sm text-slate-600">Le contrôle porte sur le SKU SHEIN et les SKU associés. Les ventes et les annonces en ligne sont conservées.</p>
-      {error&&<p role="alert" className="text-sm text-red-800">{error}</p>}
-      <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={()=>run(countDresses)}>Recompter</button>
-      {dressPreview.count>0&&<button type="button" className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-40" disabled={busy} onClick={()=>run(confirmDresses)}>Confirmer la suppression</button>}</div>
-    </Dialog>}
-    {error&&!editing&&!linking&&!dressPreview&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
+    {pricingOpen&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPricingOpen(false)}/>}
+    {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
     {notice&&<p role="status" className="text-sm text-teal-800">{notice} {progress}</p>}
-    {toolsOpen&&<section id="catalog-tools" className="rounded-xl border bg-white p-4 space-y-4"><h2 className="text-sm font-semibold">Récupération et associations</h2><div className="flex flex-wrap gap-2">{[['collector','Connexion Shein'],['sku','Associer les SKU']].map(([key,label])=><button key={key} className={tab===key?primary:button} onClick={()=>{setTab(key);setSearch('');setFilter('all')}}>{label}</button>)}</div><TrackingPeriod period={data.tracking}/></section>}
+    {toolsOpen&&<section id="catalog-tools" className="rounded-xl border bg-white p-4 space-y-4">
+      <h2 className="text-sm font-semibold">Outils du catalogue</h2>
+      <div className="flex flex-wrap items-start gap-2">
+        <button type="button" className={tab==='collector'?primary:button} onClick={()=>{setTab('collector');setSearch('');setFilter('all')}}>{isAdmin?'Utiliser Opera GX':'Connexion SHEIN'}</button>
+        {isAdmin&&<SheinRobot/>}
+        <button type="button" className={tab==='sku'?primary:button} onClick={()=>{setTab('sku');setSearch('');setFilter('all')}}>Associer les SKU</button>
+      </div>
+      {tab==='collector'&&<CollectionManager isAdmin={isAdmin} full request={collectorRequest} bridge={collectorBridge} onCollected={()=>run(load)}/>}
+      <TrackingPeriod period={data.tracking}/>
+    </section>}
     <nav aria-label="Vues des produits" className="workspace-view-tabs">{[['added','Mon catalogue · '+data.products.length],['sold','Vendus · '+data.products.filter(isSold).length],['posted','Postés · '+postedGroups.length],['fluctuations','Fluctuations'],['bestsellers','Meilleures ventes']].map(([key,label])=><button key={key} onClick={()=>{setTab(key);setSearch('');setFilter('all');setCategory('all')}} aria-pressed={tab===key} className={'whitespace-nowrap px-3 py-3 text-sm border-b-2 '+(tab===key?'border-teal-700 text-teal-800 font-semibold':'border-transparent text-slate-500')}>{label}</button>)}</nav>
-    {tab==='collector'&&<section className="space-y-3"><h2 className="font-semibold">Connexion et récupération Shein</h2><CollectionManager isAdmin={isAdmin} full request={collectorRequest} bridge={collectorBridge} onCollected={()=>run(load)}/></section>}
     {tab!=='collector'&&<>
       <div className="workspace-search-row"><input aria-label="Rechercher un produit Shein" value={search} onChange={e=>setSearch(e.target.value)} className={`${input} flex-1 min-w-48`} placeholder="Rechercher un produit ou un SKU…"/>{(productView||tab==='posted')&&<CategoryChips value={category} onChange={setCategory} counts={categoryCounts}/>}{productView&&<select aria-label="Filtrer les produits" value={filter} onChange={e=>setFilter(e.target.value)} className={`${input} sm:!w-auto`}><option value="all">Tous les produits</option><option value="review">À vérifier</option><option value="up">Prix en hausse</option><option value="down">Prix en baisse</option><option value="best">Best-sellers du moment ({hot.size})</option></select>}</div>
       {tab==='fluctuations'&&<p className="text-sm text-gray-500">Variation entre deux prix de même portée et de même couleur. Les prix de fiche et ceux d’une taille précise restent comparés séparément.</p>}
