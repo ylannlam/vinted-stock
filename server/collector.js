@@ -95,10 +95,14 @@ export function preserveSizeReadings(result,prior){
 export function preserveGallery(result,prior){
   if(!prior||prior.supplier_sku?.toLowerCase()!==result.supplier_sku.toLowerCase()||
     (prior.color&&result.color&&prior.color!==result.color))return result
-  return {...result,photos:mergeGalleryPhotos(result.photos,[prior.photo_url],prior.photos)}
+  const existing=mergeGalleryPhotos([prior.photo_url],prior.photos)
+  const combined=mergeGalleryPhotos(result.photos,existing)
+  const subset=result.photos.length<existing.length&&combined.length===existing.length
+  return {...result,photos:subset?mergeGalleryPhotos(existing,result.photos):combined}
 }
 export function validateCollection(body,job,now=Date.now()) {
-  if (!body || typeof body!=='object' || JSON.stringify(body).length>100000) throw new AppError('Fiche récupérée trop volumineuse.')
+  if (!body || typeof body!=='object' || JSON.stringify({...body,photos:undefined}).length>100000 ||
+    JSON.stringify(body.photos||[]).length>1000000) throw new AppError('Fiche récupérée trop volumineuse.')
   const product=sheinProduct(body.supplier_url)
   if(body.selected_size)throw new AppError('Une taille est sélectionnée. Utilise un relevé de variante ou désélectionne-la pour comparer le prix de fiche.',409)
   if (!product || job.expected_supplier_id && product.supplier_id!==job.expected_supplier_id) throw new AppError('La page récupérée ne correspond pas au produit attendu.',409)
@@ -111,7 +115,7 @@ export function validateCollection(body,job,now=Date.now()) {
   const color=clean(body.color,100,'Couleur')
   const missingColor=body.color===''&&body.color_status==='unavailable'&&Boolean(job.expected_sku||job.expected_supplier_id)
   if (!color&&!missingColor) throw new AppError('La couleur de la fiche est illisible. La comparaison de prix reste suspendue.',409)
-  const images=[...new Set((Array.isArray(body.photos)?body.photos:[]).map(sheinPhotoUrl).filter(Boolean))].slice(0,15)
+  const images=mergeGalleryPhotos((Array.isArray(body.photos)?body.photos:[]).map(sheinPhotoUrl).filter(Boolean))
   const sizes=(Array.isArray(body.sizes)?body.sizes:[]).slice(0,50).map(collectedSize).filter(s=>s.size)
   for(const size of sizes)if(size.price!=null)size.price_observed_at=new Date(at).toISOString()
   const details=(Array.isArray(body.details)?body.details:[]).slice(0,50).map(row=>({name:clean(row.name,100,'Détail'),value:clean(row.value,1000,'Valeur')}))

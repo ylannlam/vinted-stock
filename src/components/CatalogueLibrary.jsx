@@ -6,6 +6,7 @@ import {safeUrl,money} from '../lib/fulfillment'
 const date=value=>value?new Date(value).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}):'Pas encore vérifié'
 const button='rounded-lg border px-3 py-2 text-sm bg-white hover:bg-gray-50 disabled:opacity-40'
 export function ProductDetails({product,items,onPreparePhoto,onRefresh,refreshing=false,progress}) {
+  const photos=[...new Set([product.photo_url,...(Array.isArray(product.photos)?product.photos:[])].filter(safeUrl))]
   const sizeCount=product.sizes?.length||0
   const measured=product.sizes?.filter(s=>measuresForSize(product,s.size).length).length||0
   return <div className="space-y-4">{onPreparePhoto&&<button className={button} onClick={onPreparePhoto}>Préparer les photos avec la DA d’un compte</button>}
@@ -18,7 +19,9 @@ export function ProductDetails({product,items,onPreparePhoto,onRefresh,refreshin
       {product.sizes?.length?<div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr className="border-b"><th className="p-2">Taille</th><th className="p-2">Prix SHEIN</th><th className="p-2">Mesures du vêtement</th></tr></thead>
         <tbody>{product.sizes.map(s=><tr key={s.size} className="border-b align-top"><th className="p-2">{s.size}{s.availability==='unavailable'&&<small className="block font-normal">Épuisée</small>}</th><td className="p-2 whitespace-nowrap">{s.price!=null&&s.currency==='EUR'?money(s.price):'Non relevé'}{s.price_observed_at&&<small className="block text-slate-500">{date(s.price_observed_at)}</small>}</td><td className="p-2">{measuresForSize(product,s.size).map(m=>m.name+' : '+m.value).join(' · ')||'Non relevées'}</td></tr>)}</tbody>
       </table></div>:<p className="text-sm text-gray-500">Tailles à récupérer.</p>}</div>
-    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{(product.photos?.length?product.photos:[product.photo_url]).filter(safeUrl).map(url=><a key={url} href={url} target="_blank" rel="noreferrer"><img loading="lazy" decoding="async" src={url} className="w-full aspect-[3/4] rounded-lg object-cover" alt={product.title} referrerPolicy="no-referrer"/></a>)}</div>
+    {photos.length>0&&<section aria-label="Photos du produit"><h3 className="font-semibold text-sm mb-2">Photos ({photos.length})</h3>
+      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{photos.map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer"><img loading="lazy" decoding="async" src={url} className="w-full aspect-[3/4] rounded-lg object-cover" alt={`${product.title||'Article'} · Photo ${i+1} sur ${photos.length}`} referrerPolicy="no-referrer"/></a>)}</div>
+    </section>}
     {product.description&&<div><h3 className="font-semibold text-sm mb-2">Description Shein</h3><p className="text-sm whitespace-pre-wrap text-gray-600">{product.description}</p></div>}
     <div><h3 className="font-semibold text-sm mb-2">Détails du produit</h3>{product.details?.length?<dl className="text-sm divide-y">{product.details.map((d,i)=><div key={i} className="py-2"><dt className="text-gray-500">{d.name}</dt><dd>{d.value}</dd></div>)}</dl>:<p className="text-sm text-gray-500">Aucun détail supplémentaire récupéré.</p>}</div>
     <div><h3 className="font-semibold text-sm mb-2">Ventes reliées · {items.length}</h3>{items.map(item=><div key={item.id} className="border-t py-2 text-sm"><p>{item.title}</p><p className="text-xs text-gray-500">{item.sku} · {item.status==='pending'?'En attente de publication':item.status==='imported'?'Importée depuis Vinted':item.status||'Statut inconnu'} · {money(item.price,item.currency||'EUR')}</p></div>)}{!items.length&&<p className="text-sm text-gray-500">Aucune vente portant ce SKU.</p>}</div>

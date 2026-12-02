@@ -14,5 +14,5 @@ export function mergeGalleryPhotos(...lists){
       if(!found.has(key)||found.get(key).width<width)found.set(key,{url:u.href,width})
     }
   }
-  return [...found.values()].slice(0,15).map(image=>image.url)
+  return [...found.values()].map(image=>image.url)
 }

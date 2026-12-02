@@ -8,6 +8,7 @@ import {clearSelectedSize,collectVariants} from './variants.mjs'
 import {expandProductSection} from './enrich.mjs'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
 import {mergeGalleryPhotos} from './photos.mjs'
+import {collectGallery} from './gallery.mjs'
 import {openOperaTab} from './opera-session.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
@@ -88,21 +89,9 @@ async function readProductDetails(page,first,timings){
   const result=await collectVariants(page,last,timings)
   if(result.error)return result
   if(!result.color)result.color_status='unavailable'
-  result.photos=mergeGalleryPhotos(first.photos,last.photos)
-  // The gallery may load while sizes are being checked. Keep the original
-  // unselected price, and only take photos from the same product and selection.
-  const galleryDeadline=Date.now()+1500
-  do{
-    const snapshot=await page.evaluate(readSheinPage)
-    if(snapshot.error&&snapshot.error!=='price_unreadable')return snapshot
-    if(!snapshot.error){
-      if(snapshot.supplier_url!==last.supplier_url||snapshot.supplier_sku!==last.supplier_sku||
-        (last.color&&snapshot.color&&last.color!==snapshot.color)||(last.color_choice&&snapshot.color_choice!==last.color_choice))return {error:'sku_mismatch'}
-      result.photos=mergeGalleryPhotos(result.photos,snapshot.photos)
-    }
-    if(result.photos.length||Date.now()>=galleryDeadline)break
-    await wait(180)
-  }while(true)
+  const gallery=await collectGallery(page,last,mergeGalleryPhotos(first.photos,last.photos))
+  if(gallery.error)return gallery
+  result.photos=gallery.photos
   return result
 }
 export async function collect(page,job,timings={}) {
@@ -211,7 +200,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.7 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.8 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {
