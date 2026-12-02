@@ -1,0 +1,93 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createClient} from '@supabase/supabase-js'
+import {distribute,allocatePreparations,allocationPool} from './preparation-allocation.js'
+import {preparationList} from './shein-preparations.js'
+import {variantForSize,measuresForSize} from '../src/lib/library.js'
+import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
+
+const now=new Date().toISOString()
+const makeProduct=n=>({id:'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:'SZ'+n,sizes:[{size:'40/42 (L)',availability:'available'}],collection_status:'completed',created_at:now,last_checked_at:now})
+
+test('la ligne SHEIN et le guide se complètent pour la variante choisie, même après édition',()=>{
+ const p={sizes:[{size:'40/42 (L)',measures:[{name:'Buste',value:'98cm'}]},{size:'36 (S)',measures:[{name:'Buste',value:'80 cm'}]}],
+   details:[{name:'Mesures du vêtement',value:'cm'},{name:'Taille (FR) · Taille · Longueur',value:'40/42 · L · 137 cm'},{name:'Taille (FR) · Taille · Longueur',value:'36 · S · 126'}]}
+ assert.equal(variantForSize(p,'L / 40 / 12'),p.sizes[0])
+ assert.deepEqual(measuresForSize(p,'L / 40 / 12'),[{name:'Buste',value:'98 cm'},{name:'Longueur',value:'137 cm'}])
+ assert.equal(variantForSize(p,'UK 40/42'),null)
+ const both={...p,details:[...p.details,{name:'Mesures corps',value:'cm'},{name:'Taille · Hanches',value:'L · 101'}]}
+ assert.deepEqual(measuresForSize(both,'L'),measuresForSize(p,'L'))
+ const copy={description:'Texte écrit à la main.\n\n#robe #chic #femme #soirée'}
+ const update=(fields,size)=>({...fields,...syncDraftMeasures(fields,{size,measures:measuresForSize(p,size)})})
+ const first=update(copy,'L'),same=update(first,'L'),small=update(same,'S')
+ assert.equal(same.description,first.description)
+ assert.match(first.description,/Buste : 98 cm/);assert.match(first.description,/Longueur : 137 cm/)
+ assert.match(small.description,/Buste : 80 cm/);assert.doesNotMatch(small.description,/98 cm|137 cm/)
+ assert.doesNotMatch(update(small,'XS').description,/Mesures|\d+ cm/)
+})
+test('un même compte exclut ses anciennes annonces, une taille ambigüe et les relevés périmés',()=>{
+ const products=Array.from({length:6},(_,i)=>makeProduct(i+1))
+ products[1].last_checked_at='2001-01-01';products[2].sizes=[{size:'S',availability:'available'}];products[3].sizes.push({size:'L (42)',availability:'available'})
+ products[4].uses=3
+ const {pool,skipped}=allocationPool(products,[{sku:'sz1'}],'L')
+ assert.deepEqual(pool.map(p=>p.product.supplier_sku),['SZ6','SZ5'])
+ assert.deepEqual(skipped,{already:1,unverified:1,size:2})
+})
+test('répartir deux articles ajoute deux tâches consultables même avec un brouillon existant, un rejeu ou une pénurie',async t=>{
+ const old=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='fixture'
+ t.after(()=>{if(old===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=old})
+ const account='bobby-alicia',owner={id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'}
+ t.mock.method(globalThis,'fetch',async url=>{
+   assert.match(String(url),/\/accounts/);return Response.json({data:[{id:account,login:'Bobby Alicia',linked:true,agent:{paused:false}}]})
+ })
+ const products=[1,2,3,4,5].map(makeProduct),members=new Set(['1','2','3']),settings=new Map(),tasks=new Map()
+ const response=(data,init)=>Response.json(data,init)
+ const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
+   const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop(),method=init.method,body=init.body?JSON.parse(init.body):null
+   const eq=k=>q.get(k)?.startsWith('eq.')?q.get(k).slice(3):null,inside=k=>(q.get(k)||'').slice(4,-1).split(',')
+   if(table==='vinted_accounts')return response([],{headers:{'content-range':'*/0'}})
+   if(table==='scalency_settings'){
+     const key=eq('id')
+     if(method==='POST'){if(!settings.has(body.id))settings.set(body.id,body);return new Response(null,{status:201})}
+     if(method==='PATCH'){settings.set(key,{id:key,value:body.value});return new Response(null,{status:204})}
+     if(key)return response(settings.get(key)||null)
+     if(q.get('id')?.includes('supplier-catalog-entry:'))return response([...members].map(v=>({id:'supplier-catalog-entry:product:'+v})))
+     if(q.get('id')?.includes('shein-allocation:'))return response([...settings.values()].filter(r=>r.value.status==='pending'))
+     return response([])
+   }
+   if(table==='catalog_products')return response(products.filter(p=>q.has('supplier_id')?inside('supplier_id').includes(p.supplier_id):inside('id').includes(p.id)))
+   if(table==='listing_drafts')return response([{sku:'sz1',catalog_product_id:products[0].id}])
+   if(table==='scalency_records')return response(eq('kind')==='accounts'?[{remote_id:account,login:'Bobby Alicia'}]:[])
+   if(table==='shein_task_counts')return response({[account]:tasks.size})
+   if(table==='shein_preparations'){
+     if(method==='POST'){
+       const rows=Array.isArray(body)?body:[body]
+       if(rows.some(r=>tasks.has(r.id)||[...tasks.values()].some(t=>t.account===r.account&&t.product_id===r.product_id)))return response({code:'23505',message:'duplicate'},{status:409})
+       for(const row of rows)tasks.set(row.id,row)
+       return new Response(null,{status:201})
+     }
+     if(init.method==='HEAD')return new Response(null,{headers:{'content-range':'*/0'}})
+     let rows=[...tasks.values()]
+     if(q.get('id')?.startsWith('in.'))rows=rows.filter(r=>inside('id').includes(r.id))
+     if(eq('account'))rows=rows.filter(r=>r.account===eq('account'))
+     if(q.has('submitted_at'))return response(rows,{headers:{'content-range':'0-1/'+rows.length}})
+     return response(rows)
+   }
+   assert.ok(['scalency_posted_catalog','scalency_lot_entries','shein_preparation_goals','catalog_sku_links'].includes(table),table)
+   return response([])
+ }}})
+ const order={account,quantity:2,size:'L',request_id:'11111111-1111-4111-8111-111111111111'}
+ const result=await distribute(db,owner,order)
+ assert.equal(result.assigned,2);assert.equal(result.missing,0)
+ const queue=await preparationList(db,account)
+ assert.deepEqual(queue.rows.map(r=>r.sku).sort(),['SZ2','SZ3'])
+ assert.equal(queue.total,2);assert.ok(queue.rows.every(r=>r.size_label==='L'&&r.owner_id===owner.id))
+ assert.deepEqual(await distribute(db,owner,order),result);assert.equal(tasks.size,2)
+ await assert.rejects(distribute(db,owner,{...order,quantity:3}),/autre demande/)
+ const next={...order,request_id:'22222222-2222-4222-8222-222222222222'}
+ const shortage=await distribute(db,owner,next);assert.equal(shortage.assigned,0);assert.equal(shortage.missing,2)
+ members.add('4');members.add('5')
+ await allocatePreparations(db,null,null)
+ assert.equal(tasks.size,4)
+ assert.equal((await distribute(db,owner,next)).missing,0)
+})

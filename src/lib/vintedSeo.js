@@ -1,3 +1,4 @@
+import {withMeasures} from './library.js'
 import {tidyListingTitle} from './listingSettings.js'
 
 const bundleSentence='Achat en lot possible, je fais un prix.'
@@ -76,4 +77,12 @@ export function updateSeoDetails(fields,{size,condition,measures}){
   const previousSuffix=' taille '+match[1]
   if(sizeChanged&&fields.title?.endsWith(previousSuffix))return {title:sizedTitle(fields.title.slice(0,-previousSuffix.length),nextSize),description}
   return {description}
+}
+
+export function syncDraftMeasures(fields,facts){
+  if(!facts||!fields.description?.trim())return {}
+  const previous=fields.description.replace(/(?:^|\n)Mesures(?: \(taille [^\n]+\))?\s*:\s*\n(?:[–-] [^\n]+(?:\n|$))+/g,'\n').trim()
+  const adjusted=updateSeoDetails({...fields,description:previous},{size:facts.size,measures:facts.measures})
+  if(adjusted.description)return adjusted
+  return {description:withMeasures(previous,facts).replace(/\s*\|\s*Mesures\s*:\s*voir ci-dessous/gi,'').trim()}
 }

@@ -9,9 +9,9 @@ import {removalPage,removeCatalogDresses} from '../server/catalog-removal.js'
 import {handleLibraryAction,missingRelation} from '../server/library.js'
 
 import {ScalencyError} from '../server/scalency-api.js'
-import {allocatePreparations,preparationGoals,preparationList,taskDetails,taskAction} from '../server/shein-preparations.js'
+import {allocatePreparations,distribute,preparationGoals,preparationList,taskDetails,taskResources,taskAction} from '../server/shein-preparations.js'
 
-export const config = { maxDuration: 60 }
+export const config = { maxDuration: 180 }
 const check = error => { if (error) throw error }
 export default async function handler(req, res) {
   if (!['GET','POST','PATCH'].includes(req.method)) { res.setHeader('Allow','GET, POST, PATCH'); return res.status(405).end() }
@@ -20,8 +20,9 @@ export default async function handler(req, res) {
     if (!auth) return
     const { db,user,role } = auth
     if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0),req.query.stage,role==='admin'?user.id:null))
-    if(req.method==='GET'&&req.query?.view==='task')return res.json(await taskDetails(db,req.query.id))
-    if(req.method==='POST'&&['task-upload','task-submit'].includes(req.body?.action))return res.json(await taskAction(db,req,req.body))
+    if(req.method==='GET'&&req.query?.view==='task')return res.json(await taskDetails(db,req.query.id,req.query.resources!=='lazy'))
+    if(req.method==='GET'&&req.query?.view==='task-resources')return res.json(await taskResources(db,req.query.id))
+    if(req.method==='POST'&&['task-upload','task-submit','task-recheck'].includes(req.body?.action))return res.json(await taskAction(db,req,req.body))
     if(req.method==='GET'&&req.query?.view==='goals'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       return res.json(await preparationGoals(db,user))
@@ -58,6 +59,7 @@ export default async function handler(req, res) {
     }
     if (role!=='admin') throw new AppError('Seul un administrateur peut modifier le catalogue.',403)
     const body=req.body
+    if(req.method==='POST'&&body?.action==='distribute')return res.json(await distribute(db,user,body))
     if(req.method==='POST'&&body?.action==='allocate')return res.json(await allocatePreparations(db,user,body.goals))
     if(body?.action==='library-sync')return res.status(410).json({error:'Ouvre le dressing Scalency pour synchroniser les annonces.'})
     if (!body || typeof body!=='object') throw new AppError('Formulaire invalide.')

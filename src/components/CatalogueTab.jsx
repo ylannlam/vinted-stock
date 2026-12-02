@@ -241,7 +241,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     {isAdmin&&<AddReferencesPanel busy={adding} onAdd={addReferences}/>}
     <details className="rounded-2xl border border-slate-200 bg-white [&[open]>summary]:border-b"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-teal-800">Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
-    {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition par compte</summary>{goalsOpen&&<PreparationGoals/>}</details>}
+    {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartir des articles par compte</summary>{goalsOpen&&<PreparationGoals/>}</details>}
     {pricingOpen&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPricingOpen(false)}/>}
     {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
     {notice&&<p role="status" className="text-sm text-teal-800">{notice} {progress}</p>}

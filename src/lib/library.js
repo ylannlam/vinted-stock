@@ -99,51 +99,86 @@ export const postedStatus=s=>STATUS[s]||s||'Inconnu'
 
 // Guide des tailles Shein lu par le PC : lignes « FR · Taille · Tour de poitrine · … » → « 36 · S · 88 · … ».
 // Le nom est coupé à 100 caractères : la dernière colonne d'un en-tête plus court que ses valeurs est ignorée.
-const SIZE_COLUMNS=/^(fr|eu|uk|us|it|de|es|taille|size|tailles)$/i
-const clean=v=>String(v).trim().replace(/(\d+)\.0\b/g,'$1')
-export function sizeChart(product) {
+const SIZE_COLUMNS=/^(?:fr|eu|uk|us|it|de|es|tailles?|sizes?)(?:\s*\((?:fr|eu|uk|us|it|de|es)\))?$/i
+const garmentUnit=/^(cm|in|inch|inches|pouces?)$/i
+const garmentValue=/^(\d+(?:[.,]\d+)?(?:\s*[-–à~]\s*\d+(?:[.,]\d+)?)?)\s*(cm|inches|inch|in|pouces?)$/i
+function measuredValue(raw,unit=''){
+  const value=String(raw??'').trim().replace(/(\d+)\.0\b/g,'$1')
+  const m=value.match(garmentValue)||(unit&&(value+' '+unit).match(garmentValue))
+  return m?m[1]+' '+m[2].toLowerCase():null
+}
+const alphaSize=/^(?:[2-9]X[SL]|X{1,8}[SL]|[SML])$/
+function sizeTokens(input){
+  let text=String(input??'').normalize('NFKC').trim().toUpperCase()
+  // Vinted labels are international / FR / UK, with a different scale in the last position.
+  text=text.replace(/^([A-Z0-9]+)\s*\/\s*(\d+(?:\/\d+)?)\s*\/\s*\d+$/,(_,alpha,fr)=>alpha+' '+fr)
+  const region=text.match(/\b(UK|US|IT|DE|ES)\b/)?.[1]||'FR'
+  const tokens=text.replace(/(\d)\s*\/\s*(?=\d)/g,'$1/').match(/[A-Z0-9]+(?:\/[A-Z0-9]+)?/g)||[]
+  const alpha=tokens.filter(t=>alphaSize.test(t)).map(t=>t.replace(/^([2-9])X([SL])$/,(_,n,letter)=>'X'.repeat(Number(n))+letter))
+  const numeric=tokens.filter(t=>/^\d+(?:\/\d+)?$/.test(t))
+  const other=tokens.filter(t=>!alphaSize.test(t)&&!numeric.includes(t)&&!['TAILLE','TAILLES','SIZE','FR','EU','UK','US','IT','DE','ES'].includes(t))
+  return {alpha,numeric,region,other}
+}
+function sameSize(a,b){
+  if(a.other.length||b.other.length)return false
+  if(a.alpha.length>1||b.alpha.length>1)return false
+  if(a.alpha.length&&b.alpha.length&&a.alpha[0]!==b.alpha[0])return false
+  const sharedAlpha=a.alpha.length&&a.alpha[0]===b.alpha[0]
+  if(a.numeric.length&&b.numeric.length){
+    if(a.region!==b.region)return false
+    return a.numeric.some(x=>b.numeric.some(y=>x===y||(sharedAlpha&&x.split('/').some(n=>y.split('/').includes(n)))))
+  }
+  return !!sharedAlpha
+}
+export function sizeChart(product){
   const rows=[],details=Array.isArray(product?.details)?product.details:[]
-  const unit=details.find(d=>d?.name==='Mesures du vêtement')?.value?.trim().toLowerCase()
-  if(!['cm','in','inch','inches','pouce','pouces'].includes(unit))return rows
-  for(const d of details) {
-    const head=String(d?.name||'').split(' · ').map(x=>x.trim()),values=String(d?.value||'').split(' · ').map(x=>x.trim())
-    if(head.length<2||values.length<2||!head.some(h=>/^(taille|size)$/i.test(h)))continue
-    const usable=head.length<values.length?head.slice(0,-1):head
-    const labels={},measures=[]
-    usable.forEach((h,i)=>{if(values[i]===undefined||values[i]==='')return;if(SIZE_COLUMNS.test(h))labels[h.toLowerCase()]=values[i];else measures.push({name:h,value:`${clean(values[i])} ${unit}`})})
+  const garment=/^(?:mesures du vêtement|mesures produits?|product measurements)$/i
+  const body=/^(?:mesures (?:du )?corps|mensurations du mannequin|body measurements)$/i
+  const units=new Set(details.filter(d=>garment.test(d?.name?.trim())).map(d=>String(d.value).trim().toLowerCase()))
+  let unit=units.size===1&&!details.some(d=>body.test(d?.name?.trim()))?[...units][0]:null
+  for(const d of details){
+    const title=d?.name?.trim()
+    if(garment.test(title)){unit=String(d.value).trim().toLowerCase();continue}
+    if(body.test(title)){unit=null;continue}
+    if(!garmentUnit.test(unit))continue
+    const head=String(d?.name||'').split(/\s+·\s+/),values=String(d?.value||'').split(/\s+·\s+/)
+    if(head.length<2||values.length<2||!head.some(h=>/^(?:tailles?|sizes?)(?:\s*\(.*\))?$/i.test(h)))continue
+    const usable=head.length<values.length?head.slice(0,-1):head,labels={},measures=[]
+    usable.forEach((h,i)=>{
+      h=h.trim()
+      if(!values[i]?.trim())return
+      if(SIZE_COLUMNS.test(h)){
+        const key=h.toLowerCase().replace(/^(?:tailles?|sizes?)\s*\((\w+)\)$/,'$1')
+        labels[key==='tailles'?'taille':key==='sizes'?'size':key]=values[i].trim()
+      }else{
+        const value=measuredValue(values[i],unit)
+        if(value)measures.push({name:h.replace(/\s*\((?:cm|in|inches|pouces?)\)$/i,''),value})
+      }
+    })
     rows.push({labels,measures})
   }
   return rows
 }
-const sizeTokens=text=>(String(text||'').toUpperCase().match(/[A-Z0-9]+(?:\/[A-Z0-9]+)?/g)||[]).filter(t=>!['TAILLE','SIZE','FR','EU'].includes(t))
-function sameSize(wanted,labels){
-  if(!wanted.length||!labels.length)return false
-  const region=t=>['US','UK','IT','DE'].includes(t)
-  if(wanted.some(t=>/^\d/.test(t))&&wanted.find(region)!==labels.find(region))return false
-  if(wanted.every(t=>labels.includes(t)))return true
-  // A combined French label such as 40/42 (L) can match a row marked L alone.
-  return wanted.length===2&&wanted.some(t=>/^\d+(?:\/\d+)?$/.test(t))&&wanted.some(t=>/^(?:\d?X+[SL]|[SML])$/.test(t))&&labels.every(t=>wanted.includes(t))
-}
-const garmentValue=/^\d+(?:[.,]\d+)?(?:\s*[-–à~]\s*\d+(?:[.,]\d+)?)?\s+(?:cm|in|inch|inches|pouces?)$/i
-export function measuresForSize(product,size) {
-  const wanted=sizeTokens(size)
-  if(!wanted.length)return []
+export function measuresForSize(product,size){
+  if(!String(size??'').trim())return []
   const variant=variantForSize(product,size)
-  const measured=variant?.measures?.filter(m=>m?.name&&garmentValue.test(m.value))
-  if(measured?.length)return measured
-  const matches=sizeChart(product).filter(r=>{
-    const labels=[r.labels.taille,r.labels.size,r.labels.fr,r.labels.eu].flatMap(sizeTokens)
-    return sameSize(wanted,labels)
+  const fromVariant=(Array.isArray(variant?.measures)?variant.measures:[]).map(m=>({name:String(m?.name||'').trim(),value:measuredValue(m?.value)}))
+  const wanted=sizeTokens(variant?.size||size)
+  const matches=sizeChart(product).filter(({labels})=>{
+    const region=wanted.region.toLowerCase(),regional=labels[region]||(region==='fr'?labels.eu:'')
+    return sameSize(wanted,sizeTokens([labels.taille||labels.size,regional&&region.toUpperCase(),regional].filter(Boolean).join(' ')))
   })
-  for(const field of ['fr','eu','taille','size']){
-    if(new Set(matches.map(r=>r.labels[field]?.toUpperCase()).filter(Boolean)).size>1)return []
+  const ambiguous=['fr','eu','taille','size'].some(k=>new Set(matches.map(r=>r.labels[k]?.toUpperCase()).filter(Boolean)).size>1)
+  const seen=new Set(),result=[]
+  for(const m of [...fromVariant,...(ambiguous?[]:matches.flatMap(r=>r.measures))]){
+    const key=m.name.toLocaleLowerCase('fr')
+    if(!key||!m.value||seen.has(key))continue
+    seen.add(key);result.push(m)
   }
-  // Plusieurs guides (ex. haut et bas d'un ensemble) : leurs mesures s'additionnent, sans doublon.
-  const seen=new Set()
-  return matches.flatMap(r=>r.measures).filter(m=>garmentValue.test(m.value)&&!seen.has(m.name.toLowerCase())&&seen.add(m.name.toLowerCase()))
+  return result
 }
 // Caractéristiques utiles à la rédaction (le guide des tailles et le marketing Shein sont retirés).
-const NOT_FOR_LISTING=/^(festivals|mesures du vêtement|unit[ée] des mesures|instructions d'entretien|origine|type)$/i
+const NOT_FOR_LISTING=/^(festivals|mesures du vêtement|mesures produits?|mesures (?:du )?corps|body measurements|product measurements|unit[ée] des mesures|instructions d'entretien|origine|type)$/i
 export function listingFacts(product,size) {
   if(!product)return null
   const details=(Array.isArray(product.details)?product.details:[]).filter(d=>d?.name&&d?.value&&!d.name.includes(' · ')&&!NOT_FOR_LISTING.test(d.name.trim())&&

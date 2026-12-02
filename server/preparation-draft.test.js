@@ -1,0 +1,63 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createClient} from '@supabase/supabase-js'
+import {taskAction,taskDetails} from './shein-preparations.js'
+
+test('du dépôt au brouillon relu, la tâche fixe le SKU, le coloris et les mesures de L, même si le modèle les omet',async t=>{
+  const vars=['ONEPROVIDER_API_KEY','SCALENCY_API_KEY','DOTB_API_TOKEN']
+  const old=vars.map(k=>process.env[k]);vars.forEach(k=>{process.env[k]='fixture'})
+  t.after(()=>vars.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i]}))
+  const id='22222222-2222-4222-8222-222222222222',owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'
+  const product={id:'11111111-1111-4111-8111-111111111111',color:'Noir',title:'Body noir',supplier_sku:'SZFIXTURE',sizes:[
+    {size:'36 (S)',measures:[{name:'Buste',value:'81 cm'}]},{size:'40/42 (L)',measures:[{name:'Buste',value:'98 cm'}]}],
+    details:[{name:'Mesures du vêtement',value:'cm'},{name:'Taille (FR) · Taille · Longueur',value:'40/42 · L · 74 cm'}]}
+  const task={id,owner_id:owner,account:'vt-3',sku:product.supplier_sku,size_label:'L',product_id:product.id}
+  const path=owner+'/'+id+'.png',photo={path,type:'image/png',size:4}
+  let draft=null,ai=0,submits=0
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    const endpoint=new URL(url).pathname
+    if(endpoint.endsWith('/accounts'))return Response.json({data:[{id:task.account,login:'Bobby Alicia',linked:true,agent:{paused:false}}]})
+    assert.match(endpoint,/\/messages$/);ai++
+    const input=JSON.parse(JSON.parse(init.body).messages.at(-1).content.find(b=>b.type==='text').text).fiche_fournisseur
+    assert.deepEqual(input.mesures_produit,['Buste : 98 cm','Longueur : 74 cm']);assert.equal(input.coloris,'Noir');assert.equal(input.taille,'L')
+    return Response.json({model:'fixture',content:[{type:'tool_use',name:'vinted_listing',input:{title:'Body noir',sentences:['Body noir avec bretelles fines.','Le dos présente un détail brodé.'],
+      hashtags:['body','noir','brodé','lingerie','bretelles','dentelle','mode','élégant','femme','soirée','tenue','dos','chic','ajusté','haut'],catalog_id:1835,color_ids:[1],is_dress:false,is_ball_gown:false,mesures_bio:[]}}]})
+  })
+  const json=Response.json.bind(Response)
+  const client=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
+    const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop(),method=init.method
+    if(table==='vinted_accounts')return json([],{headers:{'content-range':'*/0'}})
+    if(table==='shein_preparations')return json(task)
+    if(table==='catalog_product_summary'){assert.equal(q.get('id'),'eq.'+task.product_id);return json(product)}
+    if(table==='catalog_settings'||table==='catalog_product_meta')return json(null)
+    if(table==='shein_preparation_uploads')return json([{path}])
+    if(table==='listing_settings')return json([])
+    if(table==='scalency_settings'){
+      const id=q.get('id')||''
+      if(id==='eq.category-options-fr:1835')return json({value:{at:new Date().toISOString(),options:{catalog:{id:1835,title:'Bodies'},conditions:[{id:2,title:'Très bon état'}],size_groups:[{sizes:[{id:5,title:'L'}]}],package_sizes:[{id:1,title:'Petit'}],attributes:[]}}})
+      return json(id.startsWith('eq.')?null:[])
+    }
+    if(table==='shein_submit_task'){
+      const body=JSON.parse(init.body);submits++;task.submitted_at=new Date().toISOString()
+      draft={id:task.id,owner_id:owner,photos:body.p_photos,state:'draft',version:1,fields:{sku:task.sku,account_id:task.account,size_text:task.size_label,price:body.p_price},catalog_product_id:task.product_id,payload:{}}
+      return json(id)
+    }
+    if(table==='listing_drafts'){
+      if(method==='PATCH'){assert.equal(q.get('version'),'eq.'+draft.version);Object.assign(draft,JSON.parse(init.body))}
+      return json(draft)
+    }
+    if(table==='scalency_records')return json([])
+    throw Error('Unexpected collection '+table)
+  }}})
+  const db={from:client.from.bind(client),rpc:client.rpc.bind(client),storage:{from:()=>({info:async()=>({data:{contentType:photo.type,size:photo.size}}),download:async()=>({data:new Blob(['demo'],{type:photo.type})})})}}
+  const submit=()=>taskAction(db,{headers:{}},{action:'task-submit',id,price:'42.90',photos:[photo],sku:'OTHER',size:'S',measures:[{name:'Fausse',value:'500 cm'}]})
+  const result=await submit()
+  assert.equal(result.status,'review',JSON.stringify(result));assert.ok(result.missing.includes('Marque du compte'))
+  assert.match(result.description,/Buste 98 cm, Longueur 74 cm/);assert.doesNotMatch(result.description,/81 cm|500 cm/)
+  assert.equal(result.description,draft.fields.description);assert.equal(draft.catalog_product_id,product.id);assert.equal(draft.fields.sku,task.sku)
+  const detail=await taskDetails(db,id,false);assert.deepEqual(detail.draft,result);assert.deepEqual(detail.measures.map(x=>x.value),['98 cm','74 cm'])
+  assert.deepEqual(await submit(),result);assert.equal(ai,1);assert.equal(submits,1)
+  draft.payload.batch={status:'running',started:'2000-01-01T00:00:00Z'}
+  assert.equal((await taskDetails(db,id,false)).draft.status,'interrupted')
+  assert.equal((await submit()).status,'review');assert.equal(ai,2);assert.equal(submits,1)
+})

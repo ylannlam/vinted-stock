@@ -5,7 +5,7 @@ import {garmentCategory,generateListingText,listingAiToken,listingFields} from '
 import {readListingSettings} from './listing-settings.js'
 import {applyListingPresets} from '../src/lib/listingSettings.js'
 import {accountBrandIssue,listingColors,quickIssues,vintedCondition,bioCondition,conditionForCatalog} from '../src/lib/scalencyQuick.js'
-import {composeVintedSeo} from '../src/lib/vintedSeo.js'
+import {composeVintedSeo,syncDraftMeasures} from '../src/lib/vintedSeo.js'
 import {listingFacts} from '../src/lib/library.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -43,11 +43,11 @@ export async function saveQuickSize(db,id,input){
 async function accountSize(db,id){
   return checked(await db.from('scalency_settings').select('value').eq('id',sizeKey(id)).maybeSingle())?.value?.size||''
 }
-export async function accountBrand(db,id){
-  await activeAccount(db,id)
+export async function accountBrand(db,id,required=true){
+  if(required)await activeAccount(db,id)
   const name=checked(await db.from('scalency_settings').select('value').eq('id',profileKey(id)).maybeSingle())?.value?.name
-  if(!name)throw new ScalencyError('Renseigne une fois le nom de ta marque pour ce compte.',409)
-  return name
+  if(!name&&required)throw new ScalencyError('Renseigne une fois le nom de ta marque pour ce compte.',409)
+  return name||''
 }
 export async function verifyQuickFields(db,fields,options){
   const brand=await accountBrand(db,fields.account_id)
@@ -55,12 +55,12 @@ export async function verifyQuickFields(db,fields,options){
   const missing=quickIssues(fields,options)
   if(missing.length)throw new ScalencyError('À compléter : '+missing.join(', ')+'.',409)
 }
-async function generateQuickFields(db,req,row,photosFor,settings){
+async function generateQuickFields(db,req,row,photosFor,settings,assignedProduct){
   const {fields}=row
   const photos=row.photos.length<=8?row.photos:[...row.photos.slice(0,6),...row.photos.slice(-2)]
   const [catalogs,source,urls,defaultSize]=await Promise.all([
     listingCatalogs(db),
-    draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku),photosFor(db,photos,300),
+    assignedProduct?{product:assignedProduct}:draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku),photosFor(db,photos,300),
     fields.size_text?'':accountSize(db,fields.account_id)
   ])
   const product=source.product
@@ -108,17 +108,22 @@ export function completeDraftOptions(fields,options){
   return next
 }
 
-export async function prepareQuickDraft(db,user,req,row,photosFor,review){
+export async function prepareQuickDraft(db,user,req,row,photosFor,review,assignedProduct=null){
   const {fields}=row
   if(!/^\d{1,5}(?:[.]\d{1,2})?$/.test(fields.price)||Number(fields.price)<=0||!row.photos.length)throw new ScalencyError('Ajoute les photos et un prix positif.')
-  const [brand,presets]=await Promise.all([accountBrand(db,fields.account_id),readListingSettings(db,fields.account_id)])
+  const [brand,presets]=await Promise.all([accountBrand(db,fields.account_id,!assignedProduct),readListingSettings(db,fields.account_id)])
   const settings={...presets.effective,condition:vintedCondition,package:'Petit',no_brand:false,description_footer:''}
   const batch=row.payload?.batch
   const savedCategory=fields.catalog_id||garmentCategory(fields.title)
   const generated=review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description
     ?{fields:savedCategory===fields.catalog_id?fields:{...fields,catalog_id:savedCategory,size_id:null,item_attributes:[]},
       productId:row.catalog_product_id,model:batch.ai_model}
-    :await generateQuickFields(db,req,row,photosFor,settings)
+    :await generateQuickFields(db,req,row,photosFor,settings,assignedProduct)
+  if(review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description&&(assignedProduct||row.catalog_product_id)){
+    const product=assignedProduct||(await draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku)).product
+    const facts=listingFacts(product,fields.size_text)
+    generated.fields={...generated.fields,...syncDraftMeasures(generated.fields,facts)}
+  }
   let category=generated.fields.catalog_id,options=null
   if(category){
     try{options=await workspaceCategoryOptions(db,category)}
@@ -131,6 +136,7 @@ export async function prepareQuickDraft(db,user,req,row,photosFor,review){
   const safe=listingFields(next,{scalency:true})
   const catalogReview=describeDraftCatalogIssues(safe,options,quickIssues(safe,options))
   const {missing}=catalogReview
+  if(!brand)missing.push('Marque du compte')
   const metadata=review?{payload:{...row.payload,scalency_source:'stock-vinted',batch:{...review(options,missing,safe),...catalogReview,ai_model:generated.model}}}:{}
   const saved=checked(await db.from('listing_drafts').update({...metadata,fields:safe,catalog_product_id:generated.productId,version:row.version+1,updated_at:new Date().toISOString()}).eq('id',row.id).eq('owner_id',user.id).eq('version',row.version).eq('state','draft').select('id,fields,version').maybeSingle())
   if(!saved)throw new ScalencyError('Le brouillon a été modifié. Rouvre-le.',409)

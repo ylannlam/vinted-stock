@@ -12,10 +12,14 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  const product={title:'Robe bleue',sizes:[{size:'L',availability:'available'}],last_checked_at:new Date().toISOString()}
  const row={id:'robe-b',sku:'SKU-B',account:'b',size_label:'L',product}
  let saved=false
+ const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
+ const draft={status:'review',title:'Robe bleue taille L',description:bio,missing:['Catégorie Vinted']}
  globalThis.preparationRequest=async(method,body,query)=>{
-   if(method==='POST'){assert.equal(body.id,row.id);saved=true;return {status:'prepared'}}
+   if(body?.action==='distribute'){assert.equal(body.account,'b');assert.equal(body.quantity,2);assert.equal(body.size,'L');assert.ok(body.request_id);return {account:'b',assigned:2,quantity:2,missing:0}}
+   if(method==='POST'){assert.equal(body.id,row.id);saved=true;return draft}
    const q=new URLSearchParams(query)
-   if(q.get('view')==='task')return {product,price:42,measures:[{name:'Buste',value:'98 cm'}]}
+   if(q.get('view')==='goals')return [{id:'a',login:'Alpha',default_size:'S',target:99},{id:'b',login:'Beta',default_size:'L',target:45}]
+   if(q.get('view')==='task')return {product,price:42,draft:saved?draft:null,measures:[{name:'Buste',value:'98 cm'}]}
    const account=q.get('account')||'a',submitted=q.get('stage')==='submitted'
    const rows=account==='b'&&submitted===saved?[{...row,submitted_at:saved?'2026-12-01':null,draft_status:saved?'review':null}]:[]
    return {account,groups:[{remote_id:'a',login:'Alpha',count:2},{remote_id:'b',login:'Beta',count:saved?0:1}],rows,total:rows.length,submitted:saved?1:0}
@@ -33,20 +37,30 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
    await act(async()=>root.render(createElement(mod.exports.default)))
    await act(async()=>props(document.querySelector('select')).onChange({target:{value:'b'}}))
-   await act(async()=>button('Préparer les photos').click())
-   assert.match(document.body.textContent,/Beta · Taille L · SKU-B/)
-   assert.match(document.body.textContent,/Buste 98 cm/)
-   const target={files:[{name:'robe.jpg',type:'image/jpeg',size:150}],value:''}
-   await act(async()=>props(document.querySelector('input[type=file]')).onChange({target}))
+   assert.match(document.querySelector('.sh-product').textContent,/Beta.*Taille L.*SKU-B/)
+   assert.match(document.querySelector('.sh-measures').textContent,/Buste98 cm/)
+   const frontFile=new File([new Uint8Array(150)],'robe.jpg',{type:'image/jpeg'})
+   const file2=new File([new Uint8Array(150)],'dos.jpg',{type:'image/jpeg'})
+   await act(async()=>props(document.querySelector('.sh-photos')).onDrop({preventDefault(){},stopPropagation(){},dataTransfer:{files:[frontFile,file2],getData:()=>''}}))
+   assert.equal(document.querySelectorAll('.sh-film li').length,2)
+   await act(async()=>document.querySelector('[aria-label="Avancer la photo 2"]').click())
+   assert.equal(document.querySelector('.sh-film img').getAttribute('alt'),'dos.jpg')
    await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
    assert.equal(saved,true)
    assert.equal(props(document.querySelector('select')).value,'b')
-   assert.match(document.body.textContent,/Toutes les tâches de ce compte sont à jour/)
+   assert.equal(document.querySelector('.sh-bio').textContent,bio)
+   assert.match(document.body.textContent,/Brouillon à compléter/)
+   assert.equal(document.querySelector('input[type=file]'),null)
+   await act(async()=>button('Article suivant').click())
+   assert.match(document.body.textContent,/Tous les articles de ce compte sont à jour/)
    await act(async()=>button('Photos déposées').click())
    assert.match(document.body.textContent,/SKU-B/)
-   assert.match(document.body.textContent,/Brouillon à compléter/)
-   await act(async()=>button('Voir la fiche').click())
-   assert.equal(document.querySelector('input[type=file]'),null)
+   await act(async()=>root.render(createElement(mod.exports.PreparationGoals)))
+   await act(async()=>props(document.querySelector('select')).onChange({target:{value:'b'}}))
+   await act(async()=>props(document.querySelector('input[type=number]')).onChange({target:{value:'2'}}))
+   await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
+   assert.match(document.body.textContent,/2 sur 2 ajoutés à la file de Beta/)
+   assert.equal(document.querySelector('.sh-result a').getAttribute('href'),'#alicia/preparations?account=b')
  }finally{
    await act(async()=>root.unmount())
    delete globalThis.window;delete globalThis.document;delete globalThis.preparationRequest;delete globalThis.IS_REACT_ACT_ENVIRONMENT

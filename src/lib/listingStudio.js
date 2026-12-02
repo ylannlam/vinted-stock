@@ -1,3 +1,4 @@
+import {variantForSize} from './library.js'
 export const clothingSizeSuggestions=['XXS','XS','S','M','L','XL','XXL','3XL','Taille unique']
 export const MAX_LISTING_PHOTOS=20
 export const MAX_LISTING_PHOTO_BYTES=8_000_000

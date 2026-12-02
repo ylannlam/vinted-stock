@@ -1,118 +1,176 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {catalogRequest,uploadListingPhoto} from '../lib/api'
-import {validateListingPhoto} from '../lib/listingStudio'
 import {safeUrl} from '../lib/fulfillment'
-import {usePersistedState} from '../lib/usePersistedState'
 import {variantForSize} from '../lib/library'
+import {usePersistedState} from '../lib/usePersistedState'
+import PreparationPhotos from './PreparationPhotos'
+export {default as PreparationGoals} from './PreparationGoals'
 import './SheinPreparations.css'
 
 const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchParams({view,...fields}))
 const post=(action,body)=>catalogRequest('POST',{...body,action})
-const draftStatus={ready:'Brouillon prêt',review:'Brouillon à compléter',error:'Rédaction à reprendre',running:'Rédaction en cours'}
-
-export function PreparationGoals(){
-  const [accounts,setAccounts]=useState([]),[targets,setTargets]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(true),[result,setResult]=useState(null)
-  useEffect(()=>{let live=true;get('goals').then(rows=>{
-    if(live){setAccounts(rows);setTargets(Object.fromEntries(rows.map(a=>[a.id,a.target??0])))}
-  }).catch(e=>live&&setError(e.message)).finally(()=>live&&setBusy(false));return()=>{live=false}},[])
-  async function submit(e){
-    e.preventDefault();setBusy(true);setError('')
-    try{setResult(await post('allocate',{goals:accounts.filter(a=>a.default_size||a.target).map(a=>({account:a.id,target:Number(targets[a.id]||0)}))}))}
-    catch(e){setError(e.message)}finally{setBusy(false)}
-  }
-  return <section className="sh-prep"><h2>Répartir le travail d’Alicia</h2><p>Choisis combien d’annonces préparer à l’avance par compte. Les tâches, les brouillons et les annonces en file sont déjà comptés.</p>
-    <form onSubmit={submit}><div className="sh-goals">{accounts.map(a=>{
-      const r=result?.find(row=>row.account===a.id)
-      return <label key={a.id}><strong>{a.login}</strong><span>{a.default_size?'Taille '+a.default_size:'Taille à régler dans Annonces'}</span>
-        <input aria-label={'Objectif pour '+a.login} type="number" min="0" max="250" step="1" disabled={busy||!a.default_size} value={targets[a.id]??0} onChange={e=>setTargets({...targets,[a.id]:e.target.value})}/>
-        {r?<small>{r.assigned} attribuée(s) · {r.missing} à trouver</small>:a.outstanding>0&&<small>{a.outstanding} à trouver</small>}</label>
-    })}</div><button className="sh-primary" disabled={busy||!accounts.some(a=>a.default_size)}>Répartir les articles</button></form>
-    {busy&&<p role="status">Chargement…</p>}{error&&<p role="alert">{error}</p>}{result&&<p role="status">{result.reduce((n,r)=>n+r.assigned,0)} nouvelle(s) tâche(s). Les références manquantes seront recherchées dans les prochains imports.</p>}
-    <a href="#alicia/preparations">Ouvrir les tâches d’Alicia</a></section>
-}
-
-function sizeState(product,size){
-  const item=variantForSize(product,size)
-  if(item?.availability==='unavailable')return 'Taille épuisée'
-  if(item?.availability!=='available'||!product?.last_checked_at||Date.now()-Date.parse(product.last_checked_at)>36000000||['blocked','failed'].includes(product.collection_status))return 'Disponibilité à revérifier'
+const draftStatus={ready:'Brouillon prêt',review:'Brouillon à compléter',error:'Rédaction à reprendre',running:'Rédaction en cours',interrupted:'Rédaction interrompue',absent:'Brouillon supprimé',transferred:'Transmis'}
+const imageOf=p=>safeUrl(p?.photo_url)||safeUrl(p?.first_photo)||safeUrl(p?.photos?.[0])
+const fileWord=n=>n+' photo'+(n>1?'s':'')
+function sizeState(p,size){
+  const v=variantForSize(p,size)
+  if(v?.availability==='unavailable')return 'Cette taille est épuisée.'
+  const time=Date.parse(p?.last_checked_at)
+  if(v?.availability!=='available'||!Number.isFinite(time)||Date.now()-time>36000000||['blocked','failed'].includes(p?.collection_status))return 'La disponibilité de cette taille doit être revérifiée.'
   return ''
 }
 
-function Task({row,login,onBack,onDone}){
-  const [info,setInfo]=useState(null),[price,setPrice]=useState(''),[files,setFiles]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState('')
-  useEffect(()=>{let live=true;get('task',{id:row.id}).then(r=>{if(live){setInfo(r);setPrice(r.price??'')}}).catch(e=>live&&setError(e.message));return()=>{live=false}},[row.id])
-  function add(incoming){
-    try{const items=Array.from(incoming);items.forEach(validateListingPhoto)
-      if(files.length+items.length>20)throw Error('20 photos maximum.')
-      setFiles([...files,...items]);setError('')
-    }catch(e){setError(e.message)}
-  }
-  async function finish(e){
-    e.preventDefault();if(busy)return;setBusy(true);setError('')
-    try{
-      const photos=[]
-      for(const file of files)photos.push(await uploadListingPhoto(file,body=>post('task-upload',{type:body.type,size:body.size,id:row.id})))
-      const r=await post('task-submit',{id:row.id,price,photos})
-      onDone(r.status==='error'?'Photos enregistrées. Le remplissage est à reprendre dans Annonces.':'Photos enregistrées dans le brouillon du compte.')
-    }catch(e){setError(e.message)}finally{setBusy(false)}
-  }
-  const back=<button type="button" className="sh-back" disabled={busy} onClick={onBack}>← Retour au compte {login}</button>
-  if(!info)return <>{back}<p role={error?'alert':'status'}>{error||'Chargement de la fiche…'}</p></>
-  const warning=sizeState(info.product,row.size_label)
-  const photos=[...new Set([info.product.photo_url,...(info.product.photos||[])].filter(x=>safeUrl(x)))]
-  return <section className="sh-detail">{back}<h2>{info.product.title}</h2><p><strong>{login}</strong> · Taille {row.size_label} · <code>{row.sku}</code></p>
-    <div className="sh-references">{photos.map(url=><a key={url} href={url} target="_blank" rel="noreferrer"><img src={url} alt="Photo de référence SHEIN" loading="lazy"/></a>)}</div>
-    <details><summary>Fond et prompts du compte</summary>{info.background&&<a href={info.background} target="_blank" rel="noreferrer">Ouvrir le fond photo</a>}
-      {info.front&&<p>{info.front}</p>}{info.back&&<p>{info.back}</p>}{!info.front&&!info.back&&!info.background&&<p>Aucun fond ou prompt disponible.</p>}</details>
-    <h3>Mesures pour la bio · {row.size_label}</h3>
-    <p>{info.measures.length?info.measures.map(m=>m.name+' '+m.value).join(' · '):'Aucune mesure relevée pour cette taille.'}</p>
-    {!row.submitted_at&&<form onSubmit={finish}><fieldset disabled={busy||!!warning}><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} onChange={e=>setPrice(e.target.value)}/></label>
-    <label className="sh-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();if(!busy&&!warning)add(e.dataTransfer.files)}}>Dépose tes photos ou choisis les fichiers
-      <input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e=>{add(e.target.files);e.target.value=''}}/></label>
-    {files.map((f,i)=><div key={i}>{i+1}. {f.name} <button type="button" onClick={()=>setFiles(files.filter((_,k)=>k!==i))}>Retirer</button></div>)}
-    <button className="sh-primary" disabled={!files.length}>{busy?'Préparation en cours…':'Enregistrer les photos et rédiger l’annonce'}</button></fieldset></form>}
-    {row.submitted_at?<p>Photos déposées le {new Date(row.submitted_at).toLocaleDateString('fr-FR')}.</p>:warning&&<p role="alert">{warning}</p>}{error&&<p role="alert">{error}</p>}</section>
+function DraftCopy({draft,onRetry,onNext,busy,row}){
+  return <section className="sh-copy" aria-label="Brouillon enregistré">
+    <div className="sh-section-head"><h3>{draftStatus[draft.status]||'Photos enregistrées'}</h3>
+      {row.can_open_draft&&<a href={'#alicia/annonces?'+new URLSearchParams({account:row.account,draft:row.id})}>Modifier le brouillon ↗</a>}</div>
+    {draft.title&&<><h4>Titre enregistré</h4><p className="sh-copy-title">{draft.title}</p></>}
+    {draft.description&&<><h4>Bio enregistrée</h4><p className="sh-bio">{draft.description}</p></>}
+    {!!draft.missing?.length&&<p className="sh-warning">À compléter · {draft.missing.join(' · ')}</p>}
+    {['error','interrupted'].includes(draft.status)&&<button type="button" className="sh-secondary" disabled={busy} onClick={onRetry}>{busy?'Rédaction en cours…':'Reprendre la rédaction'}</button>}
+    {draft.status==='running'&&<p role="status">Les photos sont enregistrées. La bio s’affichera ici après la rédaction.</p>}
+    <button className="sh-primary" type="button" disabled={busy} onClick={onNext}>Article suivant →</button>
+  </section>
 }
 
-export default function SheinPreparations(){
-  const [account,setAccount]=usePersistedState('shein-preparation-account','')
-  const [stage,setStage]=useState('pending'),[page,setPage]=useState(0),[list,setList]=useState(null),[task,setTask]=useState(null)
-  const [revision,setRevision]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState('')
+function AccountResources({id}){
+  const [open,setOpen]=useState(false),[resources,setResources]=useState(null),[error,setError]=useState('')
   useEffect(()=>{
-    let live=true
-    setList(null);setError('')
+    if(!open||resources)return
+    let current=true;setError('')
+    get('task-resources',{id}).then(r=>{if(current)setResources(r)}).catch(e=>{if(current)setError(e.message)})
+    return ()=>{current=false}
+  },[open,id,resources])
+  return <details className="sh-source" onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open)}}><summary>Fond et prompts du compte</summary>
+    {error?<p role="alert">{error}</p>:!resources?<p>Chargement…</p>:<>
+    {safeUrl(resources.background)&&<a href={resources.background} target="_blank" rel="noreferrer">Ouvrir le fond photo ↗</a>}
+    {resources.front&&<><h4>Vue de face</h4><p>{resources.front}</p></>}{resources.back&&<><h4>Vue de dos</h4><p>{resources.back}</p></>}
+    {!resources.front&&!resources.back&&!resources.background&&<p>Aucun fond ou prompt enregistré pour ce compte.</p>}</>}</details>
+}
+function Task({row,login,tray,onLock,onSaved,onNext}){
+  const [info,setInfo]=useState(null),[loadError,setLoadError]=useState(''),[revision,setRevision]=useState(0),[receipt,setReceipt]=useState(null)
+  const [price,setPrice]=useState(tray.price??''),[busy,setBusy]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState('')
+  const [importing,setImporting]=useState(false),[checking,setChecking]=useState(false),[checkSince,setCheckSince]=useState(null)
+  const [,paint]=useState(0),items=useRef(tray.files),locked=useRef(false),live=useRef(true)
+  function change(files){items.current=files;tray.files=files;paint(x=>x+1)}
+  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
+  useEffect(()=>{
+    let current=true
+    get('task',{id:row.id,resources:'lazy'}).then(r=>{if(current){setInfo(r);setLoadError('');setPrice(tray.price??r.price??'');if(r.draft)setReceipt(r.draft)
+      if(checkSince&&Date.parse(r.product.last_checked_at)>checkSince)setCheckSince(null)}})
+      .catch(e=>{if(current)setLoadError(e.message)})
+    return ()=>{current=false}
+  },[row.id,revision,checkSince,tray])
+  useEffect(()=>{
+    if(!checkSince&&receipt?.status!=='running')return
+    const timer=setTimeout(()=>setRevision(n=>n+1),checkSince?10000:6000)
+    return ()=>clearTimeout(timer)
+  },[checkSince,receipt?.status,revision])
+  async function recheck(){
+    setChecking(true);setError('')
+    try{await post('task-recheck',{id:row.id});setCheckSince(Date.now())}
+    catch(e){setError(e.message)}finally{setChecking(false)}
+  }
+  async function finish(e){
+    e?.preventDefault()
+    if(locked.current||importing)return
+    locked.current=true;setBusy(true);onLock(true);setError('')
+    try{
+      let photos=[]
+      if(!row.submitted_at&&!receipt){
+        const entries=items.current.slice()
+        if(!entries.length)throw Error('Ajoute au moins une photo.')
+        let cursor=0,count=entries.filter(a=>a.upload).length
+        const update=()=>{if(live.current)setPhase('Envoi des photos · '+count+' / '+entries.length)}
+        update()
+        const jobs=Array.from({length:Math.min(3,entries.length)},async()=>{
+          while(cursor<entries.length){
+            const item=entries[cursor++]
+            if(item.upload)continue
+            item.upload=await uploadListingPhoto(item.file,body=>post('task-upload',{id:row.id,type:body.type,size:body.size}))
+            count++;update()
+          }
+        })
+        const results=await Promise.allSettled(jobs),failed=results.find(r=>r.status==='rejected')
+        if(failed)throw failed.reason
+        photos=entries.map(item=>item.upload)
+      }
+      setPhase('Rédaction de la bio…')
+      const result=await post('task-submit',{id:row.id,price,photos})
+      if(live.current){setReceipt(result);change([]);onSaved(row,result)}
+    }catch(e){if(live.current)setError(e.message)}finally{locked.current=false;onLock(false);if(live.current){setBusy(false);setPhase('')}}
+  }
+  if(!info)return <section className="sh-focus sh-empty" aria-live="polite">{loadError?<><p role="alert">{loadError}</p><button onClick={()=>setRevision(n=>n+1)}>Réessayer</button></>:'Ouverture de la fiche…'}</section>
+  const warning=sizeState(info.product,row.size_label)
+  const refs=[...new Set([info.product.photo_url,...(info.product.photos||[])].map(safeUrl).filter(Boolean))]
+  const cover=imageOf(info.product),available=info.measures||[]
+  return <article className="sh-focus">
+    <header className="sh-product">{cover&&<a href={cover} target="_blank" rel="noreferrer"><img src={cover} alt="" referrerPolicy="no-referrer"/></a>}
+      <div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
+    {loadError&&<p role="alert">{loadError}</p>}
+    {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
+    <form className="sh-editor" onSubmit={finish}>
+      <PreparationPhotos items={items} change={change} disabled={busy} onImporting={setImporting}/>
+      <div className="sh-measures"><div className="sh-section-head"><h3>Mesures pour la bio</h3><span>Taille {row.size_label}</span></div>
+        {available.length?<dl>{available.map(m=><div key={m.name}><dt>{m.name}</dt><dd>{m.value}</dd></div>)}</dl>:
+        <p>Aucune mesure produit relevée pour cette taille. La bio sera rédigée avec les informations disponibles.</p>}</div>
+      {(warning||!available.length)&&<div className="sh-warning">{warning&&<p>{warning} Tu peux déjà déposer tes photos.</p>}
+        {checkSince?<p role="status">Vérification demandée au robot. La fiche s’actualise automatiquement.</p>:
+        <button type="button" disabled={checking||busy} onClick={recheck}>{checking?'Demande en cours…':'Revérifier cette fiche sur SHEIN'}</button>}</div>}
+      <div className="sh-save"><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} disabled={busy}
+        onChange={e=>{tray.price=e.target.value;setPrice(e.target.value)}}/></label>
+        <button className="sh-primary" disabled={busy||importing||!!warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et rédiger l’annonce'}</button></div>
+    </form>}
+    {error&&<p role="alert">{error}</p>}
+    <details className="sh-source"><summary>Photos SHEIN <span>{refs.length}</span></summary>
+      <div className="sh-references">{refs.map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer"><img src={url} alt={'Vue fournisseur '+(i+1)} loading="lazy" referrerPolicy="no-referrer"/></a>)}</div>
+      {safeUrl(info.product.supplier_url)&&<a href={info.product.supplier_url} target="_blank" rel="noreferrer">Ouvrir la fiche SHEIN ↗</a>}</details>
+    <AccountResources id={row.id}/>
+  </article>
+}
+
+export default function SheinPreparations({initialAccount=''}){
+  const [stored,setStored]=usePersistedState('shein-preparation-account','')
+  const [account,setAccount]=useState(initialAccount||stored),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
+  const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [mobileList,setMobileList]=useState(false),[notice,setNotice]=useState('')
+  const trays=useRef(new Map())
+  useEffect(()=>{if(initialAccount){setAccount(initialAccount);setId('');setStage('pending');setPage(0)}},[initialAccount])
+  useEffect(()=>{
+    let live=true;setError('')
     get('tasks',{account,page:String(page),stage}).then(r=>{
       if(!live)return
       const last=Math.max(0,Math.ceil(r.total/24)-1)
       if(page>last)setPage(last)
-      else setList(r)
-    }).catch(e=>live&&setError(e.message))
+      else{setList({...r,requestAccount:account,page,stage});if(r.account)setStored(r.account)}
+    }).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
-  },[page,account,stage,revision])
-  const selected=list?.groups.find(a=>a.remote_id===list.account)
-  function chooseStage(value){setStage(value);setAccount(list.account);setPage(0);setNotice('')}
-  return <main className="sh-prep sh-work"><header><h1>Préparation des annonces</h1>{!task&&<button onClick={()=>setRevision(n=>n+1)}>Actualiser</button>}</header>
-    {notice&&<p className="sh-notice" role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
-    {task?<Task key={task.row.id} row={task.row} login={task.login} onBack={()=>setTask(null)} onDone={message=>{
-      setAccount(task.row.account);setTask(null);setNotice(message);setRevision(n=>n+1)
-    }}/>:list&&selected?<><div className="sh-toolbar">
-      <label>Compte <select value={selected.remote_id} onChange={e=>{setAccount(e.target.value);setPage(0);setNotice('')}}>
-        {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}</option>)}
-      </select></label>
-      <div className="sh-stages" role="group" aria-label="Étape des photos">
-        <button aria-pressed={stage==='pending'} onClick={()=>chooseStage('pending')}>Photos à préparer <span>{selected.count}</span></button>
-        <button aria-pressed={stage==='submitted'} onClick={()=>chooseStage('submitted')}>Photos déposées <span>{list.submitted}</span></button>
-      </div></div>
-      {list.rows.map(r=>{
-        const image=safeUrl(r.product?.photo_url)||safeUrl(r.product?.first_photo)
-        const warning=!r.submitted_at&&sizeState(r.product,r.size_label)
-        return <article key={r.id} className="sh-row">{image&&<img src={image} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
-          <div><strong>{r.product?.title||r.sku}</strong><p>Taille {r.size_label} · <code>{r.sku}</code></p>
-          {warning&&<small>{warning}</small>}{r.submitted_at&&<time dateTime={r.submitted_at}>Déposées le {new Date(r.submitted_at).toLocaleDateString('fr-FR')}{draftStatus[r.draft_status]&&' · '+draftStatus[r.draft_status]}</time>}</div>
-          {r.can_open_draft?<a href={'#alicia/annonces?'+new URLSearchParams({account:r.account,draft:r.id})}>Ouvrir le brouillon</a>:
-          <button onClick={()=>{setTask({row:r,login:selected.login||selected.remote_id});setNotice('')}}>{r.submitted_at?'Voir la fiche':'Préparer les photos'}</button>}</article>
-      })}
-      {!list.total&&<p className="sh-empty">{stage==='pending'?'Toutes les tâches de ce compte sont à jour.':'Aucune photo déposée pour ce compte.'}</p>}
-      {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={!page} onClick={()=>setPage(page-1)}>Précédent</button> Page {page+1} sur {Math.ceil(list.total/24)} <button disabled={(page+1)*24>=list.total} onClick={()=>setPage(page+1)}>Suivant</button></nav>}</>:
-      list?<p>Aucun compte disponible.</p>:!error&&<p role="status">Chargement…</p>}</main>
+  },[account,page,stage,revision,setStored])
+  const active=list?.account,group=list?.groups.find(a=>a.remote_id===active),login=group?.login||active
+  const loaded=list&&list.requestAccount===account&&list.stage===stage&&list.page===page
+  const rows=loaded?list.rows:[],row=rows.find(r=>r.id===id)||rows[0]
+  if(row&&!trays.current.has(row.id))trays.current.set(row.id,{files:[]})
+  function chooseAccount(value){setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
+  function chooseStage(value){setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
+  function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
+  return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Prépare les photos et le texte de chaque annonce par compte.</p></div>
+    <button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button></header>
+    {error&&<p role="alert">{error}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
+    {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} value={account||active} onChange={e=>chooseAccount(e.target.value)}>
+      {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}</option>)}</select></label>
+      <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
+        <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
+    {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
+    {loaded&&!rows.length&&<div className="sh-empty"><h2>{group?(stage==='pending'?'Tous les articles de ce compte sont à jour.':'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
+      {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
+    {!!rows.length&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
+      <div className="sh-queue-head"><h2>{stage==='pending'?'File du compte':'Articles traités'}</h2><span>{list.total}</span>
+        <button type="button" className="sh-mobile-toggle" aria-expanded={mobileList} onClick={()=>setMobileList(!mobileList)}>{mobileList?'Fermer':'Changer d’article'}</button></div>
+      <div className="sh-queue-body">{rows.map(r=><button type="button" key={r.id} disabled={busy} className="sh-queue-item" aria-pressed={r.id===row.id}
+        onClick={()=>{setId(r.id);setMobileList(false);setNotice('')}}>
+        {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
+        <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
+      {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
+    </aside><Task key={row.id} row={row} login={login} tray={trays.current.get(row.id)} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
+  </main>
 }

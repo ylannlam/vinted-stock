@@ -1,29 +1,28 @@
 import {AppError,isId} from './dotb.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
-import {quickProfiles,prepareQuickDraft} from './scalency-quick.js'
+import {prepareQuickDraft} from './scalency-quick.js'
 import {batchImages,reviewMetadata} from './scalency-batch.js'
 import {listingFields,verifiedPhotos} from './listing-studio-core.js'
 import {ASSET_BUCKET,uploadTarget} from './resources.js'
 import {readPhotos} from './account-photos.js'
 import {salePriceOf,measuresForSize} from '../src/lib/library.js'
+import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
-export async function allocatePreparations(db,user,goals){
-  if(goals!=null&&(!Array.isArray(goals)||!goals.length||goals.length>150||
-    goals.some(x=>typeof x?.account!=='string'||!Number.isInteger(x.target)||x.target<0||x.target>250)||
-    new Set(goals.map(x=>x.account)).size!==goals.length))throw new AppError('Objectif invalide.')
-  if(goals==null&&!check(await db.from('shein_preparation_goals').select('account').gt('outstanding',0).limit(1)).length)return []
-  const health=await readAccountHealth(db)
-  const allowed=health.accounts.filter(a=>a.linked&&!a.block).map(a=>a.id)
-  if(goals?.some(g=>!allowed.includes(g.account)))throw new AppError('Un compte est suspendu ou indisponible. Actualise ses réglages.',409)
-  return check(await db.rpc('shein_allocate',{p_allowed:allowed,p_goals:goals,p_owner:user?.id||null}))
-}
+export {allocatePreparations,distribute} from './preparation-allocation.js'
 export async function preparationGoals(db,user){
-  const [profiles,health,goals]=await Promise.all([quickProfiles(db,user),readAccountHealth(db),db.from('shein_preparation_goals').select('account,target,outstanding')])
-  const enabled=new Set(health.accounts.filter(a=>a.linked&&!a.block).map(a=>a.id))
-  const byId=new Map(check(goals).map(row=>[row.account,row]))
-  return profiles.accounts.filter(a=>enabled.has(a.id)).map(a=>({...a,...byId.get(a.id)}))
+  const [sizes,health,goals,counts,orders]=await Promise.all([
+    db.from('scalency_settings').select('id,value').like('id','listing-size:%').then(check),readAccountHealth(db),
+    db.from('shein_preparation_goals').select('account,target,outstanding').then(check),db.rpc('shein_task_counts').then(check),
+    db.from('scalency_settings').select('value').like('id','shein-allocation:%').eq('value->>status','pending').then(check),
+  ])
+  const sizeById=new Map(sizes.map(r=>[r.id,r.value?.size]))
+  const byId=new Map(goals.map(r=>[r.account,r])),missing=new Map()
+  for(const {value} of orders)missing.set(value.account,(missing.get(value.account)||0)+(value.result?.missing??value.quantity))
+  return health.accounts.filter(a=>a.linked&&!a.block).map(a=>({id:a.id,login:a.login,default_size:sizeById.get('listing-size:'+a.id)||'',
+    ...byId.get(a.id),pending_count:counts[a.id]||0,waiting:(missing.get(a.id)||0)+(byId.get(a.id)?.outstanding||0)}))
+    .sort((a,b)=>a.login.localeCompare(b.login,'fr'))
 }
 
 const getTask=async(db,id)=>{
@@ -39,6 +38,10 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     db.from('scalency_records').select('remote_id,login:payload->>login').eq('kind','accounts').then(check),
     db.rpc('shein_task_counts').then(check)
   ])
+  const known=new Set(accounts.map(a=>a.remote_id))
+  for(const key of new Set([...Object.keys(counts),...(typeof account==='string'&&account&&account.length<=120?[account]:[])])){
+    if(!known.has(key))accounts.push({remote_id:key,login:key})
+  }
   const groups=accounts.map(a=>({...a,count:counts[a.remote_id]||0})).sort((a,b)=>
     Number(b.count>0)-Number(a.count>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
   const selected=groups.find(a=>a.remote_id===account)?.remote_id||groups[0]?.remote_id
@@ -62,21 +65,42 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   }
   return {groups,rows,total:result.count,submitted:submitted?result.count:history.count,account:selected}
 }
-export async function taskDetails(db,id){
+const taskProduct=(db,task)=>db.from('catalog_product_summary').select('*').eq('id',task.product_id).single().then(check)
+const draftByTask=(db,task)=>db.from('listing_drafts').select('*').eq('id',task.id).eq('owner_id',task.owner_id).maybeSingle().then(check)
+const runningFresh=batch=>batch?.status==='running'&&Date.now()-Date.parse(batch.started)<210000
+function receipt(draft){
+  if(!draft)return {saved:true,status:'absent',title:'',description:'',missing:[]}
+  const batch=draft.payload?.batch||{}
+  const status=draft.state!=='draft'?'transferred':batch.status==='running'&&!runningFresh(batch)?'interrupted':batch.status||'interrupted'
+  return {saved:true,status,title:draft.fields?.title||'',description:draft.fields?.description||'',missing:batch.missing||[],started:batch.started||null}
+}
+async function photoResources(db,account){
+  const photo=await readPhotos(db,account)
+  return {background:photo?.account?.original||null,front:photo?.account?.front||'',back:photo?.account?.back||''}
+}
+export async function taskResources(db,id){return photoResources(db,(await getTask(db,id)).account)}
+export async function taskDetails(db,id,includeResources=true){
   const t=await getTask(db,id)
-  const [item,meta,settings,photo]=await Promise.all([
-    db.from('catalog_product_summary').select('*').eq('id',t.product_id).single(),
+  const [item,meta,settings,photo,draft]=await Promise.all([
+    taskProduct(db,t),
     db.from('catalog_product_meta').select('sale_price').eq('product_id',t.product_id).maybeSingle(),
     db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle(),
-    readPhotos(db,t.account).catch(()=>null)
+    includeResources?photoResources(db,t.account).catch(()=>null):null,t.submitted_at?draftByTask(db,t):null
   ])
-  const p={...check(item),...check(meta)}
-  return {sku:t.sku,size:t.size_label,price:salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null,
-    product:p,measures:measuresForSize(p,t.size_label),background:photo?.account?.original||null,
-    front:photo?.account?.front||'',back:photo?.account?.back||''}
+  const p={...item,...check(meta)}
+  return {sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null,
+    product:p,measures:measuresForSize(p,t.size_label),...(photo||{})}
 }
 export async function taskAction(db,req,body){
   const task=await getTask(db,body.id)
+  if(body.action==='task-recheck'){
+    const product=await taskProduct(db,task)
+    if(!/^\d+$/.test(product.supplier_id))throw new AppError('La référence produit SHEIN est manquante.',409)
+    const input=product.supplier_url||'https://fr.shein.com/product-p-'+product.supplier_id+'.html'
+    check(await db.rpc('library_add_references',{p_source:'manual',p_user:task.owner_id,p_refs:[{reference_key:'product:'+product.supplier_id,input,expected_supplier_id:product.supplier_id,expected_sku:task.sku}]}))
+    await notifyCollector(db)
+    return {queued:true}
+  }
   if(body.action==='task-upload'){
     if(task.submitted_at)throw new AppError('Les photos sont déjà enregistrées.',409)
     try{validateListingPhoto(body)}catch(e){throw new AppError(e.message)}
@@ -99,18 +123,21 @@ export async function taskAction(db,req,body){
     check(saved)
   }
   // The task ID is also the ordinary atelier draft ID. Retries reuse it, including after a lost response.
-  const row=check(await db.from('listing_drafts').select('*').eq('id',task.id).eq('owner_id',task.owner_id).maybeSingle())
-  if(!row||row.state!=='draft')return {saved:true}
-  if(row.payload?.batch?.status&&row.payload.batch.status!=='error')return {saved:true,status:row.payload.batch.status}
-  const version=row.version+1,payload={...row.payload,batch:{status:'running',started:new Date().toISOString()}}
+  const row=await draftByTask(db,task)
+  if(!row||row.state!=='draft')return receipt(row)
+  const batch=row.payload?.batch
+  if(['ready','review'].includes(batch?.status)||runningFresh(batch))return receipt(row)
+  const version=row.version+1,payload={...row.payload,batch:{...batch,status:'running',started:new Date().toISOString()}}
   const lock=check(await db.from('listing_drafts').update({version,payload}).eq('id',task.id).eq('version',row.version).eq('state','draft').select('id').maybeSingle())
-  if(!lock)return {saved:true,status:'running'}
+  if(!lock)return receipt(await draftByTask(db,task))
   try{
-    await prepareQuickDraft(db,{id:task.owner_id},req,{...row,fields:listingFields(row.fields,{scalency:true}),version,payload},
-      (client,photos)=>batchImages(client,task.owner_id,photos),reviewMetadata)
-    return {saved:true,status:'prepared'}
-  }catch(e){
-    check(await db.from('listing_drafts').update({version:version+1,payload:{...payload,batch:{status:'error',missing:[String(e.message).slice(0,250)]}}}).eq('id',task.id).eq('version',version))
-    return {saved:true,status:'error'}
+    const product=await taskProduct(db,task)
+    const fields=listingFields({...row.fields,account_id:task.account,sku:task.sku,size_text:task.size_label},{scalency:true})
+    await prepareQuickDraft(db,{id:task.owner_id},req,{...row,fields,version,payload},
+      (client,photos)=>batchImages(client,task.owner_id,photos),reviewMetadata,product)
+  }catch(error){
+    const missing=[String(error.message||'La rédaction a été interrompue.').slice(0,250)]
+    check(await db.from('listing_drafts').update({version:version+1,payload:{...payload,batch:{...payload.batch,status:'error',missing}}}).eq('id',task.id).eq('version',version).eq('state','draft'))
   }
+  return receipt(await draftByTask(db,task))
 }

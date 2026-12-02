@@ -13,7 +13,7 @@ import {bioCondition,conditionForCatalog,withBioCondition} from '../src/lib/scal
 import {listingFacts} from '../src/lib/library.js'
 import {catalogChoices,matchingSize} from '../src/lib/listingStudio.js'
 import {CatalogTemporarilyUnavailable,listingCatalogs,workspaceCategoryOptions} from './scalency-catalogs.js'
-import {updateSeoDetails} from '../src/lib/vintedSeo.js'
+import {updateSeoDetails,syncDraftMeasures} from '../src/lib/vintedSeo.js'
 import {nextHistoryPage} from './scalency-history.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {reschedulePublications} from './scalency-reschedule.js'
@@ -391,20 +391,19 @@ export async function scalencyHandler(req,res,{db,user,role}){
     }
     const row={fields,photos,updated_at:now()}
     const previous=b.version==null?null:await getDraft(db,user,id)
-    if(previous&&previous.fields.size_text!==fields.size_text&&(previous.catalog_product_id||fields.sku)){
-      const source=await draftSource(db,previous.stock_item_id,previous.catalog_product_id,fields.sku)
-      Object.assign(fields,updateSeoDetails(fields,{size:fields.size_text,measures:listingFacts(source.product,fields.size_text)?.measures||[]}))
+    const relink=Object.hasOwn(b,'piece')||Object.hasOwn(b,'product')
+    const refreshMeasures=fields.description&&(
+      previous?.fields.size_text!==fields.size_text||previous?.fields.sku!==fields.sku||previous?.payload?.batch||relink)
+    if(relink||refreshMeasures&&(previous?.catalog_product_id||fields.sku)){
+      const source=await draftSource(db,relink?b.piece:previous?.stock_item_id,relink?b.product:previous?.catalog_product_id,fields.sku)
+      if(relink){row.stock_item_id=source.stock?.id||null;row.catalog_product_id=source.product?.id||null}
+      if(refreshMeasures&&source.product)Object.assign(fields,syncDraftMeasures(fields,listingFacts(source.product,fields.size_text)))
     }
     if(action==='save-review'||previous?.payload?.batch){
       const review=await reviewEditedDraft(db,fields,photos,options)
       const batch={...review,...describeDraftCatalogIssues(fields,options,review.missing)}
       if(previous?.payload?.batch?.ai_model)batch.ai_model=previous.payload.batch.ai_model
       row.payload={...previous?.payload,scalency_source:'stock-vinted',batch}
-    }
-    if(Object.hasOwn(b,'piece')||Object.hasOwn(b,'product')){
-      const source=await draftSource(db,b.piece,b.product,fields.sku)
-      row.stock_item_id=source.stock?.id||null
-      row.catalog_product_id=source.product?.id||null
     }
     let result=b.version==null?await db.from('listing_drafts').insert({payload:{scalency_source:'stock-vinted'},...row,id,owner_id:user.id}).select(draftCols).single():
       await db.from('listing_drafts').update({...row,version:b.version+1}).eq('id',id).eq('owner_id',user.id).eq('state','draft').eq('version',b.version).select(draftCols).maybeSingle()
