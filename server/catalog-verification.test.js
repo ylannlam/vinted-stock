@@ -1,3 +1,4 @@
+import {catalogFixture} from '../tests/manual-catalog-db.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {verificationReference} from '../src/lib/catalogVerification.js'
@@ -39,11 +40,9 @@ test('full verification paginates, skips active SKU and product jobs, and queues
   const batches=[]
   const db={
     from(table){
-      if(table==='catalog_products'){
-        let after=''
-        return {select(){return this},order(){return this},gt(_,id){after=id;return this},
-          limit(n){return {data:products.filter(p=>p.id>after).slice(0,n)}}}
-      }
+      if(table!=='catalog_collection_jobs')return catalogFixture({
+        catalog_products:products,scalency_settings:products.map(p=>({id:'supplier-catalog-entry:product:'+p.supplier_id})),
+      }).from(table)
       assert.equal(table,'catalog_collection_jobs')
       return {select(){return this},in(field,statuses){assert.equal(field,'status');assert.deepEqual(statuses,['queued','running']);return this},
         or(query){return {data:jobs.filter(j=>['queued','running'].includes(j.status)&&[j.reference_key,j.expected_supplier_id,j.product_id].some(value=>value&&query.includes(value)))}}}

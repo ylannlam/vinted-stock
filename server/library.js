@@ -1,3 +1,4 @@
+import {manualProductIds,registerCatalogRefs} from './manual-catalog.js'
 import {randomUUID} from 'node:crypto'
 import {AppError,isId} from './dotb.js'
 import {readDotbItems,normalizeDotbItems} from './catalog.js'
@@ -47,12 +48,12 @@ export function validateMeta(body) {
 export async function verifyCatalogPage(db,user,after) {
   if(after!=null&&!isId(after))throw new AppError('Page de vérification invalide.')
   const pageSize=50
-  let query=db.from('catalog_products').select('id,supplier_id,supplier_url,supplier_sku,last_checked_at,catalog_sku_links(sku)').order('id')
-  if(after)query=query.gt('id',after)
-  const rows=check(await query.limit(pageSize+1))
-  const page=rows.slice(0,pageSize)
+  const ids=(await manualProductIds(db)).filter(id=>!after||id>after)
+  if(!ids.length)return {queued:0,active:0,skipped:0,next:null}
+  const selected=ids.slice(0,pageSize)
+  const page=check(await db.from('catalog_products').select('id,supplier_id,supplier_url,supplier_sku,last_checked_at,catalog_sku_links(sku)').in('id',selected).order('id'))
   const refs=page.map(verificationReference).filter(Boolean)
-  const result={queued:0,active:0,skipped:page.length-refs.length,next:rows.length>pageSize?page.at(-1).id:null}
+  const result={queued:0,active:0,skipped:page.length-refs.length,next:ids.length>pageSize?selected.at(-1):null}
   if(!refs.length)return result
 
   // Automatic jobs can be keyed by SKU while a manual reread uses the product ID.
@@ -80,7 +81,9 @@ export async function handleLibraryAction(db,user,body,{sync=syncDotbLibrary}={}
   if(body.action==='library-add') {
     let refs;try{refs=collectionReferences(body.references,250)}catch(e){throw new AppError(e.message)}
     const source=body.source==='listing'?'listing':'manual'
-    return {queued:check(await db.rpc(refs.length>100?'shein_add_batch':'library_add_references',{p_refs:refs,p_source:source,p_user:user.id})),references:refs.length}
+    const queued=check(await db.rpc(refs.length>100?'shein_add_batch':'library_add_references',{p_refs:refs,p_source:source,p_user:user.id}))
+    if(source==='manual')await registerCatalogRefs(db,refs)
+    return {queued,references:refs.length}
   }
   if(body.action==='library-sync')return sync(db)
   if(body.action==='product-meta') {
@@ -94,19 +97,6 @@ export async function handleLibraryAction(db,user,body,{sync=syncDotbLibrary}={}
     check(await db.from('catalog_settings').update({pricing,updated_by:user.id,updated_at:new Date().toISOString()}).eq('id',true))
     return {saved:true,pricing}
   }
-}
-
-// Données en plus de la bibliothèque : articles postés, grille et état du relevé Dotb.
-export async function readLibraryExtras(db,readPage,offset) {
-  const [posted,settings,sync]=await Promise.all([
-    readPage(head=>db.from('scalency_posted_catalog').select('*',{count:'exact',head}).order('sku').order('id').order('account_id'),offset),
-    offset?{data:null}:db.from('catalog_settings').select('pricing,updated_at').eq('id',true).maybeSingle(),
-    offset?{data:null}:db.from('scalency_sync').select('updated_at,complete').eq('kind','items').maybeSingle(),
-  ])
-  if(settings.error)throw settings.error
-  if(sync.error)throw sync.error
-  return {posted:posted.data,posted_count:posted.count,pricing:settings.data?.pricing||null,
-    dotb_sync:sync.data?{last_completed_at:sync.data.updated_at,running:false,resumable:!sync.data.complete}:null}
 }
 
 // --- Création d'annonce : le SKU retrouve sa fiche Shein (bibliothèque), sinon le PC va la chercher.

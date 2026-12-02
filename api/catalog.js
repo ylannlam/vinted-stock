@@ -3,10 +3,10 @@ import {notifyCollector} from '../server/collector-wake.js'
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
 import { validateObservation, validateSupplierAssociation } from '../server/catalog.js'
-import { readPage } from '../server/pagination.js'
+import {manualProductIds,manualCatalogRows,registerCatalogRefs} from '../server/manual-catalog.js'
 import {readTrackingPeriod} from '../server/tracking.js'
 import {removalPage,removeCatalogDresses} from '../server/catalog-removal.js'
-import {handleLibraryAction,readLibraryExtras,missingRelation} from '../server/library.js'
+import {handleLibraryAction,missingRelation} from '../server/library.js'
 
 import {ScalencyError} from '../server/scalency-api.js'
 import {allocatePreparations,preparationGoals,preparationList,taskDetails,taskAction} from '../server/shein-preparations.js'
@@ -37,33 +37,24 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       if (req.query?.product_id) {
         if (!isId(req.query.product_id)) throw new AppError('Produit invalide.')
+        if(!(await manualProductIds(db)).includes(req.query.product_id))throw new AppError('Cette fiche ne figure pas dans le catalogue fournisseur.',404)
         const { data,error,count } = await db.from('catalog_observations').select('*',{count:'exact'})
           .eq('product_id',req.query.product_id).order('observed_at',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(200)
         check(error); return res.json({ observations:data,count })
       }
       const offset=Number(req.query?.offset || 0)
       if (!Number.isSafeInteger(offset) || offset<0 || offset>1000000) throw new AppError('Page invalide.')
-      // Bibliothèque (vendus + postés + ajoutés). Tant que sa migration n'est pas appliquée,
-      // le catalogue des seuls articles vendus reste affiché comme avant.
-      let library=null
-      try {
-        const [products,links,extras,removals]=await Promise.all([
-          readPage(head=>db.from('scalency_product_library').select('*',{count:'exact',head}).order('created_at',{ascending:false}).order('id'),offset),
-          readPage(head=>db.from('catalog_sku_links').select('*',{count:'exact',head}).order('sku'),offset),
-          readLibraryExtras(db,readPage,offset),
-          removalPage(db,offset),
-        ])
-        library={products,links,extras:{...extras,...removals}}
-      } catch(e) { if(!missingRelation(e))throw e }
-      const [products,items,links,sales,tracking] = await Promise.all([
-        library?library.products:readPage(head=>db.from('catalog_tracked_products').select('*',{count:'exact',head}).order('created_at',{ascending:false}).order('id'),offset),
-        readPage(head=>db.from('scalency_catalog_sales').select('*',{count:'exact',head}).order('id'),offset),
-        library?library.links:readPage(head=>db.from('catalog_tracked_links').select('*',{count:'exact',head}).order('sku'),offset),
-        readPage(head=>db.from('scalency_sales_by_sku').select('*',{count:'exact',head}).order('sku').order('currency'),offset),
-        readTrackingPeriod(db),
+      const ids=await manualProductIds(db)
+      const [rows,removals,settings,tracking]=await Promise.all([
+        manualCatalogRows(db,ids.slice(offset,offset+250)),removalPage(db,offset),
+        offset?{data:null}:db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle(),
+        offset?null:readTrackingPeriod(db),
       ])
-      return res.json({products:products.data,items:items.data,links:links.data,sales:sales.data,tracking,sales_count:sales.count,product_count:products.count,item_count:items.count,link_count:links.count,
-        connected:!!process.env.SCALENCY_API_KEY,sales_only:!library,library_ready:!!library,...(library?library.extras:{posted:[],posted_count:0,pricing:null,dotb_sync:null})})
+      check(settings.error)
+      return res.json({...rows,...removals,tracking,pricing:settings.data?.pricing||null,library_ready:true,
+        product_count:ids.length,item_count:rows.items.length,posted_count:rows.posted.length,
+        link_count:rows.links.length,sales_count:rows.sales.length,
+        sales_only:false,connected:!!process.env.SCALENCY_API_KEY})
     }
     if (role!=='admin') throw new AppError('Seul un administrateur peut modifier le catalogue.',403)
     const body=req.body
@@ -77,7 +68,7 @@ export default async function handler(req, res) {
       const {data,error}=await db.rpc('scalency_create_catalog_product_for_sku',{p_sku:product.sku,p_supplier_id:product.supplier_id,p_supplier_url:product.supplier_url,p_updated:body.updated_at})
       if(error?.message?.includes('link_conflict'))throw new AppError('Cette association a changé. Actualisez avant de recommencer.',409)
       if(error?.message?.includes('sku_missing'))throw new AppError('Ce SKU ne correspond à aucune vente suivie.',409)
-      check(error);return res.json({saved:true,product_id:data})
+      check(error);await registerCatalogRefs(db,collectionReferences(product.supplier_url,1));return res.json({saved:true,product_id:data})
     }
     if (req.method==='POST') {
       try {
@@ -90,7 +81,7 @@ export default async function handler(req, res) {
     if (req.method==='POST' && body.action==='observe') {
       const {product,observation}=validateObservation(body)
       const {data,error}=await db.rpc('record_catalog_observation',{p_product:product,p_observation:observation,p_user:user.id})
-      check(error); return res.json({saved:true,product_id:data})
+      check(error);await registerCatalogRefs(db,collectionReferences(product.supplier_url,1));return res.json({saved:true,product_id:data})
     }
     if (req.method==='POST' && body.action==='sync') throw new AppError('Le catalogue se remplit automatiquement à partir des ventes. L’import de toutes les annonces a été retiré.',410)
     if (req.method==='PATCH' && body.action==='link') {

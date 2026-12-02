@@ -1,10 +1,11 @@
+import {manualProductIds,manualCatalogRows} from './manual-catalog.js'
 import {AppError} from './dotb.js'
 import {readPage} from './pagination.js'
 import {dressRemovalKeys,removalPreview} from '../src/lib/catalogRemoval.js'
 
 // Keep catalog removals separate from sales, observations and live listings.
 // The existing settings table stores one namespaced key per catalog record.
-const prefix='catalog-removed:'
+const prefix='supplier-catalog-removed:'
 const check=result=>{if(result.error)throw result.error;return result.data}
 
 export async function removalPage(db,offset) {
@@ -29,13 +30,11 @@ async function allRows(query) {
 export async function removeCatalogDresses(db,user,body) {
   const confirm=body.action==='catalog-remove-dresses'
   if(confirm&&!/^[a-f0-9]{64}$/.test(body.token||''))throw new AppError('Affiche le nombre de robes avant de confirmer.')
-  const [products,links,posted,removed]=await Promise.all([
-    allRows(()=>db.from('scalency_product_library').select('id,title,category,supplier_sku,linked_skus').order('id')),
-    allRows(()=>db.from('catalog_sku_links').select('product_id,sku').order('sku')),
-    allRows(()=>db.from('scalency_posted_catalog').select('id,account_id,product_id,title,sku').order('account_id').order('id')),
+  const [ids,removed]=await Promise.all([
+    manualProductIds(db),
     allRows(()=>db.from('scalency_settings').select('id').like('id',prefix+'%').order('id')),
   ])
-  const keys=dressRemovalKeys({products,links,posted})
+  const keys=dressRemovalKeys(await manualCatalogRows(db,ids))
   for(const row of removed)keys.delete(row.id.slice(prefix.length))
   const preview=await removalPreview(keys)
   if(!confirm)return preview

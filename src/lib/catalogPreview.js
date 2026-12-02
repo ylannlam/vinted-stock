@@ -2,7 +2,7 @@ import { validateObservation, validateSupplierAssociation } from '../../server/c
 import { collectionReferences,latestCollections } from './collector'
 import {verificationReference} from './catalogVerification.js'
 import {dressRemovalKeys,removalPreview} from './catalogRemoval.js'
-const removedDresses=new Set()
+const removedDresses=new Set(),manualRefs=new Set()
 import {previewPhotos} from './previewPhotos'
 import {sheinBridgePreview} from './sheinOrdersPreview'
 const product={id:'11111111-1111-4111-8111-111111111111',supplier_id:'123456',supplier_url:'https://fr.shein.com/Demo-p-123456.html',title:'Robe midi à fleurs · exemple',supplier_sku:'sz-DEMO',price:18.08,previous_price:19.90,size:'M',color:'Nude',availability:'available',observed_at:new Date().toISOString(),linked_skus:1}
@@ -52,13 +52,18 @@ export async function collectorPreview(method='GET',body) {
   return {queued}
 }
 export async function catalogPreview(method='GET',body,query='') {
+  const selected=products.filter(p=>manualRefs.has('product:'+p.supplier_id)||[p.supplier_sku,...links.filter(l=>l.product_id===p.id).map(l=>l.sku)].some(s=>s&&manualRefs.has('sku:'+s.toLowerCase())))
+  const ids=new Set(selected.map(p=>p.id)),selectedLinks=links.filter(l=>ids.has(l.product_id))
+  const skus=new Set([...selected.map(p=>p.supplier_sku),...selectedLinks.map(l=>l.sku)].filter(Boolean).map(s=>s.toLowerCase()))
+  const matches=r=>ids.has(r.product_id)||skus.has(r.sku?.toLowerCase())
+  const scoped={products:selected,links:selectedLinks,items:items.filter(matches),sales:sales.filter(matches),posted:posted.filter(matches)}
   if(method==='GET' && query.includes('product_id'))return {observations:structuredClone(observations),count:observations.length}
   if(method==='GET'){
-    return structuredClone({products,items,links,sales,tracking,product_count:products.length,item_count:items.length,link_count:links.length,sales_count:sales.length,connected:true,last_sync:new Date().toISOString(),
-      library_ready:true,posted,posted_count:posted.length,removed_keys:[...removedDresses],removed_count:removedDresses.size,pricing,dotb_sync:{last_completed_at:lastDotbSync,running:false,resumable:false}})
+    return structuredClone({...scoped,tracking,product_count:selected.length,item_count:scoped.items.length,link_count:selectedLinks.length,sales_count:scoped.sales.length,connected:true,last_sync:new Date().toISOString(),
+      library_ready:true,posted_count:scoped.posted.length,removed_keys:[...removedDresses],removed_count:removedDresses.size,pricing,dotb_sync:{last_completed_at:lastDotbSync,running:false,resumable:false}})
   }
   if(['catalog-preview-dresses','catalog-remove-dresses'].includes(body.action)){
-    const keys=dressRemovalKeys({products,posted,links})
+    const keys=dressRemovalKeys(scoped)
     for(const key of removedDresses)keys.delete(key)
     const preview=await removalPreview(keys)
     if(body.action==='catalog-preview-dresses')return preview
@@ -67,16 +72,16 @@ export async function catalogPreview(method='GET',body,query='') {
     return {removed:keys.size}
   }
   if(body.action==='library-verify'){
-    const refs=products.map(verificationReference).filter(Boolean)
+    const refs=selected.map(verificationReference).filter(Boolean)
     let queued=0
     for(const ref of refs){
       if(jobs.some(j=>['queued','running'].includes(j.status)&&(j.reference_key===ref.reference_key||j.expected_sku?.toLowerCase()===ref.expected_sku.toLowerCase())))continue
       jobs.unshift({...ref,id:crypto.randomUUID(),status:'queued',created_at:new Date().toISOString()})
       queued++
     }
-    return {queued,active:refs.length-queued,skipped:products.length-refs.length,next:null}
+    return {queued,active:refs.length-queued,skipped:selected.length-refs.length,next:null}
   }
-  if(body.action==='library-add'){const refs=collectionReferences(body.references);return {queued:refs.length,references:refs.length}}
+  if(body.action==='library-add'){const refs=collectionReferences(body.references,250);if(body.source!=='listing')for(const ref of refs)manualRefs.add(ref.reference_key);return {queued:refs.length,references:refs.length}}
   if(body.action==='library-sync'){lastDotbSync=new Date().toISOString();return {done:true,pages:1,items:posted.length}}
   if(body.action==='pricing'){pricing=body.pricing;return {saved:true,pricing}}
   if(body.action==='product-meta'){const p=products.find(p=>p.id===body.product_id);const sale=body.sale_price===''||body.sale_price==null?null:Number(String(body.sale_price).replace(',','.'));Object.assign(p,{category:body.category||null,sale_price:sale});return {saved:true,product_id:p.id,category:p.category,sale_price:p.sale_price}}
@@ -88,13 +93,13 @@ export async function catalogPreview(method='GET',body,query='') {
     const old=links.find(l=>l.sku===valid.sku)
     if(old)Object.assign(old,{product_id:target.id,updated_at:new Date().toISOString()})
     else links.push({sku:valid.sku,product_id:target.id,updated_at:new Date().toISOString()})
-    return {saved:true,product_id:target.id}
+    manualRefs.add('product:'+target.supplier_id);return {saved:true,product_id:target.id}
   }
   if(body.action==='observe'){
     const valid=validateObservation(body);let target=products.find(p=>p.supplier_id===valid.product.supplier_id)
     if(!target){target={...valid.product,id:crypto.randomUUID()};products.push(target)}
     if(!observations.some(o=>o.id===valid.observation.id)){observations.unshift({...valid.observation,product_id:target.id});Object.assign(target,{...valid.observation,id:target.id,previous_price:target.price})}
-    return {saved:true,product_id:target.id}
+    manualRefs.add('product:'+target.supplier_id);return {saved:true,product_id:target.id}
   }
   if(body.action==='link'){const old=links.find(l=>l.sku===body.sku);if(old)Object.assign(old,body);else links.push(body);return {saved:true}}
 }
