@@ -57,14 +57,20 @@ export function readSheinPage(mode) {
     }
     return {description,details}
   }
+  const outsideProduct=node=>Boolean(node.closest?.('aside,[class*="review" i],[id*="review" i],[class*="recommend" i],[id*="recommend" i]'))
+  const colorField=/^(?:couleurs?|colou?rs?|coloris)$/i
+  const colorPrefix=/^(?:couleurs?|colou?rs?|coloris)\s*[:：]\s*/i
   const colors=document.querySelector('[role="radiogroup"][aria-label="Color options"]')
     || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:couleurs?|colou?rs?(?: options)?)$/i.test(e.getAttribute('aria-label')||''))
-  const selectedColor=colors?.querySelector('[aria-checked="true"]')
-  let color=(selectedColor?.getAttribute('aria-label')||selectedColor?.innerText||'').trim()
+    || [...document.querySelectorAll('.product-intro__color,.product-intro__color-choose')].find(e=>e.getClientRects().length&&!outsideProduct(e))
+  const selectedColor=colors?.querySelector('[aria-checked="true"],[aria-pressed="true"],[aria-selected="true"],.product-intro__color-radio_active')
+  let color=(selectedColor?.getAttribute('aria-label')||selectedColor?.getAttribute('title')||selectedColor?.innerText||selectedColor?.querySelector?.('img[alt]')?.alt||'').trim().replace(colorPrefix,'').trim()
+  if(colorField.test(color)||color.length>100)color=''
   if(!color) {
     // Single-color products may have no swatches. Read an explicit, visible color heading;
     // do not guess from recommendations, descriptions, images or hidden product data.
-    const headings=[...document.querySelectorAll('h2,h3,[role="heading"]')].filter(e=>e.getClientRects().length)
+    const headings=[...document.querySelectorAll('h2,h3,[role="heading"]'),
+      ...document.querySelectorAll('.product-intro__color-title,.product-intro__color-name')].filter(e=>e.getClientRects().length&&!outsideProduct(e))
     const values=headings.map(e=>{
       const label=e.getAttribute('aria-label')?.trim()||''
       return label.match(/^(?:couleur|colou?r)\s*[:：]?\s+(.{1,100})$/i)?.[1]
@@ -75,8 +81,31 @@ export function readSheinPage(mode) {
   }
   const descriptionData=mode==='variant'&&color?null:readDescription()
   if(!color) {
-    const values=[...new Set(descriptionData.details.filter(d=>/^(?:couleur|colou?r)$/i.test(d.name)).map(d=>d.value))]
-    if(values.length===1)color=values[0]
+    // Product Details can be outside the Description panel. Trust an independent
+    // table only when its visible SKU row identifies this exact product.
+    const found=new Set()
+    let sawIdentifiedTable=false
+    for(const block of document.querySelectorAll('table,[role="table"],dl,.product-intro__attr-list')){
+      if(!block.getClientRects().length||outsideProduct(block))continue
+      const skus=new Set(),values=new Set()
+      function pair(keyCell,valueCell){
+        if(!keyCell?.getClientRects().length||!valueCell?.getClientRects().length)return
+        const key=keyCell.innerText.trim().replace(/\s*[:：]$/,'').trim(),value=valueCell.innerText.trim()
+        if(/^sku$/i.test(key)&&value)skus.add(value.toLowerCase())
+        if(colorField.test(key)&&value&&value.length<=100)values.add(value)
+      }
+      for(const row of block.querySelectorAll('tr,[role="row"],[role="listitem"],.product-intro__attr-list-item')){
+        if(row.closest('table,[role="table"],dl,.product-intro__attr-list')!==block)continue
+        const cells=row.querySelectorAll(':scope > th,:scope > td,:scope > [role="rowheader"],:scope > [role="cell"]')
+        if(cells.length===2)pair(cells[0],cells[1])
+        else pair(row.querySelector('.product-intro__attr-list-textname'),row.querySelector('.product-intro__attr-list-textval'))
+      }
+      for(const term of block.querySelectorAll('dt'))if(term.nextElementSibling?.matches('dd'))pair(term,term.nextElementSibling)
+      if(skus.size&&values.size)sawIdentifiedTable=true
+      if(skus.size===1&&skus.has(sku.toLowerCase()))for(const value of values)found.add(value)
+    }
+    if(!sawIdentifiedTable)for(const d of descriptionData.details)if(colorField.test(d.name))found.add(d.value)
+    if(found.size===1)color=[...found][0]
   }
   const sizeGroup=document.querySelector('[role="radiogroup"][aria-label="Taille"]')||document.querySelector('[role="radiogroup"][aria-label="Size"]')
     || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:tailles?|sizes?)(?:\s+(?:options?|disponibles?))?$/i.test(e.getAttribute('aria-label')||''))

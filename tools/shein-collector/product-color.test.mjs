@@ -1,0 +1,61 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {chromium} from 'playwright-core'
+import {collect} from './collector.mjs'
+import {readSheinPage} from './extract.mjs'
+import {validateCollection} from '../../server/collector.js'
+
+// Public product references from the report. Prices and measurements are fixtures.
+const fixtures=[
+  {sku:'sz2309147666776887',id:'26551071',field:'Color',color:'Orange',late:false},
+  {sku:'sz251112779117464077',id:'379156296',field:'Couleur',color:'Noir',late:true},
+]
+function spec(sku,field,color){
+  return '<table><tbody><tr><th>'+field+'</th><td>'+color+'</td></tr><tr><th>SKU</th><td>'+sku+'</td></tr></tbody></table>'
+}
+function product(f){
+  const content=spec(f.sku,f.field,f.color)
+  return '<h1>Robe de test</h1><button aria-label="Copier le SKU '+f.sku+'">SKU</button>'+
+    '<strong id="productMainPriceId">20,00 €</strong><section role="radiogroup" aria-label="Taille">'+
+    '<button role="radio" aria-checked="false">S</button><button role="radio" aria-checked="false">L</button></section>'+
+    '<table aria-label="Mesures produits"><tr><th>Taille</th><th>Buste (cm)</th></tr><tr><td>S</td><td>84</td></tr><tr><td>L</td><td>94</td></tr></table>'+
+    '<aside><h2>Couleur : Rose</h2>'+spec('other','Couleur','Rose')+'</aside>'+
+    (f.late?'<button id="info" aria-expanded="false">Détails du produit</button><div id="panel"></div>':
+      '<h2>Product Details</h2><div class="wrapper"><div>'+content+'</div></div>')+
+    '<script>const bs=[...document.querySelectorAll("[role=radio]")];bs.forEach((b,i)=>b.onclick=()=>{bs.forEach(x=>x.setAttribute("aria-checked",String(x===b)));productMainPriceId.textContent=(20+2*i)+",00 €"});'+
+    (f.late?'info.onclick=()=>{info.setAttribute("aria-expanded","true");setTimeout(()=>panel.innerHTML='+JSON.stringify(content)+',1100)};':'')+'</script>'
+}
+test('SKU search saves both product-detail layouts with the exact color, prices and garment measurements',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  try{
+    for(const f of fixtures){
+      const page=await browser.newPage()
+      const url='https://fr.shein.com/Test-p-'+f.id+'.html'
+      await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:
+        r.request().url().includes('/pdsearch/')?'<a href="'+url+'">Robe de test</a>':product(f)}))
+      const job={input:f.sku,expected_sku:f.sku}
+      const result=await collect(page,job)
+      assert.equal(result.error,undefined)
+      const saved=validateCollection(result,job)
+      assert.deepEqual([saved.supplier_id,saved.supplier_sku,saved.color],[f.id,f.sku,f.color])
+      assert.deepEqual(saved.sizes.map(s=>s.price),[20,22])
+      assert.deepEqual(saved.sizes.map(s=>s.measures[0].value),['84 cm','94 cm'])
+      await page.close()
+    }
+  }finally{await browser.close()}
+})
+
+test('ignores reviews, hidden values, unidentified tables and conflicting product colors',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  try{
+    const page=await browser.newPage(),f=fixtures[0]
+    const main='<h1>Robe noire</h1><button aria-label="Copier le SKU '+f.sku+'">SKU</button><strong id="productMainPriceId">20,00 €</strong>'
+    const foreign=spec('different','Couleur','Blanc')
+    const ignored=foreign+'<section class="customer-reviews"><h3>Couleur : Rose</h3>'+spec(f.sku,'Couleur','Rose')+'</section><div hidden>'+spec(f.sku,'Couleur','Bleu')+'</div>'
+    await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:main+ignored}))
+    await page.goto('https://fr.shein.com/Test-p-'+f.id+'.html')
+    assert.equal((await page.evaluate(readSheinPage)).color,'')
+    await page.evaluate(html=>document.body.insertAdjacentHTML('beforeend',html),spec(f.sku,'Couleur','Orange')+spec(f.sku,'Couleur','Vert'))
+    assert.equal((await page.evaluate(readSheinPage)).color,'')
+  }finally{await browser.close()}
+})

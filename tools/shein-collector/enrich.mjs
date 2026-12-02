@@ -12,8 +12,12 @@ export async function expandProductSection({section,expectedId,expectedSku}) {
   const candidates=fromButtons.length?fromButtons:fromText
   const sku=candidates.length===1?candidates[0]:''
   if(id!==expectedId||sku?.toLowerCase()!==expectedSku?.toLowerCase())return {error:'sku_mismatch'}
-  const names=section==='description'?/^(?:description|description du produit)$/i:/^(?:tailles?\s*(?:&|et)\s*mesures?|size\s*(?:&|and)\s*fit|guide des tailles|size guide)$/i
-  const button=[...document.querySelectorAll('button')].find(e=>e.getClientRects().length&&names.test((e.querySelector('.head-left .title')?.innerText||e.innerText.split('\n')[0]).trim())&&(e.getAttribute('aria-expanded')==='false'||e.getAttribute('aria-haspopup')==='dialog'))
+  const names=section==='description'?/^(?:description(?: du produit)?|détails (?:du produit|de l['’]article)|caractéristiques du produit|product (?:details|description))$/i:/^(?:tailles?\s*(?:&|et)\s*mesures?|size\s*(?:&|and)\s*fit|guide des tailles|size guide)$/i
+  const button=[...document.querySelectorAll('button,[role="button"],details > summary')].find(e=>{
+    if(!e.getClientRects().length||e.closest('aside,[class*="review" i],[class*="recommend" i]'))return false
+    const name=e.querySelector('.head-left .title')?.innerText||e.innerText.split('\n')[0]||e.getAttribute('aria-label')||''
+    return names.test(name.trim())&&(e.getAttribute('aria-expanded')==='false'||e.getAttribute('aria-haspopup')==='dialog'||e.matches('details:not([open]) > summary'))
+  })
   if(!button)return {opened:false}
   // Observe before the click so panels rendered synchronously are detected too.
   await new Promise(resolve=>{

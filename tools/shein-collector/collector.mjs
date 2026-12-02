@@ -66,9 +66,16 @@ async function readProductDetails(page,first,timings){
   const id=new URL(first.supplier_url).pathname.match(/-p-(\d+)\.html$/i)?.[1]
   const outcome=await page.evaluate(expandProductSection,{section:'description',expectedId:id,expectedSku:first.supplier_sku})
   if(outcome?.error)return outcome
-  const last=await page.evaluate(readSheinPage)
-  if(last.error)return last
-  if(last.supplier_url!==first.supplier_url||last.supplier_sku!==first.supplier_sku||first.color&&last.color!==first.color)return {error:'sku_mismatch'}
+  const deadline=Date.now()+3200
+  let last
+  for(;;){
+    last=await page.evaluate(readSheinPage)
+    if(last.error)return last
+    if(last.supplier_url!==first.supplier_url||last.supplier_sku!==first.supplier_sku||first.color&&last.color&&last.color!==first.color)return {error:'sku_mismatch'}
+    if(last.color)break
+    if(Date.now()>=deadline)return {error:'color_unreadable',supplier_sku:first.supplier_sku}
+    await wait(180)
+  }
   return collectVariants(page,last,timings)
 }
 export async function collect(page,job,timings={}) {
@@ -169,7 +176,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.3 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.4 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {
