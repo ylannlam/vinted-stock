@@ -99,7 +99,7 @@ export async function handleLibraryAction(db,user,body,{sync=syncDotbLibrary}={}
 // Données en plus de la bibliothèque : articles postés, grille et état du relevé Dotb.
 export async function readLibraryExtras(db,readPage,offset) {
   const [posted,settings,sync]=await Promise.all([
-    readPage(head=>db.from('scalency_posted_catalog').select('*',{count:'exact',head}).order('sku').order('id'),offset),
+    readPage(head=>db.from('scalency_posted_catalog').select('*',{count:'exact',head}).order('sku').order('id').order('account_id'),offset),
     offset?{data:null}:db.from('catalog_settings').select('pricing,updated_at').eq('id',true).maybeSingle(),
     offset?{data:null}:db.from('scalency_sync').select('updated_at,complete').eq('kind','items').maybeSingle(),
   ])

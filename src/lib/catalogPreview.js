@@ -1,6 +1,8 @@
 import { validateObservation, validateSupplierAssociation } from '../../server/catalog'
 import { collectionReferences,latestCollections } from './collector'
 import {verificationReference} from './catalogVerification.js'
+import {dressRemovalKeys,removalPreview} from './catalogRemoval.js'
+const removedDresses=new Set()
 import {previewPhotos} from './previewPhotos'
 import {sheinBridgePreview} from './sheinOrdersPreview'
 const product={id:'11111111-1111-4111-8111-111111111111',supplier_id:'123456',supplier_url:'https://fr.shein.com/Demo-p-123456.html',title:'Robe midi à fleurs · exemple',supplier_sku:'sz-DEMO',price:18.08,previous_price:19.90,size:'M',color:'Nude',availability:'available',observed_at:new Date().toISOString(),linked_skus:1}
@@ -53,7 +55,16 @@ export async function catalogPreview(method='GET',body,query='') {
   if(method==='GET' && query.includes('product_id'))return {observations:structuredClone(observations),count:observations.length}
   if(method==='GET'){
     return structuredClone({products,items,links,sales,tracking,product_count:products.length,item_count:items.length,link_count:links.length,sales_count:sales.length,connected:true,last_sync:new Date().toISOString(),
-      library_ready:true,posted,posted_count:posted.length,pricing,dotb_sync:{last_completed_at:lastDotbSync,running:false,resumable:false}})
+      library_ready:true,posted,posted_count:posted.length,removed_keys:[...removedDresses],removed_count:removedDresses.size,pricing,dotb_sync:{last_completed_at:lastDotbSync,running:false,resumable:false}})
+  }
+  if(['catalog-preview-dresses','catalog-remove-dresses'].includes(body.action)){
+    const keys=dressRemovalKeys({products,posted,links})
+    for(const key of removedDresses)keys.delete(key)
+    const preview=await removalPreview(keys)
+    if(body.action==='catalog-preview-dresses')return preview
+    if(preview.token!==body.token)throw Error('Le catalogue a changé. Recompte les robes avant de confirmer.')
+    for(const key of keys)removedDresses.add(key)
+    return {removed:keys.size}
   }
   if(body.action==='library-verify'){
     const refs=products.map(verificationReference).filter(Boolean)

@@ -5,6 +5,7 @@ import { AppError, isId } from '../server/dotb.js'
 import { validateObservation, validateSupplierAssociation } from '../server/catalog.js'
 import { readPage } from '../server/pagination.js'
 import {readTrackingPeriod} from '../server/tracking.js'
+import {removalPage,removeCatalogDresses} from '../server/catalog-removal.js'
 import {handleLibraryAction,readLibraryExtras,missingRelation} from '../server/library.js'
 
 import {ScalencyError} from '../server/scalency-api.js'
@@ -46,12 +47,13 @@ export default async function handler(req, res) {
       // le catalogue des seuls articles vendus reste affiché comme avant.
       let library=null
       try {
-        const [products,links,extras]=await Promise.all([
+        const [products,links,extras,removals]=await Promise.all([
           readPage(head=>db.from('scalency_product_library').select('*',{count:'exact',head}).order('created_at',{ascending:false}).order('id'),offset),
           readPage(head=>db.from('catalog_sku_links').select('*',{count:'exact',head}).order('sku'),offset),
           readLibraryExtras(db,readPage,offset),
+          removalPage(db,offset),
         ])
-        library={products,links,extras}
+        library={products,links,extras:{...extras,...removals}}
       } catch(e) { if(!missingRelation(e))throw e }
       const [products,items,links,sales,tracking] = await Promise.all([
         library?library.products:readPage(head=>db.from('catalog_tracked_products').select('*',{count:'exact',head}).order('created_at',{ascending:false}).order('id'),offset),
@@ -68,6 +70,8 @@ export default async function handler(req, res) {
     if(req.method==='POST'&&body?.action==='allocate')return res.json(await allocatePreparations(db,user,body.goals))
     if(body?.action==='library-sync')return res.status(410).json({error:'Ouvre le dressing Scalency pour synchroniser les annonces.'})
     if (!body || typeof body!=='object') throw new AppError('Formulaire invalide.')
+    if(req.method==='POST'&&['catalog-preview-dresses','catalog-remove-dresses'].includes(body.action))
+      return res.json(await removeCatalogDresses(db,user,body))
     if(req.method==='POST' && body.action==='supplier') {
       const product=validateSupplierAssociation(body)
       const {data,error}=await db.rpc('scalency_create_catalog_product_for_sku',{p_sku:product.sku,p_supplier_id:product.supplier_id,p_supplier_url:product.supplier_url,p_updated:body.updated_at})

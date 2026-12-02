@@ -13,6 +13,7 @@ import {BestSellerList,ProductDetails} from './CatalogueLibrary'
 import {AddReferencesPanel,CategoryChips,LibraryCard,PostedCard,PricingPanel} from './LibraryParts'
 import {collectorBridge as wakeBridge} from '../lib/collectorBridge'
 import {groupPosted,productCategory,bestSellers} from '../lib/library'
+import {visibleCatalog} from '../lib/catalogRemoval'
 const defaultRequest = (...args) => import('../lib/api').then(m => m.catalogRequest(...args))
 const defaultCollectorRequest = (...args) => import('../lib/api').then(m => m.collectorRequest(...args))
 const input = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-teal-600 bg-white'
@@ -73,6 +74,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   const [busy,setBusy]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('')
   const [editing,setEditing]=useState(null),[linking,setLinking]=useState(null),[history,setHistory]=useState(null)
   const [historyFilter,setHistoryFilter]=useState('all')
+  const [dressPreview,setDressPreview]=useState(null)
   const [details,setDetails]=useState(null),[toolsOpen,setToolsOpen]=useState(false)
   useEffect(()=>{let live=true;if(initialProduct)scalencyQuery('product',{id:initialProduct}).then(p=>{if(live)setDetails(p)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[initialProduct])
   const alive=useRef(true),operation=useRef(false)
@@ -83,12 +85,14 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   },new Map()).values()]
   async function load() {
     const first=await request(), products=[...first.products],items=[...first.items],links=[...first.links],sales=[...(first.sales||[])],posted=[...(first.posted||[])]
-    for(let offset=250;offset<Math.max(first.product_count,first.item_count,first.link_count,first.sales_count||0,first.posted_count||0);offset+=250) {
+    const removedKeys=[...(first.removed_keys||[])]
+    for(let offset=250;offset<Math.max(first.product_count,first.item_count,first.link_count,first.sales_count||0,first.posted_count||0,first.removed_count||0);offset+=250) {
       if(!alive.current)return
       const next=await request('GET',undefined,`?offset=${offset}`)
       products.push(...next.products);items.push(...next.items);links.push(...next.links);sales.push(...(next.sales||[]));posted.push(...(next.posted||[]))
+      removedKeys.push(...(next.removed_keys||[]))
     }
-    if(alive.current)setData({...first,products,items,links,sales,posted})
+    if(alive.current)setData(visibleCatalog({...first,products,items,links,sales,posted},removedKeys))
   }
   async function run(action) {
     if(operation.current)return
@@ -113,10 +117,20 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     return()=>{alive.current=false}
   },[])
   useEffect(()=>{
-    if(busy||editing||linking||history)return
+    if(busy||editing||linking||history||dressPreview)return
     const timer=setInterval(()=>{if(document.visibilityState==='visible')run(load)},15000)
     return()=>clearInterval(timer)
-  },[busy,editing,linking,history])
+  },[busy,editing,linking,history,dressPreview])
+  async function countDresses(){
+    const preview=await request('POST',{action:'catalog-preview-dresses'})
+    if(alive.current){setNotice('');setDressPreview(preview)}
+  }
+  async function confirmDresses(){
+    const result=await request('POST',{action:'catalog-remove-dresses',token:dressPreview.token})
+    setDressPreview(null)
+    setNotice(result.removed===1?'1 robe retirée du catalogue.':result.removed+' robes retirées du catalogue.')
+    await load()
+  }
   useEffect(()=>setPage(0),[tab,search,filter,category])
   // Bibliothèque : catégorie / prix choisis, ajout de références, grille, relevé Dotb.
   const saveMeta=body=>new Promise((resolve,reject)=>run(async()=>{
@@ -243,14 +257,21 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   const withoutSku=data.items.filter(i=>!i.sku).length
   const historyRows=history?.observations.filter(o=>historyFilter==='all'||JSON.stringify([o.size,o.color])===historyFilter)||[]
   return <main className="workspace-page max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
-    <header className="flex flex-wrap justify-between items-center gap-4"><div><h1 className="text-2xl font-bold">Bibliothèque</h1><p className="text-sm text-slate-500 mt-1">Tes articles vendus, postés et à poster : photos, mesures, prix Shein et prix de vente.</p></div><div className="flex flex-wrap gap-2">{isAdmin&&data.library_ready&&<><button className={primary} onClick={()=>setPanel(panel==='add'?null:'add')}>+ SKU / liens Shein</button><button type="button" className={button} disabled={busy||adding} title="Relire les prix et les mesures par taille des fiches avec un SKU SHEIN identifié" onClick={()=>run(verifyAll)}>{verifying?'Mise en file…':'Vérification complète'}</button><button className={button} onClick={()=>setPanel(panel==='pricing'?null:'pricing')}>Grille tarifaire</button><a className={button} href="#dressing">Dressing Scalency</a></>}<button className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button><button className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>setToolsOpen(!toolsOpen)}>Outils</button></div></header>
+    <header className="flex flex-wrap justify-between items-center gap-4"><div><h1 className="text-2xl font-bold">Bibliothèque</h1><p className="text-sm text-slate-500 mt-1">Tes articles vendus, postés et à poster : photos, mesures, prix Shein et prix de vente.</p></div><div className="flex flex-wrap gap-2">{isAdmin&&data.library_ready&&<><button className={primary} onClick={()=>setPanel(panel==='add'?null:'add')}>+ SKU / liens Shein</button><button type="button" className={button} disabled={busy||adding} title="Relire les prix et les mesures par taille des fiches avec un SKU SHEIN identifié" onClick={()=>run(verifyAll)}>{verifying?'Mise en file…':'Vérification complète'}</button><button type="button" className={button} disabled={busy||adding} onClick={()=>run(countDresses)}>Supprimer les robes sans SKU</button><button className={button} onClick={()=>setPanel(panel==='pricing'?null:'pricing')}>Grille tarifaire</button><a className={button} href="#dressing">Dressing Scalency</a></>}<button className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button><button className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>setToolsOpen(!toolsOpen)}>Outils</button></div></header>
     <details className="rounded-2xl border border-slate-200 bg-white [&[open]>summary]:border-b"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-teal-800">Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
     {isAdmin&&<div className="flex flex-wrap items-start gap-3"><button className={button} onClick={()=>{setToolsOpen(true);setTab('collector');requestAnimationFrame(()=>document.getElementById('catalog-tools')?.scrollIntoView({block:'start'}))}}>Utiliser Opera GX</button><SheinRobot/></div>}
     {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition par compte</summary>{goalsOpen&&<PreparationGoals/>}</details>}
     {panel==='add'&&<AddReferencesPanel busy={adding} onAdd={addReferences} onClose={()=>setPanel(null)}/>}
     {panel==='pricing'&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPanel(null)}/>}
-    {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
+    {isAdmin&&dressPreview&&<Dialog title="Supprimer les robes sans SKU" close={()=>{setDressPreview(null);setError('')}} busy={busy}>
+      <p>{dressPreview.count===0?'Aucune robe sans SKU dans le catalogue.':dressPreview.count===1?'1 robe sans SKU sera retirée du catalogue.':dressPreview.count+' robes sans SKU seront retirées du catalogue.'}</p>
+      <p className="text-sm text-slate-600">Le contrôle porte sur le SKU SHEIN et les SKU associés. Les ventes et les annonces en ligne sont conservées.</p>
+      {error&&<p role="alert" className="text-sm text-red-800">{error}</p>}
+      <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={()=>run(countDresses)}>Recompter</button>
+      {dressPreview.count>0&&<button type="button" className="rounded-lg bg-red-700 px-4 py-2 text-sm text-white disabled:opacity-40" disabled={busy} onClick={()=>run(confirmDresses)}>Confirmer la suppression</button>}</div>
+    </Dialog>}
+    {error&&!editing&&!linking&&!dressPreview&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
     {notice&&<p role="status" className="text-sm text-teal-800">{notice} {progress}</p>}
     {toolsOpen&&<section id="catalog-tools" className="rounded-xl border bg-white p-4 space-y-4"><h2 className="text-sm font-semibold">Récupération et associations</h2><div className="flex flex-wrap gap-2">{[['collector','Connexion Shein'],['sku','Associer les SKU']].map(([key,label])=><button key={key} className={tab===key?primary:button} onClick={()=>{setTab(key);setSearch('');setFilter('all')}}>{label}</button>)}</div><TrackingPeriod period={data.tracking}/></section>}
     <nav aria-label="Vues des produits" className="workspace-view-tabs">{[['sold',`Vendus · ${data.products.filter(isSold).length}`],...(data.library_ready?[['posted',`Postés · ${postedGroups.length}`],['added',`À poster · ${data.products.filter(isAdded).length}`]]:[]),['fluctuations','Fluctuations'],['bestsellers','Meilleures ventes']].map(([key,label])=><button key={key} onClick={()=>{setTab(key);setSearch('');setFilter('all');setCategory('all')}} aria-pressed={tab===key} className={'whitespace-nowrap px-3 py-3 text-sm border-b-2 '+(tab===key?'border-teal-700 text-teal-800 font-semibold':'border-transparent text-slate-500')}>{label}</button>)}</nav>
