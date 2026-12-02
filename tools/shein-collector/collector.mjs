@@ -200,7 +200,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.8 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.9 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {

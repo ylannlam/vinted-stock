@@ -1,0 +1,124 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createClient} from '@supabase/supabase-js'
+import {checkVariant,ruleDefaults} from '../src/lib/sheinRules.js'
+import {recordCollection,attachObservations} from './shein-quotes.js'
+import {normalizeRules,reserveTrial} from './shein-rule-store.js'
+import {guardSupplierSend} from './shein-publication-guard.js'
+import {runLotEntry} from './scalency-lots.js'
+import {readSheinPage} from '../tools/shein-collector/extract.mjs'
+
+const now=Date.now(),stamp=new Date(now).toISOString()
+const size=(name,price,at=stamp)=>({size:name,availability:'available',price,currency:'EUR',price_observed_at:at})
+const product=(sizes,extra={})=>({id:'10000000-0000-4000-8000-000000000001',supplier_id:'111',supplier_sku:'SZ-1',title:'Robe bleue',color:'Bleu',collection_status:'completed',price_scope:'product',last_checked_at:stamp,observed_at:stamp,sizes,...extra})
+const record=(p,s)=>checkVariant(p,s,{now}).reason
+function database(){
+ const settings=new Map(),observations=[],tasks=[],drafts=[]
+ const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
+   const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop(),method=init.method
+   const eq=k=>q.get(k)?.slice(3),body=init.body?JSON.parse(init.body):null
+   if(table==='catalog_observations')return Response.json(observations)
+   if(table==='catalog_collection_jobs')return Response.json([{id:'recheck-already-queued'}])
+   if(table==='shein_preparations'||table==='listing_drafts')return Response.json(table==='listing_drafts'?drafts:tasks)
+   assert.equal(table,'scalency_settings')
+   if(method==='POST'){
+     for(const row of Array.isArray(body)?body:[body]){
+       if(settings.has(row.id)){
+         if((new Headers(init.headers).get('prefer')||'').includes('ignore-duplicates'))continue
+         return Response.json({code:'23505',message:'duplicate'},{status:409})
+       }
+       settings.set(row.id,row)
+     }
+     return new Response(null,{status:201})
+   }
+   if(method==='PATCH'){
+     const id=eq('id'),old=settings.get(id)
+     if(old?.value.revision!==eq('value->>revision'))return Response.json(null)
+     settings.set(id,{id,...body});return Response.json({id})
+   }
+   if(q.get('id')?.startsWith('eq.'))return Response.json(settings.get(eq('id'))||null)
+   const prefix=q.get('id').slice(5,-1)
+   return Response.json([...settings.values()].filter(r=>r.id.startsWith(prefix)))
+ }}})
+ return {db,observations,tasks,drafts}
+}
+test('5 € exactement passe, un centime au-delà bloque indépendamment la hausse et le surcoût de taille',()=>{
+ const l=size('40/42 (L)',23);l.price_record={first:1800,at:stamp}
+ const p=product([size('M',18),l,size('Curvy',5),{...size('S',7),availability:'unavailable'}])
+ assert.equal(record(p,'L'),undefined)
+ l.price=23.01;assert.equal(record(p,'L'),'history')
+ delete l.price_record;assert.equal(record(p,'L'),'spread');assert.equal(record(p,'M'),undefined)
+ l.price=35;p.sizes[0].price=15;assert.equal(record(p,'L'),'spread');assert.equal(record(p,'M'),undefined)
+ l.price=19;assert.equal(record(p,'L'),undefined)
+})
+test('un prix absent, périmé, d’un autre coloris ou une tranche personnalisée ne deviennent jamais un prix de taille',()=>{
+ const m=size('M',18),p=product([m,size('L',17)],{price:6})
+ m.price=null;assert.equal(record(p,'M'),'unverified');assert.equal(record(p,'L'),'unverified')
+ m.price=18;m.price_observed_at=new Date(now-3*3600000).toISOString()
+ assert.equal(record(p,'M'),undefined);assert.equal(checkVariant(p,'M',{now,stage:'publication'}).reason,'unverified')
+ m.quote_color='Noir';assert.equal(record(p,'M'),'unverified')
+ m.quote_color='Bleu';const rules=normalizeRules({...ruleDefaults,maxCost:20,minCoefficient:2,categories:{robe:{maxCost:17}}})
+ assert.equal(checkVariant(p,'M',{now,rules,salePrice:50}).reason,'ceiling')
+ delete rules.categories.robe;assert.equal(checkVariant(p,'M',{now,rules,salePrice:35.99}).reason,'margin')
+ assert.equal(checkVariant(p,'M',{now,rules,salePrice:36}).reason,undefined)
+ assert.equal(checkVariant(p,'L',{now,exclusions:[{sku:'sz-1',color:'bleu'}]}).reason,'excluded')
+ assert.equal(checkVariant(p,'L',{now,exclusions:[{sku:'sz-1',color:'noir'}]}).reason,undefined)
+ assert.equal(checkVariant(p,'L',{now,exclusions:[{sku:'sz-1',until:'2000-01-01'}]}).reason,undefined)
+})
+test('le premier prix survit aux hausses cumulées, tailles retirées, changements de coloris et relectures',async()=>{
+ const {db}=database()
+ const time=n=>new Date(now+n*3600000).toISOString()
+ let prior=null
+ async function capture(color,values,n){
+   const t=time(n),p=product(values.map(([name,price])=>size(name,price,t)),{color,observed_at:t,last_checked_at:t})
+   prior=await recordCollection(db,p,prior)
+   return prior.sizes[0]
+ }
+ await capture('Bleu',[['L',18]],0)
+ await capture('Bleu',[['40/42 (L)',20]],1)
+ const high=await capture('Bleu',[['L',26]],2)
+ assert.equal(high.price_record.first,1800);assert.equal(high.confirm_price,true)
+ assert.equal((await capture('Bleu',[['L',26]],3)).confirm_price,false)
+ await capture('Bleu',[['S',8]],4)
+ assert.equal((await capture('Noir',[['L',40]],5)).price_record.first,4000)
+ const low=await capture('Bleu',[['L',21]],6);assert.equal(low.price_record.first,1800);assert.equal(low.price_alert,undefined)
+ const p=product([size('40/42 (L)',23.01)])
+ const historic=attachObservations(p,[{product_id:p.id,color:'Noir',size:'L',price:5,observed_at:time(-3)},{product_id:p.id,color:'Bleu',size:'L',price:18,observed_at:time(-2)}])
+ assert.equal(record(historic,'L'),'history')
+})
+test('deux comptes peuvent tester une nouveauté malgré les clics simultanés, puis la vente lève le plafond',async()=>{
+ const {db,tasks}=database(),p=product([size('L',18)])
+ const results=await Promise.all(['a','b','c','d'].map(account=>reserveTrial(db,p,account,2)))
+ assert.equal(results.filter(Boolean).length,2)
+ const winners=['a','b','c','d'].filter((_,i)=>results[i]);tasks.push(...winners.map(account=>({account})))
+ assert.equal(await reserveTrial(db,p,winners[0],2),true)
+ assert.equal(await reserveTrial(db,p,'z',2),false)
+ assert.equal(await reserveTrial(db,{...p,sold:true},'z',2),true)
+})
+test('un envoi unitaire ou en lot est arrêté avant Scalency et conserve le brouillon',async()=>{
+ const {db}=database(),p=product([size('M',15),size('L',35)])
+ const row={id:'draft',fields:{size_text:'L',sku:'SZ-1',price:'64.90',description:'Mesures : 98 cm'},photos:['cover']}
+ const snapshot=structuredClone(row),guard=()=>guardSupplierSend(db,row,{product:p,stock:null})
+ await assert.rejects(guard,/Envoi en pause.*35,00.*15,00/)
+ let sent=false,finished
+ await runLotEntry({prepare:guard,authorizeSend:()=>true,publish:()=>{sent=true},finish:(...args)=>{finished=args}})
+ assert.equal(sent,false);assert.equal(finished[0],'failed');assert.match(finished[1],/Envoi en pause/)
+ assert.deepEqual(row,snapshot)
+ row.fields.size_text='M';await guard()
+})
+
+test('un montant numérique accompagné d’une condition promotionnelle reste illisible pour le robot',()=>{
+ const oldDocument=Object.getOwnPropertyDescriptor(globalThis,'document'),oldLocation=Object.getOwnPropertyDescriptor(globalThis,'location')
+ const box={innerText:''},node={innerText:'15,00 €',getAttribute:()=>'',parentElement:box}
+ try{
+   Object.defineProperty(globalThis,'location',{configurable:true,value:new URL('https://fr.shein.com/Robe-p-111.html')})
+   Object.defineProperty(globalThis,'document',{configurable:true,value:{body:{innerText:'SKU: sz111'},title:'Robe',querySelector:()=>({innerText:'Robe'}),querySelectorAll:()=>[],getElementById:()=>node}})
+   for(const badge of ['Après coupon','Prix membre','À partir de','Avec le code PERSONNEL']){
+     box.innerText='15,00 € '+badge
+     assert.deepEqual(readSheinPage(),{error:'price_unreadable'})
+   }
+ }finally{
+   if(oldDocument)Object.defineProperty(globalThis,'document',oldDocument);else delete globalThis.document
+   if(oldLocation)Object.defineProperty(globalThis,'location',oldLocation);else delete globalThis.location
+ }
+})

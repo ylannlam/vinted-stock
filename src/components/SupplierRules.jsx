@@ -1,0 +1,70 @@
+import {useEffect,useState} from 'react'
+import {catalogRequest} from '../lib/api'
+import {CATEGORIES} from '../lib/library'
+import {reasonLabels} from '../lib/sheinRules'
+import {parisDay} from '../lib/publications'
+
+export function Shortage({order}){
+  if(!order?.missing)return null
+  return <details className="sh-shortage"><summary>{order.assigned} attribués · {order.missing} à compléter</summary>
+    {Object.entries(order.skipped||{}).filter(([,n])=>n>0).map(([key,n])=><details key={key}><summary>{reasonLabels[key]||key} · {n}</summary>
+      <ul>{(order.reasons?.[key]||[]).map((p,i)=><li key={i}><code>{p.sku}</code>{p.detail&&p.detail!==reasonLabels[key]?' · '+p.detail:''}</li>)}</ul>
+      {n>(order.reasons?.[key]?.length||0)&&<small>{n-(order.reasons?.[key]?.length||0)} autres références</small>}</details>)}
+    {!Object.values(order.skipped||{}).some(Boolean)&&<small>Catalogue insuffisant pour compléter la demande.</small>}
+  </details>
+}
+export function ProductExclusion({product}){
+  const [until,date]=useState(''),[busy,lock]=useState(false),[message,status]=useState('')
+  const sku=product.supplier_sku
+  if(!sku)return null
+  async function exclude(color){
+    lock(true)
+    try{
+      await catalogRequest('POST',{action:'supplier-exclusion',sku,color,until})
+      status('Exclusion enregistrée pour '+sku+(color?' · '+color:'')+'.')
+      window.dispatchEvent(new Event('supplier-rules-changed'))
+    }catch(e){status(e.message)}finally{lock(false)}
+  }
+  return <details className="sh-shortage"><summary>Exclure de la répartition</summary><div className="sh-rule-fields"><label>Jusqu’au (facultatif)<input type="date" min={parisDay()} value={until} onChange={e=>date(e.target.value)}/></label>
+    <button className="sh-secondary" disabled={busy} onClick={()=>exclude('')}>Écarter le SKU</button>
+    {product.color&&<button className="sh-secondary" disabled={busy} onClick={()=>exclude(product.color)}>Écarter le coloris {product.color}</button>}</div>{message&&<small role="status">{message}</small>}</details>
+}
+function RuleEditor(){
+  const [draft,setDraft]=useState(null),[excluded,setExcluded]=useState([]),[category,setCategory]=useState('')
+  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false)
+  useEffect(()=>{
+    let current=true
+    const load=()=>catalogRequest('GET',undefined,'?view=distribution-rules').then(data=>{if(current){setDraft(data.rules);setExcluded(data.exclusions)}}).catch(e=>{if(current)setMessage(e.message)})
+    load();window.addEventListener('supplier-rules-changed',load)
+    return ()=>{current=false;window.removeEventListener('supplier-rules-changed',load)}
+  },[])
+  const configured=category?draft?.categories?.[category]||{}:draft
+  function change(name,value,group=false){
+    setDraft(old=>group&&category?{...old,categories:{...old.categories,[category]:{...old.categories[category],[name]:value}}}:{...old,[name]:value})
+  }
+  async function save(e){
+    e.preventDefault();setBusy(true)
+    try{const result=await catalogRequest('POST',{action:'save-distribution-rules',rules:draft});setDraft(result.rules);setMessage('Réglages enregistrés.')}
+    catch(e){setMessage(e.message)}finally{setBusy(false)}
+  }
+  async function restore(item){
+    setBusy(true)
+    try{await catalogRequest('POST',{action:'supplier-exclusion',sku:item.sku,color:item.color,restore:true});setExcluded(old=>old.filter(x=>x!==item));setMessage('Référence réactivée.')}
+    catch(e){setMessage(e.message)}finally{setBusy(false)}
+  }
+  const input=(key,label,value,max,group=false,optional=false)=><label>{label}<input type="number" step={group?'0.01':'1'} min={group?'0.01':'1'} max={max} required={!optional} value={value??''} placeholder={optional?'Facultatif':undefined} onChange={e=>change(key,e.target.value,group)}/></label>
+  return <div>{draft&&<form onSubmit={save}><p>Une hausse de plus de 5 € ou un écart de plus de 5 € avec une taille disponible écarte la taille concernée.</p>
+    <div className="sh-rule-fields">{input('allocationHours','Âge maximal du prix à la répartition (h)',draft.allocationHours,24)}
+    {input('publicationHours','Âge maximal du prix avant envoi (h)',draft.publicationHours,24)}
+    {input('testAccounts','Comptes par robe avant la première vente',draft.testAccounts,100,false,true)}</div>
+    <div className="sh-rule-fields"><label>Rentabilité par catégorie<select value={category} onChange={e=>setCategory(e.target.value)}><option value="">Toutes les catégories</option>{CATEGORIES.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+    {input('maxCost','Prix d’achat maximum (€)',configured.maxCost,10000,true,true)}
+    {input('minCoefficient','Coefficient de revente minimum (×)',configured.minCoefficient,100,true,true)}</div>
+    <button className="sh-primary" disabled={busy}>Enregistrer les réglages</button></form>}
+    {excluded.length>0&&<div className="sh-excluded"><h3>Références écartées</h3>{excluded.map(x=><div key={JSON.stringify([x.sku,x.color])}><code>{x.sku}</code> · {x.color||'Tous les coloris'}{x.until&&' · jusqu’au '+x.until} <button type="button" className="sh-secondary" disabled={busy} onClick={()=>restore(x)}>Réactiver</button></div>)}</div>}
+    {message&&<p role="status">{message}</p>}</div>
+}
+export function SupplierRules(){
+  const [open,setOpen]=useState(false)
+  return <details className="sh-rule-settings" onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open)}}><summary>Règles de répartition</summary>{open&&<RuleEditor/>}</details>
+}

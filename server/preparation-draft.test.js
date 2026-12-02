@@ -31,6 +31,7 @@ test('du dépôt au brouillon relu, la tâche fixe le SKU, le coloris et les mes
     if(table==='catalog_product_summary'){assert.equal(q.get('id'),'eq.'+task.product_id);return json(product)}
     if(table==='catalog_settings'||table==='catalog_product_meta')return json(null)
     if(table==='shein_preparation_uploads')return json([{path}])
+    if(table==='catalog_observations')return json([])
     if(table==='listing_settings')return json([])
     if(table==='scalency_settings'){
       const id=q.get('id')||''

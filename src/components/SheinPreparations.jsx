@@ -109,6 +109,7 @@ function Task({row,login,tray,onLock,onSaved,onNext}){
     <header className="sh-product">{cover&&<a href={cover} target="_blank" rel="noreferrer"><img src={cover} alt="" referrerPolicy="no-referrer"/></a>}
       <div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
     {loadError&&<p role="alert">{loadError}</p>}
+    {info.rule_warning&&<p className="sh-warning" role="status">Répartition en pause pour cette taille · {info.rule_warning}</p>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form className="sh-editor" onSubmit={finish}>
       <PreparationPhotos items={items} change={change} disabled={busy} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>

@@ -18,6 +18,7 @@ import {nextHistoryPage} from './scalency-history.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {reschedulePublications} from './scalency-reschedule.js'
 import {activePublicationCounts,publicationTracking} from './scalency-publications.js'
+import {guardSupplierSend} from './shein-publication-guard.js'
 import {batchDrafts,batchImages,checkBatchSubmission,reviewEditedDraft,reviewMetadata} from './scalency-batch.js'
 import {acceptPublicationLot,publicationLots,retryLotEntry,reviewDuplicates,transmitPublicationLot} from './scalency-lots.js'
 import {catalogProduct,connectedRecords,draftSource} from './scalency-relations.js'
@@ -164,6 +165,7 @@ export async function prepareScalencyPublication(db,row,{quick=false,schedule=nu
   if(at&&(!Number.isFinite(at.getTime())||at<=new Date()||at.getTime()-Date.now()>30*86400000))fail('Choisis une date future dans les 30 prochains jours.')
   const payload=draftPayload(row,await photosFor(db,row.photos,35*86400),row.fields.account_id,at?.toISOString())
   const source=await draftSource(db,row.stock_item_id,row.catalog_product_id,row.fields.sku)
+  await guardSupplierSend(db,row,source)
   if(source.stock?.emplacement)payload.location=source.stock.emplacement
   const supplier=source.stock?.shein_url||source.product?.supplier_url
   if(supplier&&/^https?:\/\//i.test(supplier))payload.supplier_link=supplier

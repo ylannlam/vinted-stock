@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
+import {SupplierRules,Shortage} from './SupplierRules'
 import {catalogRequest} from '../lib/api'
 import {parisDay} from '../lib/publications'
 
@@ -61,6 +62,7 @@ export default function PreparationGoals(){
       <div className="sh-day-buttons"><button type="button" className="sh-secondary" disabled={!!active||refreshing} onClick={refresh} aria-label="Actualiser le planning">Actualiser</button>
       <button type="button" className="sh-primary" disabled={!!active||!fresh||!eligible.length} onClick={()=>assign(eligible)}>
         {active?'Répartition en cours…':'Répartir pour tous'}{!active&&eligible.length>0&&' · '+eligible.reduce((n,a)=>n+Math.min(250,a.needed),0)}</button></div></div>
+    <SupplierRules/>
     {error&&<p role="alert">{error}</p>}
     {plan?.sync_delayed&&<p className="sh-warning">Synchronisation Scalency retardée. Les quantités utilisent le dernier planning disponible.</p>}
     {!plan&&!error&&<p role="status">Lecture du planning…</p>}
@@ -71,6 +73,8 @@ export default function PreparationGoals(){
         return <tr key={a.account}><th scope="row"><a href={preparationLink(a.account)}>{a.login}</a>
           {(a.pending+a.drafts>0||a.waiting>0)&&<small>{[a.pending+a.drafts>0&&(a.pending+a.drafts)+' en préparation',a.waiting>0&&a.waiting+' en attente du robot'].filter(Boolean).join(' · ')}</small>}
           {result&&<small role="status">{result.assigned} attribué{result.assigned>1?'s':''} lors de la dernière répartition</small>}
+          {a.blocked>0&&<small>{a.blocked} en pause · place libérée</small>}
+          {(a.shortage||[]).map(order=><Shortage key={order.lot} order={order}/>)}
           {errors[key(a)]&&<small role="alert">{errors[key(a)]}</small>}</th>
           <td>{a.size?<span className="sh-default-size">{a.size}</span>:a.needed>0?<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder="Taille" value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>:<span>—</span>}</td>
           <td><strong className={'sh-amount'+(a.needed?'':' sh-zero')}>{a.needed}</strong></td>

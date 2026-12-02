@@ -21,6 +21,11 @@ export function readSheinPage(mode) {
   const priceNode=document.getElementById('productMainPriceId')
   const label=(priceNode?.getAttribute('aria-label')||'').trim()
   const shown=(priceNode?.innerText||'').trim()
+  // A conditional headline is not an ordinary, reproducible price for this size.
+  const conditional=/(?:après|avec|after|with)\s+(?:(?:le|un|your|a|the|application du)\s+)?(?:code|coupon|bons? de réduction|points?)|(?:prix|offre|price|deal)\s+(?:(?:de|du|for)\s+)?(?:membre|member|bienvenue|welcome|nouveau client|nouvel utilisateur)|(?:à partir de|starting (?:at|from)|as low as)/i
+  const wrapper=priceNode?.parentElement
+  const context=[label,shown,priceNode?.getAttribute('title'),wrapper?.innerText?.length<=160?wrapper.innerText:''].filter(Boolean).join(' ')
+  if(conditional.test(context))return {error:'price_unreadable'}
   const amount=/^(?:€|EUR)?\s*\d[\d\s]*(?:[.,]\d{1,2})?\s*(?:€|EUR)?$/i
   const priceText=amount.test(shown)&&/€|EUR/i.test(shown)?shown:!/[€\d]|EUR/i.test(shown)&&amount.test(label)?label:shown
   const price=priceText.replace(/\s|\u00a0|\u202f/g,'').replace(/€|EUR/gi,'').replace(',','.')

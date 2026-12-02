@@ -11,6 +11,7 @@ import {handleLibraryAction,missingRelation} from '../server/library.js'
 import {ScalencyError} from '../server/scalency-api.js'
 import {allocatePreparations,distribute,preparationGoals,preparationList,taskDetails,taskResources,taskAction} from '../server/shein-preparations.js'
 
+import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
 import {dailyGoals,distributeToday} from '../server/preparation-allocation.js'
 
 export const config = { maxDuration: 180 }
@@ -25,6 +26,10 @@ export default async function handler(req, res) {
     if(req.method==='GET'&&req.query?.view==='task')return res.json(await taskDetails(db,req.query.id,req.query.resources!=='lazy'))
     if(req.method==='GET'&&req.query?.view==='task-resources')return res.json(await taskResources(db,req.query.id))
     if(req.method==='POST'&&['task-upload','task-submit','task-recheck'].includes(req.body?.action))return res.json(await taskAction(db,req,req.body))
+    if(req.method==='GET'&&req.query?.view==='distribution-rules'){
+      if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
+      res.setHeader('Cache-Control','private, no-store');return res.json(await readRules(db))
+    }
     if(req.method==='GET'&&req.query?.view==='daily-goals'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       res.setHeader('Cache-Control','private, no-store')
@@ -69,6 +74,8 @@ export default async function handler(req, res) {
     }
     if (role!=='admin') throw new AppError('Seul un administrateur peut modifier le catalogue.',403)
     const body=req.body
+    if(req.method==='POST'&&body?.action==='save-distribution-rules')return res.json(await saveRules(db,body.rules))
+    if(req.method==='POST'&&body?.action==='supplier-exclusion')return res.json(await saveExclusion(db,body))
     if(req.method==='POST'&&body?.action==='distribute-today')return res.json(await distributeToday(db,user,body))
     if(req.method==='POST'&&body?.action==='distribute')return res.json(await distribute(db,user,body))
     if(req.method==='POST'&&body?.action==='allocate')return res.json(await allocatePreparations(db,user,body.goals))

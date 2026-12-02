@@ -4,7 +4,10 @@ import {AppError,isId} from './dotb.js'
 import {notifyCollector} from './collector-wake.js'
 import {manualProductIds} from './manual-catalog.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
-import {variantForSize} from '../src/lib/library.js'
+import {salePriceOf,variantForSize} from '../src/lib/library.js'
+import {checkVariant,ruleDefaults} from '../src/lib/sheinRules.js'
+import {readRules,reserveTrial} from './shein-rule-store.js'
+import {variantObservations,attachObservations} from './shein-quotes.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
@@ -23,12 +26,14 @@ async function pages(query){
 }
 
 async function catalogCandidates(db){
-  const ids=await manualProductIds(db), products=[]
+  const [ids,policy,pricing]=await Promise.all([manualProductIds(db),readRules(db),db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle().then(check)])
+  const products=[]
   for(let i=0;i<ids.length;i+=75){
     const batch=ids.slice(i,i+75)
-    const [rows,uses]=await Promise.all([
-      db.from('catalog_products').select('id,supplier_id,supplier_url,supplier_sku,sizes,collection_status,last_checked_at,created_at').in('id',batch).then(check),
+    const [rows,uses,observations]=await Promise.all([
+      db.from('scalency_product_library').select('id,supplier_id,supplier_url,supplier_sku,color,price_scope,title,category,sale_price,sold,sizes,collection_status,last_checked_at,created_at').in('id',batch).then(check),
       pages(()=>db.from('shein_preparations').select('product_id').in('product_id',batch).order('id')),
+      variantObservations(db,batch),
     ])
     const counts=new Map()
     for(const row of uses)counts.set(row.product_id,(counts.get(row.product_id)||0)+1)
@@ -37,7 +42,7 @@ async function catalogCandidates(db){
       const keys=await pages(()=>db.from('scalency_product_keys').select('product_id,sku').in('product_id',missing).order('sku'))
       for(const row of keys){const values=aliases.get(row.product_id)||[];values.push(row.sku);aliases.set(row.product_id,values)}
     }
-    products.push(...rows.map(p=>({...p,supplier_sku:p.supplier_sku||(aliases.get(p.id)?.length===1?aliases.get(p.id)[0]:null),uses:counts.get(p.id)||0})))
+    products.push(...rows.map(p=>({...attachObservations(p,observations),policy,pricing:pricing?.pricing,supplier_sku:p.supplier_sku||(aliases.get(p.id)?.length===1?aliases.get(p.id)[0]:null),uses:counts.get(p.id)||0})))
   }
   return products
 }
@@ -57,20 +62,37 @@ export function allocationPool(products,previous,size,now=Date.now()){
   const usedProducts=new Set(previous.map(p=>p.product_id||p.catalog_product_id).filter(Boolean))
   const usedSkus=new Set(previous.map(p=>normalize(p.sku)).filter(Boolean))
   const skipped={already:0,unverified:0,size:0}
-  const pool=[],stale=[]
+  const pool=[],stale=[],reasons={}
+  function skip(reason,p,detail){
+    skipped[reason]=(skipped[reason]||0)+1
+    const group=reasons[reason]||=[]
+    if(group.length<50)group.push({sku:p.supplier_sku||p.supplier_id,detail})
+  }
   for(const p of products){
-    if(usedProducts.has(p.id)||usedSkus.has(normalize(p.supplier_sku))){skipped.already++;continue}
-    const checkedAt=Date.parse(p.last_checked_at)
-    if(!p.supplier_sku||p.collection_status!=='completed'||!Number.isFinite(checkedAt)||now-checkedAt>36000000){skipped.unverified++;if(p.supplier_id)stale.push(p);continue}
-    const variant=variantForSize(p,size)
-    if(variant?.availability!=='available'){skipped.size++;continue}
+    if(usedProducts.has(p.id)||usedSkus.has(normalize(p.supplier_sku))){skip('already',p);continue}
+    const options={...p.policy,salePrice:salePriceOf(p,p.pricing,size)?.price,now}
+    const assessment=checkVariant(p,size,options)
+    if(assessment.reason){
+      skip(assessment.reason,p,assessment.detail)
+      const priceAlert=['history','spread'].includes(assessment.reason)&&variantForSize(p,size)?.price_alert!==assessment.reason
+      if((assessment.reason==='unverified'||priceAlert)&&p.supplier_id)stale.push(p)
+      continue
+    }
+    const variant=assessment.variant
     // The submit RPC accepts the literal SHEIN variant or an individual display token.
     const literal=String(variant.size).trim(),key=size.toUpperCase()
     const simple=literal.toUpperCase().split(/[^A-Z0-9]+/).includes(key)&&(!/^\d+$/.test(key)||!/(US|UK|IT|DE)/i.test(literal))
-    pool.push({product:p,size:simple?size:literal})
+    pool.push({product:p,size:simple?size:literal,stable:assessment.stable})
   }
   pool.sort((a,b)=>(a.product.uses||0)-(b.product.uses||0)||String(a.product.created_at).localeCompare(String(b.product.created_at))||a.product.id.localeCompare(b.product.id))
-  return {pool,skipped,stale}
+  // Four stable choices then one newer reference, whenever both are available.
+  const stable=pool.filter(x=>x.stable),newer=pool.filter(x=>!x.stable),ranked=[]
+  let i=0,j=0
+  while(i<stable.length||j<newer.length){
+    for(let n=0;n<4&&i<stable.length;n++)ranked.push(stable[i++])
+    if(j<newer.length)ranked.push(newer[j++])
+  }
+  return {pool:ranked,skipped,stale,reasons,skip}
 }
 
 export function allocationSlot(key,index){
@@ -93,10 +115,16 @@ async function fill(db,command,key,candidates,budget=null){
   const ids=Array.from({length:quantity},(_,i)=>allocationSlot(key,i))
   const existing=ids.filter(id=>present.has(id)).length
   const effective=budget===null?quantity:Math.max(existing,Math.min(command.result?.effective??quantity,existing+budget))
-  const {pool,skipped,stale}=allocationPool(candidates,previous,size)
+  const {pool,skipped,stale,reasons,skip}=allocationPool(candidates,previous,size)
   const remaining=ids.slice(0,effective).filter(id=>!present.has(id))
   while(remaining.length&&pool.length&&(!command.day||command.day===todayInParis())){
-    const choices=pool.splice(0,Math.min(remaining.length,pool.length,32))
+    const next=pool.splice(0,Math.min(remaining.length,pool.length,8))
+    const allowed=await Promise.all(next.map(({product})=>reserveTrial(db,product,account,(product.policy?.rules||ruleDefaults).testAccounts)))
+    const choices=next.filter(({product},i)=>{
+      if(!allowed[i])skip('trials',product)
+      return allowed[i]
+    })
+    if(!choices.length)continue
     const rows=choices.map(({product,size},i)=>({id:remaining[i],account,owner_id:owner,product_id:product.id,sku:product.supplier_sku,size_label:size}))
     const batch=await db.from('shein_preparations').insert(rows)
     if(!batch.error){for(const choice of choices)choice.product.uses=(choice.product.uses||0)+1;remaining.splice(0,rows.length);continue}
@@ -120,7 +148,7 @@ async function fill(db,command,key,candidates,budget=null){
   const target=closed?assigned:Math.max(assigned,effective)
   if(assigned<target&&stale.length){
     try{
-      const latest=new Date(Date.now()-8*3600000).toISOString()
+      const latest=new Date(Date.now()-10*60000).toISOString()
       const refs=stale.slice().sort((a,b)=>String(a.last_checked_at||'').localeCompare(String(b.last_checked_at||''))).filter(p=>/^\d+$/.test(p.supplier_id)).slice(0,20).map(p=>({reference_key:'product:'+p.supplier_id,
         input:p.supplier_url||'https://fr.shein.com/product-p-'+p.supplier_id+'.html',expected_supplier_id:p.supplier_id,expected_sku:p.supplier_sku}))
       if(refs.length){
@@ -133,7 +161,7 @@ async function fill(db,command,key,candidates,budget=null){
       }
     }catch{refresh_failed=true}
   }
-  return {account,assigned,missing:target-assigned,quantity,...(command.day?{effective:target}:{}),skipped,catalog_count:candidates.length,refreshing,refresh_failed}
+  return {account,assigned,missing:target-assigned,quantity,...(command.day?{effective:target}:{}),skipped,reasons:target>assigned?reasons:{},catalog_count:candidates.length,refreshing,refresh_failed}
 }
 
 async function runOrder(db,entry,products){

@@ -1,3 +1,4 @@
+import {inspectSupplier} from './shein-publication-guard.js'
 import {AppError,isId} from './dotb.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {prepareQuickDraft} from './scalency-quick.js'
@@ -103,7 +104,9 @@ export async function taskDetails(db,id,includeResources=true){
     includeResources?photoResources(db,t.account).catch(()=>null):null,t.submitted_at?draftByTask(db,t):null
   ])
   const p={...item,...check(meta)}
-  return {sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null,
+  const suggested=salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null
+  const assessment=await inspectSupplier(db,{...p,supplier_sku:p.supplier_sku||t.sku},t.size_label,suggested,'allocation')
+  return {rule_warning:assessment.reason?assessment.detail:null,sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:suggested,
     product:p,measures:measuresForSize(p,t.size_label),...(photo||{})}
 }
 export async function taskAction(db,req,body){

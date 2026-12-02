@@ -9,7 +9,7 @@ import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 import {parisDay} from '../src/lib/publications.js'
 
 const now=new Date().toISOString()
-const makeProduct=n=>({id:'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:'SZ'+n,sizes:[{size:'40/42 (L)',availability:'available'}],collection_status:'completed',created_at:now,last_checked_at:now})
+const makeProduct=n=>({id:'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:'SZ'+n,color:'Noir',sold:true,sizes:[{size:'40/42 (L)',availability:'available',price:18,currency:'EUR',price_observed_at:now}],collection_status:'completed',created_at:now,last_checked_at:now})
 
 test('la ligne SHEIN et le guide se complètent pour la variante choisie, même après édition',()=>{
  const p={sizes:[{size:'40/42 (L)',measures:[{name:'Buste',value:'98cm'}]},{size:'36 (S)',measures:[{name:'Buste',value:'80 cm'}]}],
@@ -60,7 +60,9 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      if(q.get('id')?.includes('shein-allocation:'))return response([...settings.values()].filter(r=>r.value.status==='pending'||q.has('or')&&r.value.day===parisDay()))
      return response([])
    }
-   if(table==='catalog_products')return response(products.filter(p=>q.has('supplier_id')?inside('supplier_id').includes(p.supplier_id):inside('id').includes(p.id)))
+   if(table==='catalog_settings')return response(null)
+   if(table==='catalog_observations')return response([])
+   if(table==='catalog_products'||table==='scalency_product_library')return response(products.filter(p=>q.has('supplier_id')?inside('supplier_id').includes(p.supplier_id):inside('id').includes(p.id)))
    if(table==='listing_drafts')return response([{account,sku:'sz1',catalog_product_id:products[0].id}])
    if(table==='scalency_daily_capacity'){assert.equal(body.p_account,account);return response({day:body.p_day,day_limit:20,posted:1,reserved:19-remaining,remaining})}
    if(table==='scalency_records')return response(eq('kind')==='accounts'?[{remote_id:account,login:'Bobby Alicia'}]:[])
@@ -104,6 +106,9 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  // The planning has 19 free slots, four assigned garments and one independent draft.
  const plan=await dailyGoals(db),card=plan.accounts[0]
  assert.deepEqual([card.limit,card.remaining,card.pending,card.drafts,card.needed],[20,19,4,1,14])
+ products[1].sizes[0].price_record={first:1000,at:now}
+ const paused=(await dailyGoals(db)).accounts[0];assert.equal(paused.blocked,1);assert.equal(paused.needed,15)
+ delete products[1].sizes[0].price_record
  const request={day:plan.day,accounts:[{account,request_id:card.request_id,quantity:100,size:'XL'}]}
  const [partial]=await distributeToday(db,owner,request)
  assert.equal(partial.quantity,14);assert.equal(partial.assigned,0);assert.equal(partial.missing,14)

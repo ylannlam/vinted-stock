@@ -1,0 +1,37 @@
+import {variantForSize,productCategory} from './library.js'
+import {parisDay} from './publications.js'
+
+export const ruleDefaults={allocationHours:10,publicationHours:2,testAccounts:2,maxCost:null,minCoefficient:null,categories:{}}
+export const reasonLabels={already:'Déjà utilisé sur le compte',unverified:'Prix ou fiche à revérifier',size:'Taille indisponible',history:'Hausse supérieure à 5 €',spread:'Écart entre tailles supérieur à 5 €',excluded:'Exclusion manuelle',ceiling:'Plafond d’achat dépassé',margin:'Coefficient insuffisant',trials:'Limite de comptes test atteinte'}
+export const norm=v=>String(v??'').trim().normalize('NFKC').toLocaleLowerCase('fr')
+const otherRange=/(?:^|[^a-z])(tall|curvy?|petite|maternity|plus size|curve)(?:$|[^a-z])/i
+export const moneyCents=value=>{const n=Number(String(value??'').replace(',','.'));return Number.isFinite(n)&&n>0?Math.round(n*100):null}
+const money=n=>(n/100).toLocaleString('fr-FR',{minimumFractionDigits:2})+' €'
+export function quote(row){
+  return row?.currency==='EUR'&&Number.isFinite(Date.parse(row.price_observed_at))?moneyCents(row.price):null
+}
+export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],salePrice,stage='allocation',now=Date.now()}={}){
+  const block=(reason,detail=reasonLabels[reason])=>({reason,detail})
+  const sku=norm(product.supplier_sku),color=norm(product.color),day=parisDay(new Date(now))
+  if(exclusions.some(e=>norm(e.sku)===sku&&(!e.color||norm(e.color)===color)&&(!e.until||e.until>=day)))return block('excluded')
+  const ttl=(stage==='publication'?rules.publicationHours:rules.allocationHours)*3600000
+  const fresh=t=>Number.isFinite(Date.parse(t))&&now-Date.parse(t)<=ttl&&Date.parse(t)<=now+60000
+  if(!sku||!color||!fresh(product.last_checked_at)||!['completed','running','queued'].includes(product.collection_status))return block('unverified')
+  const row=variantForSize(product,size)
+  if(!row||row.availability==='unavailable'||otherRange.test(row.size))return block('size')
+  const matches=r=>(product.price_scope!=='variant'||!!r.quote_color)&&(!r.quote_color||norm(r.quote_color)===color)&&(!r.quote_sku||norm(r.quote_sku)===sku)
+  const available=(product.sizes||[]).filter(s=>s.availability==='available'&&!otherRange.test(s.size)&&matches(s))
+  if(!matches(row)||row.availability!=='available'||!quote(row)||!fresh(row.price_observed_at))return block('unverified','Prix de la taille à confirmer')
+  const current=quote(row),base=row.price_record?.first??current
+  if(current-base>500)return block('history',money(base)+' → '+money(current))
+  const valid=available.filter(s=>quote(s)&&fresh(s.price_observed_at))
+  const cheapest=valid.reduce((a,b)=>quote(a)<=quote(b)?a:b,row)
+  if(current-quote(cheapest)>500)return block('spread',row.size+' à '+money(current)+' · '+cheapest.size+' à '+money(quote(cheapest)))
+  if(available.length!==valid.length)return block('unverified','Prix d’une autre taille disponible à confirmer')
+  const byCategory=rules.categories?.[productCategory(product)]||{}
+  const ceiling=moneyCents(byCategory.maxCost??rules.maxCost)
+  if(ceiling&&current>ceiling)return block('ceiling',money(current)+' pour un plafond de '+money(ceiling))
+  const min=byCategory.minCoefficient??rules.minCoefficient
+  if(min&&salePrice!=null&&moneyCents(salePrice)<current*min)return block('margin','Prix de vente insuffisant pour un coefficient de '+min)
+  return {price:current/100,stable:(row.price_record?.streak||1)>=3,variant:row}
+}
