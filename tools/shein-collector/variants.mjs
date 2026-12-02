@@ -7,27 +7,30 @@ const scopeSelector='[role="dialog"],dialog,[role="group"],[role="tabpanel"],[cl
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 async function verified(page,base) {
-  const state=await page.evaluate(readSheinPage)
+  const state=await page.evaluate(readSheinPage,'variant')
   if(state.error)return state
   return state.supplier_sku===base.supplier_sku&&state.supplier_url===base.supplier_url&&(!base.color||state.color===base.color)?state:{error:'sku_mismatch'}
 }
 async function firstVisible(locator) {
   for(const node of await locator.all())if(await node.isVisible())return node
 }
-async function chartSnapshot(page) {
-  const until=Date.now()+1800
+async function chartSnapshot(page,previousBodyTables=[],until=Date.now()+5000,tab=null) {
   do{
-    const rows=await page.evaluate(readGuideTables)
+    const rows=await page.evaluate(readGuideTables,previousBodyTables)
     if(rows.length)return rows
+    if(tab&&await tab.isVisible())break
     await pause(120)
   }while(Date.now()<until)
   return []
 }
-async function readMeasurements(page,base) {
+async function readMeasurements(page,base,{defer=false,until}={}) {
   let rows=await page.evaluate(readGuideTables)
   const exact=re=>page.getByText(re,{exact:true})
   const chartLink=/^(?:guide (?:des? )?tailles?|tableau des tailles|size (?:guide|chart))$/i
   const guide=await firstVisible(page.getByRole('button',{name:chartLink}))||await firstVisible(exact(chartLink))||await firstVisible(page.getByRole('button',{name:guideName}))||await firstVisible(exact(guideName))
+  const tabLabel=exact(garmentName).filter({visible:true}).first()
+  if(defer&&!guide&&!rows.length&&!await tabLabel.isVisible())
+    return {rows:[],deferred:true}
   if(guide&&!rows.length){
     const checked=await verified(page,base)
     if(checked.error)return checked
@@ -37,15 +40,29 @@ async function readMeasurements(page,base) {
     }
   }
   const scope=page.locator(scopeSelector).filter({visible:true})
-  if(guide&&!rows.length)await scope.first().waitFor({state:'visible',timeout:850}).catch(()=>{})
-  if(guide&&!rows.length)await exact(garmentName).first().waitFor({state:'visible',timeout:1200}).catch(()=>{})
+  // Some guides display the garment table immediately and have no tab at all.
+  if(guide&&!rows.length)rows=await chartSnapshot(page,[],Date.now()+6000,tabLabel)
   const garmentTab=await firstVisible(scope.getByRole('tab',{name:garmentName}))||await firstVisible(scope.getByText(garmentName,{exact:true}))||await firstVisible(exact(garmentName))
+  let previousBodyTables=[]
   if(garmentTab){
     const checked=await verified(page,base)
     if(checked.error)return checked
-    if(await garmentTab.getAttribute('aria-selected')!=='true')await garmentTab.click({timeout:1500}).catch(()=>{})
+    if(await garmentTab.getAttribute('aria-selected')!=='true'){
+      // Some guides switch the tab label before the old body measurements are replaced.
+      previousBodyTables=await garmentTab.evaluate(tab=>{
+        const guide=tab.closest('dialog,[role="dialog"],[aria-modal="true"]')
+        if(!guide)return []
+        const selectedBody=[...guide.querySelectorAll('[aria-selected="true"],[aria-pressed="true"],[data-state="active"],.active')].some(e=>
+          e.getClientRects().length&&/^(?:mesures (?:du )?corps|body measurements)$/i.test(e.innerText.trim()))
+        if(!selectedBody)return []
+        return [...guide.querySelectorAll('table,[role="table"],[role="grid"],.size-table')].filter(e=>e.getClientRects().length)
+          .map(e=>e.innerText.replace(/\s+/g,' ').trim())
+      })
+      await garmentTab.click({timeout:2500}).catch(()=>{})
+      rows=[]
+    }
   }
-  rows=await chartSnapshot(page)
+  if(!rows.length)rows=await chartSnapshot(page,previousBodyTables,guide||garmentTab?undefined:until)
   // Two-piece sets can have a separate table per garment.
   const guideScopes=page.locator('[role="dialog"],dialog,[class*="size-guide"],[class*="sizeGuide"],[class*="size-chart"],[aria-label="Tailles & mesures"],[aria-label="Size & Fit"]').filter({visible:true})
   const pieces=guideScopes.locator('[role="tab"],button').filter({hasText:/^(?:hauts?|bas|chemises?|pantalons?|tops?|shirts?|pants|trousers|bottoms?)$/i})
@@ -56,7 +73,7 @@ async function readMeasurements(page,base) {
     if(check.error)return check
     await tab.click({timeout:1500}).catch(()=>{})
     await pause(220)
-    rows.push(...await chartSnapshot(page))
+    rows.push(...await chartSnapshot(page,previousBodyTables))
   }
   let finalCheck=await verified(page,base)
   if(finalCheck.error)return finalCheck
@@ -81,7 +98,8 @@ async function readMeasurements(page,base) {
 
 export async function collectVariants(page,base) {
   if(base.selected_size)return {error:'selected_size'}
-  const chart=await readMeasurements(page,base)
+  const guideDeadline=Date.now()+5000
+  const chart=await readMeasurements(page,base,{defer:Boolean(base.sizes?.length)})
   if(chart.error)return chart
   const group=page.getByRole('radiogroup',{name:/^(?:tailles?|sizes?)(?:\s+(?:options?|disponibles?))?$/i}).or(page.locator('.product-intro__size-choose, .product-intro__size .product-intro__size-radio-list'))
   const variants=[]
@@ -103,28 +121,43 @@ export async function collectVariants(page,base) {
     try{
       try{await option.click({timeout:1800})}catch{continue}
       const start=Date.now()
-      let stableSince=start,lastPrice=null
+      let stableSince=start,lastPrice=null,sawPriceBusy=false
       while(Date.now()-start<5500){
-        await pause(160)
         const state=await verified(page,base)
-        if(state.error==='price_unreadable')continue
-        if(state.error)return state
-        if(state.selected_size!==item.size||state.price_text!==lastPrice){
-          stableSince=Date.now();lastPrice=state.price_text;continue
+        if(state.error&&state.error!=='price_unreadable')return state
+        const now=Date.now()
+        if(!before.pending_price&&state.selected_size===item.size&&state.price_busy)sawPriceBusy=true
+        if(state.selected_size!==item.size||state.price_text!==lastPrice||state.pending_price){
+          stableSince=now
         }
-        const minimum=state.price===before.price?1650:950
-        if(!measures.length&&Date.now()-start>=950&&!item.measures){
+        lastPrice=state.price_text
+        if(state.selected_size===item.size&&!state.pending_price&&!measures.length&&now-start>=950&&!item.measures){
           const inline=await page.evaluate(readInlineMeasurements)
           if(inline.length)item.measures=inline.slice(0,32)
         }
-        if(Date.now()-start<minimum||Date.now()-Math.max(stableSince,lastActivity)<420||pending.size)continue
-        if(await page.locator('#productMainPriceId[aria-busy="true"],[aria-busy="true"] #productMainPriceId').count())continue
-        item.availability='available'
-        item.quote={size:state.selected_size,price:state.price,display:state.price_text,currency:state.currency}
-        break
+        // Only the price element's own busy cycle confirms a same-price refresh.
+        // Without it retain the longer window for delayed size-specific prices.
+        const minimum=sawPriceBusy&&measures.length?0:state.price===before.price?1650:950
+        if(!state.error&&state.selected_size===item.size&&!state.pending_price&&!pending.size&&
+           now-start>=minimum&&now-Math.max(stableSince,lastActivity)>=420){
+          item.availability='available'
+          item.quote={size:state.selected_size,price:state.price,display:state.price_text,currency:state.currency}
+          break
+        }
+        await pause(100)
       }
     }finally{
       page.off('request',started);page.off('requestfinished',ended);page.off('requestfailed',ended)
+    }
+  }
+  if(chart.deferred){
+    // Let late guides load while reading sizes. This second pass also sees guides
+    // inserted after the initial product render.
+    const lateChart=await readMeasurements(page,base,{until:guideDeadline})
+    if(lateChart.error)return lateChart
+    for(const item of variants){
+      const measures=measuresForOption(item.size,lateChart.rows)
+      if(measures.length)item.measures=measures
     }
   }
   return {...base,sizes:variants}

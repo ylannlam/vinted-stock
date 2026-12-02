@@ -1,10 +1,10 @@
 Stock Vinted — robot SHEIN pour Windows
-Décompresse tous les fichiers dans un dossier que tu peux conserver. Node.js 20 ou plus et Microsoft Edge ou Chrome sont nécessaires.
+Décompresse tous les fichiers dans un dossier que tu peux conserver. Node.js 20 ou plus est nécessaire. Le robot peut utiliser ta session Opera GX, ou ouvrir son propre profil Edge ou Chrome.
 Utilise le PC qui héberge ta base Stock Vinted. L’installateur active la bibliothèque dans Ubuntu-24.04 et le conteneur supabase-db, puis vérifie la migration. Tu peux le relancer après une interruption.
 Dans Stock Vinted, ouvre Catalogue fournisseur, puis Robot Windows et Associer le robot. Copie le code sur ton PC et garde-le privé.
 Lance installer.cmd pour activer le démarrage à l’ouverture de ta session Windows, puis colle le code dans la fenêtre du robot. Une seule association est nécessaire.
 Pour lancer le robot manuellement, utilise run.bat. Pour désactiver son démarrage automatique, ouvre PowerShell dans ce dossier et lance .\demarrage.ps1 -Retirer.
-Le navigateur du robot utilise son propre profil. Si SHEIN demande une vérification, termine-la dans cette fenêtre. Le robot reprend automatiquement dès que SHEIN retire la vérification. Il classe les fiches incomplètes dans « À vérifier » et continue sa file.
+Pour utiliser ta session SHEIN déjà connectée dans Opera GX, ouvre opera://inspect/#remote-debugging dans ce navigateur et autorise le débogage pour cette instance. Lance run.bat --opera et accepte la demande de connexion du robot dans Opera GX. Le robot ouvre un nouvel onglet et mémorise ce choix pour les prochains lancements. Ferme cet onglet pour arrêter le robot. Pour revenir au profil séparé Edge ou Chrome, lance run.bat --navigateur-robot. Si SHEIN demande une vérification, termine-la dans cette fenêtre. Le robot reprend automatiquement dès que SHEIN retire la vérification. Il classe les fiches incomplètes dans « À vérifier » et continue sa file.
 La version 1.2.0 cherche les mises à jour au démarrage et toutes les 30 minutes. Elles prennent effet entre deux fiches. Pour un ancien robot, ferme-le puis ouvre « Activer les mises à jour automatiques » sur le site.
 Sur le site, colle des liens produit ou des SKU dans le champ vide de la bibliothèque. Le robot les traite et revérifie les fiches toutes les 6 à 10 heures environ quand le PC est éveillé. Après un arrêt, il reprend la file conservée sur le site.
 Les prix affichés sur SHEIN sont des prix fournisseur. Ton prix de vente reste réglable dans la bibliothèque.

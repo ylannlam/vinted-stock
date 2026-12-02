@@ -1,5 +1,5 @@
 // Runs only against displayed tables. A local caption/panel takes precedence over a global active tab.
-export function readGuideTables() {
+export function readGuideTables(previousBodyTables = []) {
   const clean=s=>String(s||'').replace(/\s+/g,' ').trim()
   const visible=e=>e?.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[hidden],[aria-hidden="true"]')
   const txt=e=>clean(e?.innerText)
@@ -31,6 +31,7 @@ export function readGuideTables() {
   const headSize=/^(?:tailles?|sizes?|brand size|label size|tag size|taille (?:de la marque|sur l['’]étiquette|indiquée|SHEIN))(?:\s*\((?:FR|EU|SHEIN)\))?$/i
   for(const table of document.querySelectorAll(tableSelector)){
     if(!visible(table)||table.closest('[class*="recommendation"],[class*="customer-review"],[class*="model-info"]'))continue
+    if(table.closest('[aria-busy="true"]')||previousBodyTables.includes(txt(table)))continue
     const panel=table.closest('[role="tabpanel"]')
     let guide=table.closest('[role="dialog"],dialog,[aria-modal="true"]')||table.closest('[role="group"],[class*="size-guide"],[class*="sizeGuide"],[class*="size-chart"],[class*="sizeChart"]')||panel?.parentElement
     if(!guide||!/(?:guide des tailles|size guide)\b/i.test(txt(guide))){

@@ -7,6 +7,7 @@ import {queueWake} from './queue-wake.mjs'
 import {collectVariants} from './variants.mjs'
 import {expandProductSection} from './enrich.mjs'
 import {readSheinPage,readSheinSearch} from './extract.mjs'
+import {openOperaTab} from './opera-session.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
@@ -74,11 +75,11 @@ export async function collect(page,job) {
   if(gate.error==='human_check')return gate
   const search=await page.evaluate(readSheinSearch)
   if(search.error)return search
-  for(const url of search.urls) {
+  for(const [index,url] of search.urls.entries()) {
     const result=await openProduct(page,url,job)
     if(result.error==='human_check')return result
     if(result.supplier_sku?.toLowerCase()===sku.toLowerCase())return result
-    await wait(2000)
+    if(index+1<search.urls.length)await wait(2000)
   }
   return {error:'sku_not_found'}
 }
@@ -123,12 +124,25 @@ async function main() {
     connection={token};await saveJSON('connection.json',connection)
     console.log('PC associé. Garde ce dossier pour les prochains lancements.')
   }
-  let context
-  for(const channel of ['msedge','chrome']) {
-    try {context=await chromium.launchPersistentContext(path.join(dataDir,'navigateur'),{channel,headless:false,locale:'fr-FR',viewport:{width:1280,height:900},acceptDownloads:false});break}catch{}
-  }
-  if(!context)throw Error('Installe Microsoft Edge ou Google Chrome puis relance run.bat.')
-  const page=context.pages()[0]||await context.newPage()
+  const explicitBrowser=process.argv.includes('--opera')?'opera':process.argv.includes('--navigateur-robot')?'robot':null
+  const browserMode=explicitBrowser||(await loadJSON('browser.json'))?.mode||'robot'
+  let session
+  try {
+    if(browserMode==='opera'){
+      console.log('Connexion à ton Opera GX. Si Opera affiche une demande du robot, accepte-la pour ouvrir son onglet.')
+      const profile=path.join(process.env.APPDATA,'Opera Software','Opera GX Stable')
+      session=await openOperaTab(chromium,profile,stdin.isTTY?question=>terminal.question(question):undefined)
+    }else{
+      let context
+      for(const channel of ['msedge','chrome']) {
+        try {context=await chromium.launchPersistentContext(path.join(dataDir,'navigateur'),{channel,headless:false,locale:'fr-FR',viewport:{width:1280,height:900},acceptDownloads:false});break}catch{}
+      }
+      if(!context)throw Error('Installe Microsoft Edge ou Google Chrome, ou utilise run.bat --opera avec Opera GX.')
+      session={page:context.pages()[0]||await context.newPage(),close:()=>context.close()}
+    }
+    if(explicitBrowser)await saveJSON('browser.json',{mode:explicitBrowser})
+  }catch(error){terminal.close();await session?.close().catch(()=>{});throw error}
+  const page=session.page
   let nextPreparationCheck=0,preparationPending=false,nextScheduledClaim=0
   let stopping=false,currentJob=null,heartbeatBusy=false
   const wake=queueWake()
@@ -136,10 +150,11 @@ async function main() {
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)
   const stop=()=>{stopping=true;wake.notify()}
-  context.on('close',stop)
+  page.once('close',stop)
+  page.context().once('close',stop)
   // The persisted queue also works while Realtime is offline or the server is updating.
   apiCall(connection.token,{action:'wake_config'}).then(settings=>wake.connect(settings.wake)).catch(()=>{})
-  process.on('SIGINT',()=>{stopping=true;context.close().catch(()=>{})})
+  process.once('SIGINT',()=>{stop();session.close().catch(()=>{})})
   const pulse=setInterval(async()=>{
     if(heartbeatBusy||stopping)return
     heartbeatBusy=true
@@ -147,7 +162,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.3.1 prêt. Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme le navigateur pour arrêter.')
+  console.log('Robot Windows 1.4.1 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {
@@ -217,6 +232,6 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await context.close().catch(()=>{});if(process.connected)process.disconnect()}
+  } finally {clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await session.close().catch(()=>{});if(process.connected)process.disconnect()}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1})

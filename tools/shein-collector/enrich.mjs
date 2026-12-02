@@ -15,14 +15,19 @@ export async function expandProductSection({section,expectedId,expectedSku}) {
   const names=section==='description'?/^(?:description|description du produit)$/i:/^(?:tailles?\s*(?:&|et)\s*mesures?|size\s*(?:&|and)\s*fit|guide des tailles|size guide)$/i
   const button=[...document.querySelectorAll('button')].find(e=>e.getClientRects().length&&names.test((e.querySelector('.head-left .title')?.innerText||e.innerText.split('\n')[0]).trim())&&(e.getAttribute('aria-expanded')==='false'||e.getAttribute('aria-haspopup')==='dialog'))
   if(!button)return {opened:false}
-  button.click()
-  // Wait for rendered content, bounded so the worker cannot get stuck on this section.
+  // Observe before the click so panels rendered synchronously are detected too.
   await new Promise(resolve=>{
     let stable
     const done=()=>{clearTimeout(stable);clearTimeout(limit);observer.disconnect();resolve()}
-    const observer=new MutationObserver(()=>{clearTimeout(stable);stable=setTimeout(done,250)})
+    const settled=()=>{clearTimeout(stable);stable=setTimeout(done,250)}
+    const observer=new MutationObserver(records=>{
+      if(records.some(r=>r.type!=='attributes'||r.target!==button))settled()
+    })
     const limit=setTimeout(done,1800)
     observer.observe(button.parentElement||document.body,{childList:true,subtree:true,attributes:true,characterData:true})
+    button.click()
+    const panel=document.getElementById(button.getAttribute('aria-controls'))||button.parentElement?.querySelector('[role="group"][aria-label="Description"]')
+    if(panel?.getClientRects().length&&panel.innerText.trim())settled()
   })
   return {opened:true}
 }

@@ -1,6 +1,6 @@
 // This function is self-contained so the PC can run it against the rendered product DOM.
 // It reads the displayed SKU/price, not recommendations, internal APIs, cookies or account data.
-export function readSheinPage() {
+export function readSheinPage(mode) {
   const text=document.body?.innerText||''
   const blocked=/\/(?:risk\/challenge|captcha|challenge)(?:\/|$)/i.test(location.pathname||'')
     || /vérifi(?:er|cation).{0,40}(?:humain|sécurité)|je (?:ne )?suis (?:pas )?(?:un robot|humain)|verify (that )?you are human|security verification|not a robot|captcha|accès refusé|access denied/i.test(text+' '+(document.title||'')+' '+location.pathname)
@@ -23,36 +23,39 @@ export function readSheinPage() {
   const price=priceText.replace(/\s|\u00a0|\u202f/g,'').replace(/€|EUR/gi,'').replace(',','.')
   if(!title||!sku)return {error:'page_unavailable'}
   if(!/€|EUR/i.test(priceText)||!/^\d{1,5}(\.\d{1,2})?$/.test(price)||Number(price)<=0)return {error:'price_unreadable'}
-  const descriptionButton=[...document.querySelectorAll('button')].find(e=>e.innerText.trim().startsWith('Description')&&e.getAttribute('aria-expanded')==='true')
-  const detailName=/^(?:détails (?:du produit|de l['’]article)|description(?: du produit)?|product (?:details|description)|caractéristiques du produit)$/i
-  const headed=[...document.querySelectorAll('h2,h3,h4,[role="heading"]')].find(e=>e.getClientRects?.().length&&detailName.test(e.innerText?.trim()||''))
-  const controlled=descriptionButton?.getAttribute('aria-controls')
-  const descriptionRegion=descriptionButton?.parentElement?.querySelector('[role="group"][aria-label="Description"]')
-    ||(controlled&&document.getElementById(controlled))||[...document.querySelectorAll('[role="region"],[role="group"],section')].find(e=>e.getClientRects?.().length&&detailName.test(e.getAttribute('aria-label')||''))
-    ||(headed?.nextElementSibling?.matches('table,dl,[class*="attr"],[class*="detail"]')?headed.nextElementSibling:null)
-  const description=descriptionRegion?.innerText?.trim().slice(0,20000)||''
-  const details=[]
-  for(const item of descriptionRegion?.querySelectorAll('[role="listitem"]')||[]) {
-    const nameNode=item.querySelector('.product-intro__attr-list-textname'),valueNode=item.querySelector('.product-intro__attr-list-textval')
-    // Shein uses display:contents on the row; visibility belongs to its cells.
-    if(!nameNode?.getClientRects().length||!valueNode?.getClientRects().length)continue
-    const name=nameNode.innerText?.trim().replace(/:\s*$/,'')
-    const value=valueNode.innerText?.trim()
-    if(name&&value&&name!=='SKU')details.push({name:name.slice(0,100),value:value.slice(0,1000)})
-  }
-  if(descriptionRegion?.querySelectorAll&&!details.length){
-    const pairs=new Map()
-    const add=(a,b)=>{
-      if(!a?.getClientRects?.().length||!b?.getClientRects?.().length)return
-      const k=a.innerText?.trim().replace(/[:：]\s*$/,''),v=b.innerText?.trim()
-      if(k&&v&&k.length<=100&&v.length<=1000&&!/^(sku|taille|size)$/i.test(k))pairs.set(k,v)
+  function readDescription() {
+    const descriptionButton=[...document.querySelectorAll('button')].find(e=>e.innerText.trim().startsWith('Description')&&e.getAttribute('aria-expanded')==='true')
+    const detailName=/^(?:détails (?:du produit|de l['’]article)|description(?: du produit)?|product (?:details|description)|caractéristiques du produit)$/i
+    const headed=[...document.querySelectorAll('h2,h3,h4,[role="heading"]')].find(e=>e.getClientRects?.().length&&detailName.test(e.innerText?.trim()||''))
+    const controlled=descriptionButton?.getAttribute('aria-controls')
+    const descriptionRegion=descriptionButton?.parentElement?.querySelector('[role="group"][aria-label="Description"]')
+      ||(controlled&&document.getElementById(controlled))||[...document.querySelectorAll('[role="region"],[role="group"],section')].find(e=>e.getClientRects?.().length&&detailName.test(e.getAttribute('aria-label')||''))
+      ||(headed?.nextElementSibling?.matches('table,dl,[class*="attr"],[class*="detail"]')?headed.nextElementSibling:null)
+    const description=descriptionRegion?.innerText?.trim().slice(0,20000)||''
+    const details=[]
+    for(const item of descriptionRegion?.querySelectorAll('[role="listitem"]')||[]) {
+      const nameNode=item.querySelector('.product-intro__attr-list-textname'),valueNode=item.querySelector('.product-intro__attr-list-textval')
+      // Shein uses display:contents on the row; visibility belongs to its cells.
+      if(!nameNode?.getClientRects().length||!valueNode?.getClientRects().length)continue
+      const name=nameNode.innerText?.trim().replace(/:\s*$/,'')
+      const value=valueNode.innerText?.trim()
+      if(name&&value&&name!=='SKU')details.push({name:name.slice(0,100),value:value.slice(0,1000)})
     }
-    for(const row of descriptionRegion.querySelectorAll('tr,[role="row"],[class*="attr-list-item"]')){
-      const cells=row.querySelectorAll?.('th,td,[role="rowheader"],[role="cell"],.product-intro__attr-list-textname,.product-intro__attr-list-textval')
-      if(cells?.length===2)add(cells[0],cells[1])
+    if(descriptionRegion?.querySelectorAll&&!details.length){
+      const pairs=new Map()
+      const add=(a,b)=>{
+        if(!a?.getClientRects?.().length||!b?.getClientRects?.().length)return
+        const k=a.innerText?.trim().replace(/[:：]\s*$/,''),v=b.innerText?.trim()
+        if(k&&v&&k.length<=100&&v.length<=1000&&!/^(sku|taille|size)$/i.test(k))pairs.set(k,v)
+      }
+      for(const row of descriptionRegion.querySelectorAll('tr,[role="row"],[class*="attr-list-item"]')){
+        const cells=row.querySelectorAll?.('th,td,[role="rowheader"],[role="cell"],.product-intro__attr-list-textname,.product-intro__attr-list-textval')
+        if(cells?.length===2)add(cells[0],cells[1])
+      }
+      for(const term of descriptionRegion.querySelectorAll('dt'))if(term.nextElementSibling?.matches('dd'))add(term,term.nextElementSibling)
+      for(const [name,value] of pairs)details.push({name,value})
     }
-    for(const term of descriptionRegion.querySelectorAll('dt'))if(term.nextElementSibling?.matches('dd'))add(term,term.nextElementSibling)
-    for(const [name,value] of pairs)details.push({name,value})
+    return {description,details}
   }
   const colors=document.querySelector('[role="radiogroup"][aria-label="Color options"]')
     || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:couleurs?|colou?rs?(?: options)?)$/i.test(e.getAttribute('aria-label')||''))
@@ -70,14 +73,21 @@ export function readSheinPage() {
     const unique=[...new Set(values)]
     if(unique.length===1)color=unique[0]
   }
+  const descriptionData=mode==='variant'&&color?null:readDescription()
   if(!color) {
-    const values=[...new Set(details.filter(d=>/^(?:couleur|colou?r)$/i.test(d.name)).map(d=>d.value))]
+    const values=[...new Set(descriptionData.details.filter(d=>/^(?:couleur|colou?r)$/i.test(d.name)).map(d=>d.value))]
     if(values.length===1)color=values[0]
   }
   const sizeGroup=document.querySelector('[role="radiogroup"][aria-label="Taille"]')||document.querySelector('[role="radiogroup"][aria-label="Size"]')
     || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:tailles?|sizes?)(?:\s+(?:options?|disponibles?))?$/i.test(e.getAttribute('aria-label')||''))
     || document.querySelector('.product-intro__size-choose, .product-intro__size .product-intro__size-radio-list')
   const selectedSize=sizeGroup?.querySelector?.('[aria-checked="true"],[aria-pressed="true"],input:checked,.product-intro__size-radio_active,.product-intro__size-radio.active')
+  const selected_size=(selectedSize?.getAttribute('aria-label')||selectedSize?.innerText||'').trim()
+  if(mode==='variant')return {
+    supplier_url:url.origin+url.pathname,supplier_sku:sku,color,selected_size,price,price_text:priceText,currency:'EUR',
+    price_busy:priceNode?.getAttribute('aria-busy')==='true',pending_price:Boolean(priceNode?.closest('[aria-busy="true"]'))
+  }
+  const {description,details}=descriptionData
   const sizes=[...(sizeGroup?.querySelectorAll('[role="radio"],button:not([role]),.product-intro__size-radio:not(:has([role="radio"],button))')||[])].map(e=>{
     const size=(e.getAttribute('aria-label')||e.innerText||'').trim()
     const unavailable=e.getAttribute('aria-disabled')==='true'||e.disabled===true||
@@ -121,7 +131,7 @@ export function readSheinPage() {
     for(const row of rows.slice(1))details.push({name,value:row.join(' · ').slice(0,1000)})
   }
   return {supplier_url:`https://${url.hostname}${url.pathname}`,supplier_sku:sku,title:title.slice(0,500),price,price_text:priceText,
-    currency:'EUR',color,selected_size:selectedSize?.getAttribute('aria-label')||selectedSize?.innerText||'',photos:[...photos.values()].slice(0,15),sizes,description,details:details.slice(0,50),observed_at:new Date().toISOString()}
+    currency:'EUR',color,selected_size,photos:[...photos.values()].slice(0,15),sizes,description,details:details.slice(0,50),observed_at:new Date().toISOString()}
 }
 
 export function readSheinSearch() {
