@@ -50,6 +50,9 @@ const chartProduct={title:'Robe longue',details:[{name:'Composition',value:'100%
   {name:'FR · Taille · Tour de poitrine · Tour de taille · Longueur',value:'40/42 · L · 98 · 80 · 147'},
   {name:'FR · Taille · Carrure · Longueur de',value:'36 · S · 61 · 108 · 66-96'}]}
 test('the Shein size chart gives the measurements of the listed size only',()=>{
+  const partial={sizes:[{size:'L',measures:[{name:'Buste',value:'98 cm'}]}]}
+  assert.deepEqual(measuresForSize(partial,'FR 40/42 (L)'),partial.sizes[0].measures)
+  assert.deepEqual(measuresForSize({sizes:[{...partial.sizes[0],size:'38 (L)'}]},'40/42 (L)'),[])
   assert.deepEqual(measuresForSize(chartProduct,'S'),[{name:'Tour de poitrine',value:'88 cm'},{name:'Tour de taille',value:'70 cm'},{name:'Longueur',value:'145 cm'},{name:'Carrure',value:'61 cm'}],'two charts are merged')
   assert.equal(measuresForSize({details:chartProduct.details.slice(0,6)},'taille S').length,3)
   assert.deepEqual(measuresForSize({details:chartProduct.details.slice(0,6)},'40/42').map(m=>m.value),['98 cm','80 cm','147 cm'])
@@ -172,8 +175,8 @@ test('the AI receives the Shein characteristics and the size measurements are ap
   const shein=listingFacts({...chartProduct,details:chartProduct.details.slice(0,6)},'S')
   const result=await generateListingText({fields:{size_text:'S',notes:''}},['https://img/1.jpg'],[],[],{fetcher,token:'t',shein})
   const payload=JSON.parse(sent.messages[1].content[0].text)
-  assert.deepEqual(payload.fiche_fournisseur,{titre:shein.title,caracteristiques:[{name:'Composition',value:'100% Polyester'}]})
-  assert.match(sent.messages[0].content,/N’écris aucune mesure/)
+  assert.deepEqual(payload.fiche_fournisseur,{titre:shein.title,caracteristiques:[{name:'Composition',value:'100% Polyester'}],taille:'S',mesures_produit:['Tour de poitrine : 88 cm','Tour de taille : 70 cm','Longueur : 145 cm']})
+  assert.match(sent.messages[0].content,/Omets les mesures absentes/)
   assert.match(result.description,/Taille : S\nMesures \(taille S\) :\n– Tour de poitrine : 88 cm[\s\S]*\n\nMots-clés/)
   await generateListingText({fields:{size_text:'S',notes:''}},['https://img/1.jpg'],[],[],{fetcher,token:'t'})
   assert.equal(JSON.parse(sent.messages[1].content[0].text).fiche_fournisseur,undefined,'no sheet: nothing added')

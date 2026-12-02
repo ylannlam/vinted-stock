@@ -112,7 +112,7 @@ export async function findSheinProduct(db,sku) {
 // Faits Shein pour la rédaction de l'annonce ; null si le SKU n'a pas (encore) de fiche.
 export async function sheinListingFacts(db,sku,size) {
   const product=await findSheinProduct(db,String(sku||'').trim())
-  return product?.collection_status==='completed'||product?.details?.length?listingFacts(product,size):null
+  return product?.collection_status==='completed'||product?.details?.length||product?.sizes?.length?listingFacts(product,size):null
 }
 async function optional(promise,fallback) {
   const r=await promise
@@ -129,7 +129,7 @@ export async function lookupListingSku(db,user,{sku,size,queue=false}) {
   ])
   const online=(collectors||[]).some(c=>c.enabled&&Date.now()-Date.parse(c.last_seen_at)<120000)
   const latest=job?.[0]||null
-  if(product&&(product.collection_status==='completed'||product.details?.length)) {
+  if(product&&(product.collection_status==='completed'||product.details?.length||product.sizes?.length)) {
     const [meta,settings]=await Promise.all([
       optional(db.from('catalog_product_meta').select('category,sale_price').eq('product_id',product.id).maybeSingle(),null),
       optional(db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle(),null),

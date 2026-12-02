@@ -26,7 +26,7 @@ function sizedTitle(base,size){
   return head+suffix
 }
 
-export function composeVintedSeo(parts,{size,condition,measures=[]}={}){
+export function composeVintedSeo(parts,{size,condition,measures}={}){
   size=sizeValue(size)
   const sentences=parts?.sentences
   if(!Array.isArray(sentences)||sentences.length<2||sentences.length>3)throw Error('La bio doit contenir deux ou trois phrases.')
@@ -54,8 +54,8 @@ export function composeVintedSeo(parts,{size,condition,measures=[]}={}){
   }
   if(tags.length!==15)throw Error('La génération doit fournir quinze hashtags distincts avant le hashtag de taille.')
   tags.push(sizeTag(size))
-  const measurements=measures.map(m=>m.name+' '+m.value).join(', ')
-  const line='Taille : '+size+' | État : '+publishedCondition(condition)+' | Mesures : '+(measurements||'sur demande')
+  const measurements=measures?.map(m=>m.name+' '+m.value).join(', ')??'sur demande'
+  const line='Taille : '+size+' | État : '+publishedCondition(condition)+(measurements?' | Mesures : '+measurements:'')
   const description=[paragraph,bundleSentence,line,tags.join(' ')].join('\n\n')
   if(description.length>2000)throw Error('La bio dépasse la longueur acceptée par Vinted.')
   if(typeof parts.title!=='string'||parts.title.trim().length<3)throw Error('Titre SEO manquant.')
@@ -64,12 +64,13 @@ export function composeVintedSeo(parts,{size,condition,measures=[]}={}){
 
 // Actualise uniquement les champs du gabarit, sans réécrire le texte édité à la main.
 export function updateSeoDetails(fields,{size,condition,measures}){
-  const match=fields.description?.match(/^Taille : ([^\n|]+?) \| État : ([^\n|]+?) \| Mesures : ([^\n]+)$/m)
+  const match=fields.description?.match(/^Taille : ([^\n|]+?) \| État : ([^\n|]+?)(?: \| Mesures : ([^\n]+))?$/m)
   if(!match||!fields.description.includes(bundleSentence))return {}
   const nextSize=sizeValue(size===undefined?match[1]:size)
   const nextCondition=condition===undefined?match[2]:publishedCondition(condition)
   const sizeChanged=nextSize!==match[1]
-  const nextLine='Taille : '+nextSize+' | État : '+nextCondition+' | Mesures : '+(measures?measures.map(m=>m.name+' '+m.value).join(', ')||'sur demande':sizeChanged?'sur demande':match[3])
+  const measurements=measures?.map(m=>m.name+' '+m.value).join(', ')??(sizeChanged&&match[3]?'sur demande':match[3])
+  const nextLine='Taille : '+nextSize+' | État : '+nextCondition+(measurements?' | Mesures : '+measurements:'')
   let description=fields.description.replace(match[0],()=>nextLine)
   if(sizeChanged)description=description.split(/\s+/).includes(sizeTag(match[1]))?description.replace(/#[\p{L}\p{N}_]+/gu,t=>t===sizeTag(match[1])?sizeTag(nextSize):t):description
   const previousSuffix=' taille '+match[1]

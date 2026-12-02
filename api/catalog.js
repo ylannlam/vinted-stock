@@ -19,7 +19,7 @@ export default async function handler(req, res) {
     const auth = await authorize(req,res,['admin','stock'])
     if (!auth) return
     const { db,user,role } = auth
-    if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0)))
+    if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0),req.query.stage,role==='admin'?user.id:null))
     if(req.method==='GET'&&req.query?.view==='task')return res.json(await taskDetails(db,req.query.id))
     if(req.method==='POST'&&['task-upload','task-submit'].includes(req.body?.action))return res.json(await taskAction(db,req,req.body))
     if(req.method==='GET'&&req.query?.view==='goals'){

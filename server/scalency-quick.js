@@ -67,7 +67,7 @@ async function generateQuickFields(db,req,row,photosFor,settings){
   const size=fields.size_text||source.stock?.size||defaultSize
   const facts=listingFacts(product,size)
   const result=await generateListingText({...row,fields:{...fields,size_text:size,seo_condition:bioCondition}},urls,catalogs,listingColors,
-    {token:listingAiToken(req),settings,quick:true,shein:facts?{title:facts.title,details:facts.details}:null})
+    {token:listingAiToken(req),settings,quick:true,shein:facts})
   let stockSize=''
   if(!size&&!result.label_size&&product?.id){
     const units=checked(await db.from('scalency_physical_catalog').select('size').eq('product_id',product.id).eq('status','en_stock'))
@@ -75,7 +75,8 @@ async function generateQuickFields(db,req,row,photosFor,settings){
     if(labels.size===1)stockSize=[...labels][0]
   }
   const sizeText=size||result.label_size||stockSize
-  const copy=composeVintedSeo(result.seoParts,{size:sizeText,condition:bioCondition,measures:listingFacts(product,sizeText)?.measures})
+  const copy=sizeText===size?{title:result.title,description:result.description}:
+    composeVintedSeo(result.seoParts,{size:sizeText,condition:bioCondition,measures:listingFacts(product,sizeText)?.measures})
   return {fields:{...fields,title:result.title,description:result.description,...copy,seo_condition:bioCondition,
     catalog_id:result.catalog_id,status_id:null,size_id:null,package_size_id:null,size_text:sizeText,color_ids:result.color_ids,item_attributes:[]},
     productId:product?.id||null,model:result.usage?.model||null}

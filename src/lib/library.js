@@ -55,10 +55,8 @@ export function variantForSize(product,size) {
   const rows=Array.isArray(product?.sizes)?product.sizes:[]
   const exact=rows.filter(s=>String(s.size).trim().toUpperCase()===key)
   if(exact.length)return exact.length===1?exact[0]:null
-  const matching=rows.filter(s=>{
-    const label=String(s.size).toUpperCase()
-    return !(/^\d+$/.test(key)&&/\b(?:US|UK|IT|DE)\b/.test(label))&&sizeTokens(label).includes(key)
-  })
+  const wanted=sizeTokens(key)
+  const matching=rows.filter(s=>sameSize(wanted,sizeTokens(s.size)))
   return matching.length===1?matching[0]:null
 }
 export function supplierPriceForSize(product,size) {
@@ -117,24 +115,41 @@ export function sizeChart(product) {
   }
   return rows
 }
-const sizeTokens=text=>String(text||'').toUpperCase().replace(/TAILLE/g,' ').match(/[A-Z0-9]+(?:\/[A-Z0-9]+)?/g)||[]
+const sizeTokens=text=>(String(text||'').toUpperCase().match(/[A-Z0-9]+(?:\/[A-Z0-9]+)?/g)||[]).filter(t=>!['TAILLE','SIZE','FR','EU'].includes(t))
+function sameSize(wanted,labels){
+  if(!wanted.length||!labels.length)return false
+  const region=t=>['US','UK','IT','DE'].includes(t)
+  if(wanted.some(t=>/^\d/.test(t))&&wanted.find(region)!==labels.find(region))return false
+  if(wanted.every(t=>labels.includes(t)))return true
+  // A combined French label such as 40/42 (L) can match a row marked L alone.
+  return wanted.length===2&&wanted.some(t=>/^\d+(?:\/\d+)?$/.test(t))&&wanted.some(t=>/^(?:\d?X+[SL]|[SML])$/.test(t))&&labels.every(t=>wanted.includes(t))
+}
+const garmentValue=/^\d+(?:[.,]\d+)?(?:\s*[-–à~]\s*\d+(?:[.,]\d+)?)?\s+(?:cm|in|inch|inches|pouces?)$/i
 export function measuresForSize(product,size) {
-  const variant=variantForSize(product,size)
-  if(variant?.measures?.length)return variant.measures
   const wanted=sizeTokens(size)
   if(!wanted.length)return []
-  const matches=sizeChart(product).filter(r=>[r.labels.taille,r.labels.size,r.labels.fr,r.labels.eu].filter(Boolean).some(v=>sizeTokens(v).some(t=>wanted.includes(t))))
+  const variant=variantForSize(product,size)
+  const measured=variant?.measures?.filter(m=>m?.name&&garmentValue.test(m.value))
+  if(measured?.length)return measured
+  const matches=sizeChart(product).filter(r=>{
+    const labels=[r.labels.taille,r.labels.size,r.labels.fr,r.labels.eu].flatMap(sizeTokens)
+    return sameSize(wanted,labels)
+  })
+  for(const field of ['fr','eu','taille','size']){
+    if(new Set(matches.map(r=>r.labels[field]?.toUpperCase()).filter(Boolean)).size>1)return []
+  }
   // Plusieurs guides (ex. haut et bas d'un ensemble) : leurs mesures s'additionnent, sans doublon.
   const seen=new Set()
-  return matches.flatMap(r=>r.measures).filter(m=>!seen.has(m.name.toLowerCase())&&seen.add(m.name.toLowerCase()))
+  return matches.flatMap(r=>r.measures).filter(m=>garmentValue.test(m.value)&&!seen.has(m.name.toLowerCase())&&seen.add(m.name.toLowerCase()))
 }
 // Caractéristiques utiles à la rédaction (le guide des tailles et le marketing Shein sont retirés).
 const NOT_FOR_LISTING=/^(festivals|mesures du vêtement|unit[ée] des mesures|instructions d'entretien|origine|type)$/i
 export function listingFacts(product,size) {
   if(!product)return null
-  const details=(Array.isArray(product.details)?product.details:[]).filter(d=>d?.name&&d?.value&&!d.name.includes(' · ')&&!NOT_FOR_LISTING.test(d.name.trim()))
+  const details=(Array.isArray(product.details)?product.details:[]).filter(d=>d?.name&&d?.value&&!d.name.includes(' · ')&&!NOT_FOR_LISTING.test(d.name.trim())&&
+    !/\d\s*(?:cm|mm|in(?:ch(?:es)?)?|pouces?)\b/i.test(d.value))
     .map(d=>({name:String(d.name).slice(0,100),value:String(d.value).slice(0,300)}))
-  return {title:String(product.title||'').slice(0,300),details,measures:measuresForSize(product,size),size:String(size||'').trim()}
+  return {title:String(product.title||'').slice(0,300),color:String(product.color||'').trim(),details,measures:measuresForSize(product,size),size:String(size||'').trim()}
 }
 export function measuresBlock(facts) {
   if(!facts?.measures?.length)return ''
@@ -144,7 +159,7 @@ export function measuresBlock(facts) {
 // sinon avant la ligne « Mots-clés » ou les hashtags, sinon à la fin.
 export function withMeasures(description,facts) {
   const block=measuresBlock(facts),text=String(description||'').trim()
-  if(!block)return text
+  if(!block)return facts?text.replace(/\s*\|\s*Mesures\s*:\s*sur demande/gi,''):text
   const lines=text.split('\n'),onRequest=/mesures\s*:\s*sur demande/i
   const line=lines.findIndex(l=>onRequest.test(l))
   if(line>=0){

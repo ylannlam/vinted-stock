@@ -4,6 +4,35 @@ import {readFile} from 'node:fs/promises'
 import {PGlite} from '@electric-sql/pglite'
 import {collectionReferences} from '../src/lib/collector.js'
 import {listingFacts} from '../src/lib/library.js'
+import {createClient} from '@supabase/supabase-js'
+import {preparationList} from './shein-preparations.js'
+
+test('les deux files de photos sont paginées et comptées pour le compte sélectionné',async()=>{
+ const requests=[]
+ const db=createClient('https://example.test','anon',{global:{fetch:async(url,init)=>{
+   const u=new URL(url),q=u.searchParams
+   if(u.pathname.endsWith('/scalency_records'))return Response.json([{remote_id:'a',login:'Alpha'},{remote_id:'b',login:'Beta'}])
+   if(u.pathname.endsWith('/rpc/shein_task_counts'))return Response.json({b:2})
+   if(u.pathname.endsWith('/listing_drafts'))return Response.json([{id:'one',owner_id:'owner',state:'draft',batch_status:'review'}])
+   assert.ok(u.pathname.endsWith('/shein_preparations'))
+   assert.equal(q.get('account'),'eq.a')
+   const done=q.get('submitted_at')==='not.is.null'
+   requests.push([init.method,q.get('submitted_at'),q.get('offset')])
+   const rows=done?[{id:'one',account:'a',submitted_at:'2026-12-01'}]:[]
+   return new Response(init.method==='HEAD'?null:JSON.stringify(rows),{status:200,headers:{'content-type':'application/json','content-range':done?'0-0/25':'*/0'}})
+ }}})
+ const pending=await preparationList(db,'a',0)
+ assert.equal(pending.account,'a')
+ assert.deepEqual(pending.groups.map(g=>g.remote_id),['b','a'])
+ assert.deepEqual([pending.total,pending.submitted],[0,25])
+ const done=await preparationList(db,'a',1,'submitted','owner')
+ assert.equal(done.rows[0].account,'a')
+ assert.equal(done.rows[0].can_open_draft,true)
+ assert.equal(done.rows[0].draft_status,'review')
+ assert.deepEqual(requests.sort(),[['GET','is.null','0'],['HEAD','not.is.null',null],['GET','not.is.null','24']].sort())
+ await assert.rejects(preparationList(db,'a',0,'published'),/Étape/)
+ assert.equal((await preparationList(db,'a',1,'submitted','someone-else')).rows[0].can_open_draft,false)
+})
 
 test('250 inputs are accepted only in the library and legacy body measurements are omitted',()=>{
   const text=Array.from({length:250},(_,i)=>'SZTEST'+i).join('\n')

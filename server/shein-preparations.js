@@ -32,16 +32,35 @@ const getTask=async(db,id)=>{
   if(!task)throw new AppError('Tâche introuvable.',404)
   return task
 }
-export async function preparationList(db,account,page=0){
+export async function preparationList(db,account,page=0,stage='pending',editorId=null){
   if(!Number.isSafeInteger(page)||page<0||page>10000)throw new AppError('Page invalide.')
-  const accounts=check(await db.from('scalency_records').select('remote_id,login:payload->>login').eq('kind','accounts').order('remote_id'))
-  const counts=check(await db.rpc('shein_task_counts'))
-  const groups=accounts.filter(a=>counts[a.remote_id]).map(a=>({...a,count:counts[a.remote_id]}))
-  const selected=account||groups[0]?.remote_id
-  if(!selected)return {groups,rows:[],total:0}
-  const result=await db.from('shein_preparations').select('id,account,sku,size_label,product:catalog_products(title,photos,photo_url,sizes,last_checked_at,collection_status)',{count:'exact'})
-    .eq('account',selected).is('submitted_at',null).order('created_at').order('id').range(page*24,page*24+23)
-  return {groups,rows:check(result),total:result.count,account:selected}
+  if(!['pending','submitted'].includes(stage))throw new AppError('Étape de préparation invalide.')
+  const [accounts,counts]=await Promise.all([
+    db.from('scalency_records').select('remote_id,login:payload->>login').eq('kind','accounts').then(check),
+    db.rpc('shein_task_counts').then(check)
+  ])
+  const groups=accounts.map(a=>({...a,count:counts[a.remote_id]||0})).sort((a,b)=>
+    Number(b.count>0)-Number(a.count>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
+  const selected=groups.find(a=>a.remote_id===account)?.remote_id||groups[0]?.remote_id
+  if(!selected)return {groups,rows:[],total:0,submitted:0,account:null}
+  const query=db.from('shein_preparations').select('id,account,sku,size_label,submitted_at,product:catalog_products(title,photo_url,first_photo:photos->>0,sizes,last_checked_at,collection_status)',{count:'exact'}).eq('account',selected)
+  const submitted=stage==='submitted'
+  const [result,history]=await Promise.all([
+    (submitted?query.not('submitted_at','is',null).order('submitted_at',{ascending:false}):query.is('submitted_at',null).order('created_at')).order('id').range(page*24,page*24+23),
+    submitted?null:db.from('shein_preparations').select('id',{head:true,count:'exact'}).eq('account',selected).not('submitted_at','is',null)
+  ])
+  if(history)check(history)
+  const rows=check(result)
+  if(submitted&&rows.length){
+    const drafts=check(await db.from('listing_drafts').select('id,owner_id,state,batch_status:payload->batch->>status').in('id',rows.map(r=>r.id)))
+    const byId=new Map(drafts.map(d=>[d.id,d]))
+    for(const row of rows){
+      const draft=byId.get(row.id)
+      row.draft_status=draft?.state==='draft'?draft.batch_status:null
+      row.can_open_draft=!!editorId&&draft?.state==='draft'&&draft.owner_id===editorId
+    }
+  }
+  return {groups,rows,total:result.count,submitted:submitted?result.count:history.count,account:selected}
 }
 export async function taskDetails(db,id){
   const t=await getTask(db,id)

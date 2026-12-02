@@ -5,8 +5,33 @@ import {garmentCategory,generateListingText} from './listing-studio-core.js'
 import {mergeListingCatalogs} from './scalency-catalogs.js'
 import {catalogChoices} from '../src/lib/listingStudio.js'
 import {quickIssues} from '../src/lib/scalencyQuick.js'
+import {listingFacts} from '../src/lib/library.js'
 
 const parts={title:'Robe bordeaux',sentences:['Robe longue bordeaux au bustier drapé.','Sa jupe ample convient pour une cérémonie.'],hashtags:['robelongue','bordeaux','robe','bustier','drapé','soirée','robehabillée','jupeample','tenuedesoiree','invitéemariage','mariage','gala','cérémonie','coupeévasée','décolleté']}
+test('la rédaction ne reçoit que les mesures de la taille choisie et conserve leurs valeurs et unités',async()=>{
+ const product={title:'Robe du catalogue',color:'Bordeaux',sizes:[
+   {size:'36 (S)',measures:[{name:'Buste',value:'81 cm'},{name:'Longueur',value:'130 cm'}]},
+   {size:'40/42 (L)',measures:[{name:'Buste',value:'94,5–97 cm'},{name:'Longueur',value:'—'}]}],
+   details:[{name:'Tour du mannequin',value:'78 cm'}]}
+ for(const [size,expected] of [['S',['Buste : 81 cm','Longueur : 130 cm']],['L',['Buste : 94,5–97 cm']],['XL',[]]]){
+   for(const claude of [false,true]){
+     const fetcher=async(url,request)=>{
+       const body=JSON.parse(request.body),blocks=body.messages.at(-1).content
+       const input=JSON.parse(blocks.find(b=>b.type==='text').text).fiche_fournisseur
+       assert.deepEqual(input,{titre:product.title,coloris:'Bordeaux',taille:size,caracteristiques:[],mesures_produit:expected})
+       const answer={...parts,is_dress:true,is_ball_gown:false,mesures_bio:['Tour du mannequin : 78 cm',...expected.slice(1).reverse()]}
+       return Response.json(claude?{content:[{type:'tool_use',name:'vinted_listing',input:answer}]}:{choices:[{message:{content:JSON.stringify(answer)}}]})
+     }
+     const {description}=await generateListingText({fields:{size_text:size}},[],[],[],{quick:true,oneProviderKey:claude?'test':'',token:'test',fetcher,shein:listingFacts(product,size)})
+     for(const value of expected)assert.ok(description.includes(value.replace(' : ',' ')))
+     assert.doesNotMatch(description,/78 cm|sur demande|—/)
+     if(!expected.length)assert.doesNotMatch(description,/Mesures|\d+\s*cm/)
+     const edited=updateSeoDetails({description},{size:'XL',measures:[]}).description
+     assert.ok(edited.includes('Taille : XL'))
+     assert.doesNotMatch(edited,/Mesures|\d+\s*cm/)
+   }
+ }
+})
 test('Titre, deux paragraphes, mentions et exactement seize hashtags',()=>{
  const {title,description}=composeVintedSeo(parts)
  assert.equal(title,'Robe bordeaux taille M')
