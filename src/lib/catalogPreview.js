@@ -1,5 +1,6 @@
 import { validateObservation, validateSupplierAssociation } from '../../server/catalog'
 import { collectionReferences,latestCollections } from './collector'
+import {verificationReference} from './catalogVerification.js'
 import {previewPhotos} from './previewPhotos'
 import {sheinBridgePreview} from './sheinOrdersPreview'
 const product={id:'11111111-1111-4111-8111-111111111111',supplier_id:'123456',supplier_url:'https://fr.shein.com/Demo-p-123456.html',title:'Robe midi à fleurs · exemple',supplier_sku:'sz-DEMO',price:18.08,previous_price:19.90,size:'M',color:'Nude',availability:'available',observed_at:new Date().toISOString(),linked_skus:1}
@@ -53,6 +54,16 @@ export async function catalogPreview(method='GET',body,query='') {
   if(method==='GET'){
     return structuredClone({products,items,links,sales,tracking,product_count:products.length,item_count:items.length,link_count:links.length,sales_count:sales.length,connected:true,last_sync:new Date().toISOString(),
       library_ready:true,posted,posted_count:posted.length,pricing,dotb_sync:{last_completed_at:lastDotbSync,running:false,resumable:false}})
+  }
+  if(body.action==='library-verify'){
+    const refs=products.map(verificationReference).filter(Boolean)
+    let queued=0
+    for(const ref of refs){
+      if(jobs.some(j=>['queued','running'].includes(j.status)&&(j.reference_key===ref.reference_key||j.expected_sku?.toLowerCase()===ref.expected_sku.toLowerCase())))continue
+      jobs.unshift({...ref,id:crypto.randomUUID(),status:'queued',created_at:new Date().toISOString()})
+      queued++
+    }
+    return {queued,active:refs.length-queued,skipped:products.length-refs.length,next:null}
   }
   if(body.action==='library-add'){const refs=collectionReferences(body.references);return {queued:refs.length,references:refs.length}}
   if(body.action==='library-sync'){lastDotbSync=new Date().toISOString();return {done:true,pages:1,items:posted.length}}

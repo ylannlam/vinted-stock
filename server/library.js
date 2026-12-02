@@ -3,6 +3,7 @@ import {AppError,isId} from './dotb.js'
 import {readDotbItems,normalizeDotbItems} from './catalog.js'
 import {CATEGORIES,validatePricing,listingFacts,salePriceOf,productCategory,supplierPriceForSize} from '../src/lib/library.js'
 import {collectionReferences} from '../src/lib/collector.js'
+import {verificationReference} from '../src/lib/catalogVerification.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 export const missingRelation=e=>['42P01','42883','PGRST202','PGRST205'].includes(e?.code)
@@ -43,8 +44,39 @@ export function validateMeta(body) {
   return {product_id:body.product_id,category,sale_price}
 }
 
+export async function verifyCatalogPage(db,user,after) {
+  if(after!=null&&!isId(after))throw new AppError('Page de vérification invalide.')
+  const pageSize=50
+  let query=db.from('catalog_products').select('id,supplier_id,supplier_url,supplier_sku,last_checked_at,catalog_sku_links(sku)').order('id')
+  if(after)query=query.gt('id',after)
+  const rows=check(await query.limit(pageSize+1))
+  const page=rows.slice(0,pageSize)
+  const refs=page.map(verificationReference).filter(Boolean)
+  const result={queued:0,active:0,skipped:page.length-refs.length,next:rows.length>pageSize?page.at(-1).id:null}
+  if(!refs.length)return result
+
+  // Automatic jobs can be keyed by SKU while a manual reread uses the product ID.
+  const keys=refs.flatMap(r=>[r.reference_key,'sku:'+r.expected_sku.toLowerCase()])
+  const activeFilter=[
+    'reference_key.in.('+keys.map(k=>'"'+k+'"').join(',')+')',
+    'expected_supplier_id.in.('+refs.map(r=>r.expected_supplier_id).join(',')+')',
+    'product_id.in.('+page.map(p=>p.id).join(',')+')',
+  ].join(',')
+  const jobs=check(await db.from('catalog_collection_jobs').select('reference_key,expected_supplier_id,product_id')
+    .in('status',['queued','running']).or(activeFilter))
+  const activeKeys=new Set(jobs.map(j=>j.reference_key))
+  const activeIds=new Set(jobs.map(j=>j.expected_supplier_id))
+  const productsById=new Map(page.map(p=>[p.id,p.supplier_id]))
+  for(const job of jobs)if(job.product_id)activeIds.add(productsById.get(job.product_id))
+  const pending=refs.filter(r=>!activeIds.has(r.expected_supplier_id)&&!activeKeys.has(r.reference_key)&&!activeKeys.has('sku:'+r.expected_sku.toLowerCase()))
+  if(pending.length)result.queued=check(await db.rpc('library_add_references',{p_refs:pending,p_source:'manual',p_user:user.id}))
+  result.active=refs.length-result.queued
+  return result
+}
+
 // Actions de la bibliothèque (administrateur). Renvoie undefined si l'action n'est pas d'ici.
 export async function handleLibraryAction(db,user,body,{sync=syncDotbLibrary}={}) {
+  if(body.action==='library-verify')return verifyCatalogPage(db,user,body.after)
   if(body.action==='library-add') {
     let refs;try{refs=collectionReferences(body.references,250)}catch(e){throw new AppError(e.message)}
     const source=body.source==='listing'?'listing':'manual'

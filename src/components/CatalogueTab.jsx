@@ -124,6 +124,30 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   }))
   const addingRef=useRef(false),[adding,setAdding]=useState(false)
   const [following,setFollowing]=useState(null),[progress,setProgress]=useState('')
+  const verification=useRef(null)
+  const [verifying,setVerifying]=useState(false)
+  async function verifyAll() {
+    const batch=verification.current||{after:null,queued:0,active:0,skipped:0}
+    verification.current=batch
+    setFollowing(null);setProgress('');setVerifying(true)
+    setNotice('Préparation de la vérification des prix et des mesures par taille…')
+    try {
+      do {
+        const page=await request('POST',{action:'library-verify',after:batch.after})
+        batch.queued+=page.queued
+        batch.active+=page.active
+        batch.skipped+=page.skipped
+        batch.after=page.next
+        if(alive.current)setNotice(`Mise en file en cours · ${batch.queued} ajoutées · ${batch.active} déjà en file ou en cours.`)
+      } while(batch.after)
+      verification.current=null
+      if(alive.current)setNotice(<>Fiches SHEIN · {batch.queued} en plus dans la file · {batch.active} déjà en file ou en cours · {batch.skipped} sans correspondance SKU fiable.{' '}
+        <button type="button" className="underline" onClick={()=>{setToolsOpen(true);setTab('collector')}}>Suivre la vérification</button></>)
+    } catch(e) {
+      if(alive.current)setNotice(`Mise en file interrompue après ${batch.queued} ajout(s) confirmé(s). Clique de nouveau sur « Vérification complète » pour reprendre.`)
+      throw e
+    } finally {if(alive.current)setVerifying(false)}
+  }
   useEffect(()=>{
     if(!following)return
     let cancelled=false,timer,attempts=0
@@ -219,7 +243,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   const withoutSku=data.items.filter(i=>!i.sku).length
   const historyRows=history?.observations.filter(o=>historyFilter==='all'||JSON.stringify([o.size,o.color])===historyFilter)||[]
   return <main className="workspace-page max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
-    <header className="flex flex-wrap justify-between items-center gap-4"><div><h1 className="text-2xl font-bold">Bibliothèque</h1><p className="text-sm text-slate-500 mt-1">Tes articles vendus, postés et à poster : photos, mesures, prix Shein et prix de vente.</p></div><div className="flex flex-wrap gap-2">{isAdmin&&data.library_ready&&<><button className={primary} onClick={()=>setPanel(panel==='add'?null:'add')}>+ SKU / liens Shein</button><button className={button} onClick={()=>setPanel(panel==='pricing'?null:'pricing')}>Grille tarifaire</button><a className={button} href="#dressing">Dressing Scalency</a></>}<button className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button><button className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>setToolsOpen(!toolsOpen)}>Outils</button></div></header>
+    <header className="flex flex-wrap justify-between items-center gap-4"><div><h1 className="text-2xl font-bold">Bibliothèque</h1><p className="text-sm text-slate-500 mt-1">Tes articles vendus, postés et à poster : photos, mesures, prix Shein et prix de vente.</p></div><div className="flex flex-wrap gap-2">{isAdmin&&data.library_ready&&<><button className={primary} onClick={()=>setPanel(panel==='add'?null:'add')}>+ SKU / liens Shein</button><button type="button" className={button} disabled={busy||adding} title="Relire les prix et les mesures par taille des fiches avec un SKU SHEIN identifié" onClick={()=>run(verifyAll)}>{verifying?'Mise en file…':'Vérification complète'}</button><button className={button} onClick={()=>setPanel(panel==='pricing'?null:'pricing')}>Grille tarifaire</button><a className={button} href="#dressing">Dressing Scalency</a></>}<button className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button><button className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>setToolsOpen(!toolsOpen)}>Outils</button></div></header>
     <details className="rounded-2xl border border-slate-200 bg-white [&[open]>summary]:border-b"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-teal-800">Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
     {isAdmin&&<div className="flex flex-wrap items-start gap-3"><button className={button} onClick={()=>{setToolsOpen(true);setTab('collector');requestAnimationFrame(()=>document.getElementById('catalog-tools')?.scrollIntoView({block:'start'}))}}>Utiliser Opera GX</button><SheinRobot/></div>}
