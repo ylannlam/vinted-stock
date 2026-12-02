@@ -1,17 +1,20 @@
 import {useEffect,useRef,useState} from 'react'
 import * as api from '../lib/api'
 import {accountGenerationPrompt,folderPreference,preparePhotoFolder} from '../lib/photoFolder'
+import ChatPhotoTransfer from './ChatPhotoTransfer'
 
-async function readImage(id,url,index){
+async function readImage(id,url,index,signal){
+  const timeout=ms=>signal?AbortSignal.any([signal,AbortSignal.timeout(ms)]):AbortSignal.timeout(ms)
   let response
   try{
-    response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)})
+    response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:timeout(20000)})
     if(!response.ok||!response.headers.get('content-type')?.startsWith('image/'))throw Error()
     return await response.blob()
   }catch{
+    signal?.throwIfAborted()
     if(!index)throw Error('Le fond du compte est inaccessible. Vérifie le fond enregistré puis réessaie.')
     const params=new URLSearchParams({view:'task-image',id,image:url})
-    response=await api.authenticatedFetch('/api/catalog?'+params,{signal:AbortSignal.timeout(35000)})
+    response=await api.authenticatedFetch('/api/catalog?'+params,{signal:timeout(35000)})
     if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'La photo est momentanément inaccessible.')
     return response.blob()
   }
@@ -52,6 +55,8 @@ export default function PreparationPhotoFolder({id,login,sku,size,photos,getReso
     catch{setCopy('select')}
   }
   return <section className="sh-source" aria-label="Photos pour ChatGPT">
+    <ChatPhotoTransfer key={JSON.stringify([id,...photos])} id={id} photos={photos} getResources={getResources} readImage={readImage}/>
+    <details className="sh-source"><summary>Enregistrer les photos en fichiers séparés</summary>
     <button className="sh-secondary" type="button" disabled={busy||!photos.length} onClick={()=>prepare()}>Préparer les photos pour ChatGPT</button>
     {root&&<button className="ml-3 text-xs underline" type="button" disabled={busy||!photos.length} onClick={()=>prepare(true)}>Changer de dossier</button>}
     {!photos.length&&<p>Le robot doit d’abord récupérer les photos de cette robe.</p>}
@@ -60,5 +65,6 @@ export default function PreparationPhotoFolder({id,login,sku,size,photos,getReso
     {result&&!result.prompt&&<p>Aucun prompt enregistré pour ce compte.</p>}
     {result?.prompt&&<button type="button" className="text-teal-800 underline" onClick={copyPrompt}>{copy==='copied'?'Prompt copié':'Copier le prompt'}</button>}
     {copy==='select'&&<label className="block">Sélectionne le texte pour le copier<textarea className="block w-full" readOnly value={result.prompt} onFocus={e=>e.target.select()}/></label>}
+    </details>
   </section>
 }

@@ -11,6 +11,7 @@ export {default as PreparationGoals} from './PreparationGoals'
 import './SheinPreparations.css'
 
 const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchParams({view,...fields}))
+const getTaskResources=id=>get('task-resources',{id})
 const post=(action,body)=>catalogRequest('POST',{...body,action})
 const draftStatus={ready:'Brouillon prêt',review:'Brouillon à compléter',error:'Rédaction à reprendre',running:'Rédaction en cours',interrupted:'Rédaction interrompue',absent:'Brouillon supprimé',transferred:'Transmis'}
 const imageOf=p=>safeUrl(p?.photo_url)||safeUrl(p?.first_photo)||safeUrl(p?.photos?.[0])
@@ -120,7 +121,7 @@ function Task({row,login,tray,onLock,onSaved,onNext,watchSince}){
     {info.rule_warning&&<p className="sh-warning" role="status">Répartition en pause pour cette taille · {info.rule_warning}</p>}
     {!!info.measure_conflicts?.length&&<details className="sh-warning"><summary>Mesures contradictoires pour cette taille · écartées de la bio</summary>
       {info.measure_conflicts.map(m=><p key={m.name}>{m.name} · {m.values.join(' / ')}</p>)}</details>}
-    {!row.submitted_at&&!receipt&&<PreparationPhotoFolder id={row.id} login={login} sku={row.sku} size={row.size_label} photos={refs} getResources={id=>get('task-resources',{id})}/>}
+    {!row.submitted_at&&!receipt&&<PreparationPhotoFolder id={row.id} login={login} sku={row.sku} size={row.size_label} photos={refs} getResources={getTaskResources}/>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form className="sh-editor" onSubmit={finish}>
       <PreparationPhotos items={items} change={change} disabled={busy} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>

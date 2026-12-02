@@ -1,12 +1,14 @@
 const types={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'}
 export const folderLabel=value=>String(value||'').normalize('NFKC').replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/\s+/g,' ').trim().slice(0,55).replace(/[. ]+$/g,'')||'article'
 
-export function accountGenerationPrompt(resources={}){
+export function accountGenerationPrompt(resources={},format='files'){
   const front=String(resources.front||'').trim(),back=String(resources.back||'').trim()
   if(!front&&!back)return ''
   return [
     'Génère les photos demandées ci-dessous avec les images jointes.',
-    'Le fichier dont le nom contient « -fond » est le fond de référence du compte. Les fichiers « -robe » montrent le vêtement à reproduire.',
+    format==='sheet'
+      ? 'La planche jointe regroupe les photos de référence. La case « Fond du compte » donne le décor. Les cases « Robe » montrent le vêtement à reproduire. Utilise ces vues pour générer les photos demandées, sans reproduire la grille ni ses légendes.'
+      : 'Le fichier dont le nom contient « -fond » est le fond de référence du compte. Les fichiers « -robe » montrent le vêtement à reproduire.',
     front&&'Consigne du compte — vue de face\n'+front,
     back&&'Consigne du compte — vue de dos\n'+back,
   ].filter(Boolean).join('\n\n')
