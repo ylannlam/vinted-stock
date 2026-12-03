@@ -11,7 +11,7 @@ const chat = (action, fields) => ({type: 'chat', action, ...fields})
 const source = {url: 'https://vinted-stock.vercel.app/#alicia/preparations', id: 'installed', frameId: 0, documentId: 'site-a', tab: {id: 12, windowId: 9}}
 const dest = (id, doc = 'chat-' + id) => ({...source, url: 'https://chatgpt.com/', documentId: doc, tab: {id, windowId: 9}})
 
-function browser() {
+function browser(onCreate) {
   const state = {}, opened = [], routed = []
   let listen, removed
   const api = {
@@ -23,15 +23,12 @@ function browser() {
     tabs: {
       onRemoved: {addListener: fn => {removed = fn}},
       create: async options => {
-        assert.equal(options.url, 'about:blank')
+        assert.equal(options.url, 'https://chatgpt.com/')
         assert.equal(options.windowId, 9)
         const id = 100 + opened.length
         opened.push(id)
+        onCreate?.(id, send)
         return {id}
-      },
-      update: async (id, options) => {
-        assert.equal(options.url, 'https://chatgpt.com/')
-        assert.ok(Object.values(state.stockVintedPhotoJobs).some(job => job.tab === id))
       },
       sendMessage: async (tab, message, options) => {
         routed.push({tab, message, options})
@@ -46,7 +43,10 @@ function browser() {
 }
 
 test('four stock jobs keep distinct photos; duplicate runs and unrelated documents cannot take or reset a slot', async () => {
-  const app = browser()
+  let earlyClaim
+  const app = browser((id, send) => {
+    if (id === 100) earlyClaim = send(chat('claim'), dest(id))
+  })
   const results = await Promise.all([1, 2, 3, 4, 1, 5].map(n => app.send(run(n))))
   assert.deepEqual(results.map(r => r.ok), [true, true, true, true, true, false])
   assert.deepEqual(app.opened, [100, 101, 102, 103])
@@ -54,7 +54,7 @@ test('four stock jobs keep distinct photos; duplicate runs and unrelated documen
   assert.equal((await app.send(run(6), {...source, frameId: 1})).ok, false)
   assert.equal((await app.send(chat('claim'), dest(451))).value, null)
   assert.equal((await app.send(chat('claim'), {...dest(100), url: 'https://chatgpt.com/c/previous'})).value, null)
-  const claim = await app.send(chat('claim'), dest(100))
+  const claim = await earlyClaim
   assert.deepEqual(claim.value, {id: uid(1), mode: 'extra', count: 3, prompt: 'Fond et robe 1'})
   assert.deepEqual((await app.send(chat('claim'), dest(100))).value, null)
   assert.equal((await app.send(chat('photo', {index: 0}), dest(101))).ok, false)

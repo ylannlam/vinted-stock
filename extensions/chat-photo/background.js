@@ -73,16 +73,14 @@ async function stockRequest(req, sender) {
     return publicStatus(job)
   }
   if (Object.values(jobs).filter(j => j.state === 'running').length >= 4) throw Error('Quatre chats sont déjà en préparation.')
-  // Persist the association before loading ChatGPT. A content script cannot claim another tab's job.
-  const tab = await chrome.tabs.create({url: 'about:blank', active: false, windowId: sender.tab.windowId})
+  // Even a claim received during tabs.create waits for this transaction to persist the association.
+  const tab = await chrome.tabs.create({url: chatOrigin + '/', active: false, windowId: sender.tab.windowId})
   const assigned = {...source, tab: tab.id, mode: req.mode, count: req.count, prompt: req.prompt,
     state: 'running', text: 'Ouvre le chat si une connexion ou une vérification est demandée.'}
   try {
     await save(req.id, assigned)
-    await chrome.tabs.update(tab.id, {url: chatOrigin + '/'})
   } catch {
     await chrome.tabs.remove(tab.id).catch(() => {})
-    if (jobs[req.id] === assigned) await finish(req.id, assigned, 'error', 'Impossible d’ouvrir ChatGPT.')
     throw Error('Impossible d’ouvrir ChatGPT.')
   }
   return publicStatus(assigned)

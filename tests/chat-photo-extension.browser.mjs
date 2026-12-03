@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
+import {createHash,createPublicKey} from 'node:crypto'
+import {createServer} from 'node:https'
 import {createRequire} from 'node:module'
 import test from 'node:test'
 import {fileURLToPath} from 'node:url'
@@ -8,7 +9,9 @@ import {createCanvas} from '@napi-rs/canvas'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const extension=fileURLToPath(new URL('../extensions/chat-photo/',import.meta.url))
-const {chromium}=createRequire(new URL('../tools/shein-collector/package.json',import.meta.url))('playwright-core')
+const require=createRequire(new URL('../tools/shein-collector/package.json',import.meta.url))
+const {chromium}=require('playwright-core')
+const {generateSelfSignedCertificate}=require('playwright-core/lib/coreBundle').utils
 const stock='https://vinted-stock.vercel.app'
 const chat='https://chatgpt.com'
 const hex=data=>createHash('sha256').update(data).digest('hex')
@@ -73,34 +76,11 @@ const checkpointPage=`<!doctype html><meta charset="utf-8"><title>Un instant…<
   <main><label><input id="human" type="checkbox">Vérifiez que vous êtes humain.</label></main>
   <script>window.touches=0;document.addEventListener('click',()=>window.touches++,true);</script>`
 
-test('navigateur sans extension : installation proposée depuis la page de préparation',async()=>{
-  const bundle=await siteBundle()
-  const browser=await chromium.launch({executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),headless:true})
-  try{
-    const page=await browser.newPage()
-    await page.route('**/*',route=>{
-      const {origin,pathname}=new URL(route.request().url())
-      if(origin!==stock)return route.abort()
-      return route.fulfill(pathname==='/bundle.js'
-        ?{contentType:'application/javascript',body:Buffer.from(bundle)}
-        :{contentType:'text/html',body:'<main></main><script src="/bundle.js"></script>'})
-    })
-    await page.goto(stock+'/#alicia/preparations')
-    await page.locator('a[href="/downloads/extension-photos-chatgpt.zip"]').waitFor({state:'attached'})
-    assert.equal(await page.getByRole('button',{name:'Préparer 4 chats'}).count(),0)
-    assert.equal(page.context().pages().length,1)
-  }finally{await browser.close()}
-})
-
-test('extension MV3 installée : quatre brouillons dans les bons chats, prix filtrés et envoi manuel', {timeout:140000},async()=>{
-  const bundle=await siteBundle()
-  // An empty userDataDir creates a disposable browser profile. Real user cookies are never used.
-  const context=await chromium.launchPersistentContext('',{
-    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
-    args:['--disable-extensions-except='+extension,'--load-extension='+extension],
-  })
-  const images=new Map()
-  const image=name=>{
+// Chrome can start an extension-created tab before Playwright attaches its request handler.
+// Route at DNS level so even its first navigation can only reach the local HTTPS fixture.
+async function localSite(t){
+  const bundle=await siteBundle(),images=new Map()
+  function image(name){
     if(!images.has(name)){
       const canvas=createCanvas(8,12),g=canvas.getContext('2d')
       g.fillStyle='#'+hex(name).slice(0,6);g.fillRect(0,0,8,12)
@@ -108,17 +88,47 @@ test('extension MV3 installée : quatre brouillons dans les bons chats, prix fil
     }
     return images.get(name)
   }
+  const settings={checkpoint:false,compact:false}
+  const tls=generateSelfSignedCertificate()
+  const server=createServer(tls,(req,res)=>{
+    const url=new URL(req.url,'https://'+req.headers.host)
+    const send=(contentType,body)=>{res.writeHead(200,{'content-type':contentType,'cache-control':'no-store','access-control-allow-origin':'*'});res.end(body)}
+    if(url.origin===stock&&url.pathname==='/bundle.js')return send('application/javascript',bundle)
+    if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return send('image/png',image(url.pathname))
+    if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
+    if(url.origin===chat)return send('text/html',settings.checkpoint?checkpointPage:composerPage(settings.compact))
+    res.writeHead(404);res.end()
+  })
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve))
+  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve))})
+  const endpoint='127.0.0.1:'+server.address().port
+  const hosts=['chatgpt.com','vinted-stock.vercel.app','img.ltwebstatic.com']
+  const key=createPublicKey(tls.cert).export({format:'der',type:'spki'})
+  return {settings,image,args:['--no-proxy-server',
+    '--host-resolver-rules='+[...hosts.map(host=>'MAP '+host+' '+endpoint),'MAP * ~NOTFOUND'].join(','),
+    '--ignore-certificate-errors-spki-list='+createHash('sha256').update(key).digest('base64')]}
+}
+
+test('navigateur sans extension : installation proposée depuis la page de préparation',async t=>{
+  const site=await localSite(t)
+  const browser=await chromium.launch({executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),headless:true,args:site.args})
   try{
-    let checkpoint=false,compact=false
-    // Intercept every web request, including first navigations of extension-created tabs.
-    await context.route('**/*',route=>{
-      const url=new URL(route.request().url())
-      if(url.origin===stock&&url.pathname==='/bundle.js')return route.fulfill({contentType:'application/javascript',body:Buffer.from(bundle)})
-      if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return route.fulfill({contentType:'image/png',body:image(url.pathname),headers:{'Access-Control-Allow-Origin':'*'}})
-      if(url.origin===stock)return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>'})
-      if(url.origin===chat)return route.fulfill({contentType:'text/html',body:checkpoint?checkpointPage:composerPage(compact)})
-      return route.abort()
-    })
+    const page=await browser.newPage()
+    await page.goto(stock+'/#alicia/preparations')
+    await page.locator('a[href="/downloads/extension-photos-chatgpt.zip"]').waitFor({state:'attached'})
+    assert.equal(await page.getByRole('button',{name:'Préparer 4 chats'}).count(),0)
+    assert.equal(page.context().pages().length,1)
+  }finally{await browser.close()}
+})
+
+test('extension MV3 installée : quatre brouillons dans les bons chats, prix filtrés et envoi manuel', {timeout:140000},async t=>{
+  const site=await localSite(t)
+  // An empty userDataDir creates a disposable browser profile. Real user cookies are never used.
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
     const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:10000})
     assert.match(worker.url(),/^chrome-extension:\/\//)
     const stockPage=context.pages()[0]
@@ -142,7 +152,7 @@ test('extension MV3 installée : quatre brouillons dans les bons chats, prix fil
       assert.equal(result.level,'Extra High')
       assert.equal(result.sends,0)
       assert.deepEqual(result.attachments.map(x=>x.name),['01-fond.png','02-robe.png','03-robe.png'])
-      assert.deepEqual(result.attachments.map(x=>x.hash),['/compte.png','/'+sku+'-face.png','/'+sku+'-dos.png'].map(p=>hex(image(p))))
+      assert.deepEqual(result.attachments.map(x=>x.hash),['/compte.png','/'+sku+'-face.png','/'+sku+'-dos.png'].map(p=>hex(site.image(p))))
     }
     assert.deepEqual(verified.sort(),['1','2','3','4'])
     assert.equal(await unrelated.locator('#prompt-textarea').innerText(),'Brouillon personnel')
@@ -153,7 +163,7 @@ test('extension MV3 installée : quatre brouillons dans les bons chats, prix fil
     await second.waitFor()
     assert.equal(context.pages().length,total)
     // The sixth price is over the cap at selection. The fifth and seventh reach a local checkpoint.
-    checkpoint=true
+    site.settings.checkpoint=true
     const opened=new Promise(resolve=>{
       const pages=[]
       function collect(p){
@@ -173,7 +183,7 @@ test('extension MV3 installée : quatre brouillons dans les bons chats, prix fil
     // While both chats wait, the seventh price increases. The local server then serves the
     // compact editor: the single image input is outside the form and filenames are plain text.
     await stockPage.evaluate(()=>{window.priceChanged=true})
-    checkpoint=false;compact=true
+    site.settings.checkpoint=false;site.settings.compact=true
     await Promise.all(paused.map(p=>p.reload()))
     await stockPage.getByText(/^1\s*\/\s*3 chats prêts/).waitFor({timeout:30000})
     await stockPage.getByText(/Prix révisé à 27 €/).first().waitFor()
