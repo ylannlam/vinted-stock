@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {accountGenerationPrompt,photoFile} from '../lib/photoRobot'
-import {authenticatedFetch} from '../lib/api'
+import {safeUrl} from '../lib/fulfillment'
+import {authenticatedFetch,catalogRequest} from '../lib/api'
 import {watchPhotoExtension,requestPhotoExtension,registerExtensionPhotos} from '../lib/chatPhotoExtension'
 import photoManifest from '../../extensions/chat-photo/manifest.json'
 import PhotoExtensionJournal from './PhotoExtensionJournal'
@@ -96,7 +97,7 @@ async function submit(row,mode,api,signal,update,extension) {
   } finally {transfers.delete(token)}
 }
 
-export default function PhotoRobot({rows,getTask,getResources}) {
+export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   const [extension,setExtension]=useState(false)
   const needsUpdate=Boolean(extension&&extension.localeCompare(photoManifest.version,'en',{numeric:true})<0)
   const connected=extension||typeof window.stockVintedPhotoRobot==='function'
@@ -125,13 +126,19 @@ export default function PhotoRobot({rows,getTask,getResources}) {
     refresh()
     return ()=>{current=false;clearTimeout(timer)}
   },[connected,needsUpdate,request,ids])
+  const reported=useRef(new Set())
+  useEffect(()=>{
+    const ids=Object.keys(status).filter(id=>status[id]?.state==='generated'&&!reported.current.has(id))
+    if(ids.length){ids.forEach(id=>reported.current.add(id));onGenerated?.(ids)}
+  },[status,onGenerated])
   function state(id){
     const own=local[id],remote=status[id]
+    if(remote?.state==='generated'||own?.state==='generated'||rows.some(row=>row.id===id&&row.images_generated))return {state:'generated',text:'Images générées',url:remote?.url||own?.url,cost:own?.cost}
     if(remote?.state==='running'||(own?.tracked&&remote&&remote.state!=='ready'))return {...remote,cost:own?.cost}
     if(own?.tracked&&remote?.state==='ready'&&Date.now()-own.tracked>5000)return {state:'check',text:'Envoi incertain. Vérifie le chat ouvert avant de recommencer.'}
     return own||remote||{}
   }
-  const available=rows.filter(r=>!r.submitted_at&&!['sent','prepared','running','check'].includes(state(r.id).state))
+  const available=rows.filter(r=>!r.submitted_at&&!['generated','submitted','sent','prepared','running','check'].includes(state(r.id).state))
   const preparing=busy||(extension&&batchIds.some(id=>state(id).state==='running'))
   const picked=preparing?batchIds:checked===null?available.slice(0,4).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id))
   const counts={}
@@ -164,6 +171,16 @@ export default function PhotoRobot({rows,getTask,getResources}) {
       setChecked([row.id])
     } catch(e){setError(e.message)}
   }
+  async function confirmImages(row) {
+    if(!window.confirm('Les images de cette robe sont-elles prêtes dans ChatGPT ?'))return
+    try {
+      await catalogRequest('POST',{action:'confirm-generated-photos',id:row.id,sku:row.sku})
+      setLocal(s=>({...s,[row.id]:{...s[row.id],state:'generated',text:'Images générées'}}))
+      onGenerated?.([row.id])
+      if(extension&&!needsUpdate)await request({action:'confirm-generated',id:row.id})
+    } catch(e){setError(e.message)}
+  }
+  const statusLabel={running:'Préparation',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',check:'À confirmer',error:'Envoi interrompu',blocked:'Hors critères',prepared:'Brouillon prêt',cancelled:'Annulé'}
   const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
@@ -182,26 +199,37 @@ export default function PhotoRobot({rows,getTask,getResources}) {
       <a className="underline" href={extensionDownload} download>Télécharger la mise à jour {photoManifest.version}</a>
       <p>Extrais le ZIP dans le dossier de l’extension, remplace les fichiers puis clique sur ↻ dans la page des extensions de ton navigateur. Actualise ensuite Stock Vinted.</p>
     </div>}
-    <p>{extension?'En cliquant sur Lancer, tu autorises l’extension à envoyer le fond, les photos et le prompt dans un chat par robe. Garde Stock Vinted ouvert pendant l’envoi.':'Sélectionne jusqu’à quatre articles. Chaque robe aura son propre chat.'}</p>
-    <div className="sh-robot-choices">{rows.map(row=>{
-      const s=state(row.id),included=picked.includes(row.id)
-      return <div key={row.id}><label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=4)} onChange={()=>toggle(row.id)}/>
-        <span>{row.product?.title||row.sku}<small>{row.sku} · Taille {row.size_label}</small></span></label>
-        {s.text&&<small>{s.text}</small>}{s.cost&&<small>{s.cost}</small>}
-        {['check','sent','prepared'].includes(s.state)&&<button type="button" className="underline" disabled={needsUpdate||preparing} onClick={()=>reset(row)}>Autoriser un nouvel envoi</button>}</div>
-    })}</div>
+    <p>Sélectionne jusqu’à quatre articles. Garde Stock Vinted ouvert pendant l’envoi. Chaque onglet se ferme quand ses images sont prêtes.</p>
     <div className="sh-robot-actions"><label>Réflexion <select value={mode} disabled={needsUpdate||preparing} onChange={e=>setMode(e.target.value)}>
       <option value="extra">Très élevé</option><option value="high">Élevé</option></select></label>
       <button className="sh-primary" type="button" disabled={needsUpdate||preparing||!ready||!picked.length} onClick={launch}>
         {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button>
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
-      <strong>{counts.sent||0} / {batchIds.length} envoyés à ChatGPT</strong>
+      <strong>{counts.generated||0} / {batchIds.length} robes avec images générées</strong>
+      <progress aria-label="Robes avec images générées" value={counts.generated||0} max={batchIds.length}/>
+      {((!counts.check && !counts.submitted) || counts.sent || counts.generated) ? <span>{(counts.sent||0)+(counts.generated||0)} / {batchIds.length} envoyés à ChatGPT</span> : null}
+      {counts.submitted>0&&<span> · {counts.submitted} en attente de confirmation</span>}
       {counts.blocked>0&&<span> · {counts.blocked} hors des critères de répartition.</span>}
-      {counts.error>0&&<span> · {counts.error} en erreur. Le motif figure sous la robe.</span>}
-      {counts.check>0&&<span> · {counts.check} envoi(s) à vérifier dans ChatGPT.</span>}
-      {counts.cancelled>0&&<span> · {counts.cancelled} attente(s) arrêtée(s).</span>}
+      {counts.error>0&&<span> · {counts.error} en erreur</span>}
+      {counts.check>0&&<span> · {counts.check} envoi(s) à vérifier dans ChatGPT</span>}
+      {counts.cancelled>0&&<span> · {counts.cancelled} annulé(s)</span>}
     </div>}
+    <div className="sh-robot-choices">{rows.map(row=>{
+      const s=state(row.id),included=picked.includes(row.id),photo=safeUrl(row.product?.photo_url)||safeUrl(row.product?.first_photo)
+      const details=['running','error','blocked','check'].includes(s.state)
+      return <div key={row.id} className={'sh-robot-card'+(included?' is-picked':'')} data-photo-state={s.state||'ready'}>
+        <label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=4)} onChange={()=>toggle(row.id)}/>
+          {photo&&<img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
+          <span><strong title={row.product?.title}>{row.product?.title||row.sku}</strong><small>{row.sku}</small>
+            <small>{s.cost||'Taille '+row.size_label}</small></span></label>
+        <div className="sh-robot-card-foot"><span className="sh-photo-state">{statusLabel[s.state]||'À lancer'}</span>
+          {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}</div>
+        {details&&s.text&&<small className="sh-robot-detail">{s.text}</small>}
+        {['check','sent','submitted'].includes(s.state)&&<button type="button" className="sh-confirm-photos" onClick={()=>confirmImages(row)}>Marquer comme générées</button>}
+        {['check','sent','prepared'].includes(s.state)&&<button type="button" className="sh-retry-photo" disabled={needsUpdate||preparing} onClick={()=>reset(row)}>Autoriser un nouvel envoi</button>}
+      </div>
+    })}</div>
     {error&&<p role="alert">{error}</p>}
     {journal}
   </section>

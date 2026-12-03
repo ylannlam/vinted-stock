@@ -422,7 +422,6 @@
     const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
     return !!top && button.contains(top)
   }
-  const userTurn = '[data-message-author-role="user"]'
   const stopButton = 'button[data-testid="stop-button"], button[aria-label="Stop generating"], button[aria-label="Arrêter la génération"]'
   function sendSnapshot(draft, job, names, baseline, report = false) {
     const blocked = (step, reason, details = {}) => {
@@ -480,26 +479,9 @@
       diagnose('send', 'changed', {reason: 'draft_changed'})
       throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
     }
-    const turnsBefore = new Set(document.querySelectorAll(userTurn))
-    const sku = job.prompt.match(/Référence de suivi\s*:\s*([^\n]+?)\.\s*Ne pas inscrire/i)?.[1]?.trim()
-    const expected = promptText(job.prompt)
     final.button.click()
-    diagnose('send', 'clicked')
-    const acknowledged = await until(() => {
-      if (location.origin !== 'https://chatgpt.com') return false
-      const matchingTurn = [...document.querySelectorAll(userTurn)].some(turn => {
-        if (turnsBefore.has(turn)) return false
-        const actual = promptText(turn.innerText || '')
-        return actual && (actual.includes(expected) || (sku && actual.includes('Référence de suivi : ' + sku + '.')))
-      })
-      if (matchingTurn) return 'user_message'
-      // The stop button was absent before the click. The emptied composer and
-      // a *new* generation together acknowledge the submission, including a fast route change.
-      const current = editor()
-      return selectVisible(document, stopButton).length && (current ? !promptText(textOf(current)) : /^\/(?:[a-z]{2}\/)?c\//.test(location.pathname)) && 'generation_started'
-    }, 25000, 200)
-    diagnose('ack', acknowledged ? 'ok' : 'timeout', {reason: acknowledged || 'no_ack'})
-    if (!acknowledged) throw Error('Clic effectué, mais ChatGPT n’a pas confirmé la réception. Vérifie la conversation avant de relancer.')
+    const tracking = await message('photo-clicked')
+    globalThis.stockPhotoResult.watch(tracking, true)
   }
 
   async function start() {
@@ -592,7 +574,6 @@
       }
       diagnose('attachments', 'ok', {expected: job.count, observed: count(names.length), ordered: true, busy: false})
       await submitOnce(draft, job, names, baseline)
-      await message('progress', {state: 'sent', text: 'Envoyé à ChatGPT.'})
     } catch (error) {
       await message('progress', {state: touched ? 'check' : 'error', text: String(error.message || 'Préparation interrompue.').slice(0, 500)})
     } finally { draft?.stop() }

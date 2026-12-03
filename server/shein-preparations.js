@@ -1,3 +1,4 @@
+import {addGenerationStatus} from './photo-extension-diagnostics.js'
 import {preparationTerms,priceEligibleTasks} from './catalog-allocation-filters.js'
 import {activePreparationRows,pages} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
@@ -84,7 +85,7 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     const pageIds=pending.slice(page*24,page*24+24).map(t=>t.id)
     const details=pageIds.length?check(await db.from('shein_preparations').select(queueColumns).eq('account',selected).is('submitted_at',null).in('id',pageIds)):[]
     const byId=new Map(details.map(r=>[r.id,r]))
-    rows=pageIds.map(id=>byId.get(id)).filter(Boolean)
+    rows=await addGenerationStatus(db,pageIds.map(id=>byId.get(id)).filter(Boolean))
   }
   if(submitted&&rows.length){
     const drafts=check(await db.from('listing_drafts').select('id,owner_id,state,batch_status:payload->batch->>status').in('id',rows.map(r=>r.id)))

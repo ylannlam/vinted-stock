@@ -4,14 +4,14 @@ const stockPhotoDiagnostics = (() => {
   const indexKey = 'stock-photo-diagnostic-index-v1'
   const keyOf = id => 'photo-diag:' + id
   const maxAttempts = 160, maxEvents = 64
-  const steps = new Set('run tab editor price level prompt attachments button reservation send ack finish'.split(' '))
+  const steps = new Set('run tab editor price level prompt attachments button reservation send ack generation finish'.split(' '))
   const chatSteps = new Set('editor price level prompt attachments button reservation send ack'.split(' '))
   const outcomes = new Set('start ok blocked timeout changed clicked error check closed'.split(' '))
   const reasons = new Set(('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft ' +
     'prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active ' +
     'price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed ' +
-    'chat_closed chat_stalled source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable').split(' '))
-  const states = new Set(['running', 'prepared', 'error', 'blocked', 'check', 'sent'])
+    'chat_closed chat_stalled operator_confirmed source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable').split(' '))
+  const states = new Set(['running', 'prepared', 'error', 'blocked', 'check', 'sent', 'submitted', 'generated'])
   let cache
 
   function safeDetails(raw = {}) {
@@ -47,7 +47,7 @@ const stockPhotoDiagnostics = (() => {
       if (r.state === 'running' && (current?.attemptId !== id || current.state !== 'running')) {
         const state = current?.attemptId === id && states.has(current.state) ? current.state :
           r.events.some(e => e.step === 'editor' && e.outcome === 'ok') ? 'check' : 'error'
-        const outcome = state === 'sent' || state === 'prepared' ? 'ok' : state
+        const outcome = ['sent','submitted','generated','prepared'].includes(state) ? 'ok' : state
         r = extend(r, 'finish', outcome, {reason: 'browser_restart'}, state)
         repairs[keyOf(id)] = r
       }
@@ -77,7 +77,9 @@ const stockPhotoDiagnostics = (() => {
   async function append(id, step, outcome, raw, nextState, jobs) {
     if (!id || !steps.has(step) || !outcomes.has(outcome)) return false
     const records = await load(jobs), record = records.get(id)
-    if (!record || record.state !== 'running') return false
+    if (!record) return false
+    const tracking = ['submitted','sent','check'].includes(record.state) && ['ack','generation'].includes(step)
+    if (record.state !== 'running' && !tracking) return false
     const state = states.has(nextState) ? nextState : record.state
     const next = extend(record, step, outcome, safeDetails(raw), state)
     if (record === next) return false

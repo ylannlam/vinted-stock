@@ -61,7 +61,7 @@ async function siteBundle(modern=false,nine=false){
       import {createRoot} from 'react-dom/client'
       import PhotoRobot from './src/components/PhotoRobot.jsx'
       const rows=Array.from({length:${modern?4:7}},(_,i)=>({id:'c5971cde-a614-49cb-865d-00000000000'+(i+1),sku:'DRESS-'+(i+1),
-        product:{title:'Robe '+(i+1)},size_label:'L'}))
+        product:{title:'Robe '+(i+1),photo_url:'https://img.ltwebstatic.com/'+(i+1)+'-face.png'},size_label:'L'}))
       const reads=new Map()
       const getTask=async id=>{
         const n=id.slice(-1),count=(reads.get(id)||0)+1
@@ -242,7 +242,8 @@ async function localSite(t,modern=false,nine=false){
         return send('application/json',JSON.stringify({attempts:[...archive.values()].reverse()}))
       if(req.method==='POST'){
         let body='';for await(const chunk of req)body+=chunk
-        const {action,attempts}=JSON.parse(body)
+        const {action,attempts,id,sku}=JSON.parse(body)
+        if(action==='confirm-generated-photos'){settings.confirmed={id,sku};return send('application/json',JSON.stringify({generated:true}))}
         if(action==='photo-diagnostics'&&Array.isArray(attempts)){
           reports.push(...attempts)
           for(const a of attempts)archive.set(a.attemptId,{...a,sku:'DRESS-'+Number(a.taskId.slice(-2))})
@@ -254,6 +255,7 @@ async function localSite(t,modern=false,nine=false){
     if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return send('image/png',image(url.pathname))
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
     if(url.origin===chat){
+      if(url.pathname==='/c/restored-2')return send('text/html; charset=utf-8','<main><article data-turn="user">Référence de suivi : DRESS-2.</article><article data-turn="assistant"><img alt="Image générée" src="/opaque-preview.png"><button data-testid="copy-turn-action-button">Copier</button></article></main>')
       if(url.pathname.startsWith('/backend-api/files/')||['/account/avatar.png','/opaque-preview.png'].includes(url.pathname))return send('image/png',image(url.pathname))
       if(nine)return send('text/html',modernComposer(settings.savedText,false,false,false)+`<script>
         const sendArrow=document.querySelector('[data-testid="send-button"]')
@@ -390,7 +392,7 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
     const paused=[checkpoint,next]
     await stockPage.getByText(/Prix révisé à 27 €/).first().waitFor()
     await stockPage.getByText(/envoi\(s\) à vérifier dans ChatGPT/).waitFor()
-    assert.match(await stockPage.locator('.sh-robot-result').textContent(),/0\s*\/\s*3 envoyés à ChatGPT/)
+    assert.match(await stockPage.locator('.sh-robot-result').textContent(),/0\s*\/\s*3 robes avec images générées/)
     const drafts=await Promise.all(paused.map(p=>p.evaluate(()=>({...window.actions,prompt:document.querySelector('#prompt-textarea').innerText}))))
     const fifth=drafts.find(d=>d.prompt.includes('DRESS-5')),seventh=drafts.find(d=>!d.prompt.trim())
     assert.ok(fifth&&seventh)
@@ -703,4 +705,89 @@ test('diagnostic Medium bloqué après six photos : journal partageable, ordonn�
     assert.deepEqual(saved.events,local.events)
     await assertPrivate(page,site,1,site.reports)
   }finally{await context.close()}
+})
+
+test('ferme uniquement le chat de la robe après son résultat, y compris après une navigation complète', {timeout:85000},async t=>{
+  const site=await localSite(t,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try {
+    const source=context.pages()[0]
+    await source.goto(stock+'/#alicia/preparations')
+    const card=n=>source.locator('.sh-robot-card').filter({has:source.getByRole('checkbox',{name:new RegExp('Robe '+n)})})
+    async function launch(n){
+      const button=await chooseOne(source,n)
+      const [page]=await Promise.all([context.waitForEvent('page'),button.click()])
+      await page.waitForFunction(()=>window.actions?.sends===1)
+      await source.waitForFunction(n=>document.querySelectorAll('.sh-robot-card')[n-1].dataset.photoState==='sent',n)
+      return page
+    }
+    await source.addStyleTag({path:fileURLToPath(new URL('../src/components/SheinPreparations.css',import.meta.url))})
+    await source.locator('main').evaluate(el=>el.classList.add('sh-prep','sh-work'))
+    await source.setViewportSize({width:390,height:844})
+    await card(1).getByRole('checkbox').waitFor()
+    const layout=await card(1).evaluate(el=>({
+      box:el.querySelector('input').getBoundingClientRect().width,images:el.querySelectorAll('img').length,
+      scroll:document.documentElement.scrollWidth,screen:innerWidth,
+    }))
+    assert.ok(layout.box>=16&&layout.box<=24)
+    assert.equal(layout.images,1)
+    assert.ok(layout.scroll<=layout.screen,'la grille mobile déborde')
+    await source.setViewportSize({width:1300,height:880})
+    const first=await launch(1)
+    await first.evaluate(()=>{
+      history.pushState({},'','/c/completed-1')
+      const reply=document.createElement('article')
+      reply.dataset.turn='assistant'
+      reply.innerHTML='<a href="sandbox:/mnt/data/face.png">face.png</a>'
+      document.querySelector('main').append(reply)
+    })
+    await first.waitForTimeout(3200)
+    assert.equal(first.isClosed(),false,'la génération est toujours active')
+    assert.equal(await card(1).getAttribute('data-photo-state'),'sent')
+    await Promise.all([first.waitForEvent('close',{timeout:25000}),first.locator('[data-testid=stop-button]').evaluate(el=>el.remove())])
+    await card(1).getByText('Images générées',{exact:true}).waitFor()
+    assert.equal(await card(1).getByRole('link',{name:/Ouvrir le chat/}).getAttribute('href'),chat+'/c/completed-1')
+    const [report]=await localDiagnostics(source,1)
+    assert.equal(report.state,'generated')
+    assert.ok(report.events.some(e=>e.step==='generation'&&e.outcome==='ok'))
+    await source.reload()
+    await card(1).getByText('Images générées',{exact:true}).waitFor()
+    assert.equal(await card(1).getByRole('checkbox').isDisabled(),true)
+    const second=await launch(2)
+    try{
+      await Promise.all([second.waitForEvent('close',{timeout:15000}),second.goto(chat+'/c/restored-2')])
+    }catch(error){
+      const worker=context.serviceWorkers()[0]
+      const info=await worker.evaluate(async id=>{
+        const job=(await chrome.storage.session.get('stockVintedPhotoJobs')).stockVintedPhotoJobs[id]
+        return {state:job?.state,path:job?.path,verified:job?.verified,sku:job?.sku}
+      },taskId(2))
+      const dom=await second.evaluate(()=>({url:location.pathname,roles:[...document.querySelectorAll('article')].map(e=>e.dataset.turn),images:[...document.images].map(img=>[img.complete,img.naturalWidth])}))
+      assert.fail(error.message+' '+JSON.stringify({info,dom}))
+    }
+    await card(2).getByText('Images générées',{exact:true}).waitFor()
+    assert.equal(await card(2).getByRole('link',{name:/Ouvrir le chat/}).getAttribute('href'),chat+'/c/restored-2')
+    const fourth=await launch(4)
+    await fourth.evaluate(()=>{
+      history.pushState({},'','/c/another-robe')
+      const [msg]=document.querySelectorAll('article')
+      msg.textContent='Référence de suivi : ANOTHER-ROBE.'
+      document.querySelector('[data-testid=stop-button]').remove()
+      const reply=document.createElement('article')
+      reply.dataset.turn='assistant'
+      reply.innerHTML='<img alt="Image générée" src="/opaque-preview.png"><button data-testid="copy-turn-action-button">Copier</button>'
+      document.querySelector('main').append(reply)
+    })
+    await card(4).getByText('À confirmer',{exact:true}).waitFor()
+    assert.equal(fourth.isClosed(),false,'une autre conversation doit rester ouverte')
+    source.once('dialog',dialog=>dialog.accept())
+    await card(4).getByRole('button',{name:'Marquer comme générées'}).click()
+    await card(4).getByText('Images générées',{exact:true}).waitFor()
+    assert.deepEqual(site.settings.confirmed,{id:taskId(4),sku:'DRESS-4'})
+    assert.equal(await fourth.evaluate(()=>window.actions.sends),1)
+    assert.equal(context.pages().length,2)
+  } finally {await context.close()}
 })

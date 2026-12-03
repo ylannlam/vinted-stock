@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {readPhotoDiagnostics,savePhotoDiagnostics,sanitizeAttempt} from './photo-extension-diagnostics.js'
+import {addGenerationStatus,confirmGeneratedPhotos,readPhotoDiagnostics,savePhotoDiagnostics,sanitizeAttempt} from './photo-extension-diagnostics.js'
 
 const id=n=>'11111111-2222-4333-8444-'+String(n).padStart(12,'0')
 const stock={role:'stock',user:{id:id(1)}},other={role:'stock',user:{id:id(2)}},admin={role:'admin',user:{id:id(3)}}
@@ -15,9 +15,14 @@ function fixture(){
     const u=new URL(url),q=u.searchParams,path=u.pathname.split('/').pop()
     const input=init.body?JSON.parse(init.body):null
     const inside=v=>v.slice(4,-1).split(',')
-    if(path==='shein_preparations')return Response.json([...tasks.values()].filter(r=>inside(q.get('id')).includes(r.id)))
+    if(path==='shein_preparations'){
+      const filter=q.get('id')
+      if(filter.startsWith('eq.'))return Response.json(tasks.has(filter.slice(3))?[tasks.get(filter.slice(3))]:[])
+      return Response.json([...tasks.values()].filter(r=>inside(filter).includes(r.id)))
+    }
     assert.equal(path,'scalency_settings')
     if(init.method==='POST'){
+      if(records.has(input.id)&&new Headers(init.headers).get('prefer')?.includes('resolution=ignore-duplicates'))return new Response(null,{status:201})
       if(records.has(input.id))return Response.json({code:'23505'},{status:409})
       records.set(input.id,input);writes.push(input.id)
       return new Response(null,{status:201})
@@ -116,4 +121,22 @@ test('rétention bornée par tentative et par opérateur, sans modifier les autr
   assert.equal([...records.keys()].filter(k=>k.startsWith(prefix)).length,48)
   assert.ok(records.has('unrelated'));assert.ok(!records.has(prefix+old.attemptId))
   assert.equal((await readPhotoDiagnostics(db,admin)).attempts.length,20)
+})
+
+test('les images générées sont partagées par tâche et SKU après détection ou confirmation manuelle',async()=>{
+  const {db,save}=fixture(),row={id:taskId,sku:'SZ123'},alternate={...row,sku:'OTHER'}
+  const status=async()=>(await addGenerationStatus(db,[row,alternate])).map(r=>r.images_generated)
+  assert.deepEqual(await status(),[false,false])
+  const base=sample()
+  await save(stock,{...base,state:'submitted',events:[event(1,'send','clicked')]})
+  await save(stock,{...base,state:'sent',updatedAt:now+2,events:[event(1,'send','clicked'),event(2,'ack','ok')]})
+  assert.deepEqual(await status(),[false,false])
+  const generated={...base,state:'generated',updatedAt:now+3,events:[event(1,'send','clicked'),event(2,'ack','ok'),event(3,'generation','ok')]}
+  await save(stock,generated)
+  assert.deepEqual(await status(),[true,false])
+  await save(stock,generated)
+  assert.equal((await readPhotoDiagnostics(db,stock)).attempts[0].state,'generated')
+  assert.deepEqual(await confirmGeneratedPhotos(db,admin,row),{generated:true})
+  await assert.rejects(confirmGeneratedPhotos(db,admin,alternate),e=>e.status===409)
+  await assert.rejects(confirmGeneratedPhotos(db,{role:'employe'},row),e=>e.status===403)
 })

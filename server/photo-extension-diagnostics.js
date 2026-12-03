@@ -5,10 +5,10 @@ const prefix='photo-extension-diagnostic:'
 const retention=14*86400000
 const maxStored=48
 const allowed=words=>new Set(words.split(' '))
-const steps=allowed('run tab editor price level prompt attachments button reservation send ack finish')
+const steps=allowed('run tab editor price level prompt attachments button reservation send ack generation finish')
 const outcomes=allowed('start ok blocked timeout changed clicked error check closed')
-const states=allowed('running sent check blocked error prepared')
-const reasons=allowed('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed chat_closed chat_stalled source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable')
+const states=allowed('running submitted sent generated check blocked error prepared')
+const reasons=allowed('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed operator_confirmed chat_closed chat_stalled source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable')
 const levels=allowed('extra high medium low other unknown')
 const modes=allowed('extra high')
 const terminalFailures=allowed('blocked timeout error check closed')
@@ -111,6 +111,26 @@ async function prune(db,actor,now){
   if(rows.length)checked(await scoped().eq('value->>actor',actor).in('id',rows.map(r=>r.id)).lte('value->>receivedAt',rows[0].received))
 }
 
+const imageKey=(id,sku)=>'photo-generated:'+id+':'+sku
+async function markGenerated(db,id,sku){
+  checked(await db.from(table).upsert({id:imageKey(id,sku),value:{generated:true}},{onConflict:'id',ignoreDuplicates:true}))
+}
+export async function confirmGeneratedPhotos(db,auth,{id,sku}){
+  authorizeActor(auth)
+  if(!isId(id)||typeof sku!=='string')throw invalid()
+  const task=checked(await db.from('shein_preparations').select('id,sku').eq('id',id).maybeSingle())
+  if(!task||task.sku!==sku)throw new AppError('La fiche a changé. Actualise la file.',409)
+  await markGenerated(db,id,sku)
+  return {generated:true}
+}
+export async function addGenerationStatus(db,rows){
+  if(!rows.length)return rows
+  const keys=rows.map(row=>imageKey(row.id,row.sku))
+  const records=checked(await db.from(table).select('id').in('id',keys))
+  const generated=new Set(records.map(row=>row.id))
+  return rows.map((row,i)=>({...row,images_generated:generated.has(keys[i])}))
+}
+
 const emitLog=entry=>console.info('photo-extension-diagnostic '+JSON.stringify(entry))
 export async function savePhotoDiagnostics(db,auth,body,{now=Date.now(),logger=emitLog}={}){
   const actor=authorizeActor(auth)
@@ -140,7 +160,11 @@ export async function savePhotoDiagnostics(db,auth,body,{now=Date.now(),logger=e
     if(!task&&!record){discarded.add(a.attemptId);return false}
     const value=task?task.sku:record.attempt.sku
     const sku=typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value)?value:null
-    try{return await saveOne(db,actor,a,sku,record,now,logger)}catch(error){
+    try{
+      const changed=await saveOne(db,actor,a,sku,record,now,logger)
+      if(task && a.state==='generated' && a.events.some(e=>e.step==='generation' && e.outcome==='ok') && (!record || record.attempt.sku===sku)) await markGenerated(db,a.taskId,sku)
+      return changed
+    }catch(error){
       if(!(error instanceof AppError)||error.status!==409)throw error
       discarded.add(a.attemptId);return false
     }

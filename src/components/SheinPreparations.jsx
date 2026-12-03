@@ -184,6 +184,12 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     focus.current={scope,row}
     if(!trays.current.has(trayKey(row)))trays.current.set(trayKey(row),{files:[]})
   }else if(loaded)focus.current=null
+  function imagesReady(ids){
+    setList(current=>{
+      if(!current?.rows.some(r=>ids.includes(r.id)&&!r.images_generated))return current
+      return {...current,rows:current.rows.map(r=>ids.includes(r.id)?{...r,images_generated:true}:r)}
+    })
+  }
   function chooseAccount(value){if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
   function chooseStage(value){setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
@@ -201,7 +207,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
         {!order&&<a href={preparationLink(active,lot.lot)}>Suivre ce lot →</a>}
       </Shortage>)}
     </section>}
-    {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}/>}
+    {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='pending'&&list.blocked>0&&<details className="sh-notice"><summary>{list.blocked} {list.blocked>1?'articles écartés':'article écarté'} par les filtres de répartition</summary>
       {(list.excluded||[]).map(item=><p key={item.sku}>{item.title||item.sku} · {item.size} · {item.detail}</p>)}
@@ -214,7 +220,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
       <div className="sh-queue-body">{rows.map(r=><button type="button" key={r.id} disabled={busy} className="sh-queue-item" aria-pressed={r.id===row.id}
         onClick={()=>{focus.current=null;setId(r.id);setMobileList(false);setNotice('')}}>
         {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
-        <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
+        <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{!r.submitted_at&&r.images_generated&&<em>Images générées</em>}{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
     </aside><Task key={trayKey(row)} row={row} login={login} priceRevision={revision} onPriceChecked={()=>setRevision(n=>n+1)}
       tray={trays.current.get(trayKey(row))} retained={retained} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}

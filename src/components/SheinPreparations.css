@@ -71,11 +71,25 @@
 .sh-excluded{margin:1rem 0}.sh-excluded>div{padding:.35rem 0}
 .sh-photo-robot{margin:1rem 0;padding:1rem;border:1px solid #d5e4db;border-radius:.85rem;background:white}
 .sh-photo-robot h2{font-weight:700}.sh-photo-robot p{font-size:.875rem}
-.sh-robot-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:.5rem;margin:.75rem 0;max-height:17rem;overflow:auto}
-.sh-robot-choices>div{padding:.55rem .7rem;border:1px solid #d5e4db;border-radius:.5rem}
-.sh-robot-choices label{display:flex;align-items:flex-start;gap:.65rem;cursor:pointer}
-.sh-robot-choices input{margin-top:.25rem;accent-color:#08765b}
-.sh-robot-choices small{display:block;color:#426654}.sh-robot-choices button{font-size:.8rem}
-.sh-robot-actions{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
-.sh-robot-actions select{padding:.4rem;border:1px solid #bdcfc5;border-radius:.4rem}
-.sh-robot-actions a{color:#08634b;text-decoration:underline}
+.sh-robot-actions{display:flex;align-items:end;gap:.8rem;flex-wrap:wrap;margin:1rem 0}
+.sh-robot-actions select{padding:.45rem;background:white}.sh-robot-actions a{align-self:center;margin-left:auto}
+.sh-robot-result{margin:.75rem 0;padding:.65rem .85rem;background:#edf5f0;border-radius:8px;font-size:.81rem}
+.sh-robot-result strong{display:block;color:#154936}.sh-robot-result progress{display:block;width:100%;height:.34rem;margin:.35rem 0;accent-color:#08765b}
+.sh-robot-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:.65rem;margin:1rem 0}
+.sh-robot-card{min-width:0;padding:.75rem;border:1px solid #d5e4db;border-radius:.65rem;background:white}
+.sh-robot-card.is-picked{border-color:#5c9b83;background:#f8fcf9}
+.sh-robot-card label{display:flex;align-items:flex-start;gap:.6rem;cursor:pointer}
+.sh-robot-card label span{min-width:0;flex:1}
+.sh-robot-card strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:.87rem}
+.sh-robot-card img{width:3.1rem;height:4.15rem;object-fit:cover;border-radius:.35rem;background:#f1f3ef}
+.sh-prep .sh-robot-card input[type=checkbox]{flex:none;width:1.05rem;height:1.05rem;min-height:0;padding:0;margin:.15rem 0;accent-color:#08765b}
+.sh-robot-card small{display:block;color:#50665c;font-size:.75rem;overflow-wrap:anywhere}
+.sh-robot-card-foot{display:flex;justify-content:space-between;align-items:center;margin-top:.65rem;gap:.5rem;font-size:.8rem}
+.sh-photo-state{display:inline-flex;align-items:center;gap:.38rem;font-weight:650;color:#50665c}
+.sh-photo-state:before{content:'';width:.48rem;height:.48rem;border-radius:50%;background:#a7b3ac}
+[data-photo-state=generated] .sh-photo-state{color:#066448}[data-photo-state=generated] .sh-photo-state:before{background:#087753}
+:is([data-photo-state=sent],[data-photo-state=running],[data-photo-state=submitted]) .sh-photo-state:before{background:#3178ab}
+:is([data-photo-state=check],[data-photo-state=error],[data-photo-state=blocked]) .sh-photo-state:before{background:#b77616}
+.sh-robot-detail{margin-top:.3rem}.sh-robot-card button{margin:.45rem .45rem 0 0;font-size:.76rem;padding:.32rem .5rem}
+.sh-robot-card .sh-retry-photo{border:0;background:transparent;text-decoration:underline;color:#53645c}
+@media(max-width:550px){.sh-robot-actions{gap:.5rem}.sh-robot-actions a{margin-left:0}.sh-robot-choices{grid-template-columns:1fr}}
