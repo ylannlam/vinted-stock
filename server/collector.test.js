@@ -125,7 +125,7 @@ test('expanded product details support display:contents rows and exclude unrelat
   context.document.querySelectorAll=q=>q==='button'?[...all(q),button]:q==='[role="group"]'?[measures]:q==='table'?assert.fail('must not read unrelated tables'):all(q)
   const value=vm.runInNewContext(`(${readSheinPage.toString()})()`,context)
   assert.equal(value.description,region.innerText)
-  assert.deepEqual(JSON.parse(JSON.stringify(value.details)),[{name:'Mesures du vêtement',value:'cm'},{name:'Composition',value:'100% Polyester'},{name:'Taille · Poitrine',value:'S · 82'}])
+  assert.deepEqual(JSON.parse(JSON.stringify(value.details)),[{name:'Composition',value:'100% Polyester'},{name:'Mesures du vêtement',value:'cm'},{name:'Taille · Poitrine',value:'S · 82'}])
   const query=context.document.querySelector
   context.document.querySelector=q=>q.includes('Color options')?null:query(q)
   item.querySelector=q=>cell(q.endsWith('textname')?'Couleur:':'Nude')

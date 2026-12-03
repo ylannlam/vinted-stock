@@ -306,21 +306,29 @@ export function readSheinPage(mode) {
     || [...document.querySelectorAll('[role="dialog"]')].find(e=>e.getClientRects().length&&/guide des tailles|size guide/i.test(e.getAttribute('aria-label')||e.querySelector('h2,h3')?.innerText||''))
   const unit=measures?.querySelector('.bsc-size-unit-switch .unit-active')?.innerText?.trim()
   const garment=/(?:mesures?|mensurations?|dimensions?) (?:du |de l['’])(?:produit|vêtement|article)|(?:product|garment|item) measurements/i
-  const bodyChart=/corps|corporel|body measurements/i
-  for(const table of measures?.querySelectorAll('table')||[]) {
+  const bodyChart=/corps|corporel|mannequin|\bmodel\b|\bbody\b/i
+  const tables=[...(measures?.querySelectorAll('table')||[])].filter(table=>table.getClientRects().length)
+  const displayed=e=>(!e.getClientRects||e.getClientRects().length)&&!e.closest?.('[hidden],[aria-hidden="true"]')
+  for(const table of tables) {
     if(!table.getClientRects().length||!unit||!/^(cm|in|inch|inches|pouces?)$/i.test(unit))continue
     // Prefer a table's own label. A selected tab is relevant only within the size guide.
     const panel=table.closest?.('[role="tabpanel"]')
     const tabId=panel?.getAttribute('aria-labelledby')
     const label=table.caption?.innerText||table.getAttribute?.('aria-label')||
       (tabId&&document.getElementById(tabId)?.innerText)||panel?.getAttribute('aria-label')||
-      measures.querySelector('[role="tab"][aria-selected="true"],button[aria-pressed="true"]')?.innerText||''
-    if(!garment.test(label)||bodyChart.test(label))continue
-    const rows=[...table.querySelectorAll('tr')].map(row=>[...row.querySelectorAll('th,td')].map(c=>c.innerText.trim()))
+      (tables.length===1&&measures.querySelector('[role="tab"][aria-selected="true"],button[aria-pressed="true"]')?.innerText)||''
+    if(!garment.test(label)||bodyChart.test(label)||bodyChart.test(panel?.getAttribute('aria-label')||''))continue
+    const rows=[...table.querySelectorAll('tr')].filter(row=>displayed(row)&&(!row.closest||row.closest('table')===table))
+      .map(row=>[...row.querySelectorAll('th,td')].filter(cell=>displayed(cell)&&(!cell.closest||cell.closest('tr')===row)).map(c=>c.innerText.trim()))
     if(rows.length<2||rows.length>50||!rows[0].some(h=>/^(taille|size)$/i.test(h)))continue
-    if(!details.some(d=>d.name==='Mesures du vêtement'))details.unshift({name:'Mesures du vêtement',value:unit.toLowerCase()})
-    const name=rows[0].join(' · ').slice(0,100)
-    for(const row of rows.slice(1))details.push({name,value:row.join(' · ').slice(0,1000)})
+    const name=rows[0].join(' · ')
+    // The full guide reader retains long headers as individual measurements.
+    if(name.length>100)continue
+    details.push({name:'Mesures du vêtement',value:unit.toLowerCase()})
+    for(const row of rows.slice(1)){
+      if(row.some(c=>/^(?:taille|size)$/i.test(c)))break
+      if(row.length===rows[0].length&&row.join(' · ').length<=1000)details.push({name,value:row.join(' · ')})
+    }
   }
   return {supplier_url:`https://${url.hostname}${url.pathname}`,supplier_sku:sku,title:title.slice(0,500),price,price_text:priceText,
     currency:'EUR',color,color_choice,selected_size,photos:galleryPhotos,sizes,description,details:details.slice(0,50),observed_at:new Date().toISOString()}

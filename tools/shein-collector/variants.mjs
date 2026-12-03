@@ -86,15 +86,7 @@ async function readMeasurements(page,base,{until,stopped=()=>false}={}) {
     if(checked.error)return checked
     if(await garmentTab.getAttribute('aria-selected')!=='true'){
       // Some guides switch the tab label before the old body measurements are replaced.
-      previousBodyTables=await garmentTab.evaluate(tab=>{
-        const guide=tab.closest('.bsc-common-size-table,dialog,[role="dialog"],[aria-modal="true"],.bsc-size-guide__dialog,.sui-drawer__ctn') || tab.closest('[role="group"]')
-        if(!guide)return []
-        const selectedBody=[...guide.querySelectorAll('[aria-selected="true"],[aria-pressed="true"],[data-state="active"],.active')].some(e=>
-          e.getClientRects().length&&/(?:mesures|mensurations) (?:du )?corps|body measurements/i.test(e.innerText.trim()))
-        if(!selectedBody)return []
-        return [...guide.querySelectorAll('table,[role="table"],[role="grid"],.size-table')].filter(e=>e.getClientRects().length)
-          .map(e=>e.innerText.replace(/\s+/g,' ').trim())
-      })
+      previousBodyTables=await page.evaluate(readGuideTables,'body')
       await garmentTab.click({timeout:2500}).catch(()=>{})
       rowsUntil=Date.now()+5000
       rows=[]
@@ -143,6 +135,9 @@ async function readSize(page,base,item,measures,stopped) {
   const before=await verified(page,base)
   if(before.error)return before
   if(stopped())return
+  const changingSize=before.selected_size!==item.size
+  const compareInline=!measures.length&&changingSize&&(base.sizes?.length??0)>1
+  const previousInline=compareInline?await page.evaluate(readInlineMeasurements,{size:item.size}):[]
   const pending=new Set()
   let lastActivity=0
   const started=request=>{
@@ -156,7 +151,7 @@ async function readSize(page,base,item,measures,stopped) {
   const ended=r=>{if(pending.delete(r))lastActivity=Date.now()}
   page.on('request',started);page.on('requestfinished',ended);page.on('requestfailed',ended)
   try{
-    if(before.selected_size!==item.size&&!await clickSize(page,base,item.size))return
+    if(changingSize&&!await clickSize(page,base,item.size))return
     const start=Date.now()
     let stableSince=start,lastPrice=null,sawPriceBusy=false
     while(!stopped()&&Date.now()-start<5500){
@@ -183,7 +178,11 @@ async function readSize(page,base,item,measures,stopped) {
       const current=await verified(page,base)
       if(current.error&&current.error!=='price_unreadable')return current
       if(current.selected_size===item.size&&!current.pending_price){
-        const inline=await page.evaluate(readInlineMeasurements)
+        let inline=await page.evaluate(readInlineMeasurements,{size:item.size})
+        if(inline.length&&JSON.stringify(inline)===JSON.stringify(previousInline)){
+          // An unlabelled panel may still describe the previously selected size.
+          inline=await page.evaluate(readInlineMeasurements,{size:item.size,onlyBound:true})
+        }
         if(inline.length)item.measures=inline.slice(0,32)
       }
     }

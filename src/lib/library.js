@@ -132,17 +132,16 @@ function sameSize(a,b){
 }
 export function sizeChart(product){
   const rows=[],details=Array.isArray(product?.details)?product.details:[]
-  const garment=/^(?:mesures du vêtement|mesures produits?|product measurements)$/i
-  const body=/^(?:mesures (?:du )?corps|mensurations du mannequin|body measurements)$/i
-  const units=new Set(details.filter(d=>garment.test(d?.name?.trim())).map(d=>String(d.value).trim().toLowerCase()))
-  let unit=units.size===1&&!details.some(d=>body.test(d?.name?.trim()))?[...units][0]:null
+  const garment=/^(?:(?:mesures?|mensurations?|dimensions?) (?:du |des |de l['’])?(?:vêtements?|produits?|articles?)|(?:product|garment|item) measurements?)$/i
+  const body=/(?:corps|corporel|mannequin|\bbody\b|\bmodel\b)/i
+  let unit=null
   for(const d of details){
     const title=d?.name?.trim()
     if(garment.test(title)){unit=String(d.value).trim().toLowerCase();continue}
-    if(body.test(title)){unit=null;continue}
+    if(!title?.includes(' · ')&&body.test(title)){unit=null;continue}
     if(!garmentUnit.test(unit))continue
     const head=String(d?.name||'').split(/\s+·\s+/),values=String(d?.value||'').split(/\s+·\s+/)
-    if(head.length<2||values.length<2||!head.some(h=>/^(?:tailles?|sizes?)(?:\s*\(.*\))?$/i.test(h)))continue
+    if(head.length<2||values.length<head.length||!head.some(h=>/^(?:tailles?|sizes?)(?:\s*\(.*\))?$/i.test(h)))continue
     const usable=head.length<values.length?head.slice(0,-1):head,labels={},measures=[]
     usable.forEach((h,i)=>{
       h=h.trim()
@@ -183,22 +182,40 @@ export function measurementAssessment(product,size){
   if(!String(size??'').trim())return {measures:[],conflicts:[]}
   const variant=variantForSize(product,size)
   const fromVariant=(Array.isArray(variant?.measures)?variant.measures:[]).map(m=>({name:String(m?.name||'').trim(),value:measuredValue(m?.value)}))
-  const wanted=sizeTokens(variant?.size||size)
-  const matches=sizeChart(product).filter(({labels})=>{
+  const requested=sizeTokens(size)
+  const wanted=requested.numeric.length?requested:sizeTokens(variant?.size||size)
+  const chart=sizeChart(product)
+  const matches=chart.filter(({labels})=>{
     const region=wanted.region.toLowerCase(),regional=labels[region]||(region==='fr'?labels.eu:'')
     return sameSize(wanted,sizeTokens([labels.taille||labels.size,regional&&region.toUpperCase(),regional].filter(Boolean).join(' ')))
   })
   const ambiguous=['fr','eu','taille','size'].some(k=>new Set(matches.map(r=>r.labels[k]?.toUpperCase()).filter(Boolean)).size>1)
+  const chartMeasures=ambiguous?[]:matches.flatMap(row=>row.measures)
+  // Older collectors could pool several size rows into one variant. Recover a
+  // field only when the explicit garment chart explains every conflicting value.
+  function recoverMixedField(key){
+    const sameField=m=>m.name&&m.value&&measurementKey(m.name)===key
+    const direct=fromVariant.filter(sameField)
+    const target=chartMeasures.filter(sameField)
+    if(!target.length||!target.every(m=>equivalentMeasurement(m.value,target[0].value)))return
+    const desired=target[0]
+    const agrees=m=>equivalentMeasurement(m.value,desired.value)
+    if(!direct.some(agrees)||direct.every(agrees))return
+    const others=chart.filter(row=>!matches.includes(row)&&(row.labels.taille||row.labels.size))
+      .flatMap(row=>row.measures.filter(sameField))
+    if(direct.every(m=>agrees(m)||others.some(other=>equivalentMeasurement(other.value,m.value))))return desired
+  }
   const groups=new Map(),measures=[],conflicts=[]
-  for(const m of [...fromVariant,...(ambiguous?[]:matches.flatMap(r=>r.measures))]){
+  for(const m of [...fromVariant,...chartMeasures]){
     if(!m.name||!m.value)continue
     const key=measurementKey(m.name)
     if(!groups.has(key))groups.set(key,[])
     groups.get(key).push(m)
   }
-  for(const entries of groups.values()){
+  for(const [key,entries] of groups){
     const first=entries[0]
-    if(entries.every(e=>equivalentMeasurement(first.value,e.value)))measures.push(first)
+    const resolved=entries.every(e=>equivalentMeasurement(first.value,e.value))?first:recoverMixedField(key)
+    if(resolved)measures.push(resolved)
     else conflicts.push({name:first.name,values:[...new Set(entries.map(e=>e.value))]})
   }
   return {measures,conflicts}
