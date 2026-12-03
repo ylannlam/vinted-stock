@@ -114,6 +114,7 @@ function composerPage(compact){
   level.onclick=()=>document.querySelector('#levels').hidden=false;
   document.querySelector('[role=menuitemradio]').onclick=()=>{level.textContent='Extra High';document.querySelector('#levels').hidden=true};
   document.querySelector('input').onchange=async e=>{
+    if(window.fixtureMayUpload&&!await window.fixtureMayUpload(editor.innerText))return
     for(const f of e.target.files){
       const bytes=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());
       const hash=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
@@ -260,6 +261,11 @@ async function localSite(t,modern=false,nine=false){
             const name=window.actions.attachments[i].name
             tile.querySelector('img').alt=i===3||i===4?'image.webp':name
             if(i!==3)tile.title=i===4?'Aperçu de '+name.replace('.png','.webp'):name
+            if(i===6){
+              tile.removeAttribute('title')
+              const caption=document.createElement('span');caption.textContent='image-7.webp'
+              tile.replaceChildren(caption)
+            }
           }
         }).observe(gallery,{childList:true})
       </script>`)
@@ -303,6 +309,18 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
   try{
     const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:10000})
     assert.match(worker.url(),/^chrome-extension:\/\//)
+    let first
+    const firstUpload=new Promise(resolve=>{first=resolve})
+    await context.exposeBinding('fixtureMayUpload',async(_source,prompt)=>{
+      const match=prompt.match(/Référence de suivi : DRESS-(\d+)/)
+      if(!match)return false
+      const active=await worker.evaluate(async id=>{
+        const {stockVintedPhotoJobs:jobs}=await chrome.storage.session.get('stockVintedPhotoJobs')
+        return (await chrome.tabs.get(jobs[id].tab)).active
+      },taskId(Number(match[1])))
+      first(active)
+      return active
+    })
     const stockPage=context.pages()[0]
     // A real, unrelated chat must remain untouched. Only assigned destination tabs may claim jobs.
     const unrelated=await context.newPage()
@@ -310,6 +328,7 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
     await unrelated.locator('#prompt-textarea').fill('Brouillon personnel')
     await stockPage.goto(stock+'/#alicia/preparations')
     await stockPage.getByRole('button',{name:'Lancer 4 générations'}).click()
+    assert.equal(await firstUpload,true,'Le premier fichier doit être déposé dans l’onglet actif')
     await stockPage.getByText(/^4\s*\/\s*4 envoyés à ChatGPT/).waitFor({timeout:70000})
     const destinations=context.pages().filter(p=>p.url().startsWith(chat+'/')&&p!==unrelated)
     assert.equal(destinations.length,4)
@@ -469,7 +488,7 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
   }finally{await context.close()}
 })
 
-test('neuf photos dont la quatrième a un nom générique, puis un seul clic sur la flèche Envoyer le message', {timeout:85000},async t=>{
+test('neuf photos, dont une vignette générique et un septième aperçu sans image, puis un seul clic sur Envoyer', {timeout:85000},async t=>{
   const site=await localSite(t,true,true)
   const context=await chromium.launchPersistentContext('',{
     executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,

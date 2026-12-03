@@ -15,7 +15,7 @@ const dest = (id, doc = 'chat-' + id) => ({...source, url: 'https://chatgpt.com/
 
 function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
   const state = {}, local = {}, opened = [], routed = []
-  let listen, removed
+  let listen, removed, activeTab
   const api = {
     runtime: {id: 'installed', getManifest: () => ({version:'1.0.4'}), onMessage: {addListener: fn => {listen = fn}}},
     storage: {session: {
@@ -33,9 +33,11 @@ function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
         assert.equal(options.windowId, 9)
         const id = 100 + opened.length
         opened.push(id)
+        if(options.active)activeTab=id
         onCreate?.(id, send)
         return {id}
       },
+      update: async (tab, {active}) => {assert.ok(opened.includes(tab));assert.equal(active,true);activeTab=tab;return {id:tab,active}},
       sendMessage: async (tab, message, options) => {
         routed.push({tab, message, options})
         if (message.type === 'confirm-send') return confirm(message.token)
@@ -53,7 +55,7 @@ function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
   restart()
   const send = (req, sender = source) => new Promise(resolve => listen(req, sender, result => resolve(structuredClone(result))))
   const restartBrowser = () => {delete state.stockVintedPhotoJobs; restart()}
-  return {state, local, opened, routed, send, close: id => removed(id), restart, restartBrowser}
+  return {state, local, opened, routed, send, active:()=>activeTab, close: id => removed(id), restart, restartBrowser}
 }
 
 test('four stock jobs keep distinct photos; duplicate runs and unrelated documents cannot take or reset a slot', async () => {
@@ -69,6 +71,8 @@ test('four stock jobs keep distinct photos; duplicate runs and unrelated documen
   assert.equal((await app.send(chat('claim'), dest(451))).value, null)
   assert.equal((await app.send(chat('claim'), {...dest(100), url: 'https://chatgpt.com/c/previous'})).value, null)
   const claim = await earlyClaim
+  assert.equal(app.active(),100)
+  assert.deepEqual((await app.send(chat('claim'), dest(101))).value,{waiting:true})
   assert.deepEqual(claim.value, {id: uid(1), autoSend: true, mode: 'extra', count: 3, prompt: 'Fond et robe 1'})
   assert.deepEqual((await app.send(chat('claim'), dest(100))).value, null)
   assert.equal((await app.send(chat('photo', {index: 0}), dest(101))).ok, false)
@@ -84,12 +88,30 @@ test('four stock jobs keep distinct photos; duplicate runs and unrelated documen
   app.restart()
   assert.equal((await app.send(chat('photo', {index: 1}), dest(100))).ok, true)
   await app.send(chat('progress', {state: 'prepared', text: 'Prêt à envoyer.'}), dest(100))
-  assert.equal(app.routed.at(-1).message.type, 'end-photo')
+  assert.ok(app.routed.some(r=>r.message.type==='end-photo'))
+  assert.equal(app.active(),101)
+  assert.equal((await app.send(chat('claim'),dest(101))).value.id,uid(2))
   assert.equal((await app.send(run(1))).value.state, 'prepared')
   assert.equal(app.opened.length, 4)
   assert.equal((await app.send(status([1, 2]))).value[uid(1)].state, 'prepared')
   assert.ok(!JSON.stringify(app.state.stockVintedPhotoJobs[uid(1)]).includes('Fond et robe'))
   assert.equal((await app.send(chat('photo', {index: 0}), dest(100))).ok, false)
+})
+
+test('a stalled chat releases the next tab without granting the old draft another send', async () => {
+  const app = browser()
+  await app.send(run(1))
+  await app.send(run(2))
+  await app.send(chat('claim'), dest(100))
+  assert.deepEqual((await app.send(chat('claim'), dest(101))).value, {waiting: true})
+  app.state.stockVintedPhotoJobs[uid(1)].activity = Date.now() - 241000
+  app.restart()
+  const poll = await app.send(status([1, 2]))
+  assert.equal(poll.value[uid(1)].state, 'check')
+  assert.equal(poll.value[uid(2)].state, 'running')
+  assert.equal(app.active(), 101)
+  assert.equal((await app.send(chat('before-send'), dest(100))).ok, false)
+  assert.equal((await app.send(chat('claim'), dest(101))).value.id, uid(2))
 })
 
 test('a size and price validation grants a single persisted send, including a final ChatGPT conversation address', async () => {
@@ -163,7 +185,7 @@ test('manual login precedes the claim; closure and reload preserve ambiguous dra
   assert.equal((await app.send(chat('claim'), dest(100, 'reloaded'))).value, null)
   app.close(101)
   const s = await app.send(status([1, 2, 3, 4]), {...source, documentId: 'site-new'})
-  assert.deepEqual(Object.values(s.value).map(j => j.state), ['check', 'check', 'error', 'error'])
+  assert.deepEqual(Object.values(s.value).map(j => j.state), ['check', 'error', 'error', 'error'])
   assert.equal((await app.send(chat('claim'), dest(103))).value, null)
   assert.equal((await app.send(run(1))).value.state, 'check')
   await app.send({type: 'stock', request: {action: 'reset', id: uid(1)}})

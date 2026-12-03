@@ -139,7 +139,7 @@
     return scope?.contains(img) && baseline && !baseline.has(src) && /^(?:https:\/\/|data:image\/)/i.test(src) && bounds.width >= 32 && bounds.height >= 32
   }
   function attachments(root, baseline) {
-    const named = new Set()
+    const named = new Map()
     const scope = fileScope(root)
     const previews = selectVisible(root, filePreview + ', img').filter(el => !el.closest(outsideFiles) && (el.tagName !== 'IMG' || imageTile(el, root, baseline, scope)))
     const tiles = previews.filter(el => !previews.some(other => other !== el && other.contains(el)))
@@ -147,7 +147,6 @@
     const tileKeys = tiles.map(() => new Set())
     const imageOwners = new Map()
     for (const [index, tile] of tiles.entries()) {
-      if (!images.some(img => tile.contains(img))) continue
       let owner = tile
       if (tile.tagName === 'IMG') {
         // A compact tile may have no test id. Include its own labels and
@@ -183,9 +182,9 @@
           // filename. One tile represents one upload, even if its format changes.
           if (key) {
             tileKeys[imageOwners.get(owner)].add(key)
-            named.add(key)
+            named.set(key, owner)
           }
-        } else named.add(key || name)
+        } else named.set(key || name, element)
       }
     }
     const removers = selectVisible(root, 'button, [role="button"]').filter(el => {
@@ -198,27 +197,48 @@
         !el.closest(outsideFiles) && (el.closest(filePreview) || (scope?.contains(el) &&
           (/upload|attachment|chargement.*(photo|fichier)/i.test([el.getAttribute('data-testid'), el.getAttribute('aria-label')].join(' ')) ||
           (el.getAttribute('role') === 'progressbar' && !el.closest('button, [role="button"], [role="toolbar"]'))))))
-    return {count: Math.max(tiles.length, removers.length, named.size), names: [...named], tileKeys, media: images.map(imageURL), images, busy}
-  }
-  function matchingNames(snapshot, names) {
-    // Some ChatGPT versions display unnamed thumbnails. Sequential insertions must each
-    // add exactly one thumbnail; whenever names are available, verify their order too.
-    const keys = names.map(stockKey)
-    if (snapshot.tileKeys.length === snapshot.count && snapshot.tileKeys.some((seen, i) => [...seen].some(key => key !== keys[i]))) return false
-    let previous = -1
-    for (const name of snapshot.names) {
-      const index = keys.indexOf(name)
-      if (index <= previous) return false
-      previous = index
+    const total = Math.max(tiles.length, removers.length, named.size)
+    const stockNames = [...named.keys()].filter(name => /^\d{2,3}-(?:fond|robe)$/.test(name))
+    let items = []
+    if (tiles.length === total) {
+      items = tiles.map((node, i) => {
+        const image = images.find(img => node.contains(img))
+        return {node, image, src: image ? imageURL(image) : '', keys: tileKeys[i]}
+      })
+    } else if (named.size === total) {
+      items = [...named].map(([label, node]) => ({node, src: '', keys: new Set(stockNames.includes(label) ? [label] : [])}))
+    } else if (removers.length === total) {
+      items = removers.map(node => ({node, src: '', keys: new Set()}))
     }
-    return true
+    return {count: total, items, stockNames, busy}
   }
-  const expectedFiles = (snapshot, names) => snapshot.count === names.length && !snapshot.busy && matchingNames(snapshot, names)
-  function samePreviousImages(before, after) {
-    if (!before || after.names.length === after.count) return true
-    // Opaque thumbnails have no filename. A new thumbnail must follow the
-    // previous ones. React can replace a node or change a blob URL after upload.
-    return before.media.every((src, index) => src === after.media[index] || before.images[index] === after.images[index])
+  // Each successful insertion adds one observed file. Preserve its identity between
+  // snapshots even when the gallery moves tiles or switches thumbnails to filename chips.
+  function confirmFiles(snapshot, names, previous = []) {
+    if (snapshot.busy || snapshot.count !== names.length || snapshot.items.length !== names.length) return null
+    const keys = names.map(stockKey)
+    if (snapshot.stockNames.some(key => !keys.includes(key))) return null
+    const remaining = new Set(snapshot.items)
+    const result = []
+    function take(item, index) {
+      if (!item || [...item.keys].some(key => key !== keys[index])) return false
+      remaining.delete(item)
+      result.push(item)
+      return true
+    }
+    for (const [index, prior] of previous.entries()) {
+      const available = [...remaining].filter(item => [...item.keys].every(key => key === keys[index]))
+      const byName = available.filter(item => item.keys.has(keys[index]))
+      const byMedia = prior.src ? available.filter(item => item.src === prior.src) : []
+      const byNode = available.filter(item => item.node === prior.node || (item.image && item.image === prior.image))
+        .filter(item => !prior.src || !item.src || item.src === prior.src || (prior.src.startsWith('blob:') && item.src.startsWith('https:')))
+      const matches = byName.length ? byName : byMedia.length === 1 ? byMedia : byNode
+      if (matches.length !== 1 || !take(matches[0], index)) return null
+    }
+    if (remaining.size === 1 && previous.length + 1 === names.length) {
+      if (!take([...remaining][0], previous.length)) return null
+    }
+    return remaining.size ? null : result
   }
   const trackedSKU = text => text.match(/(?:^|\n)Référence de suivi : ([^\r\n]+?)\. Ne pas inscrire cette référence sur les images\.$/u)?.[1]?.trim()
   function inspectStartingDraft(prompt, userEdited = false) {
@@ -309,13 +329,15 @@
       if (event.type === 'click') {
         const button = el?.closest?.('button,[role="button"]')
         if (el?.closest?.(sendSelector) || (button && removesFile(button))) userEdited = true
+      } else if (event.type === 'dragstart') {
+        if (el?.closest?.(filePreview + ', img')) userEdited = true
       } else if (event.type === 'drop' || event.type === 'paste') {
         if ((event.dataTransfer || event.clipboardData)?.files?.length) userEdited = true
       } else if (event.type === 'change') {
         if (el?.matches?.('input[type="file"]')) userEdited = true
       } else if (editor()?.contains(el)) userEdited = true
     }
-    const events = ['beforeinput', 'input', 'click', 'drop', 'paste', 'change']
+    const events = ['dragstart', 'beforeinput', 'input', 'click', 'drop', 'paste', 'change']
     for (const type of events) document.addEventListener(type, listener, true)
     async function ensure() {
       let writes = 0
@@ -385,8 +407,8 @@
     const {root, edit} = composer()
     const files = attachments(root, baseline)
     if (promptText(textOf(edit)) !== promptText(job.prompt)) return blocked('prompt', 'prompt_changed', {match: false})
-    const ordered = samePreviousImages(previous, files)
-    if (!expectedFiles(files, names) || !ordered) return blocked('attachments', 'files_changed', {expected: names.length, observed: count(files.count), match: matchingNames(files, names), ordered, busy: files.busy})
+    const proof = confirmFiles(files, names, previous)
+    if (!proof) return blocked('attachments', 'files_changed', {expected: names.length, observed: count(files.count), match: false, busy: files.busy})
     const candidates = sendButtons(root)
     const enabled = candidates.filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true')
     if (!candidates.length || enabled.length > 1) return blocked('button', 'button_missing', {present: !!candidates.length, observed: count(candidates.length)})
@@ -395,7 +417,7 @@
     if (!unobstructed(button)) return blocked('button', 'button_covered', {present: true, enabled: true, covered: true})
     if (selectVisible(document, stopButton).length) return blocked('button', 'generation_active', {present: true})
     if (report) diagnose('button', 'ok', {present: true, enabled: true, covered: false})
-    return {button, edit, files}
+    return {button, edit, proof}
   }
   async function submitOnce(draft, job, names, baseline, previous) {
     if (!job.autoSend) {
@@ -427,8 +449,8 @@
       throw error
     }
     diagnose('reservation', 'ok')
-    const final = sendSnapshot(draft, job, names, baseline, previous, true)
-    if (!final || !samePreviousImages(state.files, final.files) || !effort.confirmed(job.mode, final.edit)) {
+    const final = sendSnapshot(draft, job, names, baseline, state.proof, true)
+    if (!final || !effort.confirmed(job.mode, final.edit)) {
       diagnose('send', 'changed', {reason: 'draft_changed'})
       throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
     }
@@ -465,8 +487,18 @@
       observer.observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['contenteditable', 'hidden', 'style', 'class', 'disabled']})
     })
     if (!newChat() || !editor()) return
-    const job = await message('claim')
-    if (!job) return
+    let job
+    for (;;) {
+      job = await message('claim')
+      if (!job || !newChat()) return
+      if (!job.waiting) break
+      await new Promise(resolve => {
+        const wake = msg => {if (msg?.type === 'photo-turn') done()}
+        const timer = setTimeout(done, 1000)
+        function done() {clearTimeout(timer); chrome.runtime.onMessage.removeListener(wake); resolve()}
+        chrome.runtime.onMessage.addListener(wake)
+      })
+    }
     let touched = false, draft
     try {
       if (!['extra', 'high'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
@@ -510,7 +542,7 @@
       touched = true
       await draft.ensure()
       const names = []
-      let previous
+      let previous = []
       diagnose('attachments', 'start', {expected: job.count, observed: 0})
       for (let index = 0; index < job.count; index++) {
         await message('progress', {state: 'running', text: 'Ajout de la photo ' + (index + 1) + ' sur ' + job.count + '.'})
@@ -523,8 +555,9 @@
         firstFile = null
         const current = await draft.ensure()
         const before = attachments(current.root, baseline)
-        if (!expectedFiles(before, names) || !samePreviousImages(previous, before)) {
-          diagnose('attachments', 'changed', {expected: names.length, observed: count(before.count), match: matchingNames(before, names), busy: before.busy, ordered: samePreviousImages(previous, before), reason: 'files_changed'})
+        const existing = confirmFiles(before, names, previous)
+        if (!existing) {
+          diagnose('attachments', 'changed', {expected: names.length, observed: count(before.count), match: false, busy: before.busy, reason: 'files_changed'})
           throw Error('Les pièces jointes de ce brouillon ont changé. Vérifie leur ordre dans ChatGPT.')
         }
         attach(current.edit, current.root, file)
@@ -533,15 +566,18 @@
         for (;;) {
           const current = await draft.ensure()
           const after = attachments(current.root, baseline)
-          if (expectedFiles(after, names) && samePreviousImages(before, after)) { previous = after; break }
+          const verified = confirmFiles(after, names, existing)
+          if (verified) { previous = verified; break }
           if (Date.now() >= deadline) {
-            diagnose('attachments', 'timeout', {expected: names.length, observed: count(after.count), match: matchingNames(after, names), ordered: samePreviousImages(before, after), busy: after.busy, reason: 'upload_timeout'})
+            const unrecognized = !after.busy && after.count === names.length
+            diagnose('attachments', unrecognized ? 'changed' : 'timeout', {expected: names.length, observed: count(after.count), match: false, busy: after.busy, reason: unrecognized ? 'files_changed' : 'upload_timeout'})
+            if (unrecognized) throw Error('Les photos sont visibles, mais ChatGPT ne permet pas de reconnaître toutes celles de cette robe. Vérifie les pièces jointes dans cet onglet.')
             throw Error('ChatGPT n’a pas confirmé le chargement de ' + file.name + '. Vérifie les pièces jointes dans cet onglet.')
           }
           await wait(250)
         }
       }
-      diagnose('attachments', 'ok', {expected: job.count, observed: count(previous.count), ordered: true, busy: false})
+      diagnose('attachments', 'ok', {expected: job.count, observed: count(previous.length), ordered: true, busy: false})
       await submitOnce(draft, job, names, baseline, previous)
       await message('progress', {state: 'sent', text: 'Envoyé à ChatGPT.'})
     } catch (error) {

@@ -67,6 +67,7 @@ async function finish(id, job, state, text, reason) {
   await trace(job, 'finish', outcome, reason ? {reason} : {}, state)
   await save(id, status)
   release(job)
+  if (job.claimedBy) await advanceWindow(job.windowId)
   return status
 }
 
@@ -80,6 +81,15 @@ async function reconcile(id, receipt) {
   return {state, text: receiptText[state]}
 }
 
+async function advanceWindow(windowId) {
+  const running = Object.values(jobs).filter(j => j.state === 'running' && j.windowId === windowId)
+  if (running.some(j => j.claimedBy)) return
+  const next = running.find(j => j.waitingDocument) || running[0]
+  if (!next) return
+  await chrome.tabs.update(next.tab, {active: true}).catch(() => {})
+  if (next.waitingDocument) chrome.tabs.sendMessage(next.tab, {type: 'photo-turn'}, {documentId: next.waitingDocument, frameId: 0}).catch(() => {})
+}
+
 async function interrupt(id, job, message, reason) {
   return finish(id, job, job.claimedBy ? 'check' : 'error', message, reason)
 }
@@ -90,7 +100,9 @@ async function stockRequest(req, sender) {
   if (req?.action === 'status') {
     if (!Array.isArray(req.ids) || req.ids.length > 100 || !req.ids.every(uuid)) throw Error('Sélection incorrecte.')
     for (const [id, job] of Object.entries(jobs)) {
-      if (job.state === 'running' && job.sourceTab === sender.tab.id && job.sourceDocument !== sender.documentId) {
+      if (job.state === 'running' && job.claimedBy && job.activity && Date.now() - job.activity > 240000) {
+        await interrupt(id, job, 'Le chat ne répond plus. Vérifie le brouillon de cette robe.', 'chat_stalled')
+      } else if (job.state === 'running' && job.sourceTab === sender.tab.id && job.sourceDocument !== sender.documentId) {
         await interrupt(id, job, 'La page Stock Vinted a été rechargée. Vérifie le chat avant de reprendre.', 'source_reloaded')
       }
     }
@@ -119,10 +131,11 @@ async function stockRequest(req, sender) {
   if (Object.values(jobs).filter(j => j.state === 'running').length >= 4) throw Error('Quatre chats sont déjà en préparation.')
   // Even a claim received during tabs.create waits for this transaction to persist the association.
   const attemptId = await stockPhotoDiagnostics.start(req.id, req, jobs).catch(() => null)
-  const assigned = {...source, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
+  const assigned = {...source, windowId: sender.tab.windowId, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
     state: 'running', text: 'Ouvre le chat si une connexion ou une vérification est demandée.'}
   try {
-    const tab = await chrome.tabs.create({url: chatOrigin + '/', active: false, windowId: sender.tab.windowId})
+    const first = !Object.values(jobs).some(j => j.state === 'running' && j.windowId === assigned.windowId)
+    const tab = await chrome.tabs.create({url: chatOrigin + '/', active: first, windowId: assigned.windowId})
     assigned.tab = tab.id
     await save(req.id, assigned)
     await trace(assigned, 'tab', 'ok')
@@ -153,7 +166,13 @@ async function chatRequest(req, sender, afterClick) {
       }
       return null
     }
-    await save(id, {...job, claimedBy: sender.documentId, text: 'Préparation du brouillon ChatGPT.'})
+    const occupied = Object.values(jobs).some(j => j.state === 'running' && j.windowId === job.windowId && j.claimedBy)
+    if (occupied) {
+      if (job.waitingDocument !== sender.documentId) await save(id, {...job, waitingDocument: sender.documentId, text: 'En attente du prochain envoi.'})
+      return {waiting: true}
+    }
+    await chrome.tabs.update(job.tab, {active: true})
+    await save(id, {...job, claimedBy: sender.documentId, waitingDocument: null, activity: Date.now(), text: 'Préparation du brouillon ChatGPT.'})
     await trace(job, 'editor', 'ok', {present: true})
     return {id, autoSend: job.autoSend === true, mode: job.mode, count: job.count, prompt: job.prompt}
   }
@@ -176,7 +195,7 @@ async function chatRequest(req, sender, afterClick) {
   if (req.state === 'sent' && (!job.authorized || (await readReceipt(id))?.state !== 'sending')) throw Error('Cet onglet n’a pas reçu l’autorisation d’envoi.')
   if (job.authorized && !['sent', 'check'].includes(req.state)) return finish(id, job, 'check', receiptText.check)
   if (req.state !== 'running') return finish(id, job, req.state, req.text)
-  const next = {...job, text: req.text}
+  const next = {...job, activity: Date.now(), text: req.text}
   await save(id, next)
   return publicStatus(next)
 }

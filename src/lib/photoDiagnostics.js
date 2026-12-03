@@ -13,7 +13,7 @@ const reasons={control_missing:'Réglage introuvable',menu_missing:'Menu introuv
   price_unavailable:'Prix non confirmé',first_resource_unavailable:'Vérification du prix ou lecture du fond indisponible',
   photo_unavailable:'Fichier photo indisponible ou illisible',reservation_denied:'Autorisation d’envoi refusée',draft_changed:'Le brouillon a changé',
   no_ack:'ChatGPT n’a pas confirmé la réception',user_message:'Message utilisateur détecté',generation_started:'Génération démarrée',
-  tab_open_failed:'Ouverture de l’onglet impossible',source_closed:'Onglet Stock Vinted fermé',chat_closed:'Onglet ChatGPT fermé',
+  tab_open_failed:'Ouverture de l’onglet impossible',source_closed:'Onglet Stock Vinted fermé',chat_closed:'Onglet ChatGPT fermé',chat_stalled:'Onglet ChatGPT sans réponse',
   source_reloaded:'Stock Vinted a été actualisé',chat_reloaded:'ChatGPT a été actualisé',browser_restart:'Navigateur redémarré'}
 const flags={present:'Présent',enabled:'Activé',covered:'Recouvert',busy:'Occupé',match:'Conforme',ordered:'Ordre correct'}
 const levels={extra:'Très élevé',high:'Élevé',medium:'Moyen',low:'Faible',other:'Autre',unknown:'Inconnu'}
