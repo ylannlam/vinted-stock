@@ -5,6 +5,7 @@ import {variantForSize} from '../lib/library'
 import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
 import PreparationPhotoFolder from './PreparationPhotoFolder'
+import PhotoRobot from './PhotoRobot'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {preparationLink} from './PreparationGoals'
 export {default as PreparationGoals} from './PreparationGoals'
@@ -191,6 +192,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
     {order&&<div className="sh-lot"><span><strong>Articles de cette répartition</strong>{loaded&&list.order&&' · '+list.order.assigned+' sur '+list.order.requested+' attribués'}</span><a href={preparationLink(account)} onClick={()=>chooseAccount(account)}>Voir toute la file</a></div>}
+    {stage==='pending'&&loaded&&rows.length>0&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}/>}
     {activeCheck?.error&&<p role="status">{activeCheck.error}</p>}
     {!!Object.keys(activeCheck?.watching||{}).length&&stage==='pending'&&<p role="status" className="text-sm">Contrôle anticipé demandé pour les prix du lot à actualiser.</p>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}

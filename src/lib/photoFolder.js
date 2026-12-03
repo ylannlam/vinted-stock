@@ -33,7 +33,7 @@ export async function folderPreference(save){
   }finally{db.close()}
 }
 
-async function photoFile(blob){
+export async function photoFile(blob){
   if(!blob?.size)throw Error('Image vide.')
   const type=blob.type.toLowerCase().split(';')[0]
   if(types[type])return {blob,ext:types[type]}

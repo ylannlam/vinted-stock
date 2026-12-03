@@ -1,0 +1,94 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import {createRequire} from 'node:module'
+import {fileURLToPath} from 'node:url'
+import {build} from 'esbuild'
+import {createCanvas} from '@napi-rs/canvas'
+import {createHash} from 'node:crypto'
+import {createController,stockOrigin} from '../tools/chat-photo-robot/robot.mjs'
+
+const {chromium}=createRequire(new URL('../tools/shein-collector/package.json',import.meta.url))('playwright-core')
+const chatFixture='<main><form><button type="button" id="level">High</button><div id="options" hidden><button type="button" role="menuitemradio">Extra High</button></div><div contenteditable="true" id="prompt-textarea"></div><input hidden type="file" multiple accept="image/*"><section></section><button type="button" data-testid="send-button">Envoyer</button></form></main>'+`<script>
+  const form=document.querySelector('form'),edit=document.querySelector('[contenteditable]'),items=[]
+  document.querySelector('#level').onclick=()=>document.querySelector('#options').hidden=false
+  document.querySelector('[role=menuitemradio]').onclick=()=>{document.querySelector('#level').textContent='Extra High';document.querySelector('#options').hidden=true}
+  form.querySelector('input').onchange=async e=>{
+    const f=e.target.files[0],hash=await crypto.subtle.digest('SHA-256',await f.arrayBuffer())
+    items.push({name:f.name,data:Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')})
+    const item=document.createElement('span');item.title=f.name;item.textContent=f.name;form.querySelector('section').append(item)
+  }
+  form.querySelector('[data-testid=send-button]').onclick=async()=>{await window.recordSubmission({items,level:document.querySelector('#level').textContent,text:edit.innerText});edit.innerText=''}
+</script>`
+
+test('quatre transferts du site au chat, avec ordre, réglage, isolation et déduplication', {timeout:110000},async()=>{
+  const bundle=await build({stdin:{resolveDir:fileURLToPath(new URL('../',import.meta.url)),loader:'jsx',contents:`
+    import React from 'react';import {createRoot} from 'react-dom/client'
+    import PhotoRobot from './src/components/PhotoRobot.jsx'
+    const rows=[1,2,3,4,5,6].map(n=>({id:'job-'+n,sku:'SKU-'+n,product:{title:'Robe '+n},size_label:'L'}))
+    const getTask=async id=>{const n=id.split('-')[1];return {sku:'SKU-'+n,rule_warning:n==='5'?'Prix à contrôler':null,product:{
+      photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',photos:['https://img.ltwebstatic.com/'+n+'-face.png','https://img.ltwebstatic.com/'+n+'-dos.png']}}}
+    const getResources=async id=>({background:'/fond.png',front:'Face '+id,back:'Dos '+id})
+    createRoot(document.querySelector('main')).render(<PhotoRobot rows={rows} getTask={getTask} getResources={getResources}/>)
+  `},bundle:true,write:false,jsx:'automatic',define:{'import.meta.env':'{}'},plugins:[{name:'fixture-api',setup(b){
+    b.onResolve({filter:/\.\.\/lib\/api$/},()=>({path:'api',namespace:'mock'}))
+    b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export const authenticatedFetch=()=>{throw Error("unexpected proxy call")}'}))
+  }}]})
+  const browser=await chromium.launch({channel:process.env.TEST_PACKET_BROWSER||'chrome',headless:true})
+  const dir=await mkdtemp(path.join(os.tmpdir(),'stock-vinted-photo-test-'))
+  try {
+    const context=await browser.newContext()
+    const submissions=[],images=new Map()
+    function image(name) {
+      if(!images.has(name)){
+        const canvas=createCanvas(8,12),g=canvas.getContext('2d')
+        g.fillStyle='#'+createHash('sha256').update(name).digest('hex').slice(0,6)
+        g.fillRect(0,0,8,12)
+        images.set(name,canvas.toBuffer('image/png'))
+      }
+      return images.get(name)
+    }
+    await context.exposeBinding('recordSubmission',({page},value)=>{submissions.push({page,...value})})
+    const handle=createController(context,dir)
+    await context.exposeBinding('stockVintedPhotoRobot',handle)
+    await context.route('**/*',route=>{
+      const url=new URL(route.request().url())
+      if(url.origin==='https://chatgpt.com') return route.fulfill({contentType:'text/html',body:chatFixture})
+      if(url.pathname.endsWith('.png')) return route.fulfill({contentType:'image/png',headers:{'Access-Control-Allow-Origin':'*'},body:image(url.pathname)})
+      if(url.origin===stockOrigin&&url.pathname==='/bundle.js') return route.fulfill({contentType:'text/javascript',body:Buffer.from(bundle.outputFiles[0].contents)})
+      if(url.origin===stockOrigin) return route.fulfill({contentType:'text/html',body:'<main></main><script src="/bundle.js"></script>'})
+      return route.abort()
+    })
+    const page=await context.newPage()
+    await page.goto(stockOrigin,{waitUntil:'domcontentloaded'})
+    await page.getByRole('button',{name:'Lancer 4 chats'}).click()
+    await page.getByText('Envoyé à ChatGPT',{exact:true}).nth(3).waitFor({timeout:45000})
+    assert.equal(submissions.length,4)
+    assert.equal(new Set(submissions.map(s=>s.page)).size,4)
+    for(const job of submissions) {
+      const n=job.text.match(/SKU-(\d+)/)[1]
+      assert.equal(job.level,'Extra High')
+      assert.ok(job.text.includes('Face job-'+n) && job.text.includes('Dos job-'+n))
+      assert.deepEqual(job.items.map(i=>i.name),['01-fond.png','02-robe.png','03-robe.png'])
+      assert.deepEqual(job.items.map(i=>i.data),['/fond.png','/'+n+'-face.png','/'+n+'-dos.png'].map(p=>createHash('sha256').update(image(p)).digest('hex')))
+      assert.equal(JSON.parse(await readFile(path.join(dir,'article-job-'+n+'.json'),'utf8')).state,'sent')
+    }
+    const source={page,frame:page.mainFrame()}
+    const restarted=createController(context,dir)
+    const req={action:'run',id:'job-1',token:'token',prompt:'test',count:2,mode:'high'}
+    assert.equal((await restarted(source,req)).state,'sent')
+    assert.equal(submissions.length,4)
+    await writeFile(path.join(dir,'article-uncertain.json'),'{"state":"pending"}')
+    assert.equal((await restarted(source,{...req,id:'uncertain'})).state,'check')
+    await assert.rejects(submissions[0].page.evaluate(()=>window.stockVintedPhotoRobot({action:'status',ids:[]})),/Stock Vinted/)
+    await page.getByRole('combobox').selectOption('high')
+    await page.getByRole('button',{name:'Lancer 2 chats'}).click()
+    await page.getByText('Prix à contrôler',{exact:true}).waitFor()
+    await page.getByText('Envoyé à ChatGPT',{exact:true}).nth(4).waitFor({timeout:25000})
+    assert.equal(submissions.length,5)
+    assert.equal(submissions[4].level,'High')
+    assert.ok(submissions[4].text.includes('SKU-6'))
+  } finally {await browser.close();await rm(dir,{recursive:true,force:true})}
+})

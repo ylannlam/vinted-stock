@@ -3,7 +3,7 @@ import * as api from '../lib/api'
 import {accountGenerationPrompt,folderPreference,preparePhotoFolder} from '../lib/photoFolder'
 import ChatPhotoTransfer from './ChatPhotoTransfer'
 
-async function readImage(id,url,index,signal){
+export async function readImage(id,url,index,signal){
   const timeout=ms=>signal?AbortSignal.any([signal,AbortSignal.timeout(ms)]):AbortSignal.timeout(ms)
   let response
   try{

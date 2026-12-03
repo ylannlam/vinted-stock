@@ -1,0 +1,9 @@
+ROBOT PHOTO STOCK VINTED
+
+Sur un PC Windows équipé de Google Chrome ou Microsoft Edge et de Node.js 20 ou plus récent, extrais tout le ZIP dans un dossier et double-clique sur Demarrer.cmd. Au premier lancement, le téléchargement du pilote nécessite Internet.
+
+Le robot ouvre sa propre fenêtre de navigateur. Connecte-toi à Stock Vinted et à ChatGPT dans cette fenêtre. Ces connexions restent sur ce PC. Ouvre Articles à préparer sur Stock Vinted, choisis le compte et coche jusqu’à quatre articles. Sélectionne le niveau de réflexion, puis clique sur Lancer.
+
+Chaque chat reçoit le fond en premier, les photos de la robe dans l’ordre du catalogue et le prompt du compte avec le SKU. Garde la page de préparation et la console ouvertes pendant l’envoi. Quand ChatGPT termine, ouvre Images et glisse les résultats vers la fiche correspondante dans Stock Vinted.
+
+Si un onglet demande une connexion ou si le niveau de réflexion est indisponible, corrige-le dans cette fenêtre puis relance l’article. En cas d’envoi incertain, vérifie d’abord le chat ouvert. « Autoriser un nouvel envoi » permet ensuite de refaire uniquement l’article voulu.
