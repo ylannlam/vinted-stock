@@ -480,7 +480,7 @@
       throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
     }
     final.button.click()
-    const tracking = await message('photo-clicked')
+    const tracking = await message('photo-clicked',{generationActive:globalThis.stockPhotoResult.generating()})
     globalThis.stockPhotoResult.watch(tracking, true)
   }
 

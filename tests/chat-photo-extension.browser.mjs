@@ -482,6 +482,10 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
     const uncertain=await choose(4)
     const [noAck]=await Promise.all([context.waitForEvent('page'),uncertain.click()])
     await noAck.waitForFunction(()=>window.actions?.sends===1)
+    await noAck.locator('form').evaluate(form=>{
+      const voice=document.createElement('button')
+      voice.dataset.testid='composer-voice-button';voice.textContent='Mode vocal';form.append(voice)
+    })
     await checkSummary(/envoi\(s\) à vérifier/)
     const pageCount=context.pages().length
     await stockPage.reload()
@@ -741,13 +745,24 @@ test('ferme uniquement le chat de la robe après son résultat, y compris après
       history.pushState({},'','/c/completed-1')
       const reply=document.createElement('article')
       reply.dataset.turn='assistant'
-      reply.innerHTML='<a href="sandbox:/mnt/data/face.png">face.png</a>'
+      reply.textContent='Réponse terminée'
+      const copy=document.querySelector('[data-message-author-role=user]').cloneNode(true)
+      document.querySelector('main').append(copy)
+      const microphone=document.createElement('button')
+      microphone.type='button';microphone.setAttribute('aria-label','Dicter');document.querySelector('form').append(microphone)
       document.querySelector('main').append(reply)
     })
     await first.waitForTimeout(3200)
     assert.equal(first.isClosed(),false,'la génération est toujours active')
     assert.equal(await card(1).getAttribute('data-photo-state'),'sent')
-    await Promise.all([first.waitForEvent('close',{timeout:25000}),first.locator('[data-testid=stop-button]').evaluate(el=>el.remove())])
+    await first.locator('[data-testid=stop-button]').evaluate(el=>el.remove())
+    await first.waitForTimeout(1700)
+    assert.equal(first.isClosed(),false,'le micro de dictée seul ne termine pas le suivi')
+    await Promise.all([first.waitForEvent('close',{timeout:9000}),first.locator('form').evaluate(form=>{
+      const voice=document.createElement('button')
+      voice.id='composer-submit-button';voice.dataset.testid='composer-voice-button';voice.setAttribute('aria-label','Démarrer le mode vocal')
+      form.append(voice)
+    })])
     await card(1).getByText('Images générées',{exact:true}).waitFor()
     assert.equal(await card(1).getByRole('link',{name:/Ouvrir le chat/}).getAttribute('href'),chat+'/c/completed-1')
     const [report]=await localDiagnostics(source,1)

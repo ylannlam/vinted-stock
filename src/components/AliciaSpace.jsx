@@ -22,13 +22,13 @@ function AliciaPlanning(){
     <PublicationPlanning key={selected} focused account={selected} health={health} revision={revision}/></main>
 }
 
-export default function AliciaSpace({params,logisticsOnly=false}){
+export default function AliciaSpace({params,owner,logisticsOnly=false}){
   const section=params.section==='preparations'?'preparations':logisticsOnly||params.section==='colis'?'colis':params.section==='planning'?'planning':params.section==='fonds'?'fonds':params.section==='suivi'?'suivi':'annonces'
   const tabs=logisticsOnly?[['colis','Colis et retours'],['preparations','Articles à préparer']]:[['preparations','Articles à préparer'],['colis','Colis et retours'],['annonces','Annonces'],['planning','Planning'],['fonds','Fonds et prompts'],['suivi','Suivi des lots']]
   return <div className="alicia-space">
     <header className="alicia-bar"><strong>Espace Alicia</strong><nav aria-label="Espace Alicia">{tabs.map(([id,label])=>
       <a key={id} aria-current={id===section?'page':undefined} href={'#alicia/'+id}>{label}</a>)}</nav></header>
-    <Suspense fallback={<p role="status" className="p-6">Chargement…</p>}>{section==='preparations'?<SheinPreparations initialAccount={params.account||''} initialOrder={params.lot||''}/>:section==='colis'?<ParcelLogistics canSync={!logisticsOnly}/>:section==='planning'?<AliciaPlanning/>:section==='fonds'?<AccountPhotos account={params.account} base="#alicia/fonds"/>:
+    <Suspense fallback={<p role="status" className="p-6">Chargement…</p>}>{section==='preparations'?<SheinPreparations key={owner} owner={owner} initialAccount={params.account||''} initialOrder={params.lot||''}/>:section==='colis'?<ParcelLogistics canSync={!logisticsOnly}/>:section==='planning'?<AliciaPlanning/>:section==='fonds'?<AccountPhotos account={params.account} base="#alicia/fonds"/>:
       section==='suivi'?<main className="sc-work"><h1>Suivi des lots</h1><PublicationLots key={params.lot||''} focused account="" lotId={params.lot||''}/></main>:
       <ScalencyBatchStudio key={JSON.stringify(params)} focused params={params}/>}</Suspense>
   </div>

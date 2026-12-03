@@ -26,7 +26,7 @@ function Thumb({file}){
   return url?<img src={url} alt={file.name} draggable={false}/>:null
 }
 
-export default function PreparationPhotos({items,change,disabled,onImporting,title,destination}){
+export default function PreparationPhotos({items,change,disabled,onImporting,onBatchDrop,title,destination}){
   const picker=useRef(null),live=useRef(true),imports=useRef(0),limit=20
   const [error,setError]=useState(''),[dragging,setDragging]=useState(false),[notice,setNotice]=useState(null)
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(null),3200);return()=>clearTimeout(timer)},[notice])
@@ -55,7 +55,19 @@ export default function PreparationPhotos({items,change,disabled,onImporting,tit
     }catch(e){if(live.current)setError(e.message)}
     finally{if(!--imports.current&&live.current)onImporting(false)}
   }
-  actions.current={disabled,importData}
+  function receiveDrop(data){
+    if(disabled)return
+    if(!onBatchDrop){void importData(data);return}
+    try{
+      data.files.forEach(validateListingPhoto)
+      const unique=new Set(items.current.map(item=>item.file))
+      const fresh=data.files.filter(file=>!unique.has(file)&&unique.add(file))
+      if(!fresh.length&&!data.urls.length)throw Error('Aucune nouvelle photo reconnue.')
+      if(unique.size+data.urls.length>limit)throw Error('Tu peux ajouter 20 photos par annonce.')
+      onBatchDrop([...items.current,...fresh.map(file=>({id:crypto.randomUUID(),file}))],data.urls)
+    }catch(error){setError(error.message)}
+  }
+  actions.current={disabled,importData,receiveDrop}
   useEffect(()=>{
     function paste(event){
       if(actions.current.disabled)return
@@ -86,7 +98,7 @@ export default function PreparationPhotos({items,change,disabled,onImporting,tit
       const data=snapshotOf(transfer)
       if(!acceptsPhotoDrag(transfer)&&!data.files.length&&!data.urls.length)return
       event.preventDefault();event.stopPropagation()
-      if(!actions.current.disabled)actions.current.importData(data)
+      if(!actions.current.disabled)actions.current.receiveDrop(data)
     }
     const handlers={dragenter:over,dragover:over,dragleave:leave,drop:dropAnywhere,dragend:clear,blur:clear,keydown:cancel}
     for(const [type,fn] of Object.entries(handlers))window.addEventListener(type,fn,true)
@@ -105,7 +117,7 @@ export default function PreparationPhotos({items,change,disabled,onImporting,tit
     if(disabled)return
     const id=event.dataTransfer.getData(reorderType)
     if(id)move(id,index??items.current.length-1)
-    else importData(snapshotOf(event.dataTransfer))
+    else receiveDrop(snapshotOf(event.dataTransfer))
   }
   return <section className={'sh-photos'+(dragging?' sh-dragging':'')} aria-label="Photos de l’annonce"
     onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e)}>
@@ -115,7 +127,7 @@ export default function PreparationPhotos({items,change,disabled,onImporting,tit
     <input ref={picker} type="file" multiple hidden disabled={disabled} accept="image/jpeg,image/png,image/webp" onChange={e=>{add(e.target.files);e.target.value=''}}/>
     <button className="sh-drop" type="button" disabled={disabled} onClick={()=>picker.current?.click()}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" width="31" height="31" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
-      <strong>Glisse tes photos n’importe où sur cette page</strong><span>Choisir des fichiers ou coller avec Ctrl + V</span>
+      <strong>Dépose toutes les photos de cette annonce pour passer à la suivante</strong><span>Choisir des fichiers ou coller avec Ctrl + V</span>
     </button>
     {!!items.current.length&&<ol className="sh-film">{items.current.map((item,i)=><li key={item.id} draggable={!disabled}
       onDragStart={e=>{e.dataTransfer.effectAllowed='move';e.dataTransfer.setData(reorderType,item.id)}}

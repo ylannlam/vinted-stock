@@ -9,7 +9,7 @@ import {parisDay} from '../src/lib/publications.js'
 test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche dans les photos déposées',async()=>{
  const file=fileURLToPath(import.meta.url),require=createRequire(file)
  const {window}=parseHTML('<html><body><main id="root"></main></body></html>')
- globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
+ globalThis.window=window;globalThis.document=window.document;globalThis.CustomEvent=window.CustomEvent;globalThis.IS_REACT_ACT_ENVIRONMENT=true
  const product={title:'Robe bleue',sizes:[{size:'L',availability:'available'}],last_checked_at:new Date().toISOString()}
  const row={id:'robe-b',sku:'SKU-B',account:'b',size_label:'L',product}
  let saved=false,blocked=false,retrying=false
@@ -45,11 +45,13 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/components/SheinPreparations.jsx',import.meta.url))],
      bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'},
      plugins:[{name:'api-fixture',setup(b){
-       b.onResolve({filter:/\.\.\/lib\/api$/},()=>({path:'api',namespace:'fixture'}))
+       b.onResolve({filter:/^(\.\.\/lib|\.)\/api$/},()=>({path:'api',namespace:'fixture'}))
+       b.onResolve({filter:/^\.\/scalency$/},()=>({path:'scalency',namespace:'unused'}))
+       b.onLoad({filter:/.*/,namespace:'unused'},()=>({contents:'export const act=()=>{};export const query=()=>{}'}))
        b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const catalogRequest=globalThis.preparationRequest;export const uploadListingPhoto=async()=>({path:"photo.jpg"});export const authenticatedFetch=async()=>{throw Error("unexpected image proxy request") }'}))
      }}]})
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
-   await act(async()=>root.render(createElement(mod.exports.default)))
+   await act(async()=>root.render(createElement(mod.exports.default,{owner:'fixture-user'})))
    assert.match(document.body.textContent,/Aucun article éligible/)
    assert.equal(document.querySelector('.sh-focus'),null)
    await act(async()=>props(document.querySelector('select')).onChange({target:{value:'b'}}))
@@ -60,13 +62,13 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    assert.doesNotMatch(document.querySelector('form').textContent,/Buste|98 cm|Mesures pour la bio/)
    const frontFile=new File([new Uint8Array(150)],'robe.jpg',{type:'image/jpeg'})
    const file2=new File([new Uint8Array(150)],'dos.jpg',{type:'image/jpeg'})
-   await act(async()=>props(document.querySelector('.sh-photos')).onDrop({preventDefault(){},stopPropagation(){},dataTransfer:{files:[frontFile,file2],getData:()=>''}}))
+   await act(async()=>props(document.querySelector('input[type=file]')).onChange({target:{files:[frontFile,file2],value:''}}))
    assert.equal(document.querySelectorAll('.sh-film li').length,2)
    await act(async()=>document.querySelector('[aria-label="Avancer la photo 2"]').click())
    assert.equal(document.querySelector('.sh-film img').getAttribute('alt'),'dos.jpg')
    assert.equal(button('Enregistrer et rédiger').disabled,false)
    blocked=true
-   await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
+   await act(async()=>{window.dispatchEvent(new window.Event('focus'));await new Promise(r=>setTimeout(r,150))})
    assert.equal(saved,false)
    assert.equal(button('Enregistrer et rédiger').disabled,true)
    assert.equal(document.querySelectorAll('.sh-queue-item').length,0)
@@ -78,8 +80,11 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    assert.equal(document.querySelectorAll('.sh-queue-item').length,1)
    assert.equal(document.querySelector('.sh-film img').getAttribute('alt'),'dos.jpg')
    await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
+   for(let i=0;i<20&&!saved;i++)await act(async()=>{await new Promise(r=>setTimeout(r,15))})
    assert.equal(saved,true)
    assert.equal(props(document.querySelector('select')).value,'b')
+   assert.match(document.body.textContent,/Tous les articles de ce compte sont à jour/)
+   await act(async()=>button('Photos déposées').click())
    assert.equal(document.querySelector('.sh-bio').textContent,bio)
    assert.match(document.body.textContent,/Brouillon à compléter/)
    assert.equal(document.querySelector('input[type=file]'),null)
@@ -99,7 +104,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>button('Répartir pour tous').click())
    assert.match(document.body.textContent,/5 places non pourvues/)
    assert.match(document.body.textContent,/Prix maximum dépassé/)
-   await act(async()=>root.render(createElement(mod.exports.default,{initialAccount:'b'})))
+   await act(async()=>root.render(createElement(mod.exports.default,{owner:'fixture-user',initialAccount:'b'})))
    assert.doesNotMatch(document.body.textContent,/Répartitions en attente/)
 
  }finally{

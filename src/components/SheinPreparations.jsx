@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
-import {catalogRequest,uploadListingPhoto} from '../lib/api'
+import {catalogRequest} from '../lib/api'
+import {queuePreparation,recoverPreparation,retryIntake,watchIntake} from '../lib/batchIntake'
 import {safeUrl} from '../lib/fulfillment'
 import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
@@ -44,10 +45,11 @@ function AccountResources({id}){
     {resources.front&&<><h4>Vue de face</h4><p>{resources.front}</p></>}{resources.back&&<><h4>Vue de dos</h4><p>{resources.back}</p></>}
     {!resources.front&&!resources.back&&!resources.background&&<p>Aucun fond ou prompt enregistré pour ce compte.</p>}</>}</details>
 }
-function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked,retained}){
+function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusDrop,retained}){
   const [info,setInfo]=useState(null),[loadError,setLoadError]=useState(''),[revision,setRevision]=useState(0),[receipt,setReceipt]=useState(null)
   const [price,setPrice]=useState(tray.price??''),[busy,setBusy]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState('')
   const [importing,setImporting]=useState(false)
+  const form=useRef(null),focusedDrop=useRef(false)
   const [,paint]=useState(0),items=useRef(tray.files),locked=useRef(false),live=useRef(true)
   function change(files){items.current=files;tray.files=files;paint(x=>x+1)}
   useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
@@ -62,43 +64,38 @@ function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked
     const timer=setTimeout(()=>setRevision(n=>n+1),6000)
     return ()=>clearTimeout(timer)
   },[receipt?.status,revision])
+  function enqueue(entries,urls=[]){
+    if(locked.current || importing)throw Error('Un dépôt est déjà en cours.')
+    if(retained||!info||info.rule_reason||info.rule_warning)throw Error(info?.rule_warning||'Cette attribution a changé.')
+    if(!/^\d{1,5}(\.\d{1,2})?$/.test(String(price).replace(',','.')) || Number(String(price).replace(',','.'))<=0){
+      change(entries)
+      throw Error('Renseigne un prix de vente valide avant de déposer les photos.')
+    }
+    if(!entries.length&&!urls.length)throw Error('Ajoute au moins une photo.')
+    try{onQueue(row,String(price).replace(',','.'),entries,urls)}
+    catch(error){change(entries);throw error}
+    locked.current=true
+  }
+  useEffect(()=>{
+    if(!focusDrop||!info||receipt||focusedDrop.current)return
+    const button=form.current?.querySelector('.sh-drop')
+    if(button){
+      focusedDrop.current=true
+      button.focus({preventScroll:true})
+      button.scrollIntoView?.({block:'nearest'})
+    }
+  },[focusDrop,info,receipt])
   async function finish(e){
     e?.preventDefault()
     if(locked.current||importing)return
-    if(!row.submitted_at&&!receipt&&(retained||!info||info.rule_reason||info.rule_warning))return
+    if(!row.submitted_at&&!receipt){
+      try{enqueue(items.current)}catch(error){setError(error.message)}
+      return
+    }
     locked.current=true;setBusy(true);onLock(true);setError('')
     try{
-      let photos=[]
-      if(!row.submitted_at&&!receipt){
-        const entries=items.current.slice()
-        if(!entries.length)throw Error('Ajoute au moins une photo.')
-        setPhase('Ouverture de la préparation…')
-        const fresh=await get('task',{id:row.id,resources:'lazy'})
-        if(fresh.sku!==row.sku||fresh.size!==row.size_label)throw Error('Cette attribution a changé. Les photos restent dans la fiche ouverte.')
-        setInfo(fresh)
-        if(fresh.draft){setReceipt(fresh.draft);onPriceChecked();return}
-        const reason=fresh.rule_warning||fresh.rule_reason
-        if(reason){
-          onPriceChecked()
-          throw Error(reason)
-        }
-        let cursor=0,count=entries.filter(a=>a.upload).length
-        const update=()=>{if(live.current)setPhase('Envoi des photos · '+count+' / '+entries.length)}
-        update()
-        const jobs=Array.from({length:Math.min(3,entries.length)},async()=>{
-          while(cursor<entries.length){
-            const item=entries[cursor++]
-            if(item.upload)continue
-            item.upload=await uploadListingPhoto(item.file,body=>post('task-upload',{id:row.id,type:body.type,size:body.size}))
-            count++;update()
-          }
-        })
-        const results=await Promise.allSettled(jobs),failed=results.find(r=>r.status==='rejected')
-        if(failed)throw failed.reason
-        photos=entries.map(item=>item.upload)
-      }
       setPhase('Rédaction de la bio…')
-      const result=await post('task-submit',{id:row.id,price,photos})
+      const result=await post('task-submit',{id:row.id,price,photos:[]})
       if(live.current){setReceipt(result);change([]);onSaved(row,result)}
     }catch(e){if(live.current)setError(e.message)}finally{locked.current=false;onLock(false);if(live.current){setBusy(false);setPhase('')}}
   }
@@ -115,8 +112,8 @@ function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked
     {!!info.measure_conflicts?.length&&<details className="sh-warning"><summary>Mesures contradictoires pour cette taille · écartées de la bio</summary>
       {info.measure_conflicts.map(m=><p key={m.name}>{m.name} · {m.values.join(' / ')}</p>)}</details>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
-    <form className="sh-editor" onSubmit={finish}>
-      <PreparationPhotos items={items} change={change} disabled={busy} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
+    <form ref={form} className="sh-editor" onSubmit={finish}>
+      <PreparationPhotos items={items} change={change} disabled={busy||importing} onBatchDrop={enqueue} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
       <div className="sh-save"><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} disabled={busy}
         onChange={e=>{tray.price=e.target.value;setPrice(e.target.value)}}/></label>
         <button className="sh-primary" disabled={busy||importing||retained||!!info.rule_reason||!!info.rule_warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et rédiger l’annonce'}</button></div>
@@ -129,12 +126,25 @@ function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked
   </article>
 }
 
-export default function SheinPreparations({initialAccount='',initialOrder=''}){
+export default function SheinPreparations({initialAccount='',initialOrder='',owner=''}){
   const [stored,setStored]=usePersistedState('shein-preparation-account','')
   const [account,setAccount]=useState(initialAccount||stored),[order,setOrder]=useState(initialOrder),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
   const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [mobileList,setMobileList]=useState(false),[notice,setNotice]=useState('')
-  const focus=useRef(null)
+  const focus=useRef(null),advanceFocus=useRef(false)
+  const [transfers,setTransfers]=useState([]),[queueReady,setQueueReady]=useState(false)
+  const reserved=useRef(new Set())
+  const queueOwner=owner?'prep:'+owner:''
+  useEffect(()=>{
+    if(!queueOwner)return
+    return watchIntake(queueOwner,items=>{setTransfers(items);setQueueReady(true)},completion=>{
+      if(completion){
+        reserved.current.add(completion.task)
+        if(['error','interrupted'].includes(completion.status))setNotice(completion.sku+' · Photos déposées. La rédaction peut être reprise dans « Photos déposées ».')
+      }
+      setRevision(n=>n+1)
+    },setError)
+  },[queueOwner])
   useEffect(()=>{
     function guard(event){
       if(event.defaultPrevented||!acceptsPhotoDrag(event.dataTransfer))return
@@ -174,10 +184,15 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
   },[account,order,page,stage,revision,setStored])
   const active=list?.account,group=list?.groups.find(a=>a.remote_id===active),login=group?.login||active
   const loaded=list&&list.requestAccount===account&&list.requestOrder===order&&list.stage===stage&&list.page===page
-  const rows=loaded?list.rows:[]
+  const hidden=new Set([...reserved.current,...transfers.map(t=>t.fields.task)])
+  const rows=loaded?list.rows.filter(r=>stage!=='pending'||!hidden.has(r.id)):[]
+  const accountTransfers=transfers.filter(t=>t.fields.account===active)
+  useEffect(()=>{
+    if(loaded && stage==='pending' && list.rows.length && !rows.length && (page+1)*24<list.total)setPage(page+1)
+  },[loaded,stage,list,rows.length,page])
   const scope=JSON.stringify([active,account,order,stage,page])
   const last=focus.current?.scope===scope?focus.current.row:null,previousTray=last&&trays.current.get(trayKey(last))
-  const retained=!!(loaded&&stage==='pending'&&previousTray&&(busy||previousTray.files.length||previousTray.price!=null)&&
+  const retained=!!(loaded&&stage==='pending'&&previousTray&&!hidden.has(last.id)&&(busy||previousTray.files.length||previousTray.price!=null)&&
     !rows.some(r=>trayKey(r)===trayKey(last)))
   const row=retained?last:rows.find(r=>r.id===id)||rows[0]
   if(row){
@@ -190,8 +205,30 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
       return {...current,rows:current.rows.map(r=>ids.includes(r.id)?{...r,images_generated:true}:r)}
     })
   }
-  function chooseAccount(value){if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
-  function chooseStage(value){setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
+  function chooseAccount(value){advanceFocus.current=false;if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
+  function chooseStage(value){advanceFocus.current=false;setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
+  function enqueue(r,price,entries,urls){
+    if(!queueReady)throw Error('Chargement des dépôts en cours. Réessaie dans un instant.')
+    if(reserved.current.has(r.id)||transfers.some(t=>t.fields.task===r.id))throw Error('Cette robe est déjà en cours de dépôt.')
+    const fields={task:r.id,account:r.account,page,sku:r.sku,size:r.size_label,title:r.product?.title||r.sku,price}
+    const transferId=queuePreparation(queueOwner,fields,entries.map(item=>({file:item.file,uploaded:item.upload})),urls)
+    const index=rows.findIndex(item=>item.id===r.id)
+    const next=rows[index+1]||rows.find(item=>item.id!==r.id)
+    reserved.current.add(r.id)
+    setTransfers(old=>[...old,{id:transferId,fields,stage:'saving'}])
+    trays.current.delete(trayKey(r));focus.current=null
+    advanceFocus.current=true;setId(next?.id||'');setMobileList(false);setNotice('')
+  }
+  async function reopen(transfer){
+    try{
+      const entry=await recoverPreparation(queueOwner,transfer.id)
+      const {task,sku,size,price}=entry.fields
+      trays.current.set(trayKey({id:task,sku,size_label:size}),{price,files:entry.photos.map(p=>({id:crypto.randomUUID(),file:p.file,upload:p.uploaded}))})
+      reserved.current.delete(task)
+      setTransfers(old=>old.filter(t=>t.id!==transfer.id))
+      focus.current=null;setId(task);setPage(entry.fields.page||0);setStage('pending');setNotice('Dépôt à reprendre pour '+sku+'.');setRevision(n=>n+1)
+    }catch(error){setError(error.message)}
+  }
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
   return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Prépare les photos et le texte de chaque annonce par compte.</p></div>
     <button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button></header>
@@ -200,6 +237,9 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
       {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}</option>)}</select></label>
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
+    {accountTransfers.length>0&&<section className="sh-notice" aria-label="Dépôts en arrière-plan"><strong>Dépôts en arrière-plan</strong>
+      {accountTransfers.map(t=><div key={t.id}><span>{t.fields.sku} · {t.stage==='error'?t.error:t.stage==='generating'?'Rédaction de la bio…':'Envoi des photos…'}</span>
+        {t.stage==='error'&&<> <button type="button" onClick={()=>retryIntake(queueOwner,t.id).catch(e=>setError(e.message))}>Réessayer</button> <button type="button" onClick={()=>reopen(t)}>Reprendre la fiche</button></>}</div>)}</section>}
     {order&&<div className="sh-lot"><span><strong>Articles de cette répartition</strong>{loaded&&list.order&&' · '+list.order.assigned+' sur '+list.order.requested+' attribués'}</span><a href={preparationLink(account)} onClick={()=>chooseAccount(account)}>Voir toute la file</a></div>}
     {loaded&&stage==='pending'&&list.waitingLots?.length>0&&<section aria-label="Répartitions en attente">
       <h2>Répartitions en attente</h2>
@@ -212,17 +252,17 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     {loaded&&stage==='pending'&&list.blocked>0&&<details className="sh-notice"><summary>{list.blocked} {list.blocked>1?'articles écartés':'article écarté'} par les filtres de répartition</summary>
       {(list.excluded||[]).map(item=><p key={item.sku}>{item.title||item.sku} · {item.size} · {item.detail}</p>)}
       {list.blocked>24&&<small>Les 24 premiers articles écartés sont affichés.</small>}</details>}
-    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'Aucun autre article attribué dans cette répartition.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
+    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(accountTransfers.some(t=>t.stage==='error')?'Un dépôt est à reprendre sur ce compte.':accountTransfers.length?'Les dépôts de ce compte sont en cours.':list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'Aucun autre article attribué dans cette répartition.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
     {row&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
       <div className="sh-queue-head"><h2>{stage==='pending'?'File du compte':'Articles traités'}</h2><span>{list.total}</span>
         <button type="button" className="sh-mobile-toggle" aria-expanded={mobileList} onClick={()=>setMobileList(!mobileList)}>{mobileList?'Fermer':'Changer d’article'}</button></div>
       <div className="sh-queue-body">{rows.map(r=><button type="button" key={r.id} disabled={busy} className="sh-queue-item" aria-pressed={r.id===row.id}
-        onClick={()=>{focus.current=null;setId(r.id);setMobileList(false);setNotice('')}}>
+        onClick={()=>{advanceFocus.current=false;focus.current=null;setId(r.id);setMobileList(false);setNotice('')}}>
         {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
         <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{!r.submitted_at&&r.images_generated&&<em>Images générées</em>}{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
-    </aside><Task key={trayKey(row)} row={row} login={login} priceRevision={revision} onPriceChecked={()=>setRevision(n=>n+1)}
-      tray={trays.current.get(trayKey(row))} retained={retained} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
+    </aside><Task key={trayKey(row)} row={row} login={login} priceRevision={revision} focusDrop={advanceFocus.current&&stage==='pending'}
+      tray={trays.current.get(trayKey(row))} retained={retained} onQueue={enqueue} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
   </main>
 }

@@ -169,7 +169,7 @@ function assignedTo(tab) {
 
 const conversation = path => /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?c\/[\w-]+\/?$/i.test(path) ? path : ''
 function tracking(id, job) {
-  return {id, attemptId:job.attemptId, sku:job.sku || job.prompt?.match(/Référence de suivi\s*:\s*([\w-]+)\./i)?.[1], state:job.state, path:job.path || '', verified:!!job.verified}
+  return {id, attemptId:job.attemptId, sku:job.sku || job.prompt?.match(/Référence de suivi\s*:\s*([\w-]+)\./i)?.[1], state:job.state, path:job.path || '', verified:!!job.verified, generationActive:!!job.generationActive}
 }
 async function resultRequest(req, sender, path) {
   const match=Object.entries(jobs).find(([,j])=>j.tab===sender.tab.id && (j.watching || (j.state==='running' && j.authorized)))
@@ -187,14 +187,15 @@ async function resultRequest(req, sender, path) {
   if(req.stage==='detached') {
     await writeReceipt(id,'check',job.path,job.attemptId)
     await trace(job,'generation','check',{reason:'draft_changed'},'check')
-    await save(id,{state:'check',text:'La conversation a changé. Vérifie les images dans ChatGPT.',path:job.path,attemptId:job.attemptId})
+    await save(id,{state:'check',text:req.failed?'ChatGPT a signalé un problème pendant la génération.':'Le suivi de cette robe a été interrompu. Vérifie ses images dans ChatGPT.',path:job.path,attemptId:job.attemptId})
     if(!job.watching){release(job);await advanceWindow(job.windowId)}
     return info
   }
   const stage=req.action==='photo-clicked'?'submitted':req.stage
   if ((stage==='submitted' && job.watching) || (stage==='check' && job.state==='sent')) return info
   const next={state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
-    sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:path||job.path,verified:!!job.verified || (!!path && req.matched===true)}
+    sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:path||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
+    verified:!!job.verified || (!!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
   const final=stage==='generated'
   // Persist completion and the conversation link before closing the original tab.
   await writeReceipt(id,stage,next.path,job.attemptId)

@@ -478,7 +478,7 @@ export default function App({initialSpace}={}) {
   if (activeTab===TAB_ALICIA) {
     return <div className="min-h-screen workspace-shell">{header}
       <Suspense fallback={<p className="p-6">Chargement de l’espace Alicia…</p>}><PageBoundary>
-        <AliciaSpace params={navigationFilters} logisticsOnly={!isAdmin}/>
+        <AliciaSpace owner={user.id} params={navigationFilters} logisticsOnly={!isAdmin}/>
       </PageBoundary></Suspense></div>
   }
 
