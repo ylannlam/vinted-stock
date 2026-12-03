@@ -92,6 +92,7 @@ export default async function handler(req,res) {
           sku_mismatch:'La fiche ne porte pas le SKU attendu. Vérifie le lien et le SKU.',
           selected_size:'Une taille est sélectionnée. Désélectionne-la dans l’onglet puis reprends le relevé du prix de fiche.',
           color_unreadable:unreadableColorMessage,
+          size_readings_missing:'Aucun prix par taille ni aucune mesure du vêtement n’a pu être lu. Vérifie le guide des tailles puis relance la fiche.',
           photos_unreadable:'Photos non récupérées sur cette fiche. Vérifie ce produit puis relance-le.',
           result_rejected:'Le site n’a pas pu valider ce relevé. Le robot affiche le motif retourné par le site.',
           page_unavailable:'La fiche Shein est inaccessible. Clique sur Ouvrir Shein puis reprends ici après vérification.'}

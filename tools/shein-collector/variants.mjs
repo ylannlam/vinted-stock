@@ -59,14 +59,12 @@ async function chartSnapshot(page,previousBodyTables=[],until=Date.now()+5000,ta
   }while(Date.now()<until)
   return []
 }
-async function readMeasurements(page,base,{defer=false,until,stopped=()=>false}={}) {
+async function readMeasurements(page,base,{until,stopped=()=>false}={}) {
   let rows=await page.evaluate(readGuideTables)
   const exact=re=>page.getByText(re,{exact:true})
   const chartLink=/^(?:guide (?:des? )?tailles?|tableau des tailles|size (?:guide|chart))$/i
   const guide=await firstVisible(page.getByRole('button',{name:chartLink}))||await firstVisible(exact(chartLink))||await firstVisible(page.getByRole('button',{name:guideName}))||await firstVisible(exact(guideName))
   const tabLabel=exact(garmentName).filter({visible:true}).first()
-  if(defer&&!guide&&!rows.length&&!await tabLabel.isVisible())
-    return {rows:[],deferred:true}
   if(guide&&!rows.length){
     const checked=await verified(page,base)
     if(checked.error)return checked
@@ -89,10 +87,10 @@ async function readMeasurements(page,base,{defer=false,until,stopped=()=>false}=
     if(await garmentTab.getAttribute('aria-selected')!=='true'){
       // Some guides switch the tab label before the old body measurements are replaced.
       previousBodyTables=await garmentTab.evaluate(tab=>{
-        const guide=tab.closest('dialog,[role="dialog"],[aria-modal="true"]')
+        const guide=tab.closest('.bsc-common-size-table,dialog,[role="dialog"],[aria-modal="true"],.bsc-size-guide__dialog,.sui-drawer__ctn') || tab.closest('[role="group"]')
         if(!guide)return []
         const selectedBody=[...guide.querySelectorAll('[aria-selected="true"],[aria-pressed="true"],[data-state="active"],.active')].some(e=>
-          e.getClientRects().length&&/^(?:mesures (?:du )?corps|body measurements)$/i.test(e.innerText.trim()))
+          e.getClientRects().length&&/(?:mesures|mensurations) (?:du )?corps|body measurements/i.test(e.innerText.trim()))
         if(!selectedBody)return []
         return [...guide.querySelectorAll('table,[role="table"],[role="grid"],.size-table')].filter(e=>e.getClientRects().length)
           .map(e=>e.innerText.replace(/\s+/g,' ').trim())
@@ -119,9 +117,11 @@ async function readMeasurements(page,base,{defer=false,until,stopped=()=>false}=
   if(stopped())return {rows}
   let finalCheck=await verified(page,base)
   if(finalCheck.error)return finalCheck
-  const dialog=await firstVisible(page.locator('[role="dialog"],dialog').filter({hasText:/size guide|guide (de|des) tailles|product measurements|mesures du produit/i}))
+  const drawer=page.locator('.sui-drawer__ctn,.sui-dialog').filter({has:page.locator('.bsc-size-guide__dialog,.bsc-size-guide__content')})
+  const dialog=await firstVisible(drawer)||await firstVisible(page.locator('[role="dialog"],dialog,[aria-modal="true"],.bsc-size-guide__dialog').filter({hasText:/size guide|guide (de|des) tailles|product measurements|mesures (?:du )?produits?/i}))
   if(dialog){
-    const close=await firstVisible(dialog.getByRole('button',{name:/^(?:fermer|close)(?: (?:le guide|la fenêtre|dialog|window))?$/i}))
+    const close=await firstVisible(dialog.getByRole('button',{name:/^(?:fermer|close)(?: (?:le guide|la fenêtre|dialog|window))?$/i}))||
+      await firstVisible(dialog.locator('.sui-drawer__close-btn,.sui-dialog__closebtn'))
     if(close)await close.click({timeout:1500}).catch(()=>{})
     else await page.keyboard.press('Escape')
     await dialog.waitFor({state:'hidden',timeout:1200}).catch(()=>{})
@@ -197,9 +197,12 @@ export async function collectVariants(page,base,timings={}) {
   const identity={...base}
   const until=Date.now()+5000
   const started=performance.now()
-  let chart=await readMeasurements(page,identity,{defer:Boolean(base.sizes?.length)})
-  if(chart.error)return chart
+  // Read the price controls before opening a drawer that can cover the entire
+  // product. An already visible table still enables the faster price path.
   let options=base.sizes||[]
+  const pricesFirst=options.length>0
+  let chart=pricesFirst?{rows:await page.evaluate(readGuideTables)}:await readMeasurements(page,identity)
+  if(chart.error)return chart
   if(!options.length&&chart.rows.length){
     const names=await page.evaluate(readSheinPage,{guideSizes:chartOptions([],chart.rows).map(row=>row.size)})
     if(!Array.isArray(names))return names
@@ -213,7 +216,7 @@ export async function collectVariants(page,base,timings={}) {
     if(error)return error
   }
   const sizesFinished=performance.now()
-  if(chart.deferred){
+  if(pricesFirst){
     chart=await readMeasurements(page,identity,{until})
     if(chart.error)return chart
   }
@@ -227,6 +230,7 @@ export async function collectVariants(page,base,timings={}) {
   timings.prices=variants.filter(item=>item.quote).length
   timings.measureTotal=variants.length
   timings.measures=variants.filter(item=>item.measures?.length).length
+  if(timings.priceTotal>0 && !timings.prices && !timings.measures)return {error:'size_readings_missing'}
   const {color_choice,...product}=base
   return {...product,sizes:variants}
 }

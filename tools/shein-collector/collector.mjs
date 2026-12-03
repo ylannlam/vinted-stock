@@ -200,7 +200,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.9 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.10 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLes nouvelles vérifications sont prévues toutes les 6 à 10 h.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {
@@ -215,7 +215,9 @@ async function main() {
             const colorNote=pending.result?.color_status==='unavailable'?' Couleur non renseignée par le robot.':''
             const count=pending.result?.photos?.length||0
             const photoNote=count?' Photos lues : '+count+'.':' Aucune photo SHEIN lue sur ce passage.'
-            if(receipt.product_id)console.log('Fiche enregistrée sur le site.'+photoNote+colorNote+timing+detail)
+            const sizes=pending.result?.sizes||[]
+            const incomplete=sizes.some(s=>s.availability!=='unavailable'&&(!s.quote||!s.measures?.length))
+            if(receipt.product_id)console.log((incomplete?'Fiche enregistrée avec des données de taille manquantes.':'Fiche enregistrée sur le site.')+photoNote+colorNote+timing+detail)
             else console.log('Fiche retirée du suivi avant son enregistrement.')
           }
           catch(e){
@@ -269,7 +271,8 @@ async function main() {
         if(!result.error&&result.selected_size)result={error:'selected_size'}
         if(result.error){
           await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'failed',code:result.error})
-          console.log(`Fiche à vérifier (${result.error}). Le robot passe à la suivante.`)
+          const reason=result.error==='size_readings_missing'?'aucun prix par taille et aucune mesure lus':result.error
+          console.log(`Fiche à vérifier (${reason}). Le robot passe à la suivante.`)
           currentJob=null
           if(process.argv.includes('--once'))break
         }else{

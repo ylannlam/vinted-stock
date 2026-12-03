@@ -33,8 +33,11 @@ export function readGuideTables(previousBodyTables = []) {
     if(!visible(table)||table.closest('[class*="recommendation"],[class*="customer-review"],[class*="model-info"]'))continue
     if(table.closest('[aria-busy="true"]')||previousBodyTables.includes(txt(table)))continue
     const panel=table.closest('[role="tabpanel"]')
-    let guide=table.closest('[role="dialog"],dialog,[aria-modal="true"]')||table.closest('[role="group"],[class*="size-guide"],[class*="sizeGuide"],[class*="size-chart"],[class*="sizeChart"]')||panel?.parentElement
-    if(!guide||!/(?:guide des tailles|size guide)\b/i.test(txt(guide))){
+    // The SizeTools and SizeTable sections are siblings in SHEIN's drawer.
+    // Use their shared guide for the unit, and the table's own tabs for context.
+    const sheinGuide=table.closest('.bsc-size-guide__dialog,.bsc-size-guide__content')
+    let guide=sheinGuide||table.closest('[role="dialog"],dialog,[aria-modal="true"]')||table.closest('[role="group"],[class*="size-guide"],[class*="sizeGuide"],[class*="size-chart"],[class*="sizeChart"]')||panel?.parentElement
+    if(!sheinGuide&&(!guide||!/(?:guide des tailles|size guide)\b/i.test(txt(guide)))){
       for(let box=table.parentElement;box&&box!==document.body;box=box.parentElement){
         if(/guide des tailles|size guide/i.test(txt(box))&&garment.test(txt(box))){guide=box;break}
       }
@@ -50,7 +53,7 @@ export function readGuideTables(previousBodyTables = []) {
     }
     const selected=[...(guide?.querySelectorAll(active)||[])].filter(visible).map(txt)
     const caption=txt(table.caption)||attrs(table)
-    const tab=activeLabel(guide,s=>/^(?:mesures?|mensurations?|dimensions?|taille|garment|product|item|body)\b/i.test(s)&&(garment.test(s)!==body.test(s)),'tab')
+    const tab=activeLabel(table.closest('.bsc-common-size-table')||guide,s=>/^(?:mesures?|mensurations?|dimensions?|taille|garment|product|item|body)\b/i.test(s)&&(garment.test(s)!==body.test(s)),'tab')
     const labels=[caption,attrs(panel),nearby,tab,...selected,attrs(guide)]
     const context=labels.find(s=>garment.test(s)||body.test(s))||''
     if(!garment.test(context)||body.test(context)||body.test(attrs(panel)))continue
