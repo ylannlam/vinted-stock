@@ -53,8 +53,8 @@ async function assertPrivate(page,site,n,value){
   }
 }
 
-async function siteBundle(modern=false){
-  const views=modern?['face','dos','profil','tissu','fermeture']:['face','dos']
+async function siteBundle(modern=false,nine=false){
+  const views=nine?['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet']:modern?['face','dos','profil','tissu','fermeture']:['face','dos']
   const {outputFiles}=await build({
     stdin:{resolveDir:root,loader:'jsx',contents:`
       import React from 'react'
@@ -212,8 +212,8 @@ function modernComposer(savedText,silent,fixedLevel,foreignPreview){
 
 // Chrome can start an extension-created tab before Playwright attaches its request handler.
 // Route at DNS level so even its first navigation can only reach the local HTTPS fixture.
-async function localSite(t,modern=false){
-  const bundle=await siteBundle(modern),images=new Map()
+async function localSite(t,modern=false,nine=false){
+  const bundle=await siteBundle(modern,nine),images=new Map()
   function image(name){
     if(!images.has(name)){
       const canvas=createCanvas(8,12),g=canvas.getContext('2d')
@@ -249,6 +249,20 @@ async function localSite(t,modern=false){
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
     if(url.origin===chat){
       if(url.pathname.startsWith('/backend-api/files/')||['/account/avatar.png','/opaque-preview.png'].includes(url.pathname))return send('image/png',image(url.pathname))
+      if(nine)return send('text/html',modernComposer('',false,false,false)+`<script>
+        const sendArrow=document.querySelector('[data-testid="send-button"]')
+        sendArrow.removeAttribute('data-testid');sendArrow.setAttribute('aria-label','Envoyer le message');sendArrow.textContent='↑'
+        const gallery=document.querySelector('#gallery')
+        new MutationObserver(()=>{
+          for(const [i,tile] of [...gallery.children].entries()){
+            if(tile.dataset.testid)continue
+            tile.dataset.testid='composer-file-preview'
+            const name=window.actions.attachments[i].name
+            tile.querySelector('img').alt=i===3||i===4?'image.webp':name
+            if(i!==3)tile.title=i===4?'Aperçu de '+name.replace('.png','.webp'):name
+          }
+        }).observe(gallery,{childList:true})
+      </script>`)
       return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel,settings.foreignPreview):composerPage(settings.compact))
     }
     res.writeHead(404);res.end()
@@ -452,6 +466,30 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
     assert.equal(doubt.state,'check')
     assert.equal(doubt.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
     assert.ok(doubt.events.some(e=>e.step==='ack'&&e.outcome!=='start'&&e.outcome!=='ok'))
+  }finally{await context.close()}
+})
+
+test('neuf photos dont la quatrième a un nom générique, puis un seul clic sur la flèche Envoyer le message', {timeout:85000},async t=>{
+  const site=await localSite(t,true,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const stockPage=context.pages()[0]
+    await stockPage.goto(stock+'/#alicia/preparations')
+    const launch=await chooseOne(stockPage,1)
+    const [page]=await Promise.all([context.waitForEvent('page'),launch.click()])
+    await page.waitForFunction(()=>window.actions?.sends===1,undefined,{timeout:70000})
+    await stockPage.getByText(/^1\s*\/\s*1 envoyés à ChatGPT/).waitFor()
+    const actions=await page.evaluate(()=>window.actions)
+    const views=['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet']
+    assert.deepEqual(actions.attachments.map(x=>x.hash),['/compte.png',...views.map(v=>'/1-'+v+'.png')].map(p=>hex(site.image(p))))
+    assert.equal(actions.receipt.level,'Extra High')
+    assert.equal(actions.sends,1)
+    const [record]=await localDiagnostics(stockPage,1)
+    assert.equal(record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
+    assert.equal(record.state,'sent')
   }finally{await context.close()}
 })
 

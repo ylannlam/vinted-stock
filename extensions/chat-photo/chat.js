@@ -7,7 +7,7 @@
     'main [role="textbox"][contenteditable="true"], main form [contenteditable="true"]',
     'textarea#prompt-textarea, main form textarea',
   ]
-  const sendSelector = 'button[data-testid="send-button"], button[aria-label="Envoyer"], button[aria-label="Envoyer le prompt"], button[aria-label="Send prompt"], button#composer-submit-button:not([data-testid*="stop"]):not([data-testid*="speech"]):not([data-testid*="voice"])'
+  const sendSelector = 'button[data-testid="send-button"], button[aria-label="Envoyer" i], button[aria-label="Envoyer le prompt" i], button[aria-label="Envoyer le message" i], button[aria-label="Envoyer la requête" i], button[aria-label="Send" i], button[aria-label="Send message" i], button[aria-label="Send prompt" i], button#composer-submit-button:not([data-testid*="stop"]):not([data-testid*="speech"]):not([data-testid*="voice"])'
   const mediaTypes = {jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif'}
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   const visible = el => el?.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
@@ -101,6 +101,7 @@
   const outsideFiles = '[contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], [role="listbox"], [role="dialog"], [data-message-author-role], nav, aside, [hidden], [inert]'
   const composerRegion = 'form, [data-type="unified-composer"], [data-testid="composer-container"], [data-testid="composer"]'
   const plainFileName = /^[^<>:"/\\|?*\r\n]{1,180}\.(?:png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|pdf|txt|docx?|pptx?|xlsx?|csv|zip)$/i
+  const stockKey = name => name.match(/^(\d{2,3}-(?:fond|robe))\.(?:png|jpe?g|gif|webp|avif)$/i)?.[1]?.toLowerCase()
   function fileName(label, inTile) {
     const text = String(label || '').trim()
     // A filename in a sentence about a reference image is not an attachment.
@@ -140,6 +141,24 @@
   function attachments(root, baseline) {
     const named = new Set()
     const scope = fileScope(root)
+    const previews = selectVisible(root, filePreview + ', img').filter(el => !el.closest(outsideFiles) && (el.tagName !== 'IMG' || imageTile(el, root, baseline, scope)))
+    const tiles = previews.filter(el => !previews.some(other => other !== el && other.contains(el)))
+    const images = previews.filter(el => el.tagName === 'IMG')
+    const tileKeys = tiles.map(() => new Set())
+    const imageOwners = new Map()
+    for (const [index, tile] of tiles.entries()) {
+      if (!images.some(img => tile.contains(img))) continue
+      let owner = tile
+      if (tile.tagName === 'IMG') {
+        // A compact tile may have no test id. Include its own labels and
+        // remove button, stopping before any sibling image or the editor.
+        for (let box = tile.parentElement; box && box !== root; box = box.parentElement) {
+          if (box.querySelectorAll('img').length !== 1 || box.querySelector('[contenteditable],textarea,input[type="file"]')) break
+          if ([...box.querySelectorAll('button,[role="button"]')].some(removesFile)) { owner = box; break }
+        }
+      }
+      imageOwners.set(owner, index)
+    }
     // Walk in DOM order even when some previews expose names through text and others
     // through accessibility labels. Text from the prompt must never count as a file.
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
@@ -153,11 +172,22 @@
       const labels = node.nodeType === Node.TEXT_NODE ? [node.nodeValue] : [element.title, element.alt, element.getAttribute('aria-label')]
       const inTile = !!element.closest(filePreview)
       if (!inTile && !scope?.contains(element)) continue
-      const name = labels.map(label => fileName(label, inTile)).find(Boolean)
-      if (name && visible(element)) named.add(name)
+      const names = labels.map(label => fileName(label, inTile)).filter(Boolean)
+      if (!names.length || !visible(element)) continue
+      let owner = element
+      while (owner && owner !== root && !imageOwners.has(owner)) owner = owner.parentElement
+      for (const name of names) {
+        const key = stockKey(name)
+        if (imageOwners.has(owner)) {
+          // A thumbnail can have its own CDN filename in addition to the Stock
+          // filename. One tile represents one upload, even if its format changes.
+          if (key) {
+            tileKeys[imageOwners.get(owner)].add(key)
+            named.add(key)
+          }
+        } else named.add(key || name)
+      }
     }
-    const previews = selectVisible(root, filePreview + ', img').filter(el => !el.closest(outsideFiles) && (el.tagName !== 'IMG' || imageTile(el, root, baseline, scope)))
-    const count = previews.filter(el => !previews.some(other => other !== el && other.contains(el))).length
     const removers = selectVisible(root, 'button, [role="button"]').filter(el => {
       if (el.closest(outsideFiles) || !removesFile(el) || (!scope?.contains(el) && !el.closest(filePreview))) return false
       const label = normalize(el.getAttribute('aria-label') || el.title || el.getAttribute('data-testid') || el.innerText)
@@ -168,20 +198,22 @@
         !el.closest(outsideFiles) && (el.closest(filePreview) || (scope?.contains(el) &&
           (/upload|attachment|chargement.*(photo|fichier)/i.test([el.getAttribute('data-testid'), el.getAttribute('aria-label')].join(' ')) ||
           (el.getAttribute('role') === 'progressbar' && !el.closest('button, [role="button"], [role="toolbar"]'))))))
-    const images = previews.filter(el => el.tagName === 'IMG')
-    return {count: Math.max(count, removers.length, named.size), names: [...named], media: images.map(imageURL), images, busy}
+    return {count: Math.max(tiles.length, removers.length, named.size), names: [...named], tileKeys, media: images.map(imageURL), images, busy}
   }
-  function expectedFiles(snapshot, names) {
+  function matchingNames(snapshot, names) {
     // Some ChatGPT versions display unnamed thumbnails. Sequential insertions must each
     // add exactly one thumbnail; whenever names are available, verify their order too.
+    const keys = names.map(stockKey)
+    if (snapshot.tileKeys.length === snapshot.count && snapshot.tileKeys.some((seen, i) => [...seen].some(key => key !== keys[i]))) return false
     let previous = -1
     for (const name of snapshot.names) {
-      const index = names.indexOf(name)
+      const index = keys.indexOf(name)
       if (index <= previous) return false
       previous = index
     }
-    return snapshot.count === names.length && !snapshot.busy
+    return true
   }
+  const expectedFiles = (snapshot, names) => snapshot.count === names.length && !snapshot.busy && matchingNames(snapshot, names)
   function samePreviousImages(before, after) {
     if (!before || after.names.length === after.count) return true
     // Opaque thumbnails have no filename. A new thumbnail must follow the
@@ -275,10 +307,15 @@
       if (!event.isTrusted || writing) return
       const el = event.target
       if (event.type === 'click') {
-        if (el?.closest?.(sendSelector)) userEdited = true
+        const button = el?.closest?.('button,[role="button"]')
+        if (el?.closest?.(sendSelector) || (button && removesFile(button))) userEdited = true
+      } else if (event.type === 'drop' || event.type === 'paste') {
+        if ((event.dataTransfer || event.clipboardData)?.files?.length) userEdited = true
+      } else if (event.type === 'change') {
+        if (el?.matches?.('input[type="file"]')) userEdited = true
       } else if (editor()?.contains(el)) userEdited = true
     }
-    const events = ['beforeinput', 'input', 'click']
+    const events = ['beforeinput', 'input', 'click', 'drop', 'paste', 'change']
     for (const type of events) document.addEventListener(type, listener, true)
     async function ensure() {
       let writes = 0
@@ -349,7 +386,7 @@
     const files = attachments(root, baseline)
     if (promptText(textOf(edit)) !== promptText(job.prompt)) return blocked('prompt', 'prompt_changed', {match: false})
     const ordered = samePreviousImages(previous, files)
-    if (!expectedFiles(files, names) || !ordered) return blocked('attachments', 'files_changed', {expected: names.length, observed: count(files.count), ordered, busy: files.busy})
+    if (!expectedFiles(files, names) || !ordered) return blocked('attachments', 'files_changed', {expected: names.length, observed: count(files.count), match: matchingNames(files, names), ordered, busy: files.busy})
     const candidates = sendButtons(root)
     const enabled = candidates.filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true')
     if (!candidates.length || enabled.length > 1) return blocked('button', 'button_missing', {present: !!candidates.length, observed: count(candidates.length)})
@@ -358,7 +395,7 @@
     if (!unobstructed(button)) return blocked('button', 'button_covered', {present: true, enabled: true, covered: true})
     if (selectVisible(document, stopButton).length) return blocked('button', 'generation_active', {present: true})
     if (report) diagnose('button', 'ok', {present: true, enabled: true, covered: false})
-    return {button, edit, files: JSON.stringify([files.names, files.media])}
+    return {button, edit, files}
   }
   async function submitOnce(draft, job, names, baseline, previous) {
     if (!job.autoSend) {
@@ -391,7 +428,7 @@
     }
     diagnose('reservation', 'ok')
     const final = sendSnapshot(draft, job, names, baseline, previous, true)
-    if (!final || state.files !== final.files || !effort.confirmed(job.mode, final.edit)) {
+    if (!final || !samePreviousImages(state.files, final.files) || !effort.confirmed(job.mode, final.edit)) {
       diagnose('send', 'changed', {reason: 'draft_changed'})
       throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
     }
@@ -487,7 +524,7 @@
         const current = await draft.ensure()
         const before = attachments(current.root, baseline)
         if (!expectedFiles(before, names) || !samePreviousImages(previous, before)) {
-          diagnose('attachments', 'changed', {expected: names.length, observed: count(before.count), busy: before.busy, ordered: samePreviousImages(previous, before), reason: 'files_changed'})
+          diagnose('attachments', 'changed', {expected: names.length, observed: count(before.count), match: matchingNames(before, names), busy: before.busy, ordered: samePreviousImages(previous, before), reason: 'files_changed'})
           throw Error('Les pièces jointes de ce brouillon ont changé. Vérifie leur ordre dans ChatGPT.')
         }
         attach(current.edit, current.root, file)
@@ -498,7 +535,7 @@
           const after = attachments(current.root, baseline)
           if (expectedFiles(after, names) && samePreviousImages(before, after)) { previous = after; break }
           if (Date.now() >= deadline) {
-            diagnose('attachments', 'timeout', {expected: names.length, observed: count(after.count), ordered: samePreviousImages(before, after), busy: after.busy, reason: 'upload_timeout'})
+            diagnose('attachments', 'timeout', {expected: names.length, observed: count(after.count), match: matchingNames(after, names), ordered: samePreviousImages(before, after), busy: after.busy, reason: 'upload_timeout'})
             throw Error('ChatGPT n’a pas confirmé le chargement de ' + file.name + '. Vérifie les pièces jointes dans cet onglet.')
           }
           await wait(250)
