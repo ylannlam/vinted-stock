@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { createClient } from '@supabase/supabase-js'
 import { AppError, isId } from './dotb.js'
 import { sheinProduct, sheinPhotoUrl, parsePrice } from '../src/lib/catalog.js'
+import {measurementAssessment,measurementKey,reconcileCatalogMeasures} from '../src/lib/library.js'
 import {mergeGalleryPhotos} from '../tools/shein-collector/photos.mjs'
 
 export async function retryCollections(db,ids) {
@@ -80,11 +81,19 @@ function collectedSize(input) {
 // dated quotes for the same product, colour and size when that client did not read them.
 export function preserveSizeReadings(result,prior){
   if(!result.color||!prior||prior.supplier_sku?.toLowerCase()!==result.supplier_sku.toLowerCase()||prior.color!==result.color)return result
+  const safePrior=reconcileCatalogMeasures(prior)
   const sizes=result.sizes.map(row=>{
-    const previous=prior.sizes?.find(p=>p.size===row.size)
+    const previous=safePrior.sizes?.find(p=>p.size===row.size)
     if(!previous)return row
     const saved={...row}
-    if(!saved.measures?.length&&previous.measures?.length)saved.measures=previous.measures
+    if(!saved.measures?.length){
+      const fresh=measurementAssessment(result,row.size)
+      const observed=new Set([...fresh.measures,...fresh.conflicts].map(m=>measurementKey(m.name)))
+      const retained=(previous.measures||[]).filter(m=>!observed.has(measurementKey(m.name)))
+      const held=(previous.unconfirmed_measures||[]).filter(m=>!observed.has(measurementKey(m.name)))
+      if(retained.length)saved.measures=retained
+      if(held.length)saved.unconfirmed_measures=held
+    }
     const sameQuote=(!previous.quote_sku||previous.quote_sku.toLowerCase()===result.supplier_sku.toLowerCase())&&
       (!previous.quote_color||previous.quote_color===result.color)&&(prior.price_scope!=='variant'||!!previous.quote_color)
     if(sameQuote&&!row.price_checked&&row.price==null&&row.availability!=='unavailable'&&previous.currency==='EUR'&&previous.price>0&&previous.price_observed_at){

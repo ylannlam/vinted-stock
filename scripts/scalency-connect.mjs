@@ -1,4 +1,5 @@
 import {resetPendingAllocations} from './reset-pending-allocations.mjs'
+import {repairCatalogMeasures} from './repair-catalog-measures.mjs'
 import {repairDraftOptions} from './repair-draft-options.mjs'
 import {writeSaleSku} from '../server/scalency-sale-sync.js'
 import {enableWebhook} from '../server/scalency-webhook.js'
@@ -14,13 +15,7 @@ if(process.env.VERCEL_ENV==='production' && process.env.SCALENCY_API_KEY){
   const db=createClient(process.env.VITE_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})
   const check=r=>{if(r.error)throw Error(r.error.code||'database');return r.data}
   console.log('Catalogue · anciennes demandes clôturées',JSON.stringify(await resetPendingAllocations(db)))
-  // Inspect only the supplier size labels and dimensions of the reported product.
-  const sample=check(await db.from('catalog_products').select('details,sizes').eq('supplier_sku','sz260112180061093070148').limit(1))[0]
-  if(sample){
-    const show=m=>[m.name,m.value]
-    for(const row of sample.sizes||[])console.log('Guide SHEIN · variante',JSON.stringify([row.size,(row.measures||[]).map(show)]))
-    for(const row of sample.details||[])if(/ · |mesures|measurements/i.test(row.name))console.log('Guide SHEIN · tableau',JSON.stringify(show(row)))
-  }
+  console.log('Catalogue · mesures par taille',JSON.stringify(await repairCatalogMeasures(db)))
   const me=await remote('me')
   if(!me.subscription?.active)throw Error('Abonnement Scalency inactif.')
   for(const kind of collections){

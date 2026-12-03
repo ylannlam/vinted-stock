@@ -165,7 +165,7 @@ const measurementAliases=new Map([
   ['carrure',['carrure','largeur des epaules','shoulder width']],
 ].flatMap(([key,labels])=>labels.map(label=>[label,key])))
 
-function measurementKey(label){
+export function measurementKey(label){
   const key=label.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/\s+/g,' ').trim()
   return measurementAliases.get(key)||key
 }
@@ -205,10 +205,12 @@ export function measurementAssessment(product,size){
       .flatMap(row=>row.measures.filter(sameField))
     if(direct.every(m=>agrees(m)||others.some(other=>equivalentMeasurement(other.value,m.value))))return desired
   }
+  const withheld=new Set((variant?.unconfirmed_measures||[]).map(field=>measurementKey(field.name)))
   const groups=new Map(),measures=[],conflicts=[]
   for(const m of [...fromVariant,...chartMeasures]){
     if(!m.name||!m.value)continue
     const key=measurementKey(m.name)
+    if(withheld.has(key))continue
     if(!groups.has(key))groups.set(key,[])
     groups.get(key).push(m)
   }
@@ -219,6 +221,22 @@ export function measurementAssessment(product,size){
     else conflicts.push({name:first.name,values:[...new Set(entries.map(e=>e.value))]})
   }
   return {measures,conflicts}
+}
+// Keep disputed evidence for the catalog receipt, outside the measurements used by listings.
+export function reconcileCatalogMeasures(product){
+  if(!Array.isArray(product?.sizes))return product
+  let changed=false
+  const sizes=product.sizes.map(row=>{
+    if(!row?.size||variantForSize(product,row.size)!==row)return row
+    const {measures,conflicts}=measurementAssessment(product,row.size)
+    const keys=(row.measures||[]).filter(m=>typeof m?.name==='string').map(m=>measurementKey(m.name))
+    if(!conflicts.length&&keys.length===new Set(keys).size)return row
+    changed=true
+    const result={...row,measures}
+    if(conflicts.length)result.unconfirmed_measures=[...(row.unconfirmed_measures||[]),...conflicts]
+    return result
+  })
+  return changed?{...product,sizes}:product
 }
 export function measuresForSize(product,size){return measurementAssessment(product,size).measures}
 // Caractéristiques utiles à la rédaction (le guide des tailles et le marketing Shein sont retirés).

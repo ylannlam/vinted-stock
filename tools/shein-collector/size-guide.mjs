@@ -27,12 +27,13 @@ export function readGuideTables(previousBodyTables = []) {
   const unitOf=s=>clean(s).match(/(?:^|[\d\s(/:])(?:centim[eè]tres?|centimeters?|cm)(?:$|[\s)/])/i)?'cm':/(?:^|[\d\s(/:])(?:in(?:ch(?:es)?)?|pouces?)(?:$|[\s)/])/i.test(clean(s))?'in':''
   const attrs=e=>clean(e?.getAttribute('aria-label')||txt(document.getElementById(e?.getAttribute('aria-labelledby'))))
   const result=[]
+  const people='[class*="review" i],[class*="comment" i],[class*="model-info" i],[class*="model-size" i],[class*="buyer" i],[aria-label*="mannequin" i],[aria-label*="avis client" i]'
   const tableSelector='table,[role="table"],[role="grid"],.size-table,[class*="size-table__table"],[class*="size-table-container"],[class*="size-chart-table"]'
   const semantic='table,[role="table"],[role="grid"]'
   const rowSelector='tr,[role="row"],[class*="table-row"],[class*="table__row"],[class$="table-header"],[class$="table-tr"]'
   const headSize=/^(?:tailles?|sizes?|brand size|label size|tag size|taille (?:de la marque|sur l['’]étiquette|indiquée|SHEIN))(?:\s*\((?:FR|EU|SHEIN)\))?$/i
   for(const table of document.querySelectorAll(tableSelector)){
-    if(!visible(table)||table.closest('[class*="recommendation"],[class*="customer-review"],[class*="model-info"]'))continue
+    if(!visible(table)||table.closest(people+', [class*="recommendation"]'))continue
     if(table.closest('[aria-busy="true"]')||(Array.isArray(previousBodyTables)&&previousBodyTables.includes(txt(table))))continue
     // A wrapper can contain the product, body and model charts side by side.
     // Read each physical table with its own heading and column order.
@@ -63,6 +64,12 @@ export function readGuideTables(previousBodyTables = []) {
     const sectionLabels=[]
     for(let n=table.parentElement;n&&n!==guide;n=n.parentElement)if(attrs(n))sectionLabels.push(attrs(n))
     const labels=[caption,...sectionLabels,nearby,tab,...selected,attrs(guide)]
+    // A selected garment tab must not label a second, unrelated table in the same container.
+    const scope=table.closest('.bsc-common-size-table,[role="tabpanel"]')||guide
+    if(!garment.test(caption)&&!garment.test(nearby)&&scope&&[...scope.querySelectorAll(semantic)].filter(visible).length>1){
+      const section=table.parentElement.closest('[aria-label],[aria-labelledby]')
+      if(!garment.test(attrs(section))||[...section.querySelectorAll(semantic)].filter(visible).length!==1)continue
+    }
     const context=labels.find(s=>garment.test(s)||body.test(s))||''
     const isBody=body.test(context)||body.test(attrs(panel))
     if(previousBodyTables==='body'){
@@ -90,6 +97,7 @@ export function readGuideTables(previousBodyTables = []) {
     const index=rows.findIndex(row=>row.some(v=>headSize.test(v)))
     if(index<0)continue
     const header=rows[index]
+    if(header.some(h=>/^(?:poids|weight|stature|taille du mannequin|model height|height of model)\b/i.test(h)))continue
     const generic=header.findIndex(v=>headSize.test(v)&&!/\((?:FR|EU)\)$/i.test(v))
     const si=generic>=0?generic:header.findIndex(v=>headSize.test(v))
     const fr=header.findIndex(v=>/^(?:FR|EU|(?:taille|size)\s*\((?:FR|EU)\))$/i.test(v))
@@ -97,6 +105,7 @@ export function readGuideTables(previousBodyTables = []) {
     const labeledUnit=txt(guide?.querySelector('[aria-label="Unit"],[aria-label="Unité"],.size-unit-label'))||((txt(guide).match(/(?:unité|unit)\s*[:：]\s*(cm|inch(?:es)?|pouces?)\b(?!\s*[/|])/i)||[])[1]||'')
     const unit=unitOf(caption)||unitOf(nearby)||unitOf(activeLabel(guide,s=>/^(?:cm|in|inches|pouces)$/i.test(s),'unit'))||(new Set(guideUnits).size===1?guideUnits[0]:'')||(!/\b(?:in|pouces?)\b/i.test(labeledUnit)?unitOf(labeledUnit):'')
     const piece=selected.find(s=>/^(?:hauts?|bas|chemises?|pantalons?|vestes?|jupes?|tops?|shirts?|pants|trousers|bottoms?|skirts?)$/i.test(s))||(/^(?:hauts?|bas|chemises?|pantalons?|vestes?|jupes?|tops?|shirts?|pants|trousers|bottoms?|skirts?)$/i.test(caption)?caption:'')
+    const valuesBySize=new Map(),mixedSizes=new Set()
     for(const row of rows.slice(index+1,index+51)){
       if(row.some(v=>headSize.test(v)))break
       if(!row[si]||row.length!==header.length)continue
@@ -109,8 +118,14 @@ export function readGuideTables(previousBodyTables = []) {
         const key=name.replace(/\s*\((?:cm|in|inch|inches|pouces?)\)\s*$/i,'').trim()
         measures.push({name:(piece?piece+' · ':'')+key,value:val+' '+u})
       })
-      if(measures.length)result.push({size:row[si],fr:fr>=0?row[fr]:null,measures})
+      if(!measures.length)continue
+      const entry={size:row[si],fr:fr>=0?row[fr]:null,measures}
+      const key=JSON.stringify([entry.size,entry.fr])
+      const previous=valuesBySize.get(key)
+      if(previous&&JSON.stringify(previous.measures)!==JSON.stringify(measures))mixedSizes.add(key)
+      else valuesBySize.set(key,entry)
     }
+    for(const [key,entry] of valuesBySize)if(!mixedSizes.has(key))result.push(entry)
   }
   return result
 }
@@ -122,7 +137,7 @@ export function readInlineMeasurements({size,onlyBound=false}={}){
   const norm=s=>String(s??'').trim().toUpperCase()
   for(const node of document.querySelectorAll('h2,h3,h4,b,strong,dt,span,div,[role="heading"]')){
     const title=node.textContent?.trim()||''
-    if(title.length>70||!titles.test(title)||!node.getClientRects().length||node.closest('dialog,[role="dialog"],[hidden],[aria-hidden="true"],[class*="size-guide"],[class*="size-chart"],[class*="recommendation"],[class*="model-info"]'))continue
+    if(title.length>70||!titles.test(title)||!node.getClientRects().length||node.closest('dialog,[role="dialog"],[hidden],[aria-hidden="true"],[class*="size-guide"],[class*="size-chart"],[class*="recommendation"],[class*="model-info" i],[class*="review" i],[class*="comment" i],[class*="buyer" i]'))continue
     for(let box=node.parentElement,depth=0;box&&depth<3;box=box.parentElement,depth++){
       const text=(box.innerText||'').trim()
       if(text.length>1800||box.querySelector('table,[role="table"],[role="grid"],.size-table,[class*="size-table-container"],[role="tablist"],[role="radiogroup"]')||/\bcorps\b|corporel|\bbody measurements|\bmannequin\b|\bmodel measurements|guide des tailles|size guide/i.test(text))break

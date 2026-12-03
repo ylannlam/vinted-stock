@@ -310,6 +310,7 @@ export function readSheinPage(mode) {
   const tables=[...(measures?.querySelectorAll('table')||[])].filter(table=>table.getClientRects().length)
   const displayed=e=>(!e.getClientRects||e.getClientRects().length)&&!e.closest?.('[hidden],[aria-hidden="true"]')
   for(const table of tables) {
+    if(table.closest?.('[class*="review" i],[class*="comment" i],[class*="model-info" i],[class*="buyer" i],[aria-label*="mannequin" i]'))continue
     if(!table.getClientRects().length||!unit||!/^(cm|in|inch|inches|pouces?)$/i.test(unit))continue
     // Prefer a table's own label. A selected tab is relevant only within the size guide.
     const panel=table.closest?.('[role="tabpanel"]')
@@ -321,6 +322,7 @@ export function readSheinPage(mode) {
     const rows=[...table.querySelectorAll('tr')].filter(row=>displayed(row)&&(!row.closest||row.closest('table')===table))
       .map(row=>[...row.querySelectorAll('th,td')].filter(cell=>displayed(cell)&&(!cell.closest||cell.closest('tr')===row)).map(c=>c.innerText.trim()))
     if(rows.length<2||rows.length>50||!rows[0].some(h=>/^(taille|size)$/i.test(h)))continue
+    if(rows[0].some(h=>/^(?:poids|weight|stature|taille du mannequin|model height)\b/i.test(h)))continue
     const name=rows[0].join(' · ')
     // The full guide reader retains long headers as individual measurements.
     if(name.length>100)continue

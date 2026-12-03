@@ -12,7 +12,7 @@ export function collectionReceipt(product){
       row.quote_color&&norm(row.quote_color)!==norm(product.color)||row.quote_sku&&norm(row.quote_sku)!==norm(product.supplier_sku))missingPrice.push(row.size)
     const result=measurementAssessment(product,row.size)
     if(!result.measures.length)missingMeasures.push(row.size)
-    for(const entry of result.conflicts)conflicts.push(row.size+' · '+entry.name+' ('+entry.values.join(' / ')+')')
+    for(const entry of [...result.conflicts,...(row.unconfirmed_measures||[])])conflicts.push(row.size+' · '+entry.name+' ('+entry.values.join(' / ')+')')
   }
   return {sizes:rows.length,photos:mergeGalleryPhotos([product.photo_url],product.photos).length,missingPrice,missingMeasures,conflicts}
 }

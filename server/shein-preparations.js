@@ -8,7 +8,7 @@ import {batchImages,reviewMetadata} from './scalency-batch.js'
 import {listingFields,verifiedPhotos} from './listing-studio-core.js'
 import {ASSET_BUCKET,uploadTarget} from './resources.js'
 import {readPhotos} from './account-photos.js'
-import {salePriceOf,measurementAssessment} from '../src/lib/library.js'
+import {salePriceOf,measurementAssessment,reconcileCatalogMeasures} from '../src/lib/library.js'
 import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
@@ -142,7 +142,7 @@ export async function taskDetails(db,id,includeResources=true){
     db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle(),
     includeResources?photoResources(db,t.account).catch(()=>null):null,t.submitted_at?draftByTask(db,t):null
   ])
-  const p={...item,category:item.category??null,...check(meta)}
+  const p={...reconcileCatalogMeasures(item),category:item.category??null,...check(meta)}
   const suggested=salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null
   const active=t.submitted_at||!!(await activePreparationRows(db,[t])).length
   const assessment=t.submitted_at?{}:active?await preparationTerms(db,t):{reason:'replaced',detail:'Une autre robe a été attribuée à cette place.'}

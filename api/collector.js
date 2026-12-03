@@ -3,6 +3,7 @@ import {retryManualColorFailures,unreadableColorMessage} from '../server/manual-
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
 import { authorizeCollector, newCollectorToken, validateCollection, preserveSizeReadings, preserveGallery, resumeOpenCollection, retryCollections } from '../server/collector.js'
+import {reconcileCatalogMeasures} from '../src/lib/library.js'
 import {recordCollection,requestPriceCheck} from '../server/shein-quotes.js'
 import {queueDuePriceChecks,recordNextPriceCheck} from '../server/shein-price-cadence.js'
 import { collectionReferences } from '../src/lib/collector.js'
@@ -92,10 +93,10 @@ export default async function handler(req,res) {
       let result=null,failure=null,message=null
       if(body.action==='complete'){
         result=validateCollection(body.result,job)
-        const prior=await db.from('catalog_product_summary').select('id,supplier_id,supplier_sku,color,price_scope,sizes,photo_url,photos').eq('supplier_id',result.supplier_id).maybeSingle()
+        const prior=await db.from('catalog_product_summary').select('id,supplier_id,supplier_sku,color,price_scope,sizes,details,photo_url,photos').eq('supplier_id',result.supplier_id).maybeSingle()
         check(prior.error)
         result=preserveGallery(result,prior.data)
-        result=await recordCollection(db,preserveSizeReadings(result,prior.data),prior.data)
+        result=await recordCollection(db,reconcileCatalogMeasures(preserveSizeReadings(result,prior.data)),prior.data)
       }
       else {
         failure=body.status==='blocked'?'blocked':'failed'

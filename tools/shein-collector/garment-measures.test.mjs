@@ -73,3 +73,18 @@ test('a late body table and hidden size rows never reach the listing through raw
     }
   }finally{await browser.close()}
 })
+
+test('un même guide ne peut pas attribuer les mensurations de plusieurs personnes à une taille',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  try{
+    const page=await browser.newPage()
+    await page.setContent('<section role="dialog" aria-label="Guide des tailles"><h2>Guide des tailles</h2>'+
+      '<button role="tab" aria-selected="true">Mesures du produit</button>'+
+      table('Mesures du produit',[['L',100,99]])+
+      '<section class="product-comments">'+table('Mesures du produit',[['L',104,110]])+'</section>'+
+      table('Mesures du produit',[['L',89,92],['L',97,100]])+
+      table('',[['L',92,104]])+'</section>')
+    const rows=await page.evaluate(readGuideTables)
+    assert.deepEqual(measuresForOption('40/42 (L)',rows),[m(bust,100),m(hips,99)])
+  }finally{await browser.close()}
+})
