@@ -63,10 +63,10 @@ export async function collectBrowserVariants(run,base){
     if(s.error)return s
     return s.supplier_url===base.supplier_url&&s.supplier_sku===base.supplier_sku&&s.color===base.color?s:{error:'sku_mismatch'}
   }
-  const readRows=async(timeout)=>{
+  const readRows=async(timeout,previousBodyTables=[])=>{
     const end=Date.now()+timeout
     do{
-      const rows=await run(readGuideTables)
+      const rows=await run(readGuideTables,previousBodyTables)
       if(rows.length||Date.now()>=end)return rows
       await sleep(200)
     }while(true)
@@ -75,11 +75,13 @@ export async function collectBrowserVariants(run,base){
     let rows=await readRows(0)
     if(!rows.length&&((await act('open'))?.opened||(await act('fit'))?.opened)){
       // The guide may render after the dialog, initially displaying the body chart.
+      let previousBodyTables=[]
       for(let i=0;i<8;i++){
+        previousBodyTables=await run(readGuideTables,'body')
         if((await act('garment'))?.opened)break
         await sleep(160)
       }
-      rows=await readRows(1400)
+      rows=await readRows(1400,previousBodyTables)
     }
     const {pieces}=await act('pieces')
     for(const piece of pieces){
@@ -92,7 +94,10 @@ export async function collectBrowserVariants(run,base){
       const item={...original,price_checked:true},measures=measuresForOption(item.size,rows)
       sizes.push(item)
       if(measures.length)item.measures=measures
-      if(item.availability==='unavailable'||!(await act('size',{size:item.size})).opened)continue
+      if(item.availability==='unavailable')continue
+      const compareInline=!item.measures&&base.selected_size!==item.size&&(base.sizes?.length||0)>1
+      const previousInline=compareInline?await run(readInlineMeasurements,{size:item.size}):[]
+      if(!(await act('size',{size:item.size})).opened)continue
       const start=Date.now()
       let last='',since=start
       while(Date.now()-start<5500){
@@ -102,7 +107,10 @@ export async function collectBrowserVariants(run,base){
         if(s.error)return s
         if(s.selected_size!==item.size){last='';continue}
         if(!item.measures&&Date.now()-start>=900){
-          const inline=await run(readInlineMeasurements)
+          let inline=await run(readInlineMeasurements,{size:item.size})
+          if(compareInline&&inline.length&&JSON.stringify(inline)===JSON.stringify(previousInline)){
+            inline=await run(readInlineMeasurements,{size:item.size,onlyBound:true})
+          }
           if(inline.length)item.measures=inline.slice(0,32)
         }
         if(s.price_text!==last){last=s.price_text;since=Date.now();continue}
