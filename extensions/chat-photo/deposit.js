@@ -19,52 +19,66 @@
     const id=u.searchParams.get('id')||u.searchParams.get('file_id')
     return id?u.origin+u.pathname+'#'+id:u.href
   }
+  // Accessibility-hidden images can still be the painted contents of a labelled button.
+  const excludedMedia=ignored.replace(',[aria-hidden="true"]','').replace(',nav','')
+  const mediaSelector='img,svg image,[role="img"],[class~="bg-cover"],[style*="background"],[style*="url("]'
+  const optionSelector='button,[role="button"],[role="tab"],[role="radio"]'
+  function rendered(el){
+    const rect=el.getBoundingClientRect()
+    return rect.width>0 && rect.height>0 && !el.closest(excludedMedia) &&
+      (el.checkVisibility?el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}):getComputedStyle(el).visibility!=='hidden')
+  }
   function picture(node){
-    const img=node.matches('img')?node:node.querySelector('img')
-    if(img)return {element:img,src:img.currentSrc||img.src||'',img}
-    const painted=[node,...node.querySelectorAll('[style]')].find(el=>/^url\(/.test(getComputedStyle(el).backgroundImage))
-    if(painted){
-      const match=getComputedStyle(painted).backgroundImage.match(/^url\(["']?(.*?)["']?\)$/)
-      if(match)return {element:painted,src:match[1],img:null}
+    const elements=[node,...node.querySelectorAll(mediaSelector)]
+    for(const element of elements){
+      if(!rendered(element))continue
+      if(element.matches('img') && (element.currentSrc||element.getAttribute('src'))){
+        const src=element.currentSrc||element.src
+        if(!/^data:image\/svg/i.test(src))return {element,src,img:element}
+      }
+      if(element.matches('svg image') && element.href?.baseVal){
+        return {element,src:new URL(element.href.baseVal,location.href).href,img:null}
+      }
+      const match=getComputedStyle(element).backgroundImage.match(/url\(["']?(.*?)["']?\)/)
+      if(match)return {element,src:match[1],img:null}
     }
     return null
   }
   function galleries(root,inputs){
     const found=[],seen=new Set()
-    const samples=root.querySelectorAll('img,[style*="url("],button:has(img),[role="button"]:has(img),[role="tab"],[role="radio"]')
+    const samples=root.querySelectorAll(mediaSelector+','+optionSelector)
     for(const sample of samples){
-      if(sample.closest(ignored))continue
-      for(let node=sample,depth=0;node&&node!==root&&depth<5;node=node.parentElement,depth++){
+      if(!rendered(sample))continue
+      for(let node=sample;node && node!==root;node=node.parentElement){
         const strip=node.parentElement
         if(seen.has(strip)||strip.children.length<2)continue
+        seen.add(strip)
         const options=[],previews=[]
         for(const option of strip.children){
-          const rect=option.getBoundingClientRect()
-          if(rect.width<20||rect.height<20||rect.width>160||rect.height>160||option.closest(ignored))continue
+          if(!rendered(option))continue
           const preview=picture(option)
-          if(preview?.src){options.push(option);previews.push(preview)}
+          if(!preview?.src)continue
+          const rect=preview.element.getBoundingClientRect()
+          if(rect.width<20||rect.height<20||rect.width>160||rect.height>160)continue
+          options.push(option);previews.push(preview)
         }
         if(options.length<2||options.length>20||previews.some(p=>inputs.has(key(p.src)))||
             new Set(previews.map(p=>key(p.src))).size!==options.length)continue
-        let box=strip.parentElement
-        while(box&&root.contains(box)){
+        for(let box=strip.parentElement;box&&root.contains(box);box=box.parentElement){
           const main=()=>{
-            const nodes=box.querySelectorAll('img,[style*="url("]')
-            const pics=Array.from(nodes).filter(el=>!strip.contains(el)&&!el.closest(ignored)).map(el=>picture(el)).filter(p=>{
-              if(!p?.src||inputs.has(key(p.src)))return false
-              const r=p.element.getBoundingClientRect()
-              return r.width>=160&&r.height>=160
-            })
-            return pics[0]
+            for(const el of box.querySelectorAll(mediaSelector)){
+              if(strip.contains(el)||!rendered(el))continue
+              const r=el.getBoundingClientRect()
+              if(r.width<160||r.height<160)continue
+              const p=picture(el)
+              if(p?.src && !inputs.has(key(p.src)))return p
+            }
           }
           if(main()){
-            const group={box,strip,options,previews,main}
-            if(!found.some(g=>g.strip===strip))found.push(group)
-            seen.add(strip)
+            found.push({box,strip,options,previews,main})
             break
           }
           if(box===root)break
-          box=box.parentElement
         }
       }
     }
@@ -75,7 +89,18 @@
       !!option.querySelector('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')
   }
   async function galleryPhoto(asset,stillAssigned){
-    const {group,index}=asset
+    let {group,index}=asset
+    const refresh=()=>{
+      const current=stillAssigned()
+      if(!current)throw Error('La conversation a changé.')
+      if(!group.strip.isConnected || group.options.some(o=>!o.isConnected)){
+        const fresh=current.files?.find(a=>a.key===asset.key)?.group
+        if(!fresh || fresh.previews.length!==group.previews.length ||
+            fresh.previews.some((p,i)=>key(p.src)!==key(group.previews[i].src)))throw Error('La galerie a changé.')
+        group=fresh
+      }
+    }
+    refresh()
     const option=group.options[index]
     const link=option.matches('a[href]')?option:option.querySelector('a[href]')
     const original=link && urlOf(link.href)
@@ -85,7 +110,7 @@
     const waitFor=async(index,before)=>{
       const stop=Date.now()+6500
       while(Date.now()<stop){
-        if(!stillAssigned()||!group.strip.isConnected)throw Error('La galerie ou la conversation a changé.')
+        refresh()
         const main=group.main()
         if(main?.src&&(!main.img||main.img.complete&&main.img.naturalWidth)&&
             (key(main.src)===key(group.previews[index].src)||before&&main.src!==before))return main
@@ -105,13 +130,38 @@
       // URLs for preview and original. A round trip identifies that first slide.
       if(!full){
         const other=index===0?1:0
-        click(group.options[other])
+        refresh();click(group.options[other])
         const switched=await waitFor(other,before?.src)
-        if(switched){click(group.options[index]);full=await waitFor(index,switched.src)}
+        if(switched){refresh();click(group.options[index]);full=await waitFor(index,switched.src)}
       }
     }
     if(!full||!stillAssigned())throw Error('La vue '+(index+1)+' de la galerie n’est pas encore lisible en grand.')
     return {url:urlOf(full.src),img:full.img}
+  }
+  // ChatGPT can render the image editor alongside the labelled assistant text.
+  // Search only after the verified user message for a single rendered editor gallery.
+  function editorGallery(source,inputs){
+    const area=source.closest('main,[role="main"]')
+    if(!area)return null
+    const editors=new Map()
+    const captions=area.querySelectorAll('button,[role="button"],[aria-label],[title],span,div:not(:has(> *))')
+    for(const caption of captions){
+      if(source.contains(caption)||!(source.compareDocumentPosition(caption)&Node.DOCUMENT_POSITION_FOLLOWING)||
+          caption.closest(ignored+',aside')||!caption.getClientRects().length)continue
+      const names=[caption.ariaLabel,caption.title,caption.childElementCount<=1?caption.textContent:'']
+      if(!names.some(n=>/^(?:modifier|modifier l[’']image|edit|edit image)$/iu.test((n||'').trim())))continue
+      let box=caption.parentElement
+      while(box&&box!==area&&!box.contains(source)&&!box.closest(ignored+',aside')){
+        if(box.querySelector('[data-turn="user"],[data-message-author-role="user"],[contenteditable="true"]'))break
+        if(box.querySelector(mediaSelector)){
+          const groups=galleries(box,inputs)
+          if(groups.length>1)return null
+          if(groups.length===1){editors.set(groups[0].strip,groups[0]);break}
+        }
+        box=box.parentElement
+      }
+    }
+    return editors.size===1?[...editors.values()][0]:null
   }
   function collect(roots,source){
     const assets=new Map(),inputs=new Set()
@@ -119,14 +169,24 @@
       const url=urlOf(node.currentSrc||node.src||node.getAttribute('href')||'')
       if(url)inputs.add(key(url))
     }
-    for(const root of roots){
-      const groups=galleries(root,inputs)
+    const groupsByRoot=new Map(roots.map(root=>[root,galleries(root,inputs)]))
+    const mountedGallery=source?editorGallery(source,inputs):null
+    if(mountedGallery){
+      const known=[...groupsByRoot.values()].flat().find(g=>g.strip===mountedGallery.strip)
+      if(known)known.editor=true
+      else{
+        mountedGallery.editor=true
+        groupsByRoot.set(mountedGallery.box,[mountedGallery])
+      }
+    }
+    for(const [root,groups] of groupsByRoot){
       groups.forEach((group,n)=>group.previews.forEach((preview,index)=>{
         const id='gallery/'+n+'/'+index+'/'+key(preview.src)
         assets.set(id,{key:id,group,index})
       }))
       const mainImages=groups.map(g=>g.main()?.element).filter(Boolean)
       for(const node of root.querySelectorAll('img,a[href]')){
+        if(mountedGallery && mountedGallery.box.contains(node) && !groups.includes(mountedGallery) && !groups.some(g=>g.strip===mountedGallery.strip))continue
         if(node.closest(ignored)||!node.getClientRects().length||groups.some(g=>g.strip.contains(node))||mainImages.some(img=>node.contains(img)))continue
         const img=node.tagName==='IMG'?node:node.querySelector('img')
         const link=node.tagName==='A'?node:node.closest('a[href]')

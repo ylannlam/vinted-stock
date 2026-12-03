@@ -137,11 +137,13 @@
       const downloadReady=last && !!last.querySelector('button[aria-label*="download" i],button[aria-label*="télécharger" i],a[download]')
       const loading=files.some(asset=>asset.img && !asset.img.complete)
       const voiceReady=bound && sawGeneration && nextUser<0 && control.voice && !busy
+      const completedGallery=ownReply && files.length>1 && files.every(a=>a.group?.editor && a.group===files[0].group) &&
+        !control.generating && !active(files[0].group.box,pending)
       const completedMedia=ownReply && job.minimum>0 && files.length>=job.minimum && files.every(a=>a.group || a.url || a.downloadLink || a.img?.complete) &&
         replies.some(root=>root.matches('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]')||
           root.querySelector('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]'))
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
-      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:files.length>0&&!busy&&!loading&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia),
+      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:!loading && (completedGallery || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
         mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}
@@ -199,7 +201,7 @@
         if(accepted && (returnedToVoice || finishedOutput || (job.reference&&filesReady))){
           if(job.reference){
             const send=(action,data={})=>ask(action,{id:job.id,reference:job.reference,attemptId:job.attemptId,path:obs.path,...data})
-            const notice=async (text,issue=false)=>{if(lastNotice!==text){await send('deposit-progress',{text,issue});lastNotice=text}}
+            const notice=async (text,issue=false)=>{if(lastNotice!==text){await send('deposit-progress',{text,issue,observed:obs.files.length,expected:job.minimum||undefined});lastNotice=text}}
             if(!obs.path||!verified||!obs.ownReply||!filesReady){
               if(obs.path&&verified&&now>=retryAfter){
                 retryAfter=now+8000
@@ -216,7 +218,7 @@
                 if(!uploaded.has(asset.key)){
                   const file=await stockGeneratedPhotos.load(asset,url=>send('deposit-cdn',{url}),()=>{
                     const current=inspect()
-                    return !cancelled && current.ownReply && current.path===obs.path
+                    return !cancelled && current.ownReply && current.path===obs.path && current
                   })
                   if(asset.group && galleryDigests.has(file.digest))throw Error('Deux vues de la galerie affichent encore le même fichier.')
                   await send('deposit-upload',file)

@@ -174,7 +174,8 @@ async function recoverDeposit(req,sender){
   if(tab && Object.entries(jobs).some(([id,j])=>id!==req.id&&j.tab===tab.id&&(j.watching||j.state==='running')))throw Error('Cet onglet suit déjà une autre annonce.')
   if(!tab&&req.openExistingOnly)throw Error('Rouvre la conversation de cette annonce pour reprendre son dépôt.')
   if(!tab)tab=await chrome.tabs.create({url:chatOrigin+path,active:false,windowId:sender.tab.windowId})
-  const next={...prior,state:'sent',text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
+  const following=prior?.watching && prior.tab===tab.id && prior.attemptId===receipt.attemptId
+  const next={...prior,state:following?prior.state:'sent',text:following?prior.text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
     tab:tab.id,windowId:tab.windowId,sourceTab:sender.tab.id,sourceDocument:sender.documentId,sku:req.sku,watching:true,verified:matchedConversation,
     deposit:prior?.deposit||{reference:req.reference,minimum:req.minimum,sku:req.sku,token:req.token,photos:{}}}
   await save(req.id,next)
@@ -397,7 +398,7 @@ async function depositRequest(req,sender,pathname){
       const current=get()
       if(current.text!==text){
         await save(req.id,{...current,state:'depositing',text})
-        await trace(current,'deposit',req.issue===true?'check':'start',{observed:Object.keys(current.deposit.photos).length},'depositing')
+        await trace(current,'deposit',req.issue===true?'check':'start',{observed:req.observed,expected:req.expected},'depositing')
       }
       return true
     })

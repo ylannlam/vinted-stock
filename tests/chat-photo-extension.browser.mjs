@@ -1175,3 +1175,55 @@ test('un nouvel envoi reste lié à la robe après un changement tardif d’adre
     assert.equal(record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
   }finally{await context.close()}
 })
+
+test('deux galeries avec le bouton Modifier déposent automatiquement les originaux sur leurs annonces', {timeout:80000},async t=>{
+  const site=await localSite(t,false,false,2,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0],ids=[1,2]
+    await source.goto(stock+'/#alicia/preparations')
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+    const tabs=await Promise.all(ids.map(async n=>{
+      const page=await context.newPage()
+      await page.goto(chat+'/c/ready-gallery-'+n)
+      await page.evaluate(({n,reference})=>{
+        const main=document.querySelector('main'),wrapper=document.createElement('article')
+        wrapper.innerHTML='<div data-message-author-role="user"><p></p><img width="56" height="56" src="/backend-api/files/input.png"></div>'+
+          '<div class="response"><div class="gallery" style="display:flex"><div><img class="hero" aria-hidden="true" width="400" height="500"><button>Modifier</button></div><nav aria-label="Vues" class="thumbnails"></nav></div></div>'
+        wrapper.querySelector('p').textContent='Génère les photos demandées ci-dessous. Référence de suivi : SHARED-SKU. Repère de génération : '+reference+'.'
+        const hero=wrapper.querySelector('.hero'),strip=wrapper.querySelector('.thumbnails')
+        const url=(type,v)=>'/backend-api/files/'+n+'-'+type+'-'+v+'.png'
+        hero.src=url('original','face')
+        for(const v of ['face','dos','detail']){
+          const option=document.createElement('button'),preview=document.createElement('div')
+          option.setAttribute('aria-pressed',String(v==='face'))
+          option.style.display='block';preview.style.cssText='width:56px;height:56px;background-image:var(--thumbnail)'
+          preview.style.setProperty('--thumbnail','url("'+url('thumb',v)+'")')
+          preview.setAttribute('aria-hidden','true')
+          option.append(preview);strip.append(option)
+          option.onclick=()=>{
+            const rail=option.parentElement
+            for(const peer of rail.children)peer.setAttribute('aria-pressed',String(peer===option))
+            hero.src=url('original',v)
+            if(n===2){const next=rail.cloneNode(false);next.append(...rail.children);rail.replaceWith(next)}
+          }
+        }
+        main.prepend(wrapper)
+      },{n,reference:taskId(50+n)})
+      return page
+    }))
+    await source.evaluate(data=>sessionStorage.setItem('stock-vinted:generated-photo-transfers',JSON.stringify(data)),
+      Object.fromEntries(ids.map(n=>[taskId(70+n),{id:taskId(n),account:'shop-'+(n-1),sku:'SHARED-SKU',size:'L',productId:'p-'+n,reference:taskId(50+n),created:Date.now(),minimum:3}])))
+    const closed=Promise.all(tabs.map(tab=>tab.waitForEvent('close',{timeout:45000})))
+    await worker.evaluate(async records=>chrome.storage.local.set(records),Object.fromEntries(ids.map(n=>
+      ['photo-send:'+taskId(n),{state:'sent',at:Date.now(),path:'/c/ready-gallery-'+n,attemptId:taskId(90+n)}])))
+    await closed
+    for(const n of ids){
+      assert.deepEqual(site.settings.submissions.get(taskId(n)),['face','dos','detail'].map(v=>hex(site.image('/backend-api/files/'+n+'-original-'+v+'.png'))))
+    }
+    assert.equal(site.settings.files.size,6)
+    assert.equal(await source.getByRole('button',{name:/Lancer [1-9]/}).count(),0)
+  }finally{await context.close()}
+})

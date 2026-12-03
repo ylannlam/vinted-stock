@@ -31,6 +31,9 @@ globalThis.stockPhotoTranscript=(()=>{
       if(el.closest(ignored))continue
       // An outer article or list item may wrap the entire transcript.
       if(el.querySelector('[data-testid^="conversation-turn-"],[data-turn-id],[data-turn]') && !el.matches(user+','+assistant))continue
+      // A layout wrapper may contain the user message and an unlabelled gallery.
+      // Its images are outputs. Use the actual user bubble to identify input photos.
+      if(!el.matches(user) && el.querySelector(user) && !el.matches('[data-turn="assistant"]'))continue
       const isUser=el.matches(user)||!!el.querySelector(user)
       const isAssistant=el.matches(assistant)||!!el.querySelector(assistant)
       if(isUser&&isAssistant)continue
