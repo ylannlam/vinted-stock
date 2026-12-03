@@ -168,7 +168,12 @@ function modernComposer(savedText,silent,fixedLevel,foreignPreview){
       const ed=document.createElement('div');ed.className='ProseMirror';ed.contentEditable='true';ed.dataset.placeholder='Demander à ChatGPT';
       ed.innerText=state;
       ed.addEventListener('paste',e=>{
-        e.preventDefault();state=e.clipboardData.getData('text/plain');ed.innerText=state;window.actions.draftUpdates++;
+        e.preventDefault();
+        const pasted=e.clipboardData.getData('text/plain');
+        // A real editor may append to its model despite a programmatic DOM selection.
+        state=window.testModelPaste?state+pasted:pasted;
+        if(window.testRestoreOnce){window.testRestoreOnce=false;state=${JSON.stringify(savedText)};}
+        ed.innerText=state;window.actions.draftUpdates++;
       });
       ed.addEventListener('input',()=>{state=ed.innerText;window.actions.draftUpdates++});
       ed.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey)window.actions.sends++});
@@ -253,6 +258,8 @@ async function localSite(t,modern=false,nine=false){
       if(nine)return send('text/html',modernComposer(settings.savedText,false,false,false)+`<script>
         const sendArrow=document.querySelector('[data-testid="send-button"]')
         sendArrow.removeAttribute('data-testid');sendArrow.setAttribute('aria-label','Envoyer le message');sendArrow.textContent='↑'
+        window.testModelPaste=true;
+        window.testRestoreOnce=${!!settings.restoreOnce};
         const gallery=document.querySelector('#gallery')
         new MutationObserver(()=>{
           for(const [i,tile] of [...gallery.children].entries()){
@@ -514,11 +521,11 @@ test('neuf photos, dont une vignette générique et un septième aperçu sans im
   }finally{await context.close()}
 })
 
-test('remplace uniquement le texte Stock Vinted restauré d’une autre robe du compte avant de joindre les neuf photos', {timeout:30000},async t=>{
+test('récupère un double prompt restauré, conserve la copie locale et envoie les neuf photos', {timeout:30000},async t=>{
   const site=await localSite(t,true,true)
   const expected=accountGenerationPrompt({front:'Vue de face pour 1 '+privatePrompt,back:'Vue de dos pour 1'})+
     '\n\nRéférence de suivi : DRESS-1. Ne pas inscrire cette référence sur les images.'
-  site.settings.savedText=expected.replace('DRESS-1','DRESS-2')
+  site.settings.savedText=expected.replace('DRESS-1','DRESS-2')+'\n\n'+expected
   const context=await chromium.launchPersistentContext('',{
     executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
     args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
@@ -533,7 +540,12 @@ test('remplace uniquement le texte Stock Vinted restauré d’une autre robe du 
     assert.equal(actions.sends,1)
     assert.equal(actions.receipt.prompt,expected)
     assert.equal(actions.attachments.length,9)
-    assert.ok(actions.attachments.every(file=>file.prompt===expected))
+    for (const file of actions.attachments) assert.equal(file.prompt.trim(),expected,file.name)
+    const worker=context.serviceWorkers()[0]
+    const options=await context.newPage()
+    await options.goto(new URL('/drafts.html',worker.url()).href)
+    assert.equal(await options.locator('textarea').inputValue(),site.settings.savedText)
+    assert.equal(await options.locator('textarea').count(),1)
   }finally{await context.close()}
 })
 
@@ -541,7 +553,8 @@ test('quatre robes du même compte après restauration du dernier texte et recon
   const site=await localSite(t,true,true)
   const template=accountGenerationPrompt({front:'Vue de face pour compte '+privatePrompt,back:'Vue de dos pour compte'})
   const prompt=n=>template+'\n\nRéférence de suivi : DRESS-'+n+'. Ne pas inscrire cette référence sur les images.'
-  site.settings.savedText=prompt(2)
+  site.settings.savedText=prompt(42).replace('Vue de face pour compte','Ancien décor du compte')
+  site.settings.restoreOnce=true
   const context=await chromium.launchPersistentContext('',{
     executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
     args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
@@ -559,7 +572,8 @@ test('quatre robes du même compte après restauration du dernier texte et recon
       const actions=await tab.evaluate(()=>window.actions)
       const n=actions.receipt.prompt.match(/Référence de suivi : DRESS-(\d)\./)[1]
       assert.equal(actions.sends,1)
-      assert.equal(actions.receipt.prompt,prompt(n))
+      assert.equal(actions.receipt.prompt.trim(),prompt(n))
+      for (const file of actions.attachments) assert.equal(file.prompt.trim(),prompt(n),file.name)
       assert.equal(actions.receipt.level,'Extra High')
       const paths=['/compte.png',...['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet'].map(v=>'/'+n+'-'+v+'.png')]
       assert.deepEqual(actions.attachments.map(x=>x.hash),paths.map(path=>hex(site.image(path))))
@@ -618,7 +632,7 @@ test('reprend le prompt restauré du même SKU, protège les autres brouillons e
     assert.equal(retried.record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
     // Same visible text except for the tracking SKU, same SKU with personal text, or an anonymous photo.
     const unsafeDrafts=[
-      [2,prompt(2).replace('DRESS-2','UNKNOWN-DRESS'),false,'other_stock'],
+      [2,'Note personnelle.\nRéférence de suivi : UNKNOWN-DRESS. Ne pas inscrire cette référence sur les images.',false,'other_stock'],
       [3,prompt(3).replace(privatePrompt,'Mon ajout personnel.'),false,'same_sku'],
       [4,prompt(4),true,'matching'],
     ]

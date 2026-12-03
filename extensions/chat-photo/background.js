@@ -144,9 +144,7 @@ async function stockRequest(req, sender) {
   if (Object.values(jobs).filter(j => j.state === 'running').length >= 4) throw Error('Quatre chats sont déjà en préparation.')
   // Even a claim received during tabs.create waits for this transaction to persist the association.
   const attemptId = await stockPhotoDiagnostics.start(req.id, req, jobs).catch(() => null)
-  const accountSkus = Array.isArray(req.accountSkus) ? [...new Set(req.accountSkus.filter(sku =>
-    typeof sku === 'string' && sku.length > 0 && sku.length <= 120 && !/[\r\n]/.test(sku)))].slice(0, 500) : []
-  const assigned = {...source, accountSkus, windowId: sender.tab.windowId, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
+  const assigned = {...source, windowId: sender.tab.windowId, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
     state: 'running', text: 'En attente du prochain envoi.'}
   await save(req.id, assigned)
   await advanceWindow(assigned.windowId)
@@ -175,7 +173,7 @@ async function chatRequest(req, sender, afterClick) {
     await chrome.tabs.update(job.tab, {active: true})
     await save(id, {...job, claimedBy: sender.documentId, activity: Date.now(), text: 'Préparation du brouillon ChatGPT.'})
     await trace(job, 'editor', 'ok', {present: true})
-    return {id, ...(job.accountSkus?.length ? {accountSkus: job.accountSkus} : {}), autoSend: job.autoSend === true, mode: job.mode, count: job.count, prompt: job.prompt}
+    return {id, autoSend: job.autoSend === true, mode: job.mode, count: job.count, prompt: job.prompt}
   }
   if (job.claimedBy !== sender.documentId) throw Error('Ce document n’a pas reçu cette robe.')
   if (req.action === 'diagnostic') {

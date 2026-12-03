@@ -40,7 +40,7 @@ function trackingPrompt(row,resources){
   return prompt+'\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'
 }
 
-async function submit(row,mode,api,signal,update,extension,accountSkus) {
+async function submit(row,mode,api,signal,update,extension) {
   const detail=await api.getTask(row.id)
   signal.throwIfAborted()
   sameTask(row,detail)
@@ -78,7 +78,7 @@ async function submit(row,mode,api,signal,update,extension,accountSkus) {
   if(extension){
     const reader=registerExtensionPhotos(token,row.id,read,confirm)
     try {
-      const result=await requestPhotoExtension({...request,accountSkus,autoSend:true})
+      const result=await requestPhotoExtension({...request,autoSend:true})
       if(result.state==='running')reader.started()
       else reader.release()
       return {...result,tracked:result.state==='running'?Date.now():null,cost:confirmed}
@@ -146,11 +146,10 @@ export default function PhotoRobot({rows,getTask,getResources}) {
     const signal=controller.current.signal
     const batch=rows.filter(r=>picked.includes(r.id))
     setLocal(old=>({...old,...Object.fromEntries(batch.map(r=>[r.id,{state:'running',text:'Lecture de la fiche…'}]))}))
-    const accountSkus=rows.map(row=>row.sku)
     await Promise.all(batch.map(async row=>{
       let result
       const update=value=>{if(live.current)setLocal(old=>({...old,[row.id]:value}))}
-      try {result=await submit(row,mode,api,signal,update,extension,accountSkus)}
+      try {result=await submit(row,mode,api,signal,update,extension)}
       catch(e){result=e.name==='AbortError'?{state:'cancelled',text:'Attente arrêtée'}:{state:'error',text:e.message||'Transfert interrompu.'}}
       update(result)
     }))

@@ -219,32 +219,47 @@
     const keys = new Set(names.map(stockKey))
     return snapshot.stockNames.every(key => keys.has(key))
   }
-  const trackedSKU = text => text.match(/(?:^|\n)Référence de suivi : ([^\r\n]+?)\. Ne pas inscrire cette référence sur les images\.$/u)?.[1]?.trim()
+  const trackedSKU = text => text.match(/(?:^|\s)Référence\s+de\s+suivi\s*:\s*([a-z0-9][a-z0-9_-]{0,99})\.\s+Ne\s+pas\s+inscrire\s+cette\s+référence\s+sur\s+les\s+images\.\s*$/iu)?.[1]
+  const stockOpening = 'Génère les photos demandées ci-dessous avec les images jointes.'
+  function isStockDraft(text) {
+    if (!trackedSKU(text)) return false
+    const words = text.normalize('NFC').replace(/\s+/gu, ' ').trim()
+    return words.startsWith(stockOpening) || (words.includes('Le fichier dont le nom contient « -fond »') && words.includes('Consigne du compte'))
+  }
+  function replaceableStockDraft(text, expected) {
+    if (!isStockDraft(text)) return false
+    if (trackedSKU(text) !== trackedSKU(expected)) return true
+    // A previous paste may have appended a second complete generated prompt.
+    // Leave single same-SKU drafts with personal edits alone.
+    const blocks = text.split(stockOpening).slice(1).map(block => stockOpening + block.trimEnd())
+    return blocks.length > 1 && blocks.every(isStockDraft) && blocks.some(block => samePrompt(block, expected))
+  }
+  async function preserveDraft(text) {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+    const key = 'photo-recovered:' + Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('')
+    try {
+      await chrome.storage.local.set({[key]: {text, at: Date.now()}})
+    } catch {
+      throw Error('Le navigateur ne peut pas conserver la copie du brouillon. Libère de la place dans les options de l’extension.')
+    }
+  }
   function inspectStartingDraft(job, userEdited = false) {
     const {edit, root} = composer()
     const input = promptText(textOf(edit)), expected = promptText(job.prompt)
     const sku = trackedSKU(expected), existingSKU = trackedSKU(input)
-    const match = !!sku && input === expected
+    const match = !!sku && samePrompt(input, expected)
     let draftKind = 'empty'
     if (input) draftKind = match ? 'matching' : !existingSKU ? 'custom' : sku === existingSKU ? 'same_sku' : 'other_stock'
-    // During admission an unlabelled HTTPS thumbnail must count too. It may be
-    // a personal image restored alongside the draft. No URL or filename leaves this script.
     const snapshot = attachments(root, new Set())
     const selectedFiles = [...root.querySelectorAll('input[type="file"]')].reduce((n, el) => n + (el.files?.length || 0), 0)
     const observed = count(Math.max(snapshot.count, selectedFiles))
     const details = {draftKind, present: !!input, match, observed, busy: snapshot.busy}
-    // ChatGPT sometimes restores the last Stock prompt in every new tab. It is
-    // replaceable only when the full account instructions match, the other SKU
-    // belongs to this account's preparation list, and there are no attachments.
-    const suffix = ref => 'Référence de suivi : ' + ref + '. Ne pas inscrire cette référence sur les images.'
-    const replaceable = draftKind === 'other_stock' && sku && job.accountSkus?.includes(existingSKU) &&
-      input === expected.slice(0, -suffix(sku).length) + suffix(existingSKU)
-    if (userEdited || (input && !match && !replaceable) || observed || snapshot.busy) {
+    if (userEdited || (input && !match && !replaceableStockDraft(input, expected)) || observed || snapshot.busy) {
       diagnose('editor', 'blocked', {...details, reason: 'existing_draft'})
       if (observed || snapshot.busy) throw Error('Des pièces jointes sont déjà présentes ou en cours de chargement dans ce chat. Son contenu a été conservé.')
       throw Error('Ce chat contient un autre brouillon. Son texte a été conservé.')
     }
-    return {edit, root, details, replaceText: replaceable ? input : null}
+    return {edit, root, details}
   }
   function attach(edit, root, file) {
     const transfer = new DataTransfer()
@@ -280,34 +295,45 @@
     if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw Error('La photo est vide ou dépasse 20 Mo.')
     return new File([bytes], String(index + 1).padStart(2, '0') + (index ? '-robe.' : '-fond.') + raw.ext, {type: mediaTypes[raw.ext]})
   }
-  async function writePrompt(edit, prompt, replaceText = null) {
+  function writePrompt(edit, prompt, native) {
     if (edit.tagName === 'TEXTAREA') {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(edit, prompt)
-    } else {
-      edit.focus({preventScroll: true})
+      edit.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: prompt}))
+      return
+    }
+    edit.focus({preventScroll: true})
+    const selection = document.getSelection()
+    const selectContents = () => {
       const range = document.createRange()
-      range.selectNodeContents(replaceText ? edit : edit.querySelector('p') || edit)
-      if (!replaceText) range.collapse(true)
-      const selection = document.getSelection()
+      range.selectNodeContents(edit)
       selection.removeAllRanges()
       selection.addRange(range)
+    }
+    selectContents()
+    // Commit deletion to the editor model before inserting the new prompt. Some
+    // rich editors append a paste to their saved draft despite the DOM selection.
+    if (promptText(textOf(edit))) {
+      document.execCommand('delete', false)
+      if (!edit.isConnected || promptText(textOf(edit))) return
+    }
+    selectContents()
+    if (!native) {
       const clipboardData = new DataTransfer()
       clipboardData.setData('text/plain', prompt)
-      // Rich text editors such as ProseMirror consume paste events in their own model.
       const handled = !edit.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData}))
-      if (handled) { await wait(100); return }
-      if (!edit.isConnected || (replaceText ? promptText(textOf(edit)) !== replaceText : !!textOf(edit).trim())) return
-      if (edit.contains(document.activeElement) && document.execCommand('insertText', false, prompt) && textOf(edit).trim()) return
-      if (!edit.isConnected) return
-      edit.innerText = prompt
+      if (handled || !edit.isConnected || promptText(textOf(edit))) return
     }
-    edit.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertFromPaste', data: prompt}))
+    if (document.execCommand('insertText', false, prompt) || !edit.isConnected || promptText(textOf(edit))) return
+    edit.innerText = prompt
+    edit.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: prompt}))
   }
   const promptText = value => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').replace(/[\u200b\ufeff]/g, '').replace(/\n(?:[ \t]*\n)+/g, '\n').trim()
+  const samePrompt = (left, right) => left.normalize('NFC').replace(/\s+/gu, ' ').trim() === right.normalize('NFC').replace(/\s+/gu, ' ').trim()
   const recovery = 'Tu peux relancer cette robe depuis Stock Vinted.'
   function watchDraft(prompt) {
     const expected = promptText(prompt)
     let writing = false, userEdited = false, writeReports = 0
+    const savedDrafts = new Set()
     const listener = event => {
       if (!event.isTrusted || writing) return
       const el = event.target
@@ -324,8 +350,8 @@
     }
     const events = ['dragstart', 'beforeinput', 'input', 'click', 'drop', 'paste', 'change']
     for (const type of events) document.addEventListener(type, listener, true)
-    async function ensure(replaceText = null) {
-      let writes = 0
+    async function ensure() {
+      let writes = 0, lastWritten = null
       for (;;) {
         if (!newChat()) throw Error('Cet onglet a changé de conversation. Vérifie le brouillon de la robe.')
         const edit = editor() || await until(() => newChat() && editor(), 2500)
@@ -338,25 +364,40 @@
           throw Error('Le brouillon a été modifié dans ChatGPT. Vérifie tes saisies avant de continuer.')
         }
         const actual = promptText(textOf(edit))
-        if (actual === expected) {
+        if (samePrompt(actual, expected)) {
           if (writes && writeReports < 2) {
             diagnose('prompt', writeReports++ ? 'changed' : 'ok', {match: true, present: true})
           }
           return composer()
         }
-        if (actual && actual !== replaceText) {
-          diagnose('prompt', 'blocked', {match: false, present: true, reason: 'prompt_changed'})
-          throw Error('Le texte présent dans ChatGPT diffère du prompt. Vérifie le brouillon. ' + recovery)
+        const ownedWrite = lastWritten?.edit === edit && lastWritten.text === actual
+        if (actual && !ownedWrite) {
+          if (!replaceableStockDraft(actual, expected)) {
+            diagnose('prompt', 'blocked', {match: false, present: true, reason: 'prompt_changed'})
+            throw Error('Le texte présent dans ChatGPT diffère du prompt. Vérifie le brouillon. ' + recovery)
+          }
+          const original = textOf(edit)
+          if (!savedDrafts.has(original)) {
+            await preserveDraft(original)
+            savedDrafts.add(original)
+            // The page can hydrate a different draft while the local copy is saved.
+            if (userEdited || editor() !== edit || textOf(edit) !== original) continue
+          }
         }
-        // A selected file can remount the rich editor. Restore only an empty
-        // editor while no human has edited this draft, and verify what was inserted.
         if (++writes > 4) {
-          diagnose('prompt', 'blocked', {match: false, present: false, reason: 'prompt_missing'})
-          throw Error('ChatGPT ne conserve pas le prompt dans la zone de message. ' + recovery)
+          diagnose('prompt', 'blocked', {match: false, present: !!actual, reason: actual ? 'prompt_changed' : 'prompt_missing'})
+          throw Error('ChatGPT ne conserve pas le prompt de cette robe. ' + recovery)
         }
         writing = true
-        try { await writePrompt(edit, prompt, actual ? replaceText : null) } finally { writing = false }
-        replaceText = null
+        try {
+          // If hydration merely restored the saved draft, a second ordinary paste
+          // preserves the prompt's paragraphs. Switch to native insertion if it persists.
+          const native = writes > 2 || (writes > 1 && !replaceableStockDraft(actual, expected))
+          writePrompt(edit, prompt, native)
+          // Retry only our own synchronous result, or a separately recognized
+          // Stock draft. Human edits during the wait always stop the transfer.
+          lastWritten = {edit, text: promptText(textOf(edit))}
+        } finally { writing = false }
         await wait(100)
       }
     }
@@ -392,7 +433,7 @@
     if (!editor()) return blocked('editor', 'editor_missing', {present: false})
     const {root, edit} = composer()
     const files = attachments(root, baseline)
-    if (promptText(textOf(edit)) !== promptText(job.prompt)) return blocked('prompt', 'prompt_changed', {match: false})
+    if (!samePrompt(promptText(textOf(edit)), promptText(job.prompt))) return blocked('prompt', 'prompt_changed', {match: false})
     if (!confirmedFiles(files, names)) return blocked('attachments', 'files_changed', {expected: names.length, observed: count(files.count), match: false, busy: files.busy})
     const candidates = sendButtons(root)
     const enabled = candidates.filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true')
@@ -515,7 +556,7 @@
       const clean = admissible()
       const baseline = new Set(selectVisible(clean.root, 'img').map(imageURL))
       touched = true
-      await draft.ensure(clean.replaceText)
+      await draft.ensure()
       const names = []
       diagnose('attachments', 'start', {expected: job.count, observed: 0})
       for (let index = 0; index < job.count; index++) {
