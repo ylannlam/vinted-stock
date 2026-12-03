@@ -70,7 +70,7 @@ function merge(existing,incoming){
 function logChange(attempt,old,logger){
   const terminal=attempt.state!=='running'&&old?.state!==attempt.state
   const oldSeq=old?.events.at(-1)?.seq??0
-  const decisive=attempt.events.findLast(e=>terminalFailures.has(e.outcome)&&e.details.reason)||
+  const decisive=attempt.events.findLast(e=>(terminalFailures.has(e.outcome)||e.outcome==='changed')&&e.details.reason)||
     attempt.events.findLast(e=>terminalFailures.has(e.outcome))
   const latest=attempt.events.at(-1)
   if(old&&!terminal&&latest.seq<=oldSeq)return

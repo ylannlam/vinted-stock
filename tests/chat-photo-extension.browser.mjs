@@ -66,13 +66,13 @@ async function siteBundle(modern=false,nine=false){
       const getTask=async id=>{
         const n=id.slice(-1),count=(reads.get(id)||0)+1
         reads.set(id,count)
-        const blocked=n==='6'||(n==='7'&&window.priceChanged)||(${modern}&&n==='3'&&count>=3)||
+        const blocked=n==='6'||(n==='7'&&window.priceChanged)||(${modern}&&!window.testSharedBatch&&n==='3'&&count>=3)||
           (window.rejectPhotoPreflightFor===n&&count===2)
         return {size:'L',sku:'DRESS-'+n,rule_reason:blocked?'ceiling':null,rule_warning:blocked?(n==='6'?'Prix trop élevé':'Prix révisé à 27 €'):null,
           recorded_purchase_price:blocked?null:21,product:{photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
           photos:${JSON.stringify(views)}.map(view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png')}}
       }
-      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:'Vue de face pour '+id.slice(-1)+' ${privatePrompt}',back:'Vue de dos pour '+id.slice(-1)})
+      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:'Vue de face pour '+(window.testSharedBatch?'compte':id.slice(-1))+' ${privatePrompt}',back:'Vue de dos pour '+(window.testSharedBatch?'compte':id.slice(-1))})
       window.addEventListener('message',e=>{
         if(e.source!==window || e.origin!==location.origin || e.data?.from!=='site' || e.data?.request?.action!=='run')return
         sessionStorage.setItem('test-transfer:'+e.data.request.id,e.data.request.token)
@@ -250,7 +250,7 @@ async function localSite(t,modern=false,nine=false){
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
     if(url.origin===chat){
       if(url.pathname.startsWith('/backend-api/files/')||['/account/avatar.png','/opaque-preview.png'].includes(url.pathname))return send('image/png',image(url.pathname))
-      if(nine)return send('text/html',modernComposer('',false,false,false)+`<script>
+      if(nine)return send('text/html',modernComposer(settings.savedText,false,false,false)+`<script>
         const sendArrow=document.querySelector('[data-testid="send-button"]')
         sendArrow.removeAttribute('data-testid');sendArrow.setAttribute('aria-label','Envoyer le message');sendArrow.textContent='↑'
         const gallery=document.querySelector('#gallery')
@@ -266,6 +266,17 @@ async function localSite(t,modern=false,nine=false){
               const caption=document.createElement('span');caption.textContent='image-7.webp'
               tile.replaceChildren(caption)
             }
+          }
+          // Some galleries replace every preview when the seventh upload turns into a strip.
+          // Recreate anonymous nodes and their URLs so neither proves the old thumbnail's identity.
+          if(gallery.children.length>=7&&gallery.dataset.rendered!==String(gallery.children.length)){
+            gallery.dataset.rendered=String(gallery.children.length)
+            const tiles=[...gallery.children].map((tile,i)=>{
+              const next=tile.cloneNode(true)
+              if(i===3){next.querySelector('img').src='/backend-api/files/'+crypto.randomUUID()+'/thumbnail'}
+              return next
+            })
+            gallery.replaceChildren(...tiles)
           }
         }).observe(gallery,{childList:true})
       </script>`)
@@ -355,30 +366,21 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
     assert.equal(context.pages().length,total)
     // The sixth price is over the cap at selection. The fifth and seventh reach a local checkpoint.
     site.settings.checkpoint=true
-    const opened=new Promise(resolve=>{
-      const pages=[]
-      function collect(p){
-        pages.push(p)
-        if(pages.length===2){context.off('page',collect);resolve(pages)}
-      }
-      context.on('page',collect)
-    })
-    const [paused]=await Promise.all([opened,second.click()])
-    await Promise.all(paused.map(p=>p.locator('#human').waitFor()))
+    const [checkpoint]=await Promise.all([context.waitForEvent('page'),second.click()])
+    await checkpoint.locator('#human').waitFor()
     await stockPage.getByText(/Prix trop élevé/).first().waitFor()
-    assert.equal(context.pages().length,total+2)
-    for(const p of paused){
-      assert.equal(await p.locator('#human').isChecked(),false)
-      assert.equal(await p.evaluate(()=>window.touches),0)
-    }
+    assert.equal(context.pages().length,total+1)
+    assert.equal(await checkpoint.locator('#human').isChecked(),false)
+    assert.equal(await checkpoint.evaluate(()=>window.touches),0)
     const [waiting]=await localDiagnostics(stockPage,5)
     assert.equal(waiting.state,'running')
     assert.ok(!waiting.events.some(e=>e.step==='claim'||e.step==='prompt'&&e.outcome==='ok'||e.step==='send'&&e.outcome==='clicked'))
-    // While both chats wait, the seventh price increases. The local server then serves the
+    // While the first tab awaits the user and the next job stays queued, the seventh price increases. The local server then serves the
     // compact editor: the single image input is outside the form and filenames are plain text.
     await stockPage.evaluate(()=>{window.priceChanged=true})
     site.settings.checkpoint=false;site.settings.compact=true
-    await Promise.all(paused.map(p=>p.reload()))
+    const [next]=await Promise.all([context.waitForEvent('page'),checkpoint.reload()])
+    const paused=[checkpoint,next]
     await stockPage.getByText(/Prix révisé à 27 €/).first().waitFor()
     await stockPage.getByText(/envoi\(s\) à vérifier dans ChatGPT/).waitFor()
     assert.match(await stockPage.locator('.sh-robot-result').textContent(),/0\s*\/\s*3 envoyés à ChatGPT/)
@@ -512,6 +514,61 @@ test('neuf photos, dont une vignette générique et un septième aperçu sans im
   }finally{await context.close()}
 })
 
+test('remplace uniquement le texte Stock Vinted restauré d’une autre robe du compte avant de joindre les neuf photos', {timeout:30000},async t=>{
+  const site=await localSite(t,true,true)
+  const expected=accountGenerationPrompt({front:'Vue de face pour 1 '+privatePrompt,back:'Vue de dos pour 1'})+
+    '\n\nRéférence de suivi : DRESS-1. Ne pas inscrire cette référence sur les images.'
+  site.settings.savedText=expected.replace('DRESS-1','DRESS-2')
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const stockPage=context.pages()[0]
+    await stockPage.goto(stock+'/#alicia/preparations')
+    const launch=await chooseOne(stockPage,1)
+    const [page]=await Promise.all([context.waitForEvent('page'),launch.click()])
+    await stockPage.waitForFunction(()=>/1 \/ 1 envoyés|en erreur|envoi\(s\) à vérifier/.test(document.querySelector('.sh-robot-result')?.textContent||''))
+    const actions=await page.evaluate(()=>window.actions)
+    assert.equal(actions.sends,1)
+    assert.equal(actions.receipt.prompt,expected)
+    assert.equal(actions.attachments.length,9)
+    assert.ok(actions.attachments.every(file=>file.prompt===expected))
+  }finally{await context.close()}
+})
+
+test('quatre robes du même compte après restauration du dernier texte et reconstruction des aperçus anonymes', {timeout:85000},async t=>{
+  const site=await localSite(t,true,true)
+  const template=accountGenerationPrompt({front:'Vue de face pour compte '+privatePrompt,back:'Vue de dos pour compte'})
+  const prompt=n=>template+'\n\nRéférence de suivi : DRESS-'+n+'. Ne pas inscrire cette référence sur les images.'
+  site.settings.savedText=prompt(2)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const source=context.pages()[0]
+    await source.goto(stock+'/#alicia/preparations')
+    await source.evaluate(()=>{window.testSharedBatch=true})
+    await source.getByRole('button',{name:'Lancer 4 générations'}).click()
+    await source.getByText(/^4\s*\/\s*4 envoyés à ChatGPT/).waitFor({timeout:65000})
+    const tabs=context.pages().filter(page=>page!==source)
+    assert.equal(tabs.length,4)
+    const received=new Set()
+    for(const tab of tabs){
+      const actions=await tab.evaluate(()=>window.actions)
+      const n=actions.receipt.prompt.match(/Référence de suivi : DRESS-(\d)\./)[1]
+      assert.equal(actions.sends,1)
+      assert.equal(actions.receipt.prompt,prompt(n))
+      assert.equal(actions.receipt.level,'Extra High')
+      const paths=['/compte.png',...['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet'].map(v=>'/'+n+'-'+v+'.png')]
+      assert.deepEqual(actions.attachments.map(x=>x.hash),paths.map(path=>hex(site.image(path))))
+      received.add(n)
+    }
+    assert.deepEqual([...received].sort(),['1','2','3','4'])
+  }finally{await context.close()}
+})
+
 test('reprend le prompt restauré du même SKU, protège les autres brouillons et revérifie le prix avant toute modification', {timeout:70000},async t=>{
   const site=await localSite(t,true)
   const context=await chromium.launchPersistentContext('',{
@@ -561,7 +618,7 @@ test('reprend le prompt restauré du même SKU, protège les autres brouillons e
     assert.equal(retried.record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
     // Same visible text except for the tracking SKU, same SKU with personal text, or an anonymous photo.
     const unsafeDrafts=[
-      [2,prompt(2).replace('DRESS-2','DRESS-1'),false,'other_stock'],
+      [2,prompt(2).replace('DRESS-2','UNKNOWN-DRESS'),false,'other_stock'],
       [3,prompt(3).replace(privatePrompt,'Mon ajout personnel.'),false,'same_sku'],
       [4,prompt(4),true,'matching'],
     ]

@@ -143,7 +143,6 @@
     const scope = fileScope(root)
     const previews = selectVisible(root, filePreview + ', img').filter(el => !el.closest(outsideFiles) && (el.tagName !== 'IMG' || imageTile(el, root, baseline, scope)))
     const tiles = previews.filter(el => !previews.some(other => other !== el && other.contains(el)))
-    const images = previews.filter(el => el.tagName === 'IMG')
     const tileKeys = tiles.map(() => new Set())
     const imageOwners = new Map()
     for (const [index, tile] of tiles.entries()) {
@@ -199,51 +198,31 @@
           (el.getAttribute('role') === 'progressbar' && !el.closest('button, [role="button"], [role="toolbar"]'))))))
     const total = Math.max(tiles.length, removers.length, named.size)
     const stockNames = [...named.keys()].filter(name => /^\d{2,3}-(?:fond|robe)$/.test(name))
-    let items = []
-    if (tiles.length === total) {
-      items = tiles.map((node, i) => {
-        const image = images.find(img => node.contains(img))
-        return {node, image, src: image ? imageURL(image) : '', keys: tileKeys[i]}
-      })
-    } else if (named.size === total) {
-      items = [...named].map(([label, node]) => ({node, src: '', keys: new Set(stockNames.includes(label) ? [label] : [])}))
-    } else if (removers.length === total) {
-      items = removers.map(node => ({node, src: '', keys: new Set()}))
+    // A group of named labels can accompany rather than replace compact previews.
+    // Count each upload once. Generic CDN filenames are not stable identifiers.
+    const duplicateKey = new Set()
+    let conflictingLabels = false
+    for (const keys of tileKeys) {
+      if (keys.size > 1) conflictingLabels = true
+      for (const key of keys) {
+        if (duplicateKey.has(key)) conflictingLabels = true
+        duplicateKey.add(key)
+      }
     }
-    return {count: total, items, stockNames, busy}
+    return {count: total, stockNames, conflictingLabels, busy}
   }
-  // Each successful insertion adds one observed file. Preserve its identity between
-  // snapshots even when the gallery moves tiles or switches thumbnails to filename chips.
-  function confirmFiles(snapshot, names, previous = []) {
-    if (snapshot.busy || snapshot.count !== names.length || snapshot.items.length !== names.length) return null
-    const keys = names.map(stockKey)
-    if (snapshot.stockNames.some(key => !keys.includes(key))) return null
-    const remaining = new Set(snapshot.items)
-    const result = []
-    function take(item, index) {
-      if (!item || [...item.keys].some(key => key !== keys[index])) return false
-      remaining.delete(item)
-      result.push(item)
-      return true
-    }
-    for (const [index, prior] of previous.entries()) {
-      const available = [...remaining].filter(item => [...item.keys].every(key => key === keys[index]))
-      const byName = available.filter(item => item.keys.has(keys[index]))
-      const byMedia = prior.src ? available.filter(item => item.src === prior.src) : []
-      const byNode = available.filter(item => item.node === prior.node || (item.image && item.image === prior.image))
-        .filter(item => !prior.src || !item.src || item.src === prior.src || (prior.src.startsWith('blob:') && item.src.startsWith('https:')))
-      const matches = byName.length ? byName : byMedia.length === 1 ? byMedia : byNode
-      if (matches.length !== 1 || !take(matches[0], index)) return null
-    }
-    if (remaining.size === 1 && previous.length + 1 === names.length) {
-      if (!take([...remaining][0], previous.length)) return null
-    }
-    return remaining.size ? null : result
+  // The job starts with an empty gallery. We select exactly one known file at a time
+  // and observe the count rise by exactly one before choosing the next one.
+  // React can replace every anonymous node and its URL while keeping the files.
+  function confirmedFiles(snapshot, names) {
+    if (snapshot.busy || snapshot.conflictingLabels || snapshot.count !== names.length) return false
+    const keys = new Set(names.map(stockKey))
+    return snapshot.stockNames.every(key => keys.has(key))
   }
   const trackedSKU = text => text.match(/(?:^|\n)Référence de suivi : ([^\r\n]+?)\. Ne pas inscrire cette référence sur les images\.$/u)?.[1]?.trim()
-  function inspectStartingDraft(prompt, userEdited = false) {
+  function inspectStartingDraft(job, userEdited = false) {
     const {edit, root} = composer()
-    const input = promptText(textOf(edit)), expected = promptText(prompt)
+    const input = promptText(textOf(edit)), expected = promptText(job.prompt)
     const sku = trackedSKU(expected), existingSKU = trackedSKU(input)
     const match = !!sku && input === expected
     let draftKind = 'empty'
@@ -254,12 +233,18 @@
     const selectedFiles = [...root.querySelectorAll('input[type="file"]')].reduce((n, el) => n + (el.files?.length || 0), 0)
     const observed = count(Math.max(snapshot.count, selectedFiles))
     const details = {draftKind, present: !!input, match, observed, busy: snapshot.busy}
-    if (userEdited || (input && !match) || observed || snapshot.busy) {
+    // ChatGPT sometimes restores the last Stock prompt in every new tab. It is
+    // replaceable only when the full account instructions match, the other SKU
+    // belongs to this account's preparation list, and there are no attachments.
+    const suffix = ref => 'Référence de suivi : ' + ref + '. Ne pas inscrire cette référence sur les images.'
+    const replaceable = draftKind === 'other_stock' && sku && job.accountSkus?.includes(existingSKU) &&
+      input === expected.slice(0, -suffix(sku).length) + suffix(existingSKU)
+    if (userEdited || (input && !match && !replaceable) || observed || snapshot.busy) {
       diagnose('editor', 'blocked', {...details, reason: 'existing_draft'})
       if (observed || snapshot.busy) throw Error('Des pièces jointes sont déjà présentes ou en cours de chargement dans ce chat. Son contenu a été conservé.')
       throw Error('Ce chat contient un autre brouillon. Son texte a été conservé.')
     }
-    return {edit, root, details}
+    return {edit, root, details, replaceText: replaceable ? input : null}
   }
   function attach(edit, root, file) {
     const transfer = new DataTransfer()
@@ -295,14 +280,14 @@
     if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw Error('La photo est vide ou dépasse 20 Mo.')
     return new File([bytes], String(index + 1).padStart(2, '0') + (index ? '-robe.' : '-fond.') + raw.ext, {type: mediaTypes[raw.ext]})
   }
-  async function writePrompt(edit, prompt) {
+  async function writePrompt(edit, prompt, replaceText = null) {
     if (edit.tagName === 'TEXTAREA') {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(edit, prompt)
     } else {
       edit.focus({preventScroll: true})
       const range = document.createRange()
-      range.selectNodeContents(edit.querySelector('p') || edit)
-      range.collapse(true)
+      range.selectNodeContents(replaceText ? edit : edit.querySelector('p') || edit)
+      if (!replaceText) range.collapse(true)
       const selection = document.getSelection()
       selection.removeAllRanges()
       selection.addRange(range)
@@ -311,7 +296,7 @@
       // Rich text editors such as ProseMirror consume paste events in their own model.
       const handled = !edit.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData}))
       if (handled) { await wait(100); return }
-      if (!edit.isConnected || textOf(edit).trim()) return
+      if (!edit.isConnected || (replaceText ? promptText(textOf(edit)) !== replaceText : !!textOf(edit).trim())) return
       if (edit.contains(document.activeElement) && document.execCommand('insertText', false, prompt) && textOf(edit).trim()) return
       if (!edit.isConnected) return
       edit.innerText = prompt
@@ -339,7 +324,7 @@
     }
     const events = ['dragstart', 'beforeinput', 'input', 'click', 'drop', 'paste', 'change']
     for (const type of events) document.addEventListener(type, listener, true)
-    async function ensure() {
+    async function ensure(replaceText = null) {
       let writes = 0
       for (;;) {
         if (!newChat()) throw Error('Cet onglet a changé de conversation. Vérifie le brouillon de la robe.')
@@ -359,7 +344,7 @@
           }
           return composer()
         }
-        if (actual) {
+        if (actual && actual !== replaceText) {
           diagnose('prompt', 'blocked', {match: false, present: true, reason: 'prompt_changed'})
           throw Error('Le texte présent dans ChatGPT diffère du prompt. Vérifie le brouillon. ' + recovery)
         }
@@ -370,7 +355,8 @@
           throw Error('ChatGPT ne conserve pas le prompt dans la zone de message. ' + recovery)
         }
         writing = true
-        try { await writePrompt(edit, prompt) } finally { writing = false }
+        try { await writePrompt(edit, prompt, actual ? replaceText : null) } finally { writing = false }
+        replaceText = null
         await wait(100)
       }
     }
@@ -397,7 +383,7 @@
   }
   const userTurn = '[data-message-author-role="user"]'
   const stopButton = 'button[data-testid="stop-button"], button[aria-label="Stop generating"], button[aria-label="Arrêter la génération"]'
-  function sendSnapshot(draft, job, names, baseline, previous, report = false) {
+  function sendSnapshot(draft, job, names, baseline, report = false) {
     const blocked = (step, reason, details = {}) => {
       if (report) diagnose(step, 'blocked', {reason, ...details})
       return null
@@ -407,8 +393,7 @@
     const {root, edit} = composer()
     const files = attachments(root, baseline)
     if (promptText(textOf(edit)) !== promptText(job.prompt)) return blocked('prompt', 'prompt_changed', {match: false})
-    const proof = confirmFiles(files, names, previous)
-    if (!proof) return blocked('attachments', 'files_changed', {expected: names.length, observed: count(files.count), match: false, busy: files.busy})
+    if (!confirmedFiles(files, names)) return blocked('attachments', 'files_changed', {expected: names.length, observed: count(files.count), match: false, busy: files.busy})
     const candidates = sendButtons(root)
     const enabled = candidates.filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true')
     if (!candidates.length || enabled.length > 1) return blocked('button', 'button_missing', {present: !!candidates.length, observed: count(candidates.length)})
@@ -417,23 +402,23 @@
     if (!unobstructed(button)) return blocked('button', 'button_covered', {present: true, enabled: true, covered: true})
     if (selectVisible(document, stopButton).length) return blocked('button', 'generation_active', {present: true})
     if (report) diagnose('button', 'ok', {present: true, enabled: true, covered: false})
-    return {button, edit, proof}
+    return {button, edit}
   }
-  async function submitOnce(draft, job, names, baseline, previous) {
+  async function submitOnce(draft, job, names, baseline) {
     if (!job.autoSend) {
       diagnose('reservation', 'blocked', {reason: 'reservation_denied'})
       throw Error('Envoi automatique indisponible pour cette demande. Actualise Stock Vinted et relance la robe.')
     }
     await draft.ensure()
-    let state = await until(() => sendSnapshot(draft, job, names, baseline, previous), 12000, 200)
-    if (!state) state = sendSnapshot(draft, job, names, baseline, previous, true)
+    let state = await until(() => sendSnapshot(draft, job, names, baseline), 12000, 200)
+    if (!state) state = sendSnapshot(draft, job, names, baseline, true)
     else diagnose('button', 'ok', {present: true, enabled: true, covered: false})
     if (!state) throw Error('Envoi suspendu : ChatGPT ne confirme pas le brouillon complet ou le bouton Envoyer. ' + recovery)
     const effort = globalThis.stockVintedPhotoLevel
     if (!effort?.confirmed(job.mode, state.edit)) {
       await setEffort(job.mode, state.edit)
       await draft.ensure()
-      state = sendSnapshot(draft, job, names, baseline, previous, true)
+      state = sendSnapshot(draft, job, names, baseline, true)
       if (!state || !effort?.confirmed(job.mode, state.edit)) {
         const level = job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
         throw Error('Niveau « ' + level + ' » non confirmé. Le brouillon a été conservé. ' + recovery)
@@ -449,7 +434,7 @@
       throw error
     }
     diagnose('reservation', 'ok')
-    const final = sendSnapshot(draft, job, names, baseline, state.proof, true)
+    const final = sendSnapshot(draft, job, names, baseline, true)
     if (!final || !effort.confirmed(job.mode, final.edit)) {
       diagnose('send', 'changed', {reason: 'draft_changed'})
       throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
@@ -487,24 +472,14 @@
       observer.observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['contenteditable', 'hidden', 'style', 'class', 'disabled']})
     })
     if (!newChat() || !editor()) return
-    let job
-    for (;;) {
-      job = await message('claim')
-      if (!job || !newChat()) return
-      if (!job.waiting) break
-      await new Promise(resolve => {
-        const wake = msg => {if (msg?.type === 'photo-turn') done()}
-        const timer = setTimeout(done, 1000)
-        function done() {clearTimeout(timer); chrome.runtime.onMessage.removeListener(wake); resolve()}
-        chrome.runtime.onMessage.addListener(wake)
-      })
-    }
+    const job = await message('claim')
+    if (!job || !newChat()) return
     let touched = false, draft
     try {
       if (!['extra', 'high'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
       let restored = false
       function admissible(initial = false) {
-        const checked = inspectStartingDraft(job.prompt, draft?.userEdited())
+        const checked = inspectStartingDraft(job, draft?.userEdited())
         if (initial) diagnose('editor', 'ok', checked.details)
         if (checked.details.match && !restored) {
           restored = true
@@ -540,9 +515,8 @@
       const clean = admissible()
       const baseline = new Set(selectVisible(clean.root, 'img').map(imageURL))
       touched = true
-      await draft.ensure()
+      await draft.ensure(clean.replaceText)
       const names = []
-      let previous = []
       diagnose('attachments', 'start', {expected: job.count, observed: 0})
       for (let index = 0; index < job.count; index++) {
         await message('progress', {state: 'running', text: 'Ajout de la photo ' + (index + 1) + ' sur ' + job.count + '.'})
@@ -555,8 +529,7 @@
         firstFile = null
         const current = await draft.ensure()
         const before = attachments(current.root, baseline)
-        const existing = confirmFiles(before, names, previous)
-        if (!existing) {
+        if (!confirmedFiles(before, names)) {
           diagnose('attachments', 'changed', {expected: names.length, observed: count(before.count), match: false, busy: before.busy, reason: 'files_changed'})
           throw Error('Les pièces jointes de ce brouillon ont changé. Vérifie leur ordre dans ChatGPT.')
         }
@@ -566,8 +539,7 @@
         for (;;) {
           const current = await draft.ensure()
           const after = attachments(current.root, baseline)
-          const verified = confirmFiles(after, names, existing)
-          if (verified) { previous = verified; break }
+          if (confirmedFiles(after, names)) break
           if (Date.now() >= deadline) {
             const unrecognized = !after.busy && after.count === names.length
             diagnose('attachments', unrecognized ? 'changed' : 'timeout', {expected: names.length, observed: count(after.count), match: false, busy: after.busy, reason: unrecognized ? 'files_changed' : 'upload_timeout'})
@@ -577,8 +549,8 @@
           await wait(250)
         }
       }
-      diagnose('attachments', 'ok', {expected: job.count, observed: count(previous.length), ordered: true, busy: false})
-      await submitOnce(draft, job, names, baseline, previous)
+      diagnose('attachments', 'ok', {expected: job.count, observed: count(names.length), ordered: true, busy: false})
+      await submitOnce(draft, job, names, baseline)
       await message('progress', {state: 'sent', text: 'Envoyé à ChatGPT.'})
     } catch (error) {
       await message('progress', {state: touched ? 'check' : 'error', text: String(error.message || 'Préparation interrompue.').slice(0, 500)})
