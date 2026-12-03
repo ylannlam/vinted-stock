@@ -1,7 +1,7 @@
 // The caller passes only assistant turns following the uniquely tagged product prompt.
 (() => {
   const sizeLimit=8000000
-  const ignored='form,nav,aside,[role="dialog"],[hidden],[aria-hidden="true"],[data-message-author-role="user"],[data-turn="user"]'
+  const ignored='form,nav,[role="dialog"],[hidden],[aria-hidden="true"],[data-message-author-role="user"],[data-turn="user"]'
   const imageName=/\.(?:png|webp|jpe?g|avif|gif)(?:[?#\s)\]]|$)/i
   function urlOf(value){
     try{
@@ -19,6 +19,98 @@
     const id=u.searchParams.get('id')||u.searchParams.get('file_id')
     return id?u.origin+u.pathname+'#'+id:u.href
   }
+  function picture(node){
+    const img=node.matches('img')?node:node.querySelector('img')
+    if(img)return {element:img,src:img.currentSrc||img.src||'',img}
+    const painted=[node,...node.querySelectorAll('[style]')].find(el=>/^url\(/.test(getComputedStyle(el).backgroundImage))
+    if(painted){
+      const match=getComputedStyle(painted).backgroundImage.match(/^url\(["']?(.*?)["']?\)$/)
+      if(match)return {element:painted,src:match[1],img:null}
+    }
+    return null
+  }
+  function galleries(root,inputs){
+    const found=[],seen=new Set()
+    const samples=root.querySelectorAll('img,[style*="url("],button:has(img),[role="button"]:has(img),[role="tab"],[role="radio"]')
+    for(const sample of samples){
+      if(sample.closest(ignored))continue
+      for(let node=sample,depth=0;node&&node!==root&&depth<5;node=node.parentElement,depth++){
+        const strip=node.parentElement
+        if(seen.has(strip)||strip.children.length<2||strip.children.length>20)continue
+        const options=Array.from(strip.children)
+        const previews=options.map(option=>{
+          const rect=option.getBoundingClientRect()
+          if(rect.width<20||rect.height<20||rect.width>160||rect.height>160||option.closest(ignored))return null
+          return picture(option)
+        })
+        if(previews.some(p=>!p?.src||inputs.has(key(p.src)))||new Set(previews.map(p=>key(p.src))).size!==options.length)continue
+        let box=strip.parentElement
+        while(box&&root.contains(box)){
+          const main=()=>{
+            const nodes=box.querySelectorAll('img,[style*="url("]')
+            const pics=Array.from(nodes).filter(el=>!strip.contains(el)&&!el.closest(ignored)).map(el=>picture(el)).filter(p=>{
+              if(!p?.src||inputs.has(key(p.src)))return false
+              const r=p.element.getBoundingClientRect()
+              return r.width>=160&&r.height>=160
+            })
+            return pics[0]
+          }
+          if(main()){
+            const group={box,strip,options,previews,main}
+            if(!found.some(g=>g.strip===strip))found.push(group)
+            seen.add(strip)
+            break
+          }
+          if(box===root)break
+          box=box.parentElement
+        }
+      }
+    }
+    return found
+  }
+  function selected(option){
+    return option.matches('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')||
+      !!option.querySelector('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')
+  }
+  async function galleryPhoto(asset,stillAssigned){
+    const {group,index}=asset
+    const option=group.options[index]
+    const link=option.matches('a[href]')?option:option.querySelector('a[href]')
+    const original=link && urlOf(link.href)
+    if(original && stillAssigned() && (link.hasAttribute('download')||imageName.test(original)))return {url:original,img:null}
+    const click=option=>(option.matches('button,[role="button"],[role="tab"],[role="radio"]')?option:
+      option.querySelector('button,[role="button"],[role="tab"],[role="radio"]')||option).click()
+    const waitFor=async(index,before)=>{
+      const stop=Date.now()+6500
+      while(Date.now()<stop){
+        if(!stillAssigned()||!group.strip.isConnected)throw Error('La galerie ou la conversation a changé.')
+        const main=group.main()
+        if(main?.src&&(!main.img||main.img.complete&&main.img.naturalWidth)&&
+            (key(main.src)===key(group.previews[index].src)||before&&main.src!==before))return main
+        await new Promise(resolve=>setTimeout(resolve,100))
+      }
+      return null
+    }
+    if(!stillAssigned())throw Error('La conversation a changé.')
+    const before=group.main()
+    const trustedBefore=before&&(selected(group.options[index])||key(before.src)===key(group.previews[index].src))
+    let full
+    if(trustedBefore&&(!before.img||before.img.complete&&before.img.naturalWidth))full=before
+    else{
+      click(group.options[index])
+      full=await waitFor(index,before?.src)
+      // Some galleries use only a border for the active thumbnail, with different
+      // URLs for preview and original. A round trip identifies that first slide.
+      if(!full){
+        const other=index===0?1:0
+        click(group.options[other])
+        const switched=await waitFor(other,before?.src)
+        if(switched){click(group.options[index]);full=await waitFor(index,switched.src)}
+      }
+    }
+    if(!full||!stillAssigned())throw Error('La vue '+(index+1)+' de la galerie n’est pas encore lisible en grand.')
+    return {url:urlOf(full.src),img:full.img}
+  }
   function collect(roots,source){
     const assets=new Map(),inputs=new Set()
     for(const node of source?.querySelectorAll('img,a[href]')||[]){
@@ -26,8 +118,14 @@
       if(url)inputs.add(key(url))
     }
     for(const root of roots){
+      const groups=galleries(root,inputs)
+      groups.forEach((group,n)=>group.previews.forEach((preview,index)=>{
+        const id='gallery/'+n+'/'+index+'/'+key(preview.src)
+        assets.set(id,{key:id,group,index})
+      }))
+      const mainImages=groups.map(g=>g.main()?.element).filter(Boolean)
       for(const node of root.querySelectorAll('img,a[href]')){
-        if(node.closest(ignored)||!node.getClientRects().length)continue
+        if(node.closest(ignored)||!node.getClientRects().length||groups.some(g=>g.strip.contains(node))||mainImages.some(img=>node.contains(img)))continue
         const img=node.tagName==='IMG'?node:node.querySelector('img')
         const link=node.tagName==='A'?node:node.closest('a[href]')
         const href=link?.getAttribute('href')||''
@@ -70,7 +168,8 @@
       throw Error('Image trop volumineuse pour le dépôt.')
     }finally{canvas.width=0;canvas.height=0}
   }
-  async function load(asset,remote){
+  async function load(asset,remote,stillAssigned){
+    if(asset.group)asset=await galleryPhoto(asset,stillAssigned)
     let blob
     try{
       if(!asset.url)throw Error('ChatGPT ne fournit pas encore de fichier image téléchargeable.')
@@ -106,7 +205,7 @@
         try{blob=await encodeCanvas(bitmap)}finally{bitmap.close()}
       }
     }catch(error){
-      if(!asset.img?.complete||!asset.img.naturalWidth)throw error
+      if(!asset.img?.complete||!asset.img.naturalWidth||(asset.url && urlOf(asset.img.currentSrc||asset.img.src)!==asset.url))throw error
       blob=await encodeCanvas(asset.img)
     }
     const hash=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())

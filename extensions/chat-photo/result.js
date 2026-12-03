@@ -1,5 +1,14 @@
 // Observe only the response to the message sent by the assigned extension tab.
 (() => {
+  if(globalThis.stockPhotoResult?.resume){globalThis.stockPhotoResult.resume();return}
+  const expanded=new WeakSet()
+  function expandPrompt(root){
+    if(!root)return
+    const button=[...root.querySelectorAll('button,[role="button"],summary,a,[tabindex],.cursor-pointer')].find(el=>
+      !expanded.has(el)&&visible(el)&&!el.closest(ignored)&&[text(el),el.getAttribute('aria-label')||''].some(label=>
+        /^(?:afficher plus|voir plus|lire la suite|show more|read more|expand message)$/iu.test(label.trim())))
+    if(button){expanded.add(button);button.click()}
+  }
   const thread = () => stockPhotoThread.path(location.pathname)
   const user = '[data-message-author-role="user"],[data-turn="user"]'
   const assistant = '[data-message-author-role="assistant"],[data-turn="assistant"]'
@@ -41,8 +50,8 @@
     const result = []
     for (const el of all) {
       if (el.closest(ignored)) continue
-      const root = el.closest(turn) || el
-      if (result.some(entry => entry.root === root)) continue
+      const root = el.closest('[data-testid^="conversation-turn-"]') || el.closest('[data-turn]') || el.closest(turn) || el
+      if (result.some(entry => entry.root.contains(root))) continue
       const heading = text(root.querySelector('h5,h6,.sr-only')).toLowerCase()
       const role = root.matches(user) || root.querySelector(user) || /^(you said|vous avez dit|tu as dit)/.test(heading) ? 'user'
         : root.matches(assistant) || root.querySelector(assistant) || /^(chatgpt|l.assistant) (said|a dit)/.test(heading) || root.querySelector(done) ? 'assistant' : null
@@ -79,7 +88,10 @@
     if(req?.type==='photo-result-probe'){probe(req.attemptId);respond(true)}
   })
 
+  let currentWatch=null
   function watch(job, fromClick) {
+    if(currentWatch && currentWatch.id===job.id && currentWatch.attemptId===job.attemptId)return
+    currentWatch={id:job.id,attemptId:job.attemptId}
     const started = Date.now()
     let path = job.path || '', verified = !!job.verified, accepted = job.state==='sent'
     let sawGeneration = !!job.generationActive, recordedGeneration = sawGeneration
@@ -108,12 +120,17 @@
       if(!currentPath && !stockPhotoThread.home(location.pathname))return {pause:'route_pending'}
 
       const list=turns(), users=list.filter(entry=>entry.role==='user')
+      const lastUser=users.at(-1)?.root
+      const matchesRun=root=>!!job.reference&&[text(root),root?.textContent||''].some(value=>
+        [...value.matchAll(/Repère\s+de\s+génération\s*:\s*([\da-f-]{36})\./giu)].some(m=>m[1]===job.reference))
+      if(lastUser && job.reference && !matchesRun(lastUser))expandPrompt(lastUser)
       const tagged=users.map(entry=>({entry,sku:skuOf(text(entry.root)) || skuOf(entry.root.textContent||'')})).filter(item=>item.sku)
       const latest=tagged.at(-1)
       if(latest && latest.sku!==job.sku)return {pause:'other_sku'}
       const transcriptMatch=!users.length && [...document.querySelectorAll('main p,main .whitespace-pre-wrap')].some(el=>
         !el.closest(ignored+','+assistant) && skuOf(text(el))===job.sku)
-      const matched=latest?.sku===job.sku || transcriptMatch
+      const marker=latest && matchesRun(latest.entry.root)
+      const matched=job.reference ? !!(latest?.sku===job.sku && marker) : latest?.sku===job.sku || transcriptMatch
       if(matched)needsIdentity=false
       const following=latest?list.slice(list.indexOf(latest.entry)+1):list
       const nextUser=latest ? following.findIndex(entry=>entry.role==='user') : -1
@@ -131,7 +148,6 @@
         [...last.querySelectorAll('[role="alert"]')].some(el=>visible(el) && /something went wrong|failed to generate|unable to generate|une erreur est survenue|impossible de générer/i.test(text(el))))
       if(failed)return {pause:'generation_error'}
 
-      const marker=latest && (text(latest.entry.root)+' '+(latest.entry.root.textContent||'')).includes('Repère de génération : '+job.reference+'.')
       const ownReply=!!(job.reference&&latest?.sku===job.sku&&marker&&nextUser<0)
       const files=ownReply?stockGeneratedPhotos.collect(replies,latest.entry.root):[]
       const assets=matched || (verified && sameThread) ? replies.flatMap(outputs) : []
@@ -140,9 +156,9 @@
       const loading=last && [...last.querySelectorAll('img')].some(img=>visible(img) && !img.closest(ignored) && !img.complete)
       const voiceReady=bound && sawGeneration && nextUser<0 && control.voice && !busy
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
-      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:files.length>0&&!busy&&!loading&&(finished||downloadReady||voiceReady),
+      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:files.length>0&&!busy&&!loading&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)),
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
-        pin:!!currentPath && (matched || (bound && sawGeneration)),
+        pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
         mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}
     }
     const report=(stage,fields={})=>ask('photo-result',{id:job.id,attemptId:job.attemptId,stage,...fields})
@@ -198,7 +214,7 @@
             if(!obs.path||!verified||!obs.ownReply||!filesReady){
               if(obs.path&&verified&&now>=retryAfter){
                 retryAfter=now+8000
-                await notice(job.minimum?'En attente des images de cette annonce · '+obs.files.length+' / '+job.minimum:'Génération terminée. En attente des fichiers de cette annonce dans ChatGPT.')
+                await notice(!obs.ownReply?'En attente du repère de cette annonce dans le message ChatGPT.':job.minimum?'En attente des images de cette annonce · '+obs.files.length+' / '+job.minimum:'Génération terminée. En attente des fichiers de cette annonce dans ChatGPT.')
               }
               return
             }
@@ -206,14 +222,20 @@
             try{
               if(obs.files.length>20)throw Error('Plus de 20 images détectées. Vérifie la conversation.')
               await notice('Dépôt des photos sur Stock Vinted en cours…')
-              const hashes=[]
+              const hashes=[],galleryDigests=new Set()
               for(const asset of obs.files){
                 if(!uploaded.has(asset.key)){
-                  const file=await stockGeneratedPhotos.load(asset,url=>send('deposit-cdn',{url}))
+                  const file=await stockGeneratedPhotos.load(asset,url=>send('deposit-cdn',{url}),()=>{
+                    const current=inspect()
+                    return !cancelled && current.ownReply && current.path===obs.path
+                  })
+                  if(asset.group && galleryDigests.has(file.digest))throw Error('Deux vues de la galerie affichent encore le même fichier.')
                   await send('deposit-upload',file)
                   uploaded.set(asset.key,file.digest)
                 }
-                hashes.push(uploaded.get(asset.key))
+                const digest=uploaded.get(asset.key)
+                if(asset.group)galleryDigests.add(digest)
+                hashes.push(digest)
               }
               const current=inspect()
               if(cancelled||current.path!==obs.path||!current.ownReply||!current.filesReady||
@@ -254,6 +276,7 @@
     probe=attemptId=>{if(attemptId===job.attemptId)wake()}
     wake()
   }
-  globalThis.stockPhotoResult = {watch, generating:()=>controls([...document.querySelectorAll(editor)].find(visible)).generating}
-  ask('resume-result').then(job=>{if(job)watch(job,false)}).catch(()=>{})
+  const resume=()=>{ask('resume-result').then(job=>{if(job)watch(job,false)}).catch(()=>{})}
+  globalThis.stockPhotoResult = {watch,resume, generating:()=>controls([...document.querySelectorAll(editor)].find(visible)).generating}
+  resume()
 })()

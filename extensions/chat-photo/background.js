@@ -120,6 +120,30 @@ async function interrupt(id, job, message, reason, advance = true) {
   return finish(id, job, job.claimedBy ? 'check' : 'error', message, reason, advance)
 }
 
+async function recoverDeposit(req,sender){
+  const receipt=await readReceipt(req.id)
+  const path=conversation(receipt?.path)
+  if(!path||!uuid(receipt.attemptId)||!['sent','submitted','check'].includes(receipt.state))throw Error('Aucun chat enregistré à reprendre pour cette annonce.')
+  if(!uuid(req.reference)||!uuid(req.token)||typeof req.sku!=='string'||!req.sku||!Number.isInteger(req.minimum)||req.minimum<0||req.minimum>20)
+    throw Error('Autorisation de dépôt incomplète.')
+  const prior=jobs[req.id]
+  if(prior?.deposit&&(prior.deposit.reference!==req.reference||prior.deposit.token!==req.token))throw Error('Cette autorisation correspond à une autre tentative.')
+  if(prior?.state==='running'||prior?.deposit?.committed)throw Error('Cette annonce est déjà en cours de traitement.')
+  const tabs=await chrome.tabs.query({url:chatOrigin+'/*'})
+  const matching=tabs.filter(tab=>tab.url&&stockPhotoThread.id(new URL(tab.url).pathname)===stockPhotoThread.id(path))
+  let tab=matching.find(t=>t.id===prior?.tab)||matching.find(t=>t.windowId===sender.tab.windowId)||matching[0]
+  if(tab && Object.entries(jobs).some(([id,j])=>id!==req.id&&j.tab===tab.id&&(j.watching||j.state==='running')))throw Error('Cet onglet suit déjà une autre annonce.')
+  if(!tab)tab=await chrome.tabs.create({url:chatOrigin+path,active:false,windowId:sender.tab.windowId})
+  const next={...prior,state:'sent',text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
+    tab:tab.id,windowId:tab.windowId,sourceTab:sender.tab.id,sourceDocument:sender.documentId,sku:req.sku,watching:true,verified:true,
+    deposit:prior?.deposit||{reference:req.reference,minimum:req.minimum,sku:req.sku,token:req.token,photos:{}}}
+  await save(req.id,next)
+  // A tab already open during the extension update has no current content script.
+  // A newly opened conversation resumes via its document_idle content script.
+  if(matching.length)await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},files:['thread.js','deposit.js','result.js']})
+  return publicStatus(next)
+}
+
 async function stockRequest(req, sender) {
   if (req?.action === 'diagnostics') return stockPhotoDiagnostics.list(req, jobs)
   if (req?.action === 'ack-diagnostics') return stockPhotoDiagnostics.acknowledge(req.receipts, jobs)
@@ -144,6 +168,7 @@ async function stockRequest(req, sender) {
     return result
   }
   if (!uuid(req?.id)) throw Error('Identifiant de robe incorrect.')
+  if (req.action === 'recover-deposit')return recoverDeposit(req,sender)
   if (req.action === 'run' && req.autoSend !== true) throw Error('Actualise Stock Vinted pour autoriser l’envoi automatique.')
   const job = await reconcile(req.id, await readReceipt(req.id))
   if (req.action === 'confirm-generated') {
@@ -215,7 +240,11 @@ async function resultRequest(req, sender, path) {
   }
   const [id,job]=match
   const info=tracking(id,job),sameDoc=job.claimedBy===sender.documentId
-  if (req.action==='resume-result') return job.watching || path ? info : null
+  if(req.action==='resume-result'){
+    if(job.watching && job.deposit && path && job.verified && stockPhotoThread.id(path)===stockPhotoThread.id(job.path) && !sameDoc)
+      await save(id,{...job,claimedBy:sender.documentId})
+    return job.watching || path ? info : null
+  }
   if (req.action==='photo-clicked' && !sameDoc) throw Error('Ce document ne peut pas déclarer ce clic.')
   if (req.action==='photo-result' && (req.id!==id || req.attemptId!==job.attemptId || !['sent','generated','check','paused','stopped'].includes(req.stage) ||
     (!sameDoc && req.stage!=='paused' && !(path && (stockPhotoThread.id(job.path)===stockPhotoThread.id(path) || req.matched===true))))) throw Error('Résultat sans envoi correspondant.')

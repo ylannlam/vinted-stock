@@ -20,7 +20,7 @@
       if (callback?.type === data.type) callback.finish(data.ok ? {ok: true, value: data.value} : {ok: false, error: data.error})
       return
     }
-    if (data.type !== 'request' || !['run', 'status', 'reset', 'confirm-generated', 'diagnostics', 'ack-diagnostics'].includes(data.request?.action)) return
+    if (data.type !== 'request' || !['run', 'status', 'reset', 'recover-deposit', 'confirm-generated', 'diagnostics', 'ack-diagnostics'].includes(data.request?.action)) return
     try {
       const result = await chrome.runtime.sendMessage({type: 'stock', request: data.request})
       if (typeof result?.ok !== 'boolean') throw Error('Extension indisponible. Actualise Stock Vinted.')

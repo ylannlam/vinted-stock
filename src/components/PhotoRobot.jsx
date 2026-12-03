@@ -62,8 +62,12 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   if(typeof extension==='string'&&extension.localeCompare('1.4.0','en',{numeric:true})>=0&&row.account&&detail.product?.id){
     const reference=crypto.randomUUID()
     const {authorizePhotoDeposit}=await import('../lib/generatedPhotoDeposit')
-    authorizePhotoDeposit(token,{id:row.id,account:row.account,sku:row.sku,size:row.size_label,productId:detail.product.id,reference})
     deposit={sku:row.sku,reference,minimum:requestedPhotoCount(resources)}
+    authorizePhotoDeposit(token,{...deposit,id:row.id,account:row.account,size:row.size_label,productId:detail.product.id})
+    if(extension.localeCompare('1.4.1','en',{numeric:true})>=0){
+      const first=prompt.indexOf('\n')
+      if(first>=0)prompt=prompt.slice(0,first)+'\nRepère de génération : '+reference+'. Référence de suivi : '+row.sku+'.'+prompt.slice(first)
+    }
     prompt+='\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'
     prompt+='\nRepère de génération : '+reference+'. Ne pas inscrire ce repère sur les images.'
   }
@@ -186,6 +190,19 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
       setChecked([row.id])
     } catch(e){setError(e.message)}
   }
+  const [recovery,setRecovery]=useState({})
+  async function recoverImages(row){
+    setRecovery(prev=>({...prev,[row.id]:{busy:true}}))
+    try{
+      const {findPhotoDeposit}=await import('../lib/generatedPhotoDeposit')
+      const grant=findPhotoDeposit(row)
+      if(!grant)throw Error('Ouvre l’onglet Stock Vinted qui a lancé cette génération pour reprendre son dépôt.')
+      const minimum=grant.minimum??requestedPhotoCount(await getResources(row.id))
+      const next=await request({action:'recover-deposit',id:row.id,sku:row.sku,token:grant.token,reference:grant.reference,minimum})
+      setStatus(prev=>({...prev,[row.id]:next}))
+      setRecovery(prev=>({...prev,[row.id]:{}}))
+    }catch(e){setRecovery(prev=>({...prev,[row.id]:{error:e.message}}))}
+  }
   async function confirmImages(row) {
     if(!window.confirm('Les images de cette robe sont-elles prêtes dans ChatGPT ?'))return
     try {
@@ -227,7 +244,8 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
       <strong>Dernier lot · {counts.generated||0} / {batchIds.length} robes avec images générées</strong>
       <progress aria-label="Robes avec images générées" value={counts.generated||0} max={batchIds.length}/>
-      {((!counts.check && !counts.submitted) || counts.sent || counts.generated) ? <span>{(counts.sent||0)+(counts.generated||0)} / {batchIds.length} envoyés à ChatGPT</span> : null}
+      {((!counts.check && !counts.submitted) || counts.sent || counts.depositing || counts.generated) ? <span>{(counts.sent||0)+(counts.depositing||0)+(counts.generated||0)} / {batchIds.length} envoyés à ChatGPT</span> : null}
+      {counts.depositing>0&&<span> · {counts.depositing} en cours de dépôt</span>}
       {counts.submitted>0&&<span> · {counts.submitted} en attente de confirmation</span>}
       {counts.blocked>0&&<span> · {counts.blocked} hors des critères de répartition.</span>}
       {counts.error>0&&<span> · {counts.error} en erreur</span>}
@@ -245,6 +263,9 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
         <div className="sh-robot-card-foot"><span className="sh-photo-state">{s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
           {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}</div>
         {details&&s.text&&<small className="sh-robot-detail">{s.text}</small>}
+        {extension&&!olderThan('1.4.1')&&s.url&&['depositing','check','sent','submitted'].includes(s.state)&&
+          <button type="button" className="sh-confirm-photos" disabled={recovery[row.id]?.busy} onClick={()=>recoverImages(row)}>Reprendre le dépôt</button>}
+        {recovery[row.id]?.error&&<p role="alert">{recovery[row.id].error}</p>}
         {!s.pendingDeposit&&['check','sent','submitted'].includes(s.state)&&<button type="button" className="sh-confirm-photos" onClick={()=>confirmImages(row)}>Marquer comme générées</button>}
         {!s.pendingDeposit&&['check','sent','prepared'].includes(s.state)&&<button type="button" className="sh-retry-photo" disabled={needsUpdate||preparing} onClick={()=>reset(row)}>Autoriser un nouvel envoi</button>}
       </div>

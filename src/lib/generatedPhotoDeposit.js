@@ -8,6 +8,12 @@ export function authorizePhotoDeposit(token,target){
   current[token]={...target,created:now}
   sessionStorage.setItem(storageKey,JSON.stringify(current))
 }
+export function findPhotoDeposit(row){
+  const found=Object.entries(grants()).filter(([,target])=>target.id===row.id && target.sku===row.sku &&
+    target.account===row.account && target.size===row.size_label && Date.now()-target.created<7*86400000)
+    .sort((a,b)=>b[1].created-a[1].created)[0]
+  return found?{...found[1],token:found[0]}:null
+}
 export async function receivePhotoDeposit(data){
   const target=grants()[data.token]
   if(!target||target.id!==data.id||target.reference!==data.reference)throw Error('Le dépôt ne correspond plus à la préparation lancée dans cet onglet Stock Vinted.')

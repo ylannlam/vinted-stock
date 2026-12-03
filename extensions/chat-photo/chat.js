@@ -219,7 +219,11 @@
     const keys = new Set(names.map(stockKey))
     return snapshot.stockNames.every(key => keys.has(key))
   }
-  const trackedSKU = text => text.match(/(?:^|\s)Référence\s+de\s+suivi\s*:\s*([a-z0-9][a-z0-9_-]{0,99})\.\s+Ne\s+pas\s+inscrire\s+cette\s+référence\s+sur\s+les\s+images\.\s*$/iu)?.[1]
+  // Compare only the fixed Stock Vinted envelope. Personal text outside it stays a draft.
+  const depositTail=/\s+Joins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé\.\s+Repère de génération\s*:\s*[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.\s+Ne pas inscrire ce repère sur les images\.\s*$/iu
+  const depositHeader=/^(Génère les photos demandées ci-dessous avec les images jointes\.)\s+Repère de génération\s*:\s*[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.\s+Référence de suivi\s*:\s*[a-z0-9_-]+\.\s+/iu
+  const articlePrompt=text=>text.normalize('NFC').replace(depositTail,'').replace(depositHeader,'$1 ')
+  const trackedSKU = text => articlePrompt(text).match(/(?:^|\s)Référence\s+de\s+suivi\s*:\s*([a-z0-9][a-z0-9_-]{0,99})\.\s+Ne\s+pas\s+inscrire\s+cette\s+référence\s+sur\s+les\s+images\.\s*$/iu)?.[1]
   const stockOpening = 'Génère les photos demandées ci-dessous avec les images jointes.'
   function isStockDraft(text) {
     if (!trackedSKU(text)) return false
@@ -229,10 +233,11 @@
   function replaceableStockDraft(text, expected) {
     if (!isStockDraft(text)) return false
     if (trackedSKU(text) !== trackedSKU(expected)) return true
+    if (samePrompt(articlePrompt(text),articlePrompt(expected))) return true
     // A previous paste may have appended a second complete generated prompt.
     // Leave single same-SKU drafts with personal edits alone.
     const blocks = text.split(stockOpening).slice(1).map(block => stockOpening + block.trimEnd())
-    return blocks.length > 1 && blocks.every(isStockDraft) && blocks.some(block => samePrompt(block, expected))
+    return blocks.length > 1 && blocks.every(isStockDraft) && blocks.some(block => samePrompt(articlePrompt(block), articlePrompt(expected)))
   }
   async function preserveDraft(text) {
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))

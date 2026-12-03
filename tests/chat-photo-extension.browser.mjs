@@ -995,3 +995,82 @@ test('dépôt automatique de deux annonces du même SKU sur deux comptes, sans d
     assert.equal(site.settings.files.size,6)
   }finally{await context.close()}
 })
+
+test('un brouillon de dépôt 1.4.0 autorise une nouvelle tentative du même SKU et une annonce différente', {timeout:65000},async t=>{
+  const site=await localSite(t,true,false,2,true)
+  const old=sku=>accountGenerationPrompt({front:'Vue de face pour 1 '+privatePrompt,back:'Vue de dos pour 1'})+
+    '\n\nRéférence de suivi : '+sku+'. Ne pas inscrire cette référence sur les images.'+
+    '\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'+
+    '\nRepère de génération : '+taskId(90)+'. Ne pas inscrire ce repère sur les images.'
+  site.settings.savedText=old('SHARED-SKU')
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0]
+    await source.goto(stock+'/#alicia/preparations')
+    await source.getByRole('checkbox',{name:/Robe 2/}).uncheck()
+    const launch=source.getByRole('button',{name:'Lancer 1 génération',exact:true})
+    const [page]=await Promise.all([context.waitForEvent('page'),launch.click()])
+    await page.waitForFunction(()=>window.actions?.sends===1)
+    await source.getByText(/^1\s*\/\s*1 envoyés à ChatGPT/).waitFor()
+    site.settings.savedText=old('OLD-SKU')
+    await source.getByRole('button',{name:'Lancer 1 génération',exact:true}).waitFor()
+    const [second]=await Promise.all([context.waitForEvent('page'),source.getByRole('button',{name:'Lancer 1 génération',exact:true}).click()])
+    await second.waitForFunction(()=>window.actions?.sends===1)
+    for(const tab of [page,second]){
+      const {sends,receipt}=await tab.evaluate(()=>window.actions)
+      assert.equal(sends,1);assert.ok(receipt.prompt.includes('Référence de suivi : SHARED-SKU.'))
+      assert.ok(!receipt.prompt.includes(taskId(90)))
+    }
+  }finally{await context.close()}
+})
+
+test('reprend une galerie 1.4.0 dans son chat existant, vérifie le repère replié et dépose les trois originaux dans l’ordre', {timeout:60000},async t=>{
+  const site=await localSite(t,false,false,1,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0],id=taskId(1),path='/c/old-body',reference=taskId(70)
+    await source.goto(stock+'/#alicia/preparations')
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+    await worker.evaluate(async({id,path,attemptId})=>chrome.storage.local.set({['photo-send:'+id]:{state:'sent',at:Date.now(),path,attemptId}}),{id,path,attemptId:taskId(80)})
+    await source.evaluate(({id,reference,token})=>sessionStorage.setItem('stock-vinted:generated-photo-transfers',JSON.stringify({
+      [token]:{id,account:'shop-0',sku:'SHARED-SKU',size:'L',productId:'p-1',reference,created:Date.now()}})),{id,reference,token:taskId(60)})
+    const tab=await context.newPage()
+    await tab.goto(chat+path)
+    await tab.evaluate(({reference,wrong})=>{
+      const main=document.querySelector('main'),user=document.createElement('section'),reply=document.createElement('section')
+      user.dataset.testid='conversation-turn-1';user.dataset.turn='user'
+      reply.dataset.testid='conversation-turn-2';reply.dataset.turn='assistant'
+      user.innerHTML='<div data-message-author-role="user">Génère les photos demandées… <button>Afficher plus</button></div>'
+      const marker=ref=>'Référence de suivi : SHARED-SKU. Ne pas inscrire cette référence sur les images. Repère de génération : '+ref+'.'
+      user.querySelector('button').onclick=()=>user.querySelector('div').textContent=marker(wrong)
+      window.correctRun=()=>{user.querySelector('div').textContent=marker(reference)}
+      reply.innerHTML='<div data-message-author-role="assistant"></div><div style="display:flex"><img class="hero" style="width:400px;height:500px"><div class="strip"></div></div><button data-testid="copy-turn-action-button">Copier</button>'
+      const hero=reply.querySelector('.hero')
+      const url=(type,view)=>'/backend-api/files/'+type+'-'+view+'.png'
+      hero.src=url('full','face')
+      for(const view of ['face','dos','zoom']){
+        const b=document.createElement('button'),img=document.createElement('img')
+        img.width=56;img.height=56;img.src=url('thumb',view);b.append(img)
+        b.style.display='block';b.style.borderWidth=view==='face'?'3px':'0px'
+        b.onclick=()=>{for(const peer of b.parentNode.children)peer.style.borderWidth=peer===b?'3px':'0px';setTimeout(()=>{hero.src=url('full',view)},80)}
+        reply.querySelector('.strip').append(b)
+      }
+      main.prepend(user,reply)
+      const voice=document.createElement('button');voice.dataset.testid='composer-voice-button';voice.textContent='Mode vocal';document.querySelector('form').append(voice)
+    },{reference,wrong:taskId(71)})
+    await source.getByRole('button',{name:'Reprendre le dépôt'}).click()
+    await tab.waitForFunction(()=>!document.querySelector('section[data-turn=user] button'))
+    assert.equal(context.pages().length,2)
+    assert.equal(await tab.evaluate(()=>window.actions.sends),0)
+    await new Promise(resolve=>setTimeout(resolve,3000))
+    assert.equal(site.settings.files.size,0,'le même SKU avec un repère différent ne doit pas recevoir les photos')
+    await Promise.all([tab.waitForEvent('close',{timeout:30000}),tab.evaluate(()=>window.correctRun())])
+    assert.deepEqual(site.settings.submissions.get(id),['face','dos','zoom'].map(v=>hex(site.image('/backend-api/files/full-'+v+'.png'))))
+    assert.equal(site.settings.files.size,3)
+    await source.getByText('Photos déposées',{exact:true}).waitFor()
+  }finally{await context.close()}
+})
