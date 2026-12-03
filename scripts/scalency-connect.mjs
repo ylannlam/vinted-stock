@@ -1,3 +1,4 @@
+import {resetPendingAllocations} from './reset-pending-allocations.mjs'
 import {repairDraftOptions} from './repair-draft-options.mjs'
 import {writeSaleSku} from '../server/scalency-sale-sync.js'
 import {enableWebhook} from '../server/scalency-webhook.js'
@@ -12,6 +13,7 @@ import {refreshShopPage,shopSources} from '../server/shop-refresh.js'
 if(process.env.VERCEL_ENV==='production' && process.env.SCALENCY_API_KEY){
   const db=createClient(process.env.VITE_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})
   const check=r=>{if(r.error)throw Error(r.error.code||'database');return r.data}
+  console.log('Catalogue · anciennes demandes clôturées',JSON.stringify(await resetPendingAllocations(db)))
   const me=await remote('me')
   if(!me.subscription?.active)throw Error('Abonnement Scalency inactif.')
   for(const kind of collections){

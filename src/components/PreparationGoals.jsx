@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
-import {SupplierRules,Shortage} from './SupplierRules'
+import {Shortage} from './SupplierRules'
 import {catalogRequest} from '../lib/api'
 import {parisDay} from '../lib/publications'
 
@@ -39,19 +39,26 @@ export default function PreparationGoals(){
     setActive(rows.length===1?rows[0].account:'all')
     setError('');setErrors({})
     try{
-      const payload=rows.map(row=>({account:row.account,request_id:row.request_id,...(!row.size?{size:sizeOf(row)}:{})}))
-      const report=await catalogRequest('POST',{action:'distribute-today',day:plan.day,accounts:payload})
-      if(mounted.current){
-        const byId=new Map(rows.map(row=>[row.account,row]))
-        const saved={},failed={}
-        for(const result of report){
-          const row=byId.get(result.account)
-          if(result.error)failed[key(row)]=result.error
-          else saved[key(row)]={...result,request_id:row.request_id}
+      for(let offset=0;offset<rows.length;offset+=3){
+        const part=rows.slice(offset,offset+3)
+        const payload=part.map(row=>({account:row.account,request_id:row.request_id,...(!row.size?{size:sizeOf(row)}:{})}))
+        try{
+          const report=await catalogRequest('POST',{action:'distribute-today',day:plan.day,accounts:payload})
+          if(!mounted.current)return
+          const byId=new Map(part.map(row=>[row.account,row]))
+          const saved={},failed={}
+          for(const result of report){
+            const row=byId.get(result.account)
+            if(result.error)failed[key(row)]=result.error
+            else saved[key(row)]={...result,request_id:row.request_id}
+          }
+          setResults(old=>({...old,...saved}));setErrors(old=>({...old,...failed}))
+        }catch(e){
+          if(!mounted.current)return
+          setErrors(old=>({...old,...Object.fromEntries(part.map(row=>[key(row),e.message]))}))
         }
-        setResults(old=>({...old,...saved}));setErrors(failed)
       }
-    }catch(e){if(mounted.current)setErrors(Object.fromEntries(rows.map(row=>[key(row),e.message])))}
+    }
     finally{
       if(mounted.current){await refresh();if(mounted.current)setActive('')}
       running.current=false
@@ -62,23 +69,17 @@ export default function PreparationGoals(){
       <div className="sh-day-buttons"><button type="button" className="sh-secondary" disabled={!!active||refreshing} onClick={refresh} aria-label="Actualiser le planning">Actualiser</button>
       <button type="button" className="sh-primary" disabled={!!active||!fresh||!eligible.length} onClick={()=>assign(eligible)}>
         {active?'Répartition en cours…':'Répartir pour tous'}{!active&&eligible.length>0&&' · '+eligible.reduce((n,a)=>n+Math.min(250,a.needed),0)}</button></div></div>
-    <SupplierRules/>
     {error&&<p role="alert">{error}</p>}
     {plan?.sync_delayed&&<p className="sh-warning">Synchronisation Scalency retardée. Les quantités utilisent le dernier planning disponible.</p>}
     {!plan&&!error&&<p role="status">Lecture du planning…</p>}
     {plan&&!accounts.length&&<p>Aucun compte actif disponible.</p>}
     {!!accounts.length&&<div className="sh-day-scroll"><table className="sh-day-table"><thead><tr><th>Compte</th><th>Taille</th><th>À ajouter</th><th><span className="sr-only">Action</span></th></tr></thead>
       <tbody>{accounts.map(a=>{
-        const result=results[key(a)],lots=a.shortage||[],lot=result?.lot||a.latest_lot
-        const last=lots.find(order=>order.lot===result?.lot)
+        const result=results[key(a)],lots=a.shortage||[],lot=result?.assigned?result.lot:a.latest_lot
         return <tr key={a.account}><th scope="row"><a href={preparationLink(a.account)}>{a.login}</a>
           {(a.pending>0||a.drafts>0||a.waiting>0)&&<small>{[a.pending>0&&a.pending+' à préparer',a.drafts>0&&a.drafts+' en brouillon',a.waiting>0&&a.waiting+' en attente d’attribution'].filter(Boolean).join(' · ')}</small>}
-          {result&&(last||!result.missing)&&<small role="status">{last?'Demande enregistrée · '+last.missing+' à compléter':result.assigned+' attribué'+(result.assigned>1?'s':'')+' lors de la dernière répartition'}</small>}
-          {a.blocked>0&&<small>{[a.blocked>(a.held||0)&&(a.blocked-(a.held||0))+' à remplacer',a.held>0&&a.held+' en pause avec photos ou brouillon conservés'].filter(Boolean).join(' · ')}</small>}
-          {lots.map(order=><Shortage key={order.lot} order={order}>
-            <div className="sh-day-actions"><a href={preparationLink(a.account,order.lot)}>Suivre ce lot →</a>
-              {order.day===plan.day&&<button type="button" disabled={!!active||!fresh} onClick={()=>assign([{...a,request_id:order.lot}])}>Reprendre ce lot</button>}
-            </div></Shortage>)}
+          {result&&<small role="status">{result.assigned} article{result.assigned>1?'s':''} attribué{result.assigned>1?'s':''}{result.missing>0?' · '+result.missing+' place'+(result.missing>1?'s':'')+' non pourvue'+(result.missing>1?'s':''):''}</small>}
+          {result?.missing>0&&<Shortage order={result}/>}
           {errors[key(a)]&&<small role="alert">{errors[key(a)]}</small>}</th>
           <td>{a.size?<span className="sh-default-size">{a.size}</span>:a.needed>0?<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder="Taille" value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>:<span>—</span>}</td>
           <td><strong className={'sh-amount'+(a.needed?'':' sh-zero')}>{a.needed}</strong></td>

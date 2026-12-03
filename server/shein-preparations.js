@@ -12,22 +12,14 @@ import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 import {allocationDetail} from './preparation-allocation.js'
-import {dayOrderPrefix,pendingLots,todayInParis} from './preparation-day.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
 async function pendingQueue(db){
   const rows=await pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,created_at').is('submitted_at',null).order('created_at').order('id'))
   const active=await activePreparationRows(db,rows)
-  const assessments=await preparationEligibility(db,active)
-  const ready=[],blocked=[],counts=new Map(),paused=new Map()
-  for(const row of active){
-    const reason=assessments.get(row)?.reason
-    const totals=reason?paused:counts
-    totals.set(row.account,(totals.get(row.account)||0)+1)
-    if(reason)blocked.push(row)
-    else ready.push(row)
-  }
-  return {ready,blocked,counts,paused}
+  const counts=new Map()
+  for(const row of active)counts.set(row.account,(counts.get(row.account)||0)+1)
+  return {ready:active,blocked:[],counts,paused:new Map()}
 }
 const queueColumns='id,account,sku,size_label,submitted_at,product:catalog_products(title,photo_url,first_photo:photos->>0)'
 export async function preparationGoals(db,user){
@@ -66,9 +58,7 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   if(!selected)return {groups,rows:[],total:0,submitted:0,blocked:0,account:null}
   const lot=orderId?await allocationDetail(db,selected,orderId):null
   const ids=lot?.ids
-  const requests=stage!=='pending'?[]:lot?[lot.entry]:await pages(()=>db.from('scalency_settings').select('id,value')
-    .like('id',dayOrderPrefix+'%').eq('value->>account',selected).eq('value->>status','pending').order('id'))
-  const waitingLots=pendingLots(requests,todayInParis())
+  const waitingLots=[]
   const allowed=new Set(ids),scoped=r=>r.account===selected&&(!ids||allowed.has(r.id))
   const pending=queue.ready.filter(scoped),blocked=queue.blocked.filter(scoped).length
   if(ids){

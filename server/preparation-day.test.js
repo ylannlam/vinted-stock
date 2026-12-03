@@ -4,7 +4,7 @@ import {createClient} from '@supabase/supabase-js'
 import {accountDay,dayInputs,todayInParis} from './preparation-day.js'
 import {replacementId} from './preparation-eligibility.js'
 
-test('le quota compte seulement les tâches fournisseur éligibles et ne double pas une tâche devenue brouillon',async()=>{
+test('le quota compte les attributions existantes et ne double pas une tâche devenue brouillon',async()=>{
   const now=new Date().toISOString(),day=todayInParis(),account='test-account'
   const id=n=>'11111111-2222-4333-8444-'+String(n).padStart(12,'0')
   function product(n){
@@ -47,28 +47,12 @@ test('le quota compte seulement les tâches fournisseur éligibles et ne double 
   }}})
   const inputs=await dayInputs(db,day,account)
   const plan=await accountDay(db,inputs,account)
-  assert.equal(plan.pending,1)
-  assert.equal(plan.drafts,3)
-  assert.equal(plan.blocked,5)
-  assert.equal(plan.held,3)
-  assert.equal(plan.checking,1)
-  assert.equal(plan.needed,5)
-  assert.deepEqual(inputs.blockedTasks.get(account),[id(103),id(106)])
-  // The original selection recovers once SHEIN returns its size. Its assigned replacement owns the place.
-  products.push(product(7))
-  tasks[2].size_label='L'
+  assert.equal(plan.pending,5)
+  assert.equal(plan.drafts,4)
+  assert.equal(plan.needed,3)
   tasks.push({...task(7),id:replacementId(tasks[2].id)})
   const restored=await accountDay(db,await dayInputs(db,day,account),account)
-  assert.equal(restored.pending,2)
-  assert.equal(restored.blocked,4)
-  assert.equal(restored.held,3)
-  assert.equal(restored.needed,4)
-  products[1].last_checked_at=products[1].sizes[0].price_observed_at=now
-  products[1].sizes[0].price_record={first:1000,at:now}
-  const confirmed=await dayInputs(db,day,account)
-  const final=await accountDay(db,confirmed,account)
-  assert.equal(final.checking,0)
-  assert.equal(final.held,2)
-  assert.equal(final.needed,5)
-  assert.deepEqual(confirmed.blockedTasks.get(account),[id(102),id(106)])
+  assert.equal(restored.pending,5)
+  assert.equal(restored.blocked,0)
+  assert.equal(restored.needed,3)
 })

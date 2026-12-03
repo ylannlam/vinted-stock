@@ -4,7 +4,6 @@ import { availabilityLabels, isStale, missingProductFields, observationChange, s
 import { safeUrl } from '../lib/fulfillment'
 import CollectionReceipts from './CollectionReceipts'
 import SheinRobot from './SheinRobot'
-import {ProductExclusion} from './SupplierRules'
 import {PreparationGoals} from './SheinPreparations'
 import CollectionManager from './CollectionManager'
 import TrackingPeriod from './TrackingPeriod'
@@ -22,6 +21,32 @@ const button = 'border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white hov
 const primary = 'rounded-lg px-4 py-2 text-sm font-medium bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-40'
 const money = value => value == null ? 'Non relevé' : new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(Number(value))
 const date = value => value ? new Date(value).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}) : 'Aucun relevé'
+
+function AllocationFilters({request,close,onSaved}){
+  const [values,setValues]=useState(null),[error,setError]=useState(''),[saving,setSaving]=useState(false)
+  useEffect(()=>{
+    let live=true
+    request('GET',undefined,'?view=allocation-filters').then(r=>{
+      if(live)setValues({maxPrice:r.maxPrice??'',maxRise:r.maxRise??''})
+    }).catch(e=>{if(live)setError(e.message)})
+    return ()=>{live=false}
+  },[request])
+  async function save(e){
+    e.preventDefault();setSaving(true);setError('')
+    try{await request('POST',{action:'save-allocation-filters',filters:values});onSaved()}
+    catch(e){setError(e.message);setSaving(false)}
+  }
+  return <Dialog title="Filtres de répartition" close={close} busy={saving}>
+    {error&&<p role="alert">{error}</p>}
+    {values?<form onSubmit={save} className="space-y-4">
+      <p>Ces limites s’appliquent aux robes. Laisse un champ vide pour désactiver son filtre.</p>
+      {[['maxPrice','Prix d’achat maximum (€)'],['maxRise','Hausse maximum depuis le premier prix enregistré (%)']].map(([key,label])=>
+        <label key={key} className="block text-sm font-medium">{label}<input className={input} type="number" step="0.01" min="0" placeholder="Sans limite" value={values[key]} onChange={e=>setValues({...values,[key]:e.target.value})}/></label>)}
+      <p className="text-sm text-gray-600">Le calcul utilise les prix SHEIN enregistrés. Si un prix nécessaire au filtre manque, la robe est écartée pour cette répartition.</p>
+      <button className={primary} disabled={saving}>{saving?'Enregistrement…':'Enregistrer'}</button>
+    </form>:!error&&<p role="status">Chargement…</p>}
+  </Dialog>
+}
 
 function Dialog({ title, close, busy, children }) {
   const ref = useRef(null)
@@ -70,6 +95,7 @@ function SkuRow({group,data,isAdmin,busy,onLink,onHistory}) {
 export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequest,collectorRequest=defaultCollectorRequest,collectorBridge,onPreparePhoto,onCreateListing}) {
   const [goalsOpen,setGoalsOpen]=useState(false)
   const [data,setData]=useCachedState(request,'manual-supplier-catalog',{products:[],items:[],links:[],sales:[],posted:[],pricing:null,library_ready:false}), [tab,setTab]=useState('added')
+  const [filtersOpen,setFiltersOpen]=useState(false)
   const [category,setCategory]=useState('all'),[pricingOpen,setPricingOpen]=useState(false)
   const [search,setSearch]=useState(''), [filter,setFilter]=useState('all'), [page,setPage]=useState(0)
   const [busy,setBusy]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('')
@@ -232,6 +258,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-bold">Catalogue fournisseur</h1>
       <div className="flex flex-wrap gap-2">
+        {isAdmin&&<button type="button" className={button} aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}>Filtres de répartition</button>}
         {isAdmin&&data.library_ready&&<button type="button" className={button} aria-expanded={pricingOpen} onClick={()=>setPricingOpen(!pricingOpen)}>Grille tarifaire</button>}
         <button type="button" className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button>
         <button type="button" className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>{
@@ -244,6 +271,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     <details className="rounded-2xl border border-slate-200 bg-white [&[open]>summary]:border-b"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-teal-800">Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
     {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition du jour</summary>{goalsOpen&&<PreparationGoals/>}</details>}
+    {filtersOpen&&<AllocationFilters request={request} close={()=>setFiltersOpen(false)} onSaved={()=>{setFiltersOpen(false);setNotice('Filtres de répartition enregistrés.')}}/>}
     {pricingOpen&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPricingOpen(false)}/>}
     {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
     {notice&&<p role="status" className="text-sm text-teal-800">{notice} {progress}</p>}
@@ -273,7 +301,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
       {tab!=='bestsellers'&&pages>1&&<div className="flex justify-between items-center text-xs text-gray-500"><span>{visible.length} {productView||tab==='posted'?'articles':'SKU'} · Page {currentPage+1}/{pages}</span><div className="flex gap-2"><button className={button} disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>Précédente</button><button className={button} disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>Suivante</button></div></div>}
 
     </>}
-    {details&&<Dialog key="product" title={details.title} close={()=>setDetails(null)} busy={busy}><ScalencyRelations entity="product" id={details.id}/>{isAdmin&&<ProductExclusion product={details.supplier_sku?details:{...details,supplier_sku:productSkus(details).length===1?productSkus(details)[0]:''}}/>}<ProductDetails onRefresh={isAdmin?()=>run(()=>rereadProduct(details)):undefined} refreshing={busy} progress={following?.reference===details.supplier_url?progress:''} onPreparePhoto={isAdmin&&onPreparePhoto?()=>{setDetails(null);onPreparePhoto({type:'catalog',id:details.id,title:details.title,photo_url:details.photo_url,sku:details.supplier_sku})}:undefined} product={data.products.find(p=>p.id===details.id)||details} items={data.items.filter(i=>data.links.some(l=>l.sku===i.sku&&l.product_id===details.id))}/><div className="flex flex-wrap gap-2 border-t pt-4"><button disabled={busy} className={button} onClick={()=>{const product=details;setDetails(null);run(()=>showHistory(product))}}>Historique des prix</button></div></Dialog>}
+    {details&&<Dialog key="product" title={details.title} close={()=>setDetails(null)} busy={busy}><ScalencyRelations entity="product" id={details.id}/><ProductDetails onRefresh={isAdmin?()=>run(()=>rereadProduct(details)):undefined} refreshing={busy} progress={following?.reference===details.supplier_url?progress:''} onPreparePhoto={isAdmin&&onPreparePhoto?()=>{setDetails(null);onPreparePhoto({type:'catalog',id:details.id,title:details.title,photo_url:details.photo_url,sku:details.supplier_sku})}:undefined} product={data.products.find(p=>p.id===details.id)||details} items={data.items.filter(i=>data.links.some(l=>l.sku===i.sku&&l.product_id===details.id))}/><div className="flex flex-wrap gap-2 border-t pt-4"><button disabled={busy} className={button} onClick={()=>{const product=details;setDetails(null);run(()=>showHistory(product))}}>Historique des prix</button></div></Dialog>}
     {editing&&<Dialog title="Vérifier le relevé Shein" close={closeDraft} busy={busy}><form onSubmit={e=>{e.preventDefault();run(saveObservation)}} className="space-y-4">
       <p className="text-sm text-gray-500">Vérifie la fiche ouverte sur Shein. Un prix illisible reste vide ; il ne devient jamais zéro.</p>
       <div className="grid sm:grid-cols-2 gap-3">{[['supplier_url','Lien complet de la fiche Shein',2000],['title','Nom du produit',500],['supplier_sku','SKU affiché sur Shein',200],['price','Prix affiché (€)',30],['size','Taille observée',80],['color','Couleur observée',100]].map(([key,label,max])=><label key={key} className="text-xs text-gray-600">{label}<input className={`${input} mt-1`} required={['title','supplier_url'].includes(key)} inputMode={key==='price'?'decimal':undefined} maxLength={max} value={editing[key]} onChange={e=>setEditing({...editing,[key]:e.target.value,confirmed:false})}/></label>)}

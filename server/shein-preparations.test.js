@@ -30,7 +30,7 @@ test('les deux files de photos sont paginées et comptées pour le compte sélec
  assert.equal(pending.account,'a')
  assert.deepEqual(pending.groups.map(g=>[g.remote_id,g.count]),[['a',0],['b',0]])
  assert.deepEqual([pending.total,pending.submitted],[0,25])
- assert.deepEqual(pending.waitingLots.map(lot=>[lot.lot,lot.assigned,lot.missing,lot.attempted]),[['waiting',0,2,false]])
+ assert.deepEqual(pending.waitingLots,[])
  const done=await preparationList(db,'a',1,'submitted','owner')
  assert.equal(done.rows[0].account,'a')
  assert.equal(done.rows[0].can_open_draft,true)

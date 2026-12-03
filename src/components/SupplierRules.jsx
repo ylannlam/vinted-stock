@@ -6,16 +6,17 @@ import {parisDay} from '../lib/publications'
 
 export function Shortage({order,children}){
   if(!order?.missing)return null
+  const labels={...reasonLabels,max_price:'Prix maximum dépassé',max_rise:'Hausse maximum dépassée',missing_price:'Prix d’achat manquant',missing_history:'Premier prix comparable manquant'}
   const counts=new Map()
   for(const item of order.reasons?.unverified||[]){
     if(item.detail&&item.detail!==reasonLabels.unverified)counts.set(item.detail,(counts.get(item.detail)||0)+1)
   }
   const diagnostics=[...counts].sort((a,b)=>b[1]-a[1])
   const truncated=(order.skipped?.unverified||0)>(order.reasons?.unverified?.length||0)
-  return <details className="sh-shortage"><summary>{order.assigned} attribué{order.assigned>1?'s':''} · {order.missing} à compléter{order.size&&' · '+order.size}
+  return <details className="sh-shortage"><summary>{order.assigned} attribué{order.assigned>1?'s':''} · {order.missing} place{order.missing>1?'s':''} non pourvue{order.missing>1?'s':''}{order.size&&' · '+order.size}
     {order.assigned===0&&diagnostics.length>0&&<small>{diagnostics[0][0]} · {truncated&&'au moins '}{diagnostics[0][1]} fiche{diagnostics[0][1]>1?'s':''}</small>}</summary>
-    {Object.entries(order.skipped||{}).filter(([,n])=>n>0).map(([key,n])=><details key={key}><summary>{reasonLabels[key]||key} · {n}</summary>
-      <ul>{(order.reasons?.[key]||[]).map((p,i)=><li key={i}><code>{p.sku}</code>{p.detail&&p.detail!==reasonLabels[key]?' · '+p.detail:''}</li>)}</ul>
+    {Object.entries(order.skipped||{}).filter(([,n])=>n>0).map(([key,n])=><details key={key}><summary>{labels[key]||key} · {n}</summary>
+      <ul>{(order.reasons?.[key]||[]).map((p,i)=><li key={i}><code>{p.sku}</code>{p.detail&&p.detail!==labels[key]?' · '+p.detail:''}</li>)}</ul>
       {n>(order.reasons?.[key]?.length||0)&&<small>{n-(order.reasons?.[key]?.length||0)} autres références</small>}</details>)}
     {order.refresh_failed&&<small role="alert">La demande de vérification des fiches a échoué. La répartition sera retentée au prochain passage du robot.</small>}
     {!Object.values(order.skipped||{}).some(Boolean)&&<small>{order.attempted===false?'Demande enregistrée. Premier passage en attente.':'Catalogue insuffisant pour compléter la demande.'}</small>}

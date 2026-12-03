@@ -53,7 +53,7 @@ function fixture(){
   return {state,db}
 }
 
-test('un même relevé SHEIN gouverne la répartition, les photos déjà attribuées et l’envoi à Scalency',async()=>{
+test('la répartition directe utilise ses filtres et la publication conserve son contrôle de prix',async()=>{
   const browser=await chromium.launch({channel:process.env.TEST_PACKET_BROWSER||'chrome',headless:true})
   try{
     const page=await browser.newPage()
@@ -82,9 +82,10 @@ test('un même relevé SHEIN gouverne la répartition, les photos déjà attribu
     }
     async function verify(reason){
       const product=state.product
-      const pool=allocationPool([product],[],'L',now)
-      assert.equal(pool.pool.length,reason?0:1)
-      if(reason)assert.equal(pool.skipped[reason],1)
+      const pool=allocationPool([product],[],'L')
+      assert.equal(pool.pool.length,1)
+      const limited=allocationPool([product],[],'L',{maxPrice:25,maxRise:null})
+      assert.equal(limited.pool.length,product.sizes[1].price>25?0:1)
       assert.equal(assessPreparation(task,new Map([[productId,product]]),now).reason||null,reason)
       const info=await taskDetails(db,task.id,false)
       assert.equal(info.rule_reason,reason)
@@ -102,13 +103,13 @@ test('un même relevé SHEIN gouverne la répartition, les photos déjà attribu
     await verify(null)
     await save(24.5,25.01,now-20000)
     await verify('ceiling')
-    assert.equal(allocationPool([state.product],[],'M',now).pool.length,1)
+    assert.equal(allocationPool([state.product],[],'M').pool.length,1)
     await save(19.99,25,now-15000)
     await verify('spread')
     await save(20,25,now-10000)
     await verify(null)
     state.product.sizes[1].price_observed_at=new Date(now-3*hour).toISOString()
-    assert.equal(allocationPool([state.product],[],'L',now).pool.length,1)
+    assert.equal(allocationPool([state.product],[],'L').pool.length,1)
     assert.equal((await taskDetails(db,task.id,false)).verified_purchase_price,25)
     await assert.rejects(guardSupplierSend(db,{fields:{sku,size_text:'L',price:54.90}},{product:state.product}),/Envoi en pause/)
     const oldQuote=new Date(now-4*hour-60000).toISOString()

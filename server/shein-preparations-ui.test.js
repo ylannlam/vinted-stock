@@ -14,8 +14,6 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  const row={id:'robe-b',sku:'SKU-B',account:'b',size_label:'L',product}
  let saved=false,blocked=false,retrying=false
  const pendingId='22222222-2222-4222-8222-222222222222'
- const waitingLot={lot:pendingId,day:parisDay(),size:'L',assigned:0,missing:5,skipped:{already:7,unverified:20},
-   reasons:{unverified:Array.from({length:20},(_,i)=>({sku:'SKU-'+i,detail:'Prix en euros de L non relevé'}))}}
  const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
  const draft={status:'review',title:'Robe bleue taille L',description:bio,missing:['Catégorie Vinted']}
  globalThis.preparationRequest=async(method,body,query)=>{
@@ -23,7 +21,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
      assert.equal(body.day,parisDay())
      if(retrying){
        assert.deepEqual(body.accounts,[{account:'b',request_id:pendingId}])
-       return [{account:'b',assigned:0,missing:5,lot:pendingId}]
+       return [{account:'b',assigned:0,missing:5,lot:pendingId,skipped:{max_price:20}}]
      }
      assert.deepEqual(body.accounts,[{account:'b',request_id:'11111111-1111-4111-8111-111111111111'}])
      return [{account:'b',assigned:14,quantity:14,missing:0,lot:body.accounts[0].request_id}]
@@ -31,14 +29,14 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    if(method==='POST'){assert.equal(body.id,row.id);saved=true;return draft}
    const q=new URLSearchParams(query)
    if(retrying&&q.get('view')==='daily-goals')return {day:parisDay(),accounts:[
-     {account:'b',login:'Beta',size:'L',needed:0,pending:1,drafts:0,waiting:5,shortage:[waitingLot],latest_lot:pendingId,request_id:'33333333-3333-4333-8333-333333333333'}]}
+     {account:'b',login:'Beta',size:'L',needed:5,pending:1,drafts:0,waiting:0,shortage:[],request_id:pendingId}]}
    if(q.get('view')==='daily-goals')return {day:parisDay(),accounts:[
      {account:'a',login:'Alpha',size:'S',needed:0,pending:1,drafts:0,waiting:0},
      {account:'b',login:'Beta',size:'L',needed:14,pending:0,drafts:0,waiting:0,request_id:'11111111-1111-4111-8111-111111111111'}]}
    if(q.get('view')==='task')return {product,sku:row.sku,size:row.size_label,price:42,verified_purchase_price:blocked?null:25,rule_reason:blocked?'ceiling':null,rule_warning:blocked?'Prix de 26 € supérieur au plafond de 25 €':null,draft:saved?draft:null,measures:[{name:'Buste',value:'98 cm'}]}
    const account=q.get('account')||'a',submitted=q.get('stage')==='submitted'
    const rows=account==='b'&&submitted===saved&&(submitted||!blocked)?[{...row,submitted_at:saved?'2026-12-01':null,draft_status:saved?'review':null}]:[]
-   return {account,groups:[{remote_id:'a',login:'Alpha',count:0},{remote_id:'b',login:'Beta',count:saved||blocked?0:1}],rows,blocked:account==='a'?2:Number(blocked),total:rows.length,submitted:saved?1:0,waitingLots:retrying?[waitingLot]:[]}
+   return {account,groups:[{remote_id:'a',login:'Alpha',count:0},{remote_id:'b',login:'Beta',count:saved||blocked?0:1}],rows,blocked:account==='a'?2:Number(blocked),total:rows.length,submitted:saved?1:0,waitingLots:[]}
  }
  const {act,createElement}=require('react'),{createRoot}=require('react-dom/client'),root=createRoot(document.getElementById('root'))
  const props=e=>e[Object.keys(e).find(k=>k.startsWith('__reactProps$'))]
@@ -93,19 +91,16 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    assert.equal(document.querySelector('input[type=number]'),null)
    assert.match(button('Répartir pour tous').textContent,/14/)
    await act(async()=>button('Répartir pour tous').click())
-   assert.match(document.body.textContent,/14 attribués/)
+   assert.match(document.body.textContent,/14 articles attribués/)
    assert.match([...document.querySelectorAll('a')].find(a=>a.textContent==='Ouvrir le lot →').getAttribute('href'),/^#alicia\/preparations\?account=b&lot=[a-f0-9-]{36}$/)
    retrying=true
    await act(async()=>button('Actualiser').click())
-   assert.equal(button('Répartir pour tous').disabled,true)
-   assert.equal([...document.querySelectorAll('a')].find(a=>a.textContent.startsWith('Voir les articles du compte')).getAttribute('href'),'#alicia/preparations?account=b')
-   await act(async()=>button('Reprendre ce lot').click())
-   assert.match(document.body.textContent,/Demande enregistrée · 5 à compléter/)
+   assert.equal(button('Répartir pour tous').disabled,false)
+   await act(async()=>button('Répartir pour tous').click())
+   assert.match(document.body.textContent,/5 places non pourvues/)
+   assert.match(document.body.textContent,/Prix maximum dépassé/)
    await act(async()=>root.render(createElement(mod.exports.default,{initialAccount:'b'})))
-   assert.match(document.body.textContent,/Répartitions en attente/)
-   assert.match(document.body.textContent,/Prix ou fiche à revérifier · 20/)
-   assert.match(document.querySelector('.sh-shortage > summary').textContent,/Prix en euros de L non relevé · 20 fiches/)
-   assert.doesNotMatch(document.body.textContent,/Tous les articles de ce compte sont à jour/)
+   assert.doesNotMatch(document.body.textContent,/Répartitions en attente/)
 
  }finally{
    await act(async()=>root.unmount())

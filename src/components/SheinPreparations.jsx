@@ -57,7 +57,7 @@ function AccountResources({id}){
     {resources.front&&<><h4>Vue de face</h4><p>{resources.front}</p></>}{resources.back&&<><h4>Vue de dos</h4><p>{resources.back}</p></>}
     {!resources.front&&!resources.back&&!resources.background&&<p>Aucun fond ou prompt enregistré pour ce compte.</p>}</>}</details>
 }
-function Task({row,login,tray,onLock,onSaved,onNext,watchSince,priceRevision,onPriceChecked,retained}){
+function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked,retained}){
   const [info,setInfo]=useState(null),[loadError,setLoadError]=useState(''),[revision,setRevision]=useState(0),[receipt,setReceipt]=useState(null)
   const [price,setPrice]=useState(tray.price??''),[busy,setBusy]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState('')
   const [importing,setImporting]=useState(false),[checkMessage,setCheckMessage]=useState('')
@@ -76,12 +76,6 @@ function Task({row,login,tray,onLock,onSaved,onNext,watchSince,priceRevision,onP
     const timer=setTimeout(()=>setRevision(n=>n+1),6000)
     return ()=>clearTimeout(timer)
   },[receipt?.status,revision])
-  useEffect(()=>{
-    if(watchSince===undefined||!info||Date.parse(info.product.last_checked_at)>(Date.parse(watchSince)||0))return
-    const timer=setInterval(()=>setRevision(n=>n+1),15000)
-    const stop=setTimeout(()=>clearInterval(timer),180000)
-    return ()=>{clearInterval(timer);clearTimeout(stop)}
-  },[watchSince,info?.product.last_checked_at,!!info])
   async function recheck(){
     if(manualCheck.current)return
     const control=new AbortController()
@@ -176,16 +170,6 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     return ()=>{window.removeEventListener('dragover',guard);window.removeEventListener('drop',guard)}
   },[])
   const trays=useRef(new Map())
-  const [lotCheck,setLotCheck]=useState(null)
-  const pendingLot=stage==='pending'&&order&&list?.requestOrder===order&&list?.requestAccount===account&&(list?.order?.pending>0||list?.order?.blocked>0)
-  useEffect(()=>{
-    if(!pendingLot)return
-    let current=true
-    post('refresh-preparation-lot',{account,lot:order}).then(r=>{if(current)setLotCheck({order,account,...r})})
-      .catch(()=>{if(current)setLotCheck({order,account,error:'Le contrôle anticipé des prix n’a pas pu démarrer.'})})
-    return ()=>{current=false}
-  },[account,order,!!pendingLot])
-  const activeCheck=order&&lotCheck?.order===order&&lotCheck?.account===account?lotCheck:null
   const waiting=stage==='pending'&&(list?.waitingLots?.length>0||list?.blocked>0||!!order&&list?.order?.assigned<list?.order?.requested)
   useEffect(()=>{
     let timer
@@ -240,11 +224,9 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     </section>}
     {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} requestPriceCheck={requestPriceCheck} readPriceCheck={readPriceCheck}
       onTaskChecked={()=>setRevision(n=>n+1)}/>}
-    {activeCheck?.error&&<p role="status">{activeCheck.error}</p>}
-    {!!Object.keys(activeCheck?.watching||{}).length&&stage==='pending'&&<p role="status" className="text-sm">Contrôle anticipé demandé pour les prix du lot à actualiser.</p>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='pending'&&list.blocked>0&&<p className="sh-notice" role="status">{list.blocked} {list.blocked>1?'articles hors de la file':'article hors de la file'} · critères SHEIN non remplis ou prix à confirmer.</p>}
-    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'La répartition attend des articles éligibles.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
+    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'Aucun autre article attribué dans cette répartition.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
     {row&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
       <div className="sh-queue-head"><h2>{stage==='pending'?'File du compte':'Articles traités'}</h2><span>{list.total}</span>
@@ -254,7 +236,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
         {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
         <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
-    </aside><Task key={trayKey(row)} row={row} login={login} watchSince={activeCheck?.watching?.[row.id]} priceRevision={revision} onPriceChecked={()=>setRevision(n=>n+1)}
+    </aside><Task key={trayKey(row)} row={row} login={login} priceRevision={revision} onPriceChecked={()=>setRevision(n=>n+1)}
       tray={trays.current.get(trayKey(row))} retained={retained} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
   </main>
 }
