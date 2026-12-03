@@ -1,7 +1,12 @@
 // Isolated content script. A job belongs to the new tab created by the extension.
 // The worker will not release a job or its images to an unrelated ChatGPT tab.
 (() => {
-  const editorSelector = '#prompt-textarea, main [role="textbox"][contenteditable="true"], main form textarea'
+  const editorSelectors = [
+    '#prompt-textarea[contenteditable="true"], #prompt-textarea [contenteditable="true"]',
+    'main .ProseMirror[contenteditable="true"], form .ProseMirror[contenteditable="true"], [data-type="unified-composer"] [contenteditable="true"]',
+    'main [role="textbox"][contenteditable="true"], main form [contenteditable="true"]',
+    'textarea#prompt-textarea, main form textarea',
+  ]
   const sendSelector = 'button[data-testid="send-button"], button[aria-label="Envoyer"], button[aria-label="Envoyer le prompt"], button[aria-label="Send prompt"], button#composer-submit-button:not([data-testid*="stop"]):not([data-testid*="speech"]):not([data-testid*="voice"])'
   const mediaTypes = {jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif'}
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -9,8 +14,17 @@
   const selectVisible = (root, selector) => [...root.querySelectorAll(selector)].filter(visible)
   const normalize = value => String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   const newChat = () => location.origin === 'https://chatgpt.com' && /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(location.pathname)
-  const editor = () => selectVisible(document, editorSelector).find(el =>
-    (el.isContentEditable || el.tagName === 'TEXTAREA') && !el.disabled && !el.readOnly && el.getAttribute('aria-disabled') !== 'true')
+  function editor() {
+    for (const selector of editorSelectors) {
+      const edit = selectVisible(document, selector).find(el => {
+        const bounds = el.getBoundingClientRect()
+        return (el.isContentEditable || el.tagName === 'TEXTAREA') && !el.disabled && !el.readOnly &&
+          !el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]') &&
+          bounds.width > 2 && bounds.height > 2 && getComputedStyle(el).opacity !== '0'
+      })
+      if (edit) return edit
+    }
+  }
 
   async function message(action, fields = {}) {
     const response = await chrome.runtime.sendMessage({type: 'chat', action, ...fields})
@@ -21,7 +35,9 @@
   function composer() {
     const edit = newChat() && editor()
     if (!edit) throw Error('Rouvre la préparation dans un nouveau chat.')
-    const root = edit.closest('form, [data-type="unified-composer"]') || edit.closest('main')
+    const form = edit.closest('form')
+    const holder = edit.closest('[data-type="unified-composer"], [data-testid="composer-container"], [data-testid="composer"]')
+    const root = holder?.contains(form) ? holder : form || holder || edit.closest('#thread-bottom-container, main')
     if (!root) throw Error('La zone de message ChatGPT est indisponible.')
     return {edit, root}
   }
@@ -31,9 +47,6 @@
     return [el.getAttribute('aria-label'), el.title, el.innerText, ...[...el.querySelectorAll('span')].filter(visible).map(s => s.innerText)]
       .filter(Boolean).map(normalize)
   }
-  const controls = 'button:not([type="submit"]), [role="button"]'
-  const levels = {extra: /^(?:tres elevee?|extra[ -]?high)$/, high: /^(?:elevee?|high)$/}
-  const anyLevel = /^(?:tres elevee?|extra[ -]?high|high|elevee?|low|faible|medium|moyenne?|standard|light|extended|thinking|reflexion)$/
   const hasLabel = (el, pattern) => labels(el).some(s => pattern.test(s))
   const safeClick = el => {
     // Buttons default to submitting their containing form unless explicitly typed.
@@ -62,60 +75,28 @@
     if (selected(work) && !await until(() => !selected(work), 2000)) throw Error('Choisis Chat en haut de cet onglet pour préparer cet article.')
   }
 
-  async function sliderLevel(slider, desired, opener) {
-    const min = Number(slider.getAttribute('aria-valuemin') ?? slider.min ?? 0)
-    const max = Number(slider.getAttribute('aria-valuemax') ?? slider.max ?? NaN)
-    const step = Number(slider.getAttribute('step') || 1)
-    const steps = (max - min) / step
-    if (!Number.isInteger(steps) || steps < 1 || steps > 12) return false
-    const native = slider.matches('input[type="range"]')
-    const initial = Number(native ? slider.value : slider.getAttribute('aria-valuenow'))
-    function move(index) {
-      if (native) {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, String(min + index * step))
-        slider.dispatchEvent(new Event('input', {bubbles: true}))
-        slider.dispatchEvent(new Event('change', {bubbles: true}))
-      } else {
-        slider.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, cancelable: true, key: index === 0 ? 'Home' : 'ArrowRight'}))
-      }
-    }
-    for (let i = 0; i <= steps && visible(slider); i++) {
-      move(i)
-      await wait(100)
-      if (desired.test(normalize(slider.getAttribute('aria-valuetext'))) || hasLabel(opener, desired)) return true
-    }
-    // Restore the original position if ChatGPT did not expose identifiable labels.
-    const restore = (initial - min) / step
-    if (visible(slider) && Number.isInteger(restore) && restore >= 0 && restore <= steps) {
-      if (native) move(restore)
-      else for (let i = 0; i <= restore; i++) move(i)
-    }
-    return false
-  }
-
-  async function selectLevel(mode) {
-    const desired = levels[mode]
-    const buttons = () => selectVisible(composer().root, controls)
-    const confirmed = () => buttons().some(el => hasLabel(el, desired))
-    if (confirmed()) return true
-    const opener = buttons().find(el => hasLabel(el, anyLevel) || labels(el).some(s => /thinking (time|effort)|(?:temps|niveau) de reflexion/.test(s)))
-    if (!opener || !safeClick(opener)) return false
-    const choice = await until(() => {
-      const options = selectVisible(document, '[role="menuitemradio"], [role="menuitem"], [role="radio"], [role="option"], [role="menu"] button, [role="listbox"] button')
-      return options.find(el => hasLabel(el, desired)) || selectVisible(document, '[role="slider"], input[type="range"]')[0]
-    }, 1400)
-    if (choice?.matches('[role="slider"], input[type="range"]')) {
-      await sliderLevel(choice, desired, opener)
-    } else if (choice) {
-      safeClick(choice)
-    }
-    if (opener.matches('[aria-expanded="true"], [data-state="open"]')) safeClick(opener)
-    return Boolean(await until(confirmed, 1500))
-  }
-
   const fileLabel = /\b\d{2,3}-(?:fond|robe)\.(?:png|jpe?g|gif|webp)\b/i
-  const filePreview = '[data-testid*="file-thumbnail"], [data-testid*="attachment-thumbnail"], [data-testid="composer-file-preview"], img[src^="blob:"], img[src*="/estuary/content"]'
-  function attachments(root) {
+  const filePreview = '[data-testid*="file-thumbnail"], [data-testid*="attachment-thumbnail"], [data-testid="composer-file-preview"], [data-testid="composer-file-attachment"]'
+  const imageURL = img => img.currentSrc || img.getAttribute('src') || ''
+  const removesFile = el => /^(?:remove|delete|supprimer|retirer)(?:$| (?:file|image|attachment|uploaded|le fichier|ce fichier|l.image|la piece|la photo|l.annexe|cette image|cette photo|cette piece)\b)/.test(normalize(
+    el.getAttribute('aria-label') || el.title || el.getAttribute('data-testid')?.replaceAll('-', ' ') || el.innerText))
+  function imageTile(img, root, baseline) {
+    if (img.closest('[contenteditable="true"], [role="textbox"], [role="menu"], [role="listbox"]')) return false
+    const src = imageURL(img)
+    if (!src || /(?:avatar|profil(?:e)? picture|photo de profil|\blogo\b)/.test(normalize([src, img.alt, img.className].join(' ')))) return false
+    if (img.closest(filePreview) || /^(?:blob:)|\/(?:estuary\/content|backend-api\/(?:files|attachments))(?:\/|\?|$)/i.test(src)) return true
+    // On compact tiles the remove control may be hidden until hover. Inspect its
+    // label without clicking or hovering. Stop before reaching a group containing several files.
+    for (let tile = img.parentElement; tile && tile !== root && tile.querySelectorAll('img').length === 1; tile = tile.parentElement) {
+      if (tile.querySelector('[contenteditable], textarea')) break
+      if ([...tile.querySelectorAll('button, [role="button"]')].some(removesFile)) return true
+    }
+    // Some views only add an unnamed, opaque HTTPS thumbnail. Decorative images
+    // already rendered before this transfer are excluded, even if React remounts them.
+    const bounds = img.getBoundingClientRect()
+    return baseline && !baseline.has(src) && /^https:\/\//.test(src) && bounds.width >= 32 && bounds.height >= 32
+  }
+  function attachments(root, baseline) {
     const named = new Set()
     // Walk in DOM order even when some previews expose names through text and others
     // through accessibility labels. Text from the prompt must never count as a file.
@@ -131,12 +112,12 @@
       const name = label?.match(fileLabel)?.[0]
       if (name && visible(element)) named.add(name.toLowerCase())
     }
-    const previews = selectVisible(root, filePreview)
+    const previews = selectVisible(root, filePreview + ', img').filter(el => el.tagName !== 'IMG' || imageTile(el, root, baseline))
     const count = previews.filter(el => !previews.some(other => other !== el && other.contains(el))).length
-    const removers = selectVisible(root, 'button').filter(el => /remove (?:file|image|attachment)|(?:supprimer|retirer) (?:le fichier|l.image|la piece|la photo)/.test(normalize(
-      [el.title, el.getAttribute('aria-label'), el.getAttribute('data-testid')?.replaceAll('-', ' ')].join(' '))))
-    const busy = selectVisible(root, '[role="progressbar"], [aria-busy="true"], [data-testid*="uploading"]').length > 0
-    return {count: Math.max(count, removers.length, named.size), names: [...named], busy}
+    const removers = selectVisible(root, 'button, [role="button"]').filter(removesFile)
+    const busy = root.getAttribute('aria-busy') === 'true' || selectVisible(root, '[role="progressbar"], [aria-busy="true"], [data-testid*="uploading"]').length > 0
+    const images = previews.filter(el => el.tagName === 'IMG')
+    return {count: Math.max(count, removers.length, named.size), names: [...named], media: images.map(imageURL), images, busy}
   }
   function expectedFiles(snapshot, names) {
     // Some ChatGPT versions display unnamed thumbnails. Sequential insertions must each
@@ -149,9 +130,15 @@
     }
     return snapshot.count === names.length && !snapshot.busy
   }
-  function emptyWithFiles(names) {
+  function samePreviousImages(before, after) {
+    if (!before || after.names.length === after.count) return true
+    // Opaque thumbnails have no filename. A new thumbnail must follow the
+    // previous ones. React can replace a node or change a blob URL after upload.
+    return before.media.every((src, index) => src === after.media[index] || before.images[index] === after.images[index])
+  }
+  function emptyDraft() {
     const {edit, root} = composer()
-    if (textOf(edit).trim() || !expectedFiles(attachments(root), names)) {
+    if (promptText(textOf(edit)) || !expectedFiles(attachments(root), [])) {
       throw Error('Le contenu de cet onglet a changé. Vérifie le brouillon avant de reprendre.')
     }
     return {edit, root}
@@ -190,22 +177,136 @@
     if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw Error('La photo est vide ou dépasse 20 Mo.')
     return new File([bytes], String(index + 1).padStart(2, '0') + (index ? '-robe.' : '-fond.') + raw.ext, {type: mediaTypes[raw.ext]})
   }
-  function writePrompt(edit, prompt) {
+  async function writePrompt(edit, prompt) {
     if (edit.tagName === 'TEXTAREA') {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(edit, prompt)
     } else {
       edit.focus({preventScroll: true})
+      const range = document.createRange()
+      range.selectNodeContents(edit.querySelector('p') || edit)
+      range.collapse(true)
+      const selection = document.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
       const clipboardData = new DataTransfer()
       clipboardData.setData('text/plain', prompt)
       // Rich text editors such as ProseMirror consume paste events in their own model.
-      edit.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData}))
-      if (textOf(edit).trim()) return
+      const handled = !edit.dispatchEvent(new ClipboardEvent('paste', {bubbles: true, cancelable: true, clipboardData}))
+      if (handled) { await wait(100); return }
+      if (!edit.isConnected || textOf(edit).trim()) return
       if (edit.contains(document.activeElement) && document.execCommand('insertText', false, prompt) && textOf(edit).trim()) return
+      if (!edit.isConnected) return
       edit.innerText = prompt
     }
     edit.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertFromPaste', data: prompt}))
   }
-  const promptText = value => value.replace(/\r\n?/g, '\n').replace(/\n(?:[ \t]*\n)+/g, '\n').trim()
+  const promptText = value => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').replace(/[\u200b\ufeff]/g, '').replace(/\n(?:[ \t]*\n)+/g, '\n').trim()
+  const recovery = 'Tu peux relancer cette robe depuis Stock Vinted.'
+  function watchDraft(prompt) {
+    const expected = promptText(prompt)
+    let writing = false, userEdited = false
+    const listener = event => {
+      if (!event.isTrusted || writing) return
+      const el = event.target
+      if (event.type === 'click') {
+        if (el?.closest?.(sendSelector)) userEdited = true
+      } else if (editor()?.contains(el)) userEdited = true
+    }
+    const events = ['beforeinput', 'input', 'click']
+    for (const type of events) document.addEventListener(type, listener, true)
+    async function ensure() {
+      let writes = 0
+      for (;;) {
+        if (!newChat()) throw Error('Cet onglet a changé de conversation. Vérifie le brouillon de la robe.')
+        const edit = editor() || await until(() => newChat() && editor(), 2500)
+        if (!edit) throw Error('La zone de message a disparu. ' + recovery)
+        if (userEdited) throw Error('Le brouillon a été modifié dans ChatGPT. Vérifie tes saisies avant de continuer.')
+        const actual = promptText(textOf(edit))
+        if (actual === expected) return composer()
+        if (actual) throw Error('Le texte présent dans ChatGPT diffère du prompt. Vérifie le brouillon. ' + recovery)
+        // A selected file can remount the rich editor. Restore only an empty
+        // editor while no human has edited this draft, and verify what was inserted.
+        if (++writes > 4) throw Error('ChatGPT ne conserve pas le prompt dans la zone de message. ' + recovery)
+        writing = true
+        try { await writePrompt(edit, prompt) } finally { writing = false }
+        await wait(100)
+      }
+    }
+    return {ensure, userEdited: () => userEdited, stop: () => {for (const type of events) document.removeEventListener(type, listener, true)}}
+  }
+
+  function sendButton(root) {
+    const buttons = selectVisible(root, sendSelector).filter(button => {
+      if (button.disabled || button.getAttribute('aria-disabled') === 'true') return false
+      const kind = normalize([button.getAttribute('data-testid'), button.getAttribute('aria-label'), button.title].join(' '))
+      if (/stop|arreter|voice|vocal|dict[ea]|speech|microphone/.test(kind)) return false
+      return button.getAttribute('data-testid') === 'send-button' || /(?:^|\s)(?:send|envoyer)(?:\s|$)/.test(kind) ||
+        (button.id === 'composer-submit-button' && !!button.querySelector('[data-icon="arrow-up"], [data-icon="send"]'))
+    })
+    return buttons.length === 1 ? buttons[0] : null
+  }
+  function unobstructed(button) {
+    let rect = button.getBoundingClientRect()
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    if (x < 0 || y < 0 || x >= document.documentElement.clientWidth || y >= document.documentElement.clientHeight) {
+      button.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'})
+      rect = button.getBoundingClientRect()
+    }
+    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    return !!top && button.contains(top)
+  }
+  const userTurn = '[data-message-author-role="user"]'
+  const stopButton = 'button[data-testid="stop-button"], button[aria-label="Stop generating"], button[aria-label="Arrêter la génération"]'
+  function sendSnapshot(draft, job, names, baseline, previous) {
+    if (!newChat() || draft.userEdited() || !editor()) return null
+    const {root, edit} = composer()
+    const files = attachments(root, baseline)
+    if (promptText(textOf(edit)) !== promptText(job.prompt) || !expectedFiles(files, names) || !samePreviousImages(previous, files)) return null
+    const button = sendButton(root)
+    if (!button || !unobstructed(button) || selectVisible(document, stopButton).length) return null
+    return {button, edit, files: JSON.stringify([files.names, files.media])}
+  }
+  async function submitOnce(draft, job, names, baseline, previous) {
+    if (!job.autoSend) throw Error('Envoi automatique indisponible pour cette demande. Actualise Stock Vinted et relance la robe.')
+    await draft.ensure()
+    let state = await until(() => sendSnapshot(draft, job, names, baseline, previous), 12000, 200)
+    if (!state) throw Error('Envoi suspendu : ChatGPT ne confirme pas le brouillon complet ou le bouton Envoyer. ' + recovery)
+    const effort = globalThis.stockVintedPhotoLevel
+    if (!effort?.confirmed(job.mode, state.edit)) {
+      try { await effort?.select(job.mode, state.edit) } catch { /* Report the final visible level below. */ }
+      await draft.ensure()
+      state = sendSnapshot(draft, job, names, baseline, previous)
+      if (!state || !effort?.confirmed(job.mode, state.edit)) {
+        const level = job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
+        throw Error('Niveau « ' + level + ' » non confirmé. Le brouillon a été conservé. ' + recovery)
+      }
+    }
+    // This transaction rechecks the price on Stock Vinted and reserves a single
+    // submission for this article. Never retry a reservation or a click here.
+    if (await message('before-send') !== true) throw Error('Autorisation d’envoi indisponible. Le brouillon a été conservé.')
+    const final = sendSnapshot(draft, job, names, baseline, previous)
+    if (!final || state.files !== final.files || !effort.confirmed(job.mode, final.edit)) {
+      throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
+    }
+    const turnsBefore = new Set(document.querySelectorAll(userTurn))
+    const sku = job.prompt.match(/Référence de suivi\s*:\s*([^\n]+?)\.\s*Ne pas inscrire/i)?.[1]?.trim()
+    const expected = promptText(job.prompt)
+    final.button.click()
+    const acknowledged = await until(() => {
+      if (location.origin !== 'https://chatgpt.com') return false
+      const matchingTurn = [...document.querySelectorAll(userTurn)].some(turn => {
+        if (turnsBefore.has(turn)) return false
+        const actual = promptText(turn.innerText || '')
+        return actual && (actual.includes(expected) || (sku && actual.includes('Référence de suivi : ' + sku + '.')))
+      })
+      if (matchingTurn) return true
+      // The stop button was absent before the click. The emptied composer and
+      // a *new* generation together acknowledge the submission, including a fast route change.
+      const current = editor()
+      return selectVisible(document, stopButton).length && (current ? !promptText(textOf(current)) : /^\/(?:[a-z]{2}\/)?c\//.test(location.pathname))
+    }, 25000, 200)
+    if (!acknowledged) throw Error('Clic effectué, mais ChatGPT n’a pas confirmé la réception. Vérifie la conversation avant de relancer.')
+  }
 
   async function start() {
     if (window !== window.top || !newChat()) return
@@ -220,39 +321,47 @@
     if (!newChat() || !editor()) return
     const job = await message('claim')
     if (!job) return
-    let touched = false
+    let touched = false, draft
     try {
-      if (!levels[job.mode] || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
-      emptyWithFiles([])
+      if (!['extra', 'high'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
+      emptyDraft()
+      // Reading image zero makes Stock Vinted confirm the price for this size.
+      // Do not change the mode, add a file or write the prompt before it succeeds.
+      let firstFile = makeFile(await message('photo', {index: 0}), 0)
+      emptyDraft()
       await standardChat()
-      emptyWithFiles([])
-      const levelConfirmed = await selectLevel(job.mode)
+      const {edit} = emptyDraft()
+      try { await globalThis.stockVintedPhotoLevel?.select(job.mode, edit) } catch { /* Preserve the draft and check the final displayed level below. */ }
+      const clean = emptyDraft()
+      const baseline = new Set(selectVisible(clean.root, 'img').map(imageURL))
+      draft = watchDraft(job.prompt)
+      touched = true
+      await draft.ensure()
       const names = []
+      let previous
       for (let index = 0; index < job.count; index++) {
         await message('progress', {state: 'running', text: 'Ajout de la photo ' + (index + 1) + ' sur ' + job.count + '.'})
-        const file = makeFile(await message('photo', {index}), index)
-        const {edit, root} = emptyWithFiles(names)
-        touched = true
-        attach(edit, root, file)
+        const file = index === 0 ? firstFile : makeFile(await message('photo', {index}), index)
+        firstFile = null
+        const current = await draft.ensure()
+        const before = attachments(current.root, baseline)
+        if (!expectedFiles(before, names) || !samePreviousImages(previous, before)) throw Error('Les pièces jointes de ce brouillon ont changé. Vérifie leur ordre dans ChatGPT.')
+        attach(current.edit, current.root, file)
         names.push(file.name)
-        const loaded = await until(() => expectedFiles(attachments(composer().root), names), 60000, 250)
-        if (!loaded) throw Error('ChatGPT n’a pas confirmé le chargement de ' + file.name + '. Vérifie les pièces jointes dans cet onglet.')
+        const deadline = Date.now() + 60000
+        for (;;) {
+          const current = await draft.ensure()
+          const after = attachments(current.root, baseline)
+          if (expectedFiles(after, names) && samePreviousImages(before, after)) { previous = after; break }
+          if (Date.now() >= deadline) throw Error('ChatGPT n’a pas confirmé le chargement de ' + file.name + '. Vérifie les pièces jointes dans cet onglet.')
+          await wait(250)
+        }
       }
-      const {edit} = emptyWithFiles(names)
-      writePrompt(edit, job.prompt)
-      const ready = await until(() => {
-        const {edit, root} = composer()
-        return promptText(textOf(edit)) === promptText(job.prompt) && expectedFiles(attachments(root), names) &&
-          selectVisible(root, sendSelector).some(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true')
-      }, 15000, 250)
-      if (!ready) throw Error('Vérifie le prompt, les photos et le bouton Envoyer dans cet onglet.')
-      const correctMode = levelConfirmed && selectVisible(composer().root, controls).some(el => hasLabel(el, levels[job.mode]))
-      const level = job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
-      const text = correctMode ? 'Brouillon prêt. Clique sur Envoyer dans ChatGPT.' : 'Photos et prompt prêts. Sélectionne « ' + level + ' », puis clique sur Envoyer dans ChatGPT.'
-      await message('progress', {state: 'prepared', text})
+      await submitOnce(draft, job, names, baseline, previous)
+      await message('progress', {state: 'sent', text: 'Envoyé à ChatGPT.'})
     } catch (error) {
       await message('progress', {state: touched ? 'check' : 'error', text: String(error.message || 'Préparation interrompue.').slice(0, 500)})
-    }
+    } finally { draft?.stop() }
   }
   start().catch(() => {}) // The source tab or the extension may have been closed.
 })()

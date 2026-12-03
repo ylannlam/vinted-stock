@@ -1,6 +1,11 @@
 const stockOrigin = 'https://vinted-stock.vercel.app'
 const chatOrigin = 'https://chatgpt.com'
 const sessionKey = 'stockVintedPhotoJobs'
+const receiptKey = id => 'photo-send:' + id
+const receiptText = {
+  check: 'Vérifie le chat avant d’autoriser un nouvel envoi.',
+  sent: 'Demande de génération envoyée à ChatGPT.',
+}
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 const idle = {state: 'ready', text: ''}
 let jobs
@@ -36,11 +41,30 @@ function release(job) {
   if (job.token) messageSource(job, {type: 'end-photo', token: job.token}).catch(() => {})
 }
 
+// Only the state and time of a potential send persist across browser restarts.
+const readReceipt = async id => (await chrome.storage.local.get(receiptKey(id)))[receiptKey(id)]
+const writeReceipt = (id, state) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now()}})
+
 async function finish(id, job, state, text) {
+  if (state === 'check' || state === 'sent') {
+    const receipt = await readReceipt(id)
+    if (receipt?.state === 'sent' && state !== 'sent') {state = 'sent'; text = receiptText.sent}
+    if (receipt?.state !== state) await writeReceipt(id, state)
+  }
   const status = {state, text}
   await save(id, status)
   release(job)
   return status
+}
+
+async function reconcile(id, receipt) {
+  const job = jobs[id]
+  if (!receipt) return job
+  if (receipt.state === 'sending' && job?.authorized && Date.now() - receipt.at < 120000) return job
+  const state = receipt.state === 'sent' ? 'sent' : 'check'
+  if (job?.state === state) return job
+  if (job?.state === 'running') return finish(id, job, state, receiptText[state])
+  return {state, text: receiptText[state]}
 }
 
 async function interrupt(id, job, message) {
@@ -55,27 +79,32 @@ async function stockRequest(req, sender) {
         await interrupt(id, job, 'La page Stock Vinted a été rechargée. Vérifie le chat avant de reprendre.')
       }
     }
-    return Object.fromEntries(req.ids.map(id => [id, publicStatus(jobs[id])]))
+    const receipts = await chrome.storage.local.get(req.ids.map(receiptKey))
+    const result = {}
+    for (const id of req.ids) result[id] = publicStatus(await reconcile(id, receipts[receiptKey(id)]))
+    return result
   }
   if (!uuid(req?.id)) throw Error('Identifiant de robe incorrect.')
-  const job = jobs[req.id]
+  if (req.action === 'run' && req.autoSend !== true) throw Error('Actualise Stock Vinted pour autoriser l’envoi automatique.')
+  const job = await reconcile(req.id, await readReceipt(req.id))
   if (req.action === 'reset') {
     if (job?.state === 'running') throw Error('Ferme le chat de cette robe pour interrompre sa préparation.')
     await save(req.id, null)
+    await chrome.storage.local.remove(receiptKey(req.id))
     return idle
   }
   if (req.action !== 'run' || !uuid(req.token) || !['high', 'extra'].includes(req.mode) ||
       !Number.isInteger(req.count) || req.count < 2 || req.count > 200 ||
       typeof req.prompt !== 'string' || !req.prompt.trim() || req.prompt.length > 100000) throw Error('Données de préparation incorrectes.')
   const source = {sourceTab: sender.tab.id, sourceDocument: sender.documentId, token: req.token}
-  if (job && job.state !== 'error') {
+  if (job && !['error', 'blocked'].includes(job.state)) {
     if (job.token !== req.token) release(source)
     return publicStatus(job)
   }
   if (Object.values(jobs).filter(j => j.state === 'running').length >= 4) throw Error('Quatre chats sont déjà en préparation.')
   // Even a claim received during tabs.create waits for this transaction to persist the association.
   const tab = await chrome.tabs.create({url: chatOrigin + '/', active: false, windowId: sender.tab.windowId})
-  const assigned = {...source, tab: tab.id, mode: req.mode, count: req.count, prompt: req.prompt,
+  const assigned = {...source, tab: tab.id, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
     state: 'running', text: 'Ouvre le chat si une connexion ou une vérification est demandée.'}
   try {
     await save(req.id, assigned)
@@ -90,13 +119,14 @@ function assignedTo(tab) {
   return Object.entries(jobs).find(([, job]) => job.state === 'running' && job.tab === tab)
 }
 
-async function chatRequest(req, sender) {
+async function chatRequest(req, sender, afterClick) {
   const assignment = assignedTo(sender.tab.id)
   if (!assignment) {
     if (req.action === 'claim') return null
     throw Error('Ce chat n’a plus de préparation en cours.')
   }
   const [id, job] = assignment
+  if (afterClick && !job.authorized) throw Error('Aucun envoi autorisé dans ce document.')
   if (req.action === 'claim') {
     if (job.claimedBy) {
       if (job.claimedBy !== sender.documentId) {
@@ -105,15 +135,21 @@ async function chatRequest(req, sender) {
       return null
     }
     await save(id, {...job, claimedBy: sender.documentId, text: 'Préparation du brouillon ChatGPT.'})
-    return {id, mode: job.mode, count: job.count, prompt: job.prompt}
+    return {id, autoSend: job.autoSend === true, mode: job.mode, count: job.count, prompt: job.prompt}
   }
   if (job.claimedBy !== sender.documentId) throw Error('Ce document n’a pas reçu cette robe.')
+  if (req.action === 'before-send') {
+    if (job.autoSend !== true || job.authorized || await readReceipt(id)) throw Error('Cet envoi est déjà réservé ou à vérifier.')
+    return {id, job}
+  }
   if (req.action === 'photo') {
     if (!Number.isInteger(req.index) || req.index < 0 || req.index >= job.count) throw Error('Indice de photo incorrect.')
     return {id, job}
   }
-  if (req.action !== 'progress' || !['running', 'prepared', 'error', 'check'].includes(req.state) ||
+  if (req.action !== 'progress' || !['running', 'prepared', 'error', 'check', 'sent', 'blocked'].includes(req.state) ||
       typeof req.text !== 'string' || !req.text.trim() || req.text.length > 600) throw Error('État de préparation incorrect.')
+  if (req.state === 'sent' && (!job.authorized || (await readReceipt(id))?.state !== 'sending')) throw Error('Cet onglet n’a pas reçu l’autorisation d’envoi.')
+  if (job.authorized && !['sent', 'check'].includes(req.state)) return finish(id, job, 'check', receiptText.check)
   if (req.state !== 'running') return finish(id, job, req.state, req.text)
   const next = {...job, text: req.text}
   await save(id, next)
@@ -126,11 +162,31 @@ async function handle(req, sender) {
   const {origin, pathname} = new URL(sender.url)
   if (origin === stockOrigin && req?.type === 'stock') return transaction(() => stockRequest(req.request, sender))
   if (origin !== chatOrigin || req?.type !== 'chat') throw Error('Origine non autorisée.')
-  if (pathname !== '/') {
+  const home = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(pathname)
+  // A submitted message may change the URL of the same ChatGPT document before its confirmation reaches us.
+  const afterClick = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?c\/[\w-]+\/?$/i.test(pathname) &&
+    req.action === 'progress' && ['sent', 'check'].includes(req.state)
+  if (!home && !afterClick) {
     if (req.action === 'claim') return null
     throw Error('Utilise le nouveau chat ouvert pour cette robe.')
   }
-  const result = await transaction(() => chatRequest(req, sender))
+  const result = await transaction(() => chatRequest(req, sender, afterClick))
+  if (req.action === 'before-send') {
+    const {id, job} = result
+    const validation = await messageSource(job, {type: 'confirm-send', token: job.token})
+    if (!validation?.ok || validation.value !== true) throw Error(validation?.error || 'Le prix ou la taille n’a pas été confirmé avant l’envoi.')
+    return transaction(async () => {
+      const current = jobs[id]
+      if (current?.state !== 'running' || current.token !== job.token || current.tab !== sender.tab.id ||
+          current.claimedBy !== sender.documentId || !current.autoSend || current.authorized || await readReceipt(id)) {
+        throw Error('Cette autorisation d’envoi a expiré ou a déjà été utilisée.')
+      }
+      // The durable lock must exist before the permission to click leaves this worker.
+      await writeReceipt(id, 'sending')
+      await save(id, {...current, authorized: true, text: 'Envoi en cours dans ChatGPT.'})
+      return true
+    })
+  }
   if (req.action !== 'photo') return result
   // A slow image on one account must not block other tabs, their progress, or cleanup.
   const {job, id} = result

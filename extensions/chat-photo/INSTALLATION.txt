@@ -7,10 +7,14 @@ Installation sur le PC d’Alicia
 3. Active le mode développeur. Clique sur « Charger l’extension non empaquetée » et sélectionne le dossier qui contient manifest.json.
 4. Actualise Stock Vinted puis ouvre Espace Alicia > Articles à préparer. Connecte-toi à ChatGPT dans ce même profil de navigateur.
 
-Préparer les photos
+Lancer les générations
 
-Sélectionne jusqu’à quatre articles. Garde Stock Vinted ouvert pendant le transfert. Chaque robe a son propre onglet ChatGPT. Le fond du compte vient en premier, suivi des photos de la robe. Le prompt reprend les consignes du compte et le SKU.
+Dans Stock Vinted, sélectionne jusqu’à quatre articles et clique sur « Lancer » pour autoriser l’envoi de chaque demande à ChatGPT. Garde la page de préparation et les chats ouverts jusqu’à la fin des envois.
 
-Dans chaque onglet, vérifie les pièces jointes, le prompt et le niveau de réflexion, puis clique sur Envoyer. Lorsque les images sont prêtes, glisse-les depuis Images dans la fiche de la robe sur Stock Vinted.
+L’extension ouvre un chat par robe, règle le niveau de réflexion choisi et écrit le prompt du compte avec le SKU. Elle joint le fond en premier, puis les photos de la robe dans l’ordre du catalogue. Elle vérifie le contenu et le prix de la taille avant de cliquer sur Envoyer. Lorsque les images sont prêtes, glisse-les depuis Images dans la fiche de la robe sur Stock Vinted.
 
-Si ChatGPT te demande de te connecter ou de confirmer que tu es humain, termine cette étape toi-même. Si un chat contient déjà des photos ou du texte, vérifie-le avant de relancer la préparation de la robe.
+Si ChatGPT te demande de te connecter ou de confirmer que tu es humain, termine cette étape dans le navigateur. Si Stock Vinted affiche « Envoi à vérifier », ouvre le chat de la robe avant d’autoriser une nouvelle tentative. Un envoi peut avoir abouti même si le navigateur a perdu sa confirmation.
+
+Mettre à jour cette extension
+
+Extrais la nouvelle archive dans le même dossier que lors de l’installation et remplace les anciens fichiers. Dans chrome://extensions ou edge://extensions, clique sur la flèche d’actualisation de l’extension Stock Vinted. Actualise ensuite Stock Vinted pour utiliser la nouvelle version.

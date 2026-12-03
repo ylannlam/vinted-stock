@@ -6,16 +6,17 @@
   const channel = 'stock-vinted-photo-v1'
   const pending = new Map()
   const tellSite = (type, data = {}) => window.postMessage({channel, from: 'extension', type, ...data}, origin)
+  const announce = () => tellSite('available', {version: chrome.runtime.getManifest().version})
   const uuid = value => typeof value === 'string' && /^[a-f0-9-]{36}$/i.test(value)
 
   window.addEventListener('message', async event => {
     const data = event.data
     if (event.source !== window || event.origin !== origin || data?.channel !== channel || data.from !== 'site') return
-    if (data.type === 'discover') { tellSite('available'); return }
+    if (data.type === 'discover') { announce(); return }
     if (!uuid(data.callId)) return
-    if (data.type === 'image-result') {
+    if (data.type === 'image-result' || data.type === 'confirm-result') {
       const callback = pending.get(data.callId)
-      if (callback) callback(data.ok ? {ok: true, value: data.value} : {ok: false, error: data.error})
+      if (callback?.type === data.type) callback.finish(data.ok ? {ok: true, value: data.value} : {ok: false, error: data.error})
       return
     }
     if (data.type !== 'request' || !['run', 'status', 'reset'].includes(data.request?.action)) return
@@ -35,17 +36,18 @@
       respond({ok: true})
       return
     }
-    if (message.type !== 'read-photo' || !Number.isInteger(message.index) || message.index < 0 || message.index >= 200) return
+    const confirming = message.type === 'confirm-send'
+    if (!confirming && (message.type !== 'read-photo' || !Number.isInteger(message.index) || message.index < 0 || message.index >= 200)) return
     const callId = crypto.randomUUID()
     const finish = result => {
       clearTimeout(timer)
       pending.delete(callId)
       respond(result)
     }
-    const timer = setTimeout(() => finish({ok: false, error: 'Le site n’a pas pu lire la photo à temps.'}), 90000)
-    pending.set(callId, finish)
-    tellSite('image', {callId, token: message.token, index: message.index})
+    const timer = setTimeout(() => finish({ok: false, error: confirming?'Le site n’a pas pu confirmer le prix à temps.':'Le site n’a pas pu lire la photo à temps.'}), confirming?30000:90000)
+    pending.set(callId, {type: confirming?'confirm-result':'image-result', finish})
+    tellSite(confirming?'confirm':'image', {callId, token: message.token, index: message.index})
     return true
   })
-  tellSite('available')
+  announce()
 })()

@@ -109,5 +109,11 @@ test('quatre transferts du site au chat, avec ordre, réglage, isolation et déd
     await page.getByRole('button',{name:'Arrêter l’attente'}).click()
     await page.getByText(/3 attente\(s\) arrêtée\(s\)/).waitFor()
     assert.equal(submissions.length,5)
+    await page.evaluate(()=>window.postMessage({
+      channel:'stock-vinted-photo-v1',from:'extension',type:'available',version:'1.0.1'
+    },location.origin))
+    await page.getByRole('link',{name:/Télécharger la mise à jour/}).waitFor()
+    assert.equal(await page.getByRole('button',{name:/Lancer \d+ générations?/}).isDisabled(),true)
+    assert.equal(submissions.length,5)
   } finally {await browser.close();await rm(dir,{recursive:true,force:true})}
 })

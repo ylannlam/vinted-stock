@@ -1,0 +1,180 @@
+// Runs in the extension's isolated world, alongside chat.js.
+(() => {
+  const visible = el => el?.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const all = (root, selector) => [...root.querySelectorAll(selector)].filter(visible)
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const controls = 'button, [role="button"], [role="combobox"]'
+  const option = '[role="menuitemradio"], [role="menuitem"], [role="option"], [role="radio"], input[type="radio"], label, button, [role="button"]'
+  const popup = '[role="menu"], [role="dialog"], [role="listbox"], [role="radiogroup"], [data-radix-popper-content-wrapper], [popover]:popover-open'
+  const slider = '[role="slider"], input[type="range"]'
+  const editorSelector = '#prompt-textarea[contenteditable="true"], #prompt-textarea [contenteditable="true"], textarea#prompt-textarea, ' +
+    'main .ProseMirror[contenteditable="true"], form .ProseMirror[contenteditable="true"], [data-type="unified-composer"] [contenteditable="true"], ' +
+    'main [role="textbox"][contenteditable="true"], main form [contenteditable="true"], main form textarea'
+  const submit = '[type="submit"], [formaction], [data-testid="send-button"], #composer-submit-button, [aria-label^="Envoyer" i], [aria-label^="Send" i]'
+  const verified = new WeakMap()
+  const normalize = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[-_\s]+/g, ' ').trim()
+  function level(text) {
+    const names = new Set((normalize(text).match(/\b(?:(?:tres|very|extra) (?:high|elevee?|haute?)|high|elevee?|haute?|medium|moyenne?|moyen|low|faible|standard)\b/g) || []).map(s => {
+      if (s.includes(' ')) return 'extra'
+      if (/^(high|eleve|haut)/.test(s)) return 'high'
+      return 'other'
+    }))
+    return names.size === 1 ? [...names][0] : null
+  }
+  function labels(el) {
+    const labelled = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => document.getElementById(id)?.innerText)
+    return [el.getAttribute('aria-valuetext'), el.getAttribute('aria-label'), ...labelled,
+      el.title, ...(el.labels ? [...el.labels].map(l => l.innerText) : []),
+      ...(el.innerText || '').split('\n'), el.value, el.getAttribute('data-value')].filter(Boolean)
+  }
+  function elementLevel(el) {
+    const direct = labels(el).map(level).find(Boolean)
+    if (direct) return direct
+    // Some compact rows put the level in one span and the model name in an adjacent span.
+    return all(el, 'span, strong, small').filter(s => !s.childElementCount).map(s => level(s.innerText)).find(Boolean)
+  }
+  async function until(fn, timeout) {
+    const end = Date.now() + timeout
+    do { const value = fn(); if (value) return value; await wait(70) } while (Date.now() < end)
+    return fn()
+  }
+  function liveEditor(editor) {
+    if (!editor || window !== window.top || location.origin !== 'https://chatgpt.com' ||
+        !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(location.pathname)) return null
+    const usable = el => visible(el) && !el.disabled && !el.readOnly && !el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]')
+    if (editor.matches(editorSelector) && usable(editor)) return editor
+    return all(document, editorSelector).find(usable)
+  }
+  function opener(input) {
+    const editor = liveEditor(input)
+    if (!editor) return null
+    const form = editor.closest('form')
+    const holder = editor.closest('[data-type="unified-composer"], [data-testid="composer-container"], [data-testid="composer"]')
+    const root = holder?.contains(form) ? holder : form || holder || editor.closest('#thread-bottom-container, main')
+    if (!root) return null
+    const candidates = all(root, controls).filter(el => !el.matches(submit) && !el.closest(popup) && !el.disabled && el.getAttribute('aria-disabled') !== 'true')
+    const meaning = /thinking (time|level|effort)|reasoning (level|effort)|(?:niveau|temps|effort) de reflexion|^reflexion$|^thinking$/
+    return candidates.find(el => elementLevel(el)) || candidates.find(el => labels(el).some(s => meaning.test(normalize(s))))
+  }
+  function confirmed(mode, editor) {
+    const trigger = opener(editor)
+    if (!trigger) return false
+    const displayed = elementLevel(trigger)
+    if (displayed) return displayed === mode
+    const proof = verified.get(trigger) || verified.get(liveEditor(editor))
+    return !!proof && proof.mode === mode && proof.label === labels(trigger).join('\n')
+  }
+  // Only an identified level control may be activated. An untyped form button
+  // has submit as its native default action; suppress that action for this click.
+  function activate(el) {
+    if (!visible(el) || el.disabled || el.closest(submit) || el.getAttribute('aria-disabled') === 'true') return false
+    const implicit = el.tagName === 'BUTTON' && el.form && !el.hasAttribute('type')
+    if (el.tagName === 'BUTTON' && el.form && el.type === 'submit' && !implicit) return false
+    if (implicit) el.setAttribute('type', 'button')
+    try {
+      const event = {bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0}
+      el.dispatchEvent(new PointerEvent('pointerdown', {...event, buttons: 1}))
+      el.dispatchEvent(new PointerEvent('pointerup', {...event, buttons: 0}))
+      el.click()
+      return true
+    } finally { if (implicit && el.getAttribute('type') === 'button') el.removeAttribute('type') }
+  }
+  function selected(el) {
+    return el.matches(':checked, [aria-checked="true"], [aria-selected="true"], [aria-pressed="true"], [data-state="checked"], [data-selected="true"]') ||
+      (el.tagName === 'LABEL' && el.control?.checked)
+  }
+  function sliderNumber(el) {
+    const value = el.matches('input') ? el.value : el.getAttribute('aria-valuenow')
+    return value == null || value === '' ? NaN : Number(value)
+  }
+  async function setSlider(el, mode, read) {
+    const native = el.matches('input[type="range"]')
+    const initial = sliderNumber(el)
+    if (!Number.isFinite(initial)) return false
+    const min = Number(el.getAttribute(native ? 'min' : 'aria-valuemin') ?? 0)
+    const max = Number(el.getAttribute(native ? 'max' : 'aria-valuemax') ?? 100)
+    const step = Number(el.getAttribute('step') || 1)
+    function set(value) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(value))
+      el.dispatchEvent(new Event('input', {bubbles: true}))
+      el.dispatchEvent(new Event('change', {bubbles: true}))
+    }
+    function key(k) {
+      const options = {key: k, code: k, bubbles: true, cancelable: true}
+      el.dispatchEvent(new KeyboardEvent('keydown', options))
+      el.dispatchEvent(new KeyboardEvent('keyup', options))
+    }
+    el.focus({preventScroll: true})
+    // Read the displayed label after every step: numeric positions alone do not identify a level.
+    if (native) {
+      const tick = [...(el.list?.options || [])].find(o => level(o.label) === mode)
+      set(tick ? Number(tick.value) : max)
+    }
+    else key('End')
+    for (let turn = 0; turn < 12 && visible(el); turn++) {
+      await wait(100)
+      if (read() === mode) return true
+      const at = sliderNumber(el)
+      if (!Number.isFinite(at) || at <= min) break
+      if (native) set(Math.max(min, at - step))
+      else key('ArrowDown')
+      if (at === sliderNumber(el)) break
+    }
+    if (visible(el)) {
+      if (native) set(initial)
+      else {
+        for (let i = 0; i < 16 && sliderNumber(el) !== initial; i++) {
+          const at = sliderNumber(el)
+          key(at < initial ? 'ArrowUp' : 'ArrowDown')
+          await wait(30)
+          if (at === sliderNumber(el)) break
+        }
+      }
+    }
+    return false
+  }
+  async function select(mode, editor) {
+    if (!['extra', 'high'].includes(mode)) throw Error('Niveau de réflexion inconnu.')
+    const title = mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
+    const manual = () => Error('À côté du champ de message, ouvre le niveau de réflexion, choisis « ' + title + ' » et vérifie le niveau affiché.')
+    if (confirmed(mode, editor)) return true
+    const trigger = opener(editor)
+    if (!trigger) throw manual()
+    const before = new Set(all(document, option + ', ' + slider + ', ' + popup))
+    if (!activate(trigger)) throw manual()
+    function belongs(el) {
+      if (trigger.contains(el) || el.closest(submit)) return false
+      const owners = (trigger.getAttribute('aria-controls') || '').split(/\s+/).filter(Boolean)
+      return owners.some(id => document.getElementById(id)?.contains(el)) || !before.has(el)
+    }
+    const choices = () => all(document, option).filter(belongs)
+    const readSlider = el => {
+      const menu = el.closest(popup) || el.parentElement?.parentElement
+      const value = level(el.getAttribute('aria-valuetext')) || (el.list && level([...el.list.options].find(o => o.value === el.value)?.label))
+      if (value) return value
+      const selectedChoice = choices().find(c => selected(c) && elementLevel(c))
+      if (selectedChoice) return elementLevel(selectedChoice)
+      const displays = menu ? all(menu, 'output, h1, h2, h3, [role="heading"], strong, span, div, p').filter(t =>
+        !t.childElementCount && !t.closest(option + ', [role="slider"]') && !trigger.contains(t)) : []
+      const displayed = new Set(displays.map(t => level(t.innerText)).filter(Boolean))
+      return displayed.size === 1 ? [...displayed][0] : elementLevel(trigger)
+    }
+    const target = await until(() => choices().find(c => elementLevel(c) === mode) || all(document, slider).find(belongs), 1800)
+    let proof = false
+    if (target?.matches(slider)) proof = await setSlider(target, mode, () => readSlider(target))
+    else if (target && activate(target)) {
+      proof = !!await until(() => elementLevel(opener(editor) || trigger) === mode || choices().some(c => selected(c) && elementLevel(c) === mode), 1200)
+    }
+    if (visible(trigger) && (trigger.matches('[aria-expanded="true"], [data-state="open"]') ||
+        (target && visible(target) && belongs(target)))) activate(trigger)
+    const currentTrigger = opener(editor)
+    if (proof && currentTrigger && !elementLevel(currentTrigger)) {
+      const evidence = {mode, label: labels(currentTrigger).join('\n')}
+      verified.set(currentTrigger, evidence)
+      verified.set(liveEditor(editor), evidence)
+    }
+    if (!await until(() => confirmed(mode, editor), 1000)) throw manual()
+    return true
+  }
+  globalThis.stockVintedPhotoLevel = Object.freeze({select, confirmed})
+})()

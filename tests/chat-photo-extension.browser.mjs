@@ -16,19 +16,23 @@ const stock='https://vinted-stock.vercel.app'
 const chat='https://chatgpt.com'
 const hex=data=>createHash('sha256').update(data).digest('hex')
 
-async function siteBundle(){
+async function siteBundle(modern=false){
+  const views=modern?['face','dos','profil','tissu','fermeture']:['face','dos']
   const {outputFiles}=await build({
     stdin:{resolveDir:root,loader:'jsx',contents:`
       import React from 'react'
       import {createRoot} from 'react-dom/client'
       import PhotoRobot from './src/components/PhotoRobot.jsx'
-      const rows=Array.from({length:7},(_,i)=>({id:'c5971cde-a614-49cb-865d-00000000000'+(i+1),sku:'DRESS-'+(i+1),
+      const rows=Array.from({length:${modern?4:7}},(_,i)=>({id:'c5971cde-a614-49cb-865d-00000000000'+(i+1),sku:'DRESS-'+(i+1),
         product:{title:'Robe '+(i+1)},size_label:'L'}))
+      const reads=new Map()
       const getTask=async id=>{
-        const n=id.slice(-1),blocked=n==='6'||(n==='7'&&window.priceChanged)
+        const n=id.slice(-1),count=(reads.get(id)||0)+1
+        reads.set(id,count)
+        const blocked=n==='6'||(n==='7'&&window.priceChanged)||(${modern}&&n==='3'&&count>=3)
         return {size:'L',sku:'DRESS-'+n,rule_reason:blocked?'ceiling':null,rule_warning:blocked?(n==='6'?'Prix trop élevé':'Prix révisé à 27 €'):null,
           verified_purchase_price:blocked?null:21,product:{photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
-          photos:['https://img.ltwebstatic.com/'+n+'-face.png','https://img.ltwebstatic.com/'+n+'-dos.png']}}
+          photos:${JSON.stringify(views)}.map(view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png')}}
       }
       const getResources=async id=>({background:'/compte.png',front:'Vue de face pour '+id.slice(-1),back:'Vue de dos pour '+id.slice(-1)})
       createRoot(document.querySelector('main')).render(<PhotoRobot rows={rows} getTask={getTask} getResources={getResources}/>)
@@ -67,7 +71,14 @@ function composerPage(compact){
       document.querySelector('#gallery').append(chip);
     }
   };
-  document.querySelector('[data-testid=send-button]').onclick=()=>window.actions.sends++;
+  document.querySelector('[data-testid=send-button]').onclick=()=>{
+    window.actions.sends++;
+    window.actions.receipt={prompt:editor.innerText,level:level.textContent,attachments:[...window.actions.attachments]};
+    const bubble=document.createElement('article');bubble.dataset.messageAuthorRole='user';bubble.textContent=editor.innerText;
+    document.querySelector('main').prepend(bubble);
+    const stop=document.createElement('button');stop.dataset.testid='stop-button';stop.textContent='Arrêter';form.append(stop);
+    editor.innerText='';
+  };
   form.addEventListener('submit',e=>{e.preventDefault();window.actions.sends++});
   editor.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey)window.actions.sends++});
   </script>`
@@ -76,10 +87,79 @@ const checkpointPage=`<!doctype html><meta charset="utf-8"><title>Un instant…<
   <main><label><input id="human" type="checkbox">Vérifiez que vous êtes humain.</label></main>
   <script>window.touches=0;document.addEventListener('click',()=>window.touches++,true);</script>`
 
+function modernComposer(savedText,silent){
+  return `<!doctype html><meta charset="utf-8"><style>
+    .ProseMirror{min-height:44px}.tile{display:inline-block}.tile img{width:60px;height:80px}
+    .tile button{display:none}.tile:hover button{display:inline}
+    textarea{position:absolute;opacity:0;width:1px;height:1px;left:-5000px}
+  </style><main><form data-type="unified-composer">
+  <div id="gallery"></div><textarea id="prompt-textarea" aria-hidden="true" tabindex="-1"></textarea>
+  <div id="editor-view"></div><input hidden type="file" multiple accept="image/*">
+  <img src="/account/avatar.png" alt="Profil" width="22" height="22">
+  <button type="button" id="level" aria-haspopup="dialog" aria-expanded="false" aria-label="Temps de réflexion : Medium"><span>Medium</span></button>
+  <button type="button" data-testid="send-button">Envoyer</button></form></main>
+  <section id="effort" role="dialog" aria-label="Temps de réflexion" hidden>
+  <span id="level-title">Medium</span><div tabindex="0" role="slider" aria-label="Temps de réflexion"
+    aria-valuemin="0" aria-valuemax="3" aria-valuenow="1" aria-valuetext="Medium" style="width:160px;height:24px"></div>
+  </section><script>
+    const form=document.querySelector('form'),levels=['Low','Medium','High','Extra High'];
+    const level=document.querySelector('#level'),menu=document.querySelector('#effort'),slider=menu.querySelector('[role=slider]');
+    const scratch=document.querySelector('textarea'),slot=document.querySelector('#editor-view');
+    let state=${JSON.stringify(savedText)},levelIndex=1;
+    window.actions={attachments:[],sends:0,scratchWrites:0,draftUpdates:0};
+    scratch.addEventListener('input',()=>window.actions.scratchWrites++);
+    function renderEditor(){
+      const ed=document.createElement('div');ed.className='ProseMirror';ed.contentEditable='true';ed.dataset.placeholder='Demander à ChatGPT';
+      ed.innerText=state;
+      ed.addEventListener('paste',e=>{
+        e.preventDefault();state=e.clipboardData.getData('text/plain');ed.innerText=state;window.actions.draftUpdates++;
+      });
+      ed.addEventListener('input',()=>{state=ed.innerText;window.actions.draftUpdates++});
+      ed.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey)window.actions.sends++});
+      slot.replaceChildren(ed);
+    }
+    renderEditor();
+    level.onclick=()=>{menu.hidden=!menu.hidden;level.setAttribute('aria-expanded',String(!menu.hidden))};
+    slider.onkeydown=e=>{
+      if(e.key==='Home')levelIndex=0;
+      else if(e.key==='End')levelIndex=3;
+      else if(e.key==='ArrowRight')levelIndex=Math.min(3,levelIndex+1);
+      else if(e.key==='ArrowLeft')levelIndex=Math.max(0,levelIndex-1);
+      else return;
+      slider.setAttribute('aria-valuenow',levelIndex);slider.setAttribute('aria-valuetext',levels[levelIndex]);
+      level.setAttribute('aria-label','Temps de réflexion : '+levels[levelIndex]);
+      level.querySelector('span').textContent=menu.querySelector('span').textContent=levels[levelIndex];
+    };
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'){menu.hidden=true;level.setAttribute('aria-expanded','false')}});
+    form.querySelector('input').onchange=async e=>{
+      for(const file of [...e.target.files]){
+        const prompt=slot.firstChild.innerText;
+        const bytes=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+        const hash=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+        window.actions.attachments.push({name:file.name,prompt,hash});
+        const chip=document.createElement('div');chip.className='tile';
+        const img=document.createElement('img');img.src=location.origin+'/backend-api/files/'+window.actions.attachments.length+'/thumbnail';
+        const remove=document.createElement('button');remove.type='button';remove.setAttribute('aria-label','Retirer ce fichier');remove.textContent='×';
+        chip.append(img,remove);form.querySelector('#gallery').append(chip);
+        if(window.actions.attachments.length===1){state='';renderEditor();}
+      }
+    };
+    document.querySelector('[data-testid=send-button]').onclick=()=>{
+      window.actions.sends++;
+      window.actions.receipt={prompt:slot.firstChild.innerText,level:level.querySelector('span').textContent,files:window.actions.attachments.map(x=>x.name)};
+      if(${silent})return;
+      const message=document.createElement('article');message.dataset.messageAuthorRole='user';message.textContent=state;
+      form.parentNode.insertBefore(message,form);state='';renderEditor();
+      const stop=document.createElement('button');stop.dataset.testid='stop-button';stop.type='button';stop.textContent='Arrêter';form.append(stop);
+    };
+    form.addEventListener('submit',e=>{e.preventDefault();window.actions.sends++});
+  </script>`
+}
+
 // Chrome can start an extension-created tab before Playwright attaches its request handler.
 // Route at DNS level so even its first navigation can only reach the local HTTPS fixture.
-async function localSite(t){
-  const bundle=await siteBundle(),images=new Map()
+async function localSite(t,modern=false){
+  const bundle=await siteBundle(modern),images=new Map()
   function image(name){
     if(!images.has(name)){
       const canvas=createCanvas(8,12),g=canvas.getContext('2d')
@@ -88,7 +168,7 @@ async function localSite(t){
     }
     return images.get(name)
   }
-  const settings={checkpoint:false,compact:false}
+  const settings={checkpoint:false,compact:false,savedText:'',silent:false}
   const tls=generateSelfSignedCertificate()
   const server=createServer(tls,(req,res)=>{
     const url=new URL(req.url,'https://'+req.headers.host)
@@ -96,7 +176,10 @@ async function localSite(t){
     if(url.origin===stock&&url.pathname==='/bundle.js')return send('application/javascript',bundle)
     if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return send('image/png',image(url.pathname))
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
-    if(url.origin===chat)return send('text/html',settings.checkpoint?checkpointPage:composerPage(settings.compact))
+    if(url.origin===chat){
+      if(url.pathname.startsWith('/backend-api/files/')||url.pathname==='/account/avatar.png')return send('image/png',image(url.pathname))
+      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent):composerPage(settings.compact))
+    }
     res.writeHead(404);res.end()
   })
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve))
@@ -116,12 +199,16 @@ test('navigateur sans extension : installation proposée depuis la page de prép
     const page=await browser.newPage()
     await page.goto(stock+'/#alicia/preparations')
     await page.locator('a[href="/downloads/extension-photos-chatgpt.zip"]').waitFor({state:'attached'})
-    assert.equal(await page.getByRole('button',{name:'Préparer 4 chats'}).count(),0)
+    assert.equal(await page.getByRole('button',{name:'Lancer 4 générations'}).count(),0)
+    await page.evaluate(()=>window.postMessage({channel:'stock-vinted-photo-v1',from:'extension',type:'available'},location.origin))
+    await page.getByRole('link',{name:/mise à jour/i}).waitFor()
+    const launch=page.getByRole('button',{name:/^Lancer.*génération/})
+    assert.ok(!(await launch.count())||await launch.isDisabled())
     assert.equal(page.context().pages().length,1)
   }finally{await browser.close()}
 })
 
-test('extension MV3 installée : quatre brouillons dans les bons chats, prix filtrés et envoi manuel', {timeout:140000},async t=>{
+test('extension MV3 : quatre envois uniques dans les bons chats, vérification humaine et prix filtrés', {timeout:140000},async t=>{
   const site=await localSite(t)
   // An empty userDataDir creates a disposable browser profile. Real user cookies are never used.
   const context=await chromium.launchPersistentContext('',{
@@ -137,20 +224,20 @@ test('extension MV3 installée : quatre brouillons dans les bons chats, prix fil
     await unrelated.goto(chat)
     await unrelated.locator('#prompt-textarea').fill('Brouillon personnel')
     await stockPage.goto(stock+'/#alicia/preparations')
-    await stockPage.getByRole('button',{name:'Préparer 4 chats'}).click()
-    await stockPage.getByText(/^4\s*\/\s*4 chats prêts/).waitFor({timeout:70000})
+    await stockPage.getByRole('button',{name:'Lancer 4 générations'}).click()
+    await stockPage.getByText(/^4\s*\/\s*4 envoyés à ChatGPT/).waitFor({timeout:70000})
     const destinations=context.pages().filter(p=>p.url().startsWith(chat+'/')&&p!==unrelated)
     assert.equal(destinations.length,4)
     const verified=[]
     for(const p of destinations){
-      const result=await p.evaluate(()=>({...window.actions,level:document.querySelector('#level').textContent,
-        prompt:document.querySelector('#prompt-textarea').innerText}))
+      const result=await p.evaluate(()=>({...window.actions,...window.actions.receipt}))
       const sku=result.prompt.match(/DRESS-(\d)/)?.[1]
       assert.ok(sku,'le prompt identifie la robe')
       verified.push(sku)
       assert.ok(result.prompt.includes('Vue de face pour '+sku)&&result.prompt.includes('Vue de dos pour '+sku))
       assert.equal(result.level,'Extra High')
-      assert.equal(result.sends,0)
+      assert.equal(result.sends,1)
+      assert.equal(await p.locator('[data-message-author-role=user]').textContent(),result.prompt)
       assert.deepEqual(result.attachments.map(x=>x.name),['01-fond.png','02-robe.png','03-robe.png'])
       assert.deepEqual(result.attachments.map(x=>x.hash),['/compte.png','/'+sku+'-face.png','/'+sku+'-dos.png'].map(p=>hex(site.image(p))))
     }
@@ -159,7 +246,7 @@ test('extension MV3 installée : quatre brouillons dans les bons chats, prix fil
     assert.deepEqual(await unrelated.evaluate(()=>window.actions),{attachments:[],sends:0})
     const total=context.pages().length
     await stockPage.reload()
-    const second=stockPage.getByRole('button',{name:'Préparer 3 chats'})
+    const second=stockPage.getByRole('button',{name:'Lancer 3 générations'})
     await second.waitFor()
     assert.equal(context.pages().length,total)
     // The sixth price is over the cap at selection. The fifth and seventh reach a local checkpoint.
@@ -185,14 +272,95 @@ test('extension MV3 installée : quatre brouillons dans les bons chats, prix fil
     await stockPage.evaluate(()=>{window.priceChanged=true})
     site.settings.checkpoint=false;site.settings.compact=true
     await Promise.all(paused.map(p=>p.reload()))
-    await stockPage.getByText(/^1\s*\/\s*3 chats prêts/).waitFor({timeout:30000})
     await stockPage.getByText(/Prix révisé à 27 €/).first().waitFor()
-    await stockPage.getByText(/Sélectionne « Très élevé \/ Extra High »/).waitFor()
+    await stockPage.getByText(/envoi\(s\) à vérifier dans ChatGPT/).waitFor()
+    assert.match(await stockPage.locator('.sh-robot-result').textContent(),/0\s*\/\s*3 envoyés à ChatGPT/)
     const drafts=await Promise.all(paused.map(p=>p.evaluate(()=>({...window.actions,prompt:document.querySelector('#prompt-textarea').innerText}))))
     const fifth=drafts.find(d=>d.prompt.includes('DRESS-5')),seventh=drafts.find(d=>!d.prompt.trim())
     assert.ok(fifth&&seventh)
     assert.deepEqual(fifth.attachments.map(x=>x.name),['01-fond.png','02-robe.png','03-robe.png'])
     assert.deepEqual(seventh.attachments,[])
     assert.ok(drafts.every(d=>d.sends===0))
+  }finally{await context.close()}
+})
+
+test('éditeur riche : prompt visible, six photos et un seul clic pour la robe admissible', {timeout:110000},async t=>{
+  const site=await localSite(t,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const stockPage=context.pages()[0]
+    await stockPage.goto(stock+'/#alicia/preparations')
+    async function choose(n){
+      await stockPage.locator('.sh-robot-choices input[type=checkbox]:enabled').first().waitFor()
+      for(let index=1;index<=4;index++){
+        const option=stockPage.getByRole('checkbox',{name:new RegExp('Robe '+index)})
+        if(await option.isEnabled() && index!==n && await option.isChecked())await option.uncheck()
+      }
+      await stockPage.getByRole('checkbox',{name:new RegExp('Robe '+n)}).check()
+      const selected=stockPage.getByRole('button',{name:'Lancer 1 génération',exact:true})
+      await selected.waitFor({timeout:3000})
+      return selected
+    }
+    async function checkSummary(pattern){
+      try{
+        await stockPage.waitForFunction(source=>new RegExp(source).test(document.querySelector('.sh-robot-result')?.textContent||''),pattern.source,{timeout:35000})
+      }catch(error){
+        const cards=await stockPage.locator('.sh-robot-choices').innerText()
+        assert.fail(error.message+'\nÉtats du test : '+cards)
+      }
+    }
+    const first=await choose(1)
+    // Two quick calls before the site has a chance to render a disabled button.
+    const [page]=await Promise.all([context.waitForEvent('page'),first.evaluate(button=>{button.click();button.click()})])
+    await page.waitForFunction(()=>window.actions?.attachments.length>0,undefined,{timeout:10000})
+    const firstUpload=await page.evaluate(()=>window.actions.attachments[0])
+    assert.match(firstUpload.prompt,/DRESS-1/,'le premier fichier a été transmis avant que le SKU apparaisse dans l’éditeur visible')
+    await checkSummary(/1\s*\/\s*1 envoyés à ChatGPT/)
+    assert.equal(context.pages().length,2)
+    const report=await page.evaluate(()=>({...window.actions,current:window.actions.receipt.prompt,
+      scratch:document.querySelector('textarea').value,level:window.actions.receipt.level}))
+    assert.equal(report.level,'Extra High')
+    assert.match(report.current,/Vue de face pour 1/)
+    assert.match(report.current,/Vue de dos pour 1/)
+    assert.ok(report.attachments.every(a=>a.prompt===report.current),'le nouveau rendu a gardé le prompt exact')
+    assert.deepEqual(report.attachments.map(x=>x.name),['01-fond.png','02-robe.png','03-robe.png','04-robe.png','05-robe.png','06-robe.png'])
+    const paths=['/compte.png',...['face','dos','profil','tissu','fermeture'].map(view=>'/1-'+view+'.png')]
+    assert.deepEqual(report.attachments.map(x=>x.hash),paths.map(path=>hex(site.image(path))))
+    assert.equal(await page.locator('#gallery img').count(),6)
+    assert.equal(report.sends,1);assert.equal(report.scratch,'');assert.equal(report.scratchWrites,0)
+    assert.equal((report.current.match(/DRESS-1/g)||[]).length,1)
+    assert.deepEqual(report.receipt.files,report.attachments.map(x=>x.name))
+    assert.equal(await page.locator('[data-message-author-role=user]').textContent(),report.current)
+    site.settings.savedText='Texte personnel saisi par Alicia.'
+    const person=await choose(2)
+    const [occupied]=await Promise.all([context.waitForEvent('page'),person.click()])
+    await occupied.locator('.ProseMirror').waitFor()
+    await checkSummary(/en erreur|à vérifier/)
+    assert.equal(await occupied.locator('.ProseMirror').innerText(),site.settings.savedText)
+    const actions=await occupied.evaluate(()=>window.actions)
+    assert.equal(actions.sends,0);assert.equal(actions.draftUpdates,0);assert.deepEqual(actions.attachments,[])
+    assert.equal(context.pages().length,3)
+    site.settings.savedText=''
+    const changed=await choose(3)
+    const [costly]=await Promise.all([context.waitForEvent('page'),changed.click()])
+    await stockPage.getByText(/Prix révisé à 27 €/).first().waitFor()
+    assert.equal(await costly.locator('#gallery img').count(),6)
+    assert.equal(await costly.evaluate(()=>window.actions.sends),0)
+    site.settings.silent=true
+    const uncertain=await choose(4)
+    const [noAck]=await Promise.all([context.waitForEvent('page'),uncertain.click()])
+    await noAck.waitForFunction(()=>window.actions?.sends===1)
+    await checkSummary(/envoi\(s\) à vérifier/)
+    const pageCount=context.pages().length
+    await stockPage.reload()
+    const held=stockPage.getByRole('checkbox',{name:/Robe 4/})
+    const heldCard=stockPage.locator('.sh-robot-choices > div').filter({has:held})
+    await heldCard.getByRole('button',{name:'Autoriser un nouvel envoi'}).waitFor()
+    assert.equal(await held.isDisabled(),true)
+    assert.equal(context.pages().length,pageCount)
+    assert.equal(await noAck.evaluate(()=>window.actions.sends),1)
   }finally{await context.close()}
 })

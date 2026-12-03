@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Stock Vinted – Photos dans ChatGPT",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "minimum_chrome_version": "120",
-  "description": "Prépare jusqu’à quatre brouillons dans ChatGPT avec le fond, les photos et le prompt de chaque robe.",
+  "description": "Lance jusqu’à quatre générations dans ChatGPT avec le fond du compte, les photos et le prompt de chaque robe.",
   "permissions": [
     "storage"
   ],
@@ -25,6 +25,7 @@
         "https://chatgpt.com/*"
       ],
       "js": [
+        "level.js",
         "chat.js"
       ],
       "run_at": "document_idle"

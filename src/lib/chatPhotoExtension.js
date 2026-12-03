@@ -4,7 +4,7 @@ const readers = new Map()
 const requests = new Map()
 const listeners = new Set()
 let started = false
-let available = false
+let installedVersion = null
 
 const post = (type, data = {}) => window.postMessage({channel, from: 'site', type, ...data}, origin)
 
@@ -12,20 +12,24 @@ async function receive(event) {
   const data = event.data
   if (event.source !== window || event.origin !== origin || data?.channel !== channel || data.from !== 'extension') return
   if (data.type === 'available') {
-    available = true
-    listeners.forEach(notify => notify())
+    // The first unpacked release announced its presence without a version.
+    installedVersion = typeof data.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(data.version) ? data.version : '0'
+    listeners.forEach(notify => notify(installedVersion))
   } else if (data.type === 'reply') {
     requests.get(data.callId)?.(data)
   } else if (data.type === 'release') {
     readers.delete(data.token)
-  } else if (data.type === 'image') {
+  } else if (data.type === 'image' || data.type === 'confirm') {
+    const confirming = data.type === 'confirm'
+    const reply = confirming ? 'confirm-result' : 'image-result'
     try {
       const entry = readers.get(data.token)
       if (!entry) throw Error('Le transfert photo a expiré. Reviens dans Articles à préparer.')
-      const value = await entry.read(data.index)
-      post('image-result', {callId: data.callId, ok: true, value})
+      const value = confirming ? await entry.confirm() : await entry.read(data.index)
+      if (readers.get(data.token) !== entry) throw Error('La préparation de cette robe a été interrompue.')
+      post(reply, {callId: data.callId, ok: true, value})
     } catch (error) {
-      post('image-result', {callId: data.callId, ok: false, error: error.message || 'Lecture de la photo impossible.'})
+      post(reply, {callId: data.callId, ok: false, error: error.message || 'Transfert interrompu.'})
     }
   }
 }
@@ -34,13 +38,13 @@ export function watchPhotoExtension(notify) {
   if (typeof window.postMessage !== 'function' || window.location?.origin !== origin) return () => {}
   if (!started) { window.addEventListener('message', receive); started = true }
   listeners.add(notify)
-  if (available) notify()
+  if (installedVersion) notify(installedVersion)
   post('discover')
   return () => listeners.delete(notify)
 }
 
-export function registerExtensionPhotos(token, id, read) {
-  const entry = {id, read, running: false}
+export function registerExtensionPhotos(token, id, read, confirm) {
+  const entry = {id, read, confirm, running: false}
   readers.set(token, entry)
   return {started: () => { entry.running = true }, release: () => readers.delete(token)}
 }
@@ -60,7 +64,7 @@ export function requestPhotoExtension(request) {
       if (!reply.ok) { reject(Error(reply.error || 'Extension indisponible.')); return }
       if (request.action === 'status') {
         for (const [token, entry] of active) {
-          if (['prepared', 'check', 'error'].includes(reply.value?.[entry.id]?.state)) readers.delete(token)
+          if (['sent', 'check', 'error'].includes(reply.value?.[entry.id]?.state)) readers.delete(token)
         }
       }
       resolve(reply.value)
