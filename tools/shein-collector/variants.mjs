@@ -156,7 +156,7 @@ async function readSize(page,base,item,measures,stopped) {
   const ended=r=>{if(pending.delete(r))lastActivity=Date.now()}
   page.on('request',started);page.on('requestfinished',ended);page.on('requestfailed',ended)
   try{
-    if(!await clickSize(page,base,item.size))return
+    if(before.selected_size!==item.size&&!await clickSize(page,base,item.size))return
     const start=Date.now()
     let stableSince=start,lastPrice=null,sawPriceBusy=false
     while(!stopped()&&Date.now()-start<5500){
@@ -224,13 +224,41 @@ export async function collectVariants(page,base,timings={}) {
     const measures=measuresForOption(item.size,chart.rows)
     if(measures.length)item.measures=measures
   }
-  timings.guideMs=guideFinished-started+(performance.now()-sizesFinished)
-  timings.sizesMs=sizesFinished-guideFinished
+  // A control can be replaced during rendering or covered on the first pass.
+  // Revisit only unread prices after the guide closes, with one shared time budget.
+  const retryStart=performance.now(),retryUntil=Date.now()+8000
+  for(const item of variants){
+    if(Date.now()>=retryUntil)break
+    if(item.quote||item.availability==='unavailable')continue
+    const error=await readSize(page,identity,item,item.measures||[],()=>page.isClosed()||Date.now()>=retryUntil)
+    if(error)return error
+  }
+  const retryMs=performance.now()-retryStart
+  // A name can render only after a size is selected. If the initial swatch
+  // wasn't observable, confirm the neutral product and take fresh readings.
+  let color=base.color
+  if(!color&&identity.color){
+    if(base.color_choice)color=identity.color
+    else{
+      const state=await verified(page,identity)
+      if(state.error&&state.error!=='price_unreadable')return state
+      if(!state.error){
+        const neutral=state.selected_size?await clearSelectedSize(page,state):await page.evaluate(readSheinPage)
+        if(neutral.error==='sku_mismatch'||neutral.error==='human_check')return neutral
+        if(!neutral.error&&!neutral.selected_size&&neutral.color===identity.color&&
+           neutral.supplier_sku===base.supplier_sku&&neutral.supplier_url===base.supplier_url){
+          return collectVariants(page,neutral,timings)
+        }
+      }
+    }
+  }
+  timings.guideMs=guideFinished-started+(retryStart-sizesFinished)
+  timings.sizesMs=sizesFinished-guideFinished+retryMs
   timings.priceTotal=variants.filter(item=>item.availability!=='unavailable').length
   timings.prices=variants.filter(item=>item.quote).length
   timings.measureTotal=variants.length
   timings.measures=variants.filter(item=>item.measures?.length).length
   if(timings.priceTotal>0 && !timings.prices && !timings.measures)return {error:'size_readings_missing'}
   const {color_choice,...product}=base
-  return {...product,sizes:variants}
+  return {...product,color,sizes:variants}
 }

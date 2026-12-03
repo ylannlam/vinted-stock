@@ -68,8 +68,8 @@ export function readSheinPage(mode) {
   const outsideProduct=node=>Boolean(node.closest?.('aside,[class*="review" i],[id*="review" i],[class*="recommend" i],[id*="recommend" i]'))
   const colorField=/^(?:couleurs?|colou?rs?|coloris)$/i
   const colorPrefix=/^(?:couleurs?|colou?rs?|coloris)\s*[:：]\s*/i
-  const colors=document.querySelector('[role="radiogroup"][aria-label="Color options"]')
-    || [...document.querySelectorAll('[role="radiogroup"]')].find(e=>/^(?:couleurs?|colou?rs?(?: options)?)$/i.test(e.getAttribute('aria-label')||''))
+  const colors=[...document.querySelectorAll('[role="radiogroup"]')].find(e=>e.getClientRects().length&&!outsideProduct(e)&&
+      /^(?:couleurs?|coloris|options? de couleurs?|colou?rs?(?: options)?)$/i.test(e.getAttribute('aria-label')||''))
     || [...document.querySelectorAll('.product-intro__color,.product-intro__color-choose')].find(e=>e.getClientRects().length&&!outsideProduct(e))
   const selectedColor=colors?.querySelector('[aria-checked="true"],[aria-pressed="true"],[aria-selected="true"],.product-intro__color-radio_active')
   const swatches=selectedColor?.parentElement?.children
@@ -83,8 +83,10 @@ export function readSheinPage(mode) {
       ...document.querySelectorAll('.product-intro__color-title,.product-intro__color-name')].filter(e=>e.getClientRects().length&&!outsideProduct(e))
     const values=headings.map(e=>{
       const label=e.getAttribute('aria-label')?.trim()||''
-      return label.match(/^(?:couleur|colou?r)\s*[:：]?\s+(.{1,100})$/i)?.[1]
-        || e.innerText?.trim().match(/^(?:couleur|colou?r)\s*[:：]\s*([^\n]{1,100})$/i)?.[1]||''
+      const value=e.innerText?.trim()||''
+      const heading=/^(?:couleur|coloris|colou?r)\s*[:：]\s*([^\n]{1,100})$/i
+      return label.match(heading)?.[1]||label.match(/^(?:couleur|coloris|colou?r)\s+(.{1,100})$/i)?.[1]
+        ||value.match(heading)?.[1]||''
     }).map(s=>s.trim()).filter(Boolean)
     const unique=[...new Set(values)]
     if(unique.length===1)color=unique[0]
@@ -140,7 +142,7 @@ export function readSheinPage(mode) {
     const owner=e.closest?.('[role="radiogroup"]')
     if(owner&&owner!==group&&!groupName.test(owner.getAttribute('aria-label')||''))return null
     const original=(e.getAttribute('aria-label')||e.innerText||e.value||'').trim()
-    const size=original.replace(/^(?:taille|size)\s*[:：]\s*/i,'')
+    const size=original.replace(/^(?:taille|size)(?:\s*[:：]\s*|\s+(?!(?:unique|fits)\b))/i,'')
       .replace(/[\s,:·(-]*(?:épuisé[e]?|indisponible|out of stock|sold out)\)?$/i,'').trim()
     if(!isSize(size))return null
     const unavailable=e.getAttribute('aria-disabled')==='true'||e.disabled===true||e.closest?.('[aria-disabled="true"]')||e.querySelector?.('input:disabled')||/(?:épuisé|indisponible|out of stock|sold out)/i.test(original)||

@@ -12,6 +12,16 @@ const now=Date.now(),stamp=new Date(now).toISOString()
 const size=(name,price,at=stamp)=>({size:name,availability:'available',price,currency:'EUR',price_observed_at:at})
 const product=(sizes,extra={})=>({id:'10000000-0000-4000-8000-000000000001',supplier_id:'111',supplier_sku:'SZ-1',title:'Robe bleue',color:'Bleu',collection_status:'completed',price_scope:'product',last_checked_at:stamp,observed_at:stamp,sizes,...extra})
 const record=(p,s)=>checkVariant(p,s,{now}).reason
+test('la file XL distingue un prix manquant, une fiche vide et une taille réellement absente',()=>{
+  const assess=p=>checkVariant(p,'XL',{now})
+  const p=product([size('XL',20),size('L',21)])
+  assert.equal(assess({...p,color:''}).detail,'Coloris de la fiche non identifié')
+  assert.equal(assess({...p,sizes:[]}).reason,'unverified')
+  assert.equal(assess({...p,color:'',sizes:[size('L',21)]}).reason,'size')
+  assert.equal(assess({...p,sizes:[size('XL',null)]}).detail,'Prix en euros de XL non relevé')
+  assert.equal(assess({...p,collection_status:'failed',collection_message:'Prix illisible sur la fiche.'}).detail,'Prix illisible sur la fiche.')
+  assert.equal(assess({...p,sizes:[size('XL',20),size('L',null)]}).reason,'unverified')
+})
 function database(){
  const settings=new Map(),categories=new Map(),observations=[],tasks=[],drafts=[]
  const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{

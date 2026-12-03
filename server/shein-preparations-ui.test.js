@@ -14,7 +14,8 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  const row={id:'robe-b',sku:'SKU-B',account:'b',size_label:'L',product}
  let saved=false,blocked=false,retrying=false
  const pendingId='22222222-2222-4222-8222-222222222222'
- const waitingLot={lot:pendingId,day:parisDay(),size:'L',assigned:0,missing:5,skipped:{already:7,unverified:20}}
+ const waitingLot={lot:pendingId,day:parisDay(),size:'L',assigned:0,missing:5,skipped:{already:7,unverified:20},
+   reasons:{unverified:Array.from({length:20},(_,i)=>({sku:'SKU-'+i,detail:'Prix en euros de L non relevé'}))}}
  const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
  const draft={status:'review',title:'Robe bleue taille L',description:bio,missing:['Catégorie Vinted']}
  globalThis.preparationRequest=async(method,body,query)=>{
@@ -103,6 +104,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>root.render(createElement(mod.exports.default,{initialAccount:'b'})))
    assert.match(document.body.textContent,/Répartitions en attente/)
    assert.match(document.body.textContent,/Prix ou fiche à revérifier · 20/)
+   assert.match(document.querySelector('.sh-shortage > summary').textContent,/Prix en euros de L non relevé · 20 fiches/)
    assert.doesNotMatch(document.body.textContent,/Tous les articles de ce compte sont à jour/)
 
  }finally{

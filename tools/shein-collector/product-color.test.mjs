@@ -4,6 +4,7 @@ import {chromium} from 'playwright-core'
 import {collect} from './collector.mjs'
 import {readSheinPage} from './extract.mjs'
 import {preserveSizeReadings,validateCollection} from '../../server/collector.js'
+import {checkVariant} from '../../src/lib/sheinRules.js'
 
 // Public product references from the report. Prices and measurements are fixtures.
 const fixtures=[
@@ -102,5 +103,46 @@ test('size clicks cannot silently switch between two unnamed color swatches on t
     await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:html}))
     const result=await collect(page,{input:url,expected_supplier_id:f.id})
     assert.equal(result.error,'sku_mismatch')
+  }finally{await browser.close()}
+})
+
+test('a late color and accessible XL label produce a verified XL preparation',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  try{
+    const f=fixtures[0],url='https://fr.shein.com/Test-p-'+f.id+'.html'
+    for(const withSwatch of [true,false]){
+      const page=await browser.newPage()
+      const swatch=withSwatch?'<div role="radiogroup" aria-label="Options de couleur"><button aria-checked="true"></button></div>':''
+      const html=swatch+product(f).replace(spec(f.sku,f.field,f.color),'')
+        .replace('aria-checked="false">L</button>','aria-checked="false" aria-label="Taille XL">XL</button>')
+        .replace('<td>L</td>','<td>XL</td>')+
+        '<script>const radios=[...document.querySelectorAll("[aria-label=Taille] button")];'+
+        'radios.forEach((b,i)=>b.onclick=()=>{const was=b.getAttribute("aria-checked")==="true";'+
+        'radios.forEach(r=>r.setAttribute("aria-checked",String(r===b&&!was)));'+
+        'productMainPriceId.textContent=(was?20:i?22:20)+",00 €";'+
+        'if(!document.querySelector("h3")){const h=document.createElement("h3");h.textContent="Coloris : Orange";document.body.append(h)}})</script>'
+      await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:html}))
+      const job={input:url,expected_sku:f.sku,expected_supplier_id:f.id},result=await collect(page,job)
+      assert.equal(result.error,undefined)
+      const saved=validateCollection(result,job)
+      assert.equal(saved.color,'Orange')
+      const xl=checkVariant({...saved,last_checked_at:saved.observed_at,collection_status:'completed'},'XL')
+      assert.equal(xl.price,22)
+      assert.equal(xl.variant.measures[0].value,'94 cm')
+      await page.close()
+    }
+  }finally{await browser.close()}
+})
+
+test('only the size whose first click was lost is read again for the same product',async()=>{
+  const browser=await chromium.launch({channel:'chrome',headless:true})
+  try{
+    const page=await browser.newPage(),f=fixtures[0],url='https://fr.shein.com/Test-p-'+f.id+'.html'
+    const html=product(f)+'<script>window.clicks=[0,0];[...document.querySelectorAll("[aria-label=Taille] button")].forEach((b,i)=>'+
+      'b.addEventListener("click",e=>{window.clicks[i]++;if(i===1&&window.clicks[i]===1)e.stopImmediatePropagation()},true))</script>'
+    await page.route('**/*',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:html}))
+    const job={input:url,expected_sku:f.sku,expected_supplier_id:f.id},result=await collect(page,job)
+    assert.deepEqual(await page.evaluate(()=>window.clicks),[1,2])
+    assert.deepEqual(validateCollection(result,job).sizes.map(s=>s.price),[20,22])
   }finally{await browser.close()}
 })

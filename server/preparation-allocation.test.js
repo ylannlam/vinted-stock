@@ -197,6 +197,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  tasks.clear();settings.clear();members.clear();products.length=0;remaining=6
  for(let n=1000;n<1026;n++){
    const product=makeProduct(n);product.last_checked_at='2001-01-01'
+   if(n===1022)product.sizes=[]
    products.push(product);members.add(String(n))
  }
  for(let n=1001;n<=1020;n++)jobs.push({reference_key:'sku:sz'+n,status:'running',expected_sku:'SZ'+n})
@@ -205,7 +206,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  const retry={day:plan.day,accounts:[{account,request_id:pendingCard.request_id}]}
  const [empty]=await distributeToday(db,owner,retry)
  assert.equal(empty.assigned,0);assert.equal(empty.missing,5);assert.equal(empty.refresh_failed,false)
- assert.deepEqual(checkBatches.at(-1),['product:1021','product:1022','product:1023','product:1024','product:1025'])
+ assert.deepEqual(checkBatches.at(-1),['product:1021','product:1023','product:1024','product:1025','product:1022'])
  const waitingCard=(await dailyGoals(db)).accounts[0]
  assert.equal(waitingCard.needed,0);assert.equal(waitingCard.shortage[0].lot,empty.lot)
  assert.equal((await preparationList(db,account)).waitingLots[0].missing,5)

@@ -101,7 +101,7 @@ export async function allocationTasks(db,account,id){
   return (await allocationDetail(db,account,id)).ids
 }
 
-async function queueAllocationChecks(db,products,owner){
+async function queueAllocationChecks(db,products,owner,size){
   const cutoff=new Date(Date.now()-10*60000).toISOString()
   const jobs=await pages(()=>db.from('catalog_collection_jobs')
     .select('id,reference_key,expected_supplier_id,expected_sku,product_id,status,manual_requested_at')
@@ -114,7 +114,12 @@ async function queueAllocationChecks(db,products,owner){
       job.expected_sku&&'sku:'+normalize(job.expected_sku)])if(key)busy.add(key)
   }
   const refs=new Map()
-  for(const p of [...products].sort((a,b)=>String(a.last_checked_at||'').localeCompare(String(b.last_checked_at||'')))){
+  // Check known matches for the requested size before products with no size
+  // evidence. Only a fresh, complete reading can actually enter the lot.
+  const candidates=products.map(product=>({product,knownSize:variantForSize(product,size)?.availability==='available'}))
+  candidates.sort((a,b)=>Number(b.knownSize)-Number(a.knownSize)||
+    String(a.product.last_checked_at||'').localeCompare(String(b.product.last_checked_at||'')))
+  for(const {product:p} of candidates){
     if(!/^\d+$/.test(p.supplier_id))continue
     const key='product:'+p.supplier_id,sku='sku:'+normalize(p.supplier_sku)
     const existing=[key,sku].find(k=>promote.has(k))
@@ -180,7 +185,7 @@ async function fill(db,command,key,candidates,budget=null){
   const kept=closed?chosen.filter(i=>valid(final[i])):chosen
   const target=kept.length
   if(assigned<target&&stale.length){
-    try{refreshing=await queueAllocationChecks(db,stale,owner)}catch{refresh_failed=true}
+    try{refreshing=await queueAllocationChecks(db,stale,owner,size)}catch{refresh_failed=true}
   }
   return {account,assigned,missing:target-assigned,quantity,...(command.day?{effective:target}:{}),...(held.size&&!closed?{held:held.size}:{}),
     ...(kept.some((n,i)=>n!==i)?{slot_indices:kept}:{}),skipped,reasons:target>assigned?reasons:{},catalog_count:candidates.length,refreshing,refresh_failed}

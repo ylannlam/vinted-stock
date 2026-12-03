@@ -26,7 +26,7 @@ export async function catalogCandidates(db,requested=null){
   for(let i=0;i<ids.length;i+=75){
     const batch=ids.slice(i,i+75)
     const [rows,uses,observations]=await Promise.all([
-      db.from('scalency_product_library').select('id,supplier_id,supplier_url,supplier_sku,color,price_scope,title,category,sale_price,sold,sizes,collection_status,last_checked_at,created_at').in('id',batch).then(check),
+      db.from('scalency_product_library').select('id,supplier_id,supplier_url,supplier_sku,color,price_scope,title,category,sale_price,sold,sizes,collection_status,collection_message,last_checked_at,created_at').in('id',batch).then(check),
       requested?[]:pages(()=>db.from('shein_preparations').select('product_id').in('product_id',batch).order('id')),
       variantObservations(db,batch),
     ])

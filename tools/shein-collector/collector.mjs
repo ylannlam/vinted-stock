@@ -89,7 +89,7 @@ async function readProductDetails(page,first,timings){
   const result=await collectVariants(page,last,timings)
   if(result.error)return result
   if(!result.color)result.color_status='unavailable'
-  const gallery=await collectGallery(page,last,mergeGalleryPhotos(first.photos,last.photos))
+  const gallery=await collectGallery(page,{...last,color:result.color},mergeGalleryPhotos(first.photos,last.photos))
   if(gallery.error)return gallery
   result.photos=gallery.photos
   return result
@@ -200,7 +200,7 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.11 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows 1.4.12 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {

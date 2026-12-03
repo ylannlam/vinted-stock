@@ -23,12 +23,22 @@ export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],sale
   const windows=priceWindows(rules)
   const ttl=(stage==='publication'?windows.publicationHours:windows.allocationHours)*3600000
   const fresh=t=>Number.isFinite(Date.parse(t))&&now-Date.parse(t)<=ttl&&Date.parse(t)<=now+60000
-  if(!sku||!color||!fresh(product.last_checked_at)||!['completed','running','queued'].includes(product.collection_status))return block('unverified')
+  if(product.collection_status==='failed'||product.collection_status==='blocked'){
+    return block('unverified',product.collection_message||(product.collection_status==='blocked'?'Vérification manuelle demandée par SHEIN':'Dernière lecture SHEIN en échec'))
+  }
+  if(!['completed','running','queued'].includes(product.collection_status)||!product.last_checked_at)return block('unverified','Première lecture de la fiche en attente')
+  if(!fresh(product.last_checked_at))return block('unverified','Date du relevé de la fiche à revérifier')
+  if(!sku)return block('unverified','SKU de la fiche à confirmer')
+  if(!product.sizes?.length)return block('unverified','Aucune taille lue sur la fiche')
   const row=variantForSize(product,size)
   if(!row||row.availability==='unavailable'||otherRange.test(row.size))return block('size')
+  if(!color)return block('unverified','Coloris de la fiche non identifié')
   const matches=r=>(product.price_scope!=='variant'||!!r.quote_color)&&(!r.quote_color||norm(r.quote_color)===color)&&(!r.quote_sku||norm(r.quote_sku)===sku)
   const available=(product.sizes||[]).filter(s=>s.availability==='available'&&!otherRange.test(s.size))
-  if(!matches(row)||row.availability!=='available'||!quote(row)||!fresh(row.price_observed_at))return block('unverified','Prix de la taille à confirmer')
+  if(row.availability!=='available')return block('unverified','Disponibilité de '+size+' à confirmer')
+  if(!matches(row))return block('unverified','SKU ou coloris du prix de '+size+' à confirmer')
+  if(!quote(row))return block('unverified','Prix en euros de '+size+' non relevé')
+  if(!fresh(row.price_observed_at))return block('unverified','Date du prix de '+size+' à revérifier')
   const current=quote(row),base=row.price_record?.first??current
   if(current-base>500)return block('history',money(base)+' → '+money(current))
   const valid=available.filter(s=>matches(s)&&quote(s)&&fresh(s.price_observed_at))
