@@ -2,7 +2,7 @@ import {requestPhotoExtension} from './chatPhotoExtension'
 
 const steps={run:'Démarrage',tab:'Ouverture de l’onglet',editor:'Zone de message',price:'Vérification du prix',
   level:'Niveau de réflexion',prompt:'Insertion du prompt',attachments:'Pièces jointes',button:'Bouton Envoyer',
-  reservation:'Protection contre le double envoi',send:'Envoi du message',ack:'Confirmation par ChatGPT',generation:'Résultat des images',finish:'Fin du passage'}
+  reservation:'Protection contre le double envoi',send:'Envoi du message',ack:'Confirmation par ChatGPT',generation:'Résultat des images',deposit:'Dépôt sur l’annonce',finish:'Fin du passage'}
 const outcomes={start:'En cours',ok:'Validé',blocked:'Bloqué',timeout:'Délai dépassé',changed:'Modifié',
   clicked:'Clic effectué',error:'Erreur',check:'À vérifier',closed:'Fermé'}
 const reasons={other_sku:'Une autre référence est affichée',other_thread:'Une autre conversation est affichée',
@@ -24,7 +24,7 @@ const controls={slider:'Curseur',choice:'Choix dans le menu',none:'Aucun contrô
 const draftKinds={empty:'Champ vide',matching:'Prompt exact de cette robe',same_sku:'Texte différent pour le même SKU',
   other_stock:'Texte portant un autre SKU',custom:'Autre texte déjà présent'}
 const uuid=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
-export const attemptStates={running:'En cours',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',error:'Échec',check:'Envoi à vérifier',blocked:'Bloqué',prepared:'Brouillon préparé'}
+export const attemptStates={running:'En cours',depositing:'Dépôt en cours',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',error:'Échec',check:'Envoi à vérifier',blocked:'Bloqué',prepared:'Brouillon préparé'}
 const failed=new Set(['blocked','timeout','changed','error','check','closed'])
 const dateFormat=new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})
 export const diagnosticDate=t=>Number.isFinite(t)&&Number.isFinite(new Date(t).getTime())?dateFormat.format(t):'—'

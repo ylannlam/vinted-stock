@@ -39,10 +39,10 @@ export default async function handler(req, res) {
     if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0),req.query.stage,role==='admin'?user.id:null,req.query.lot))
     if(req.method==='GET'&&req.query?.view==='task'){
       res.setHeader('Cache-Control','private, no-store')
-      return res.json(await taskDetails(db,req.query.id,req.query.resources!=='lazy'))
+      return res.json(await taskDetails(db,req.query.id,req.query.resources!=='lazy',req.query.photos==='staged'))
     }
     if(req.method==='GET'&&req.query?.view==='task-resources')return res.json(await taskResources(db,req.query.id))
-    if(req.method==='POST'&&['task-upload','task-submit','task-recheck'].includes(req.body?.action))return res.json(await taskAction(db,req,req.body))
+    if(req.method==='POST'&&['task-upload','task-submit','task-stage-photos','task-recheck'].includes(req.body?.action))return res.json(await taskAction(db,req,req.body))
     if(req.method==='GET'&&req.query?.view==='allocation-filters'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       res.setHeader('Cache-Control','private, no-store');return res.json(await readAllocationFilters(db))

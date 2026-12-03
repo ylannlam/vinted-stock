@@ -6,6 +6,9 @@ import {PageBoundary} from './components/WorkspaceUI'
 import './index.css'
 import './workspace.css'
 
+import {connectPhotoBridge} from './lib/chatPhotoExtension'
+connectPhotoBridge()
+
 const App=lazy(()=>import('./App'))
 
 function Entry() {

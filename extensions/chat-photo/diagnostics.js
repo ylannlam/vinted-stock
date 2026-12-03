@@ -4,14 +4,14 @@ const stockPhotoDiagnostics = (() => {
   const indexKey = 'stock-photo-diagnostic-index-v1'
   const keyOf = id => 'photo-diag:' + id
   const maxAttempts = 160, maxEvents = 64
-  const steps = new Set('run tab editor price level prompt attachments button reservation send ack generation finish'.split(' '))
+  const steps = new Set('run tab editor price level prompt attachments button reservation send ack generation deposit finish'.split(' '))
   const chatSteps = new Set('editor price level prompt attachments button reservation send ack'.split(' '))
   const outcomes = new Set('start ok blocked timeout changed clicked error check closed'.split(' '))
   const reasons = new Set(('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft ' +
     'prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active ' +
     'price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed ' +
     'chat_closed chat_stalled other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable').split(' '))
-  const states = new Set(['running', 'prepared', 'error', 'blocked', 'check', 'sent', 'submitted', 'generated'])
+  const states = new Set(['running', 'prepared', 'error', 'blocked', 'check', 'sent', 'submitted', 'depositing', 'generated'])
   let cache
 
   function safeDetails(raw = {}) {

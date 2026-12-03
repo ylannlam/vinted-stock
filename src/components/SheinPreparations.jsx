@@ -22,6 +22,10 @@ function DraftCopy({draft,onRetry,onNext,busy,row}){
   return <section className="sh-copy" aria-label="Brouillon enregistré">
     <div className="sh-section-head"><h3>{draftStatus[draft.status]||'Photos enregistrées'}</h3>
       {row.can_open_draft&&<a href={'#alicia/annonces?'+new URLSearchParams({account:row.account,draft:row.id})}>Modifier le brouillon ↗</a>}</div>
+    {!!draft.previews?.length&&<div><h4>{fileWord(draft.previews.length)} déposée{draft.previews.length>1?'s':''}</h4>
+      <ol className="sh-film">{draft.previews.filter(item=>item.url).map(({photo,url},i)=><li key={photo.path}>
+        <a href={url} target="_blank" rel="noreferrer"><img src={url} loading="lazy" alt={'Photo '+(i+1)+' de '+row.sku}/></a>
+        <span className="sh-photo-index">{i===0?'Couverture':i+1}</span></li>)}</ol></div>}
     {draft.title&&<><h4>Titre enregistré</h4><p className="sh-copy-title">{draft.title}</p></>}
     {draft.description&&<><h4>Bio enregistrée</h4><p className="sh-bio">{draft.description}</p></>}
     {!!draft.missing?.length&&<p className="sh-warning">À compléter · {draft.missing.join(' · ')}</p>}
@@ -55,7 +59,16 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
   useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
   useEffect(()=>{
     let current=true
-    get('task',{id:row.id,resources:'lazy'}).then(r=>{if(current){setInfo(r);setLoadError('');setPrice(tray.price??r.price??'');if(r.draft)setReceipt(r.draft)}})
+    get('task',{id:row.id,resources:'lazy',photos:'staged'}).then(r=>{if(current){
+      if(r.stagedPhotos?.length){
+        const links=new Map(r.stagedPhotos.map(({photo,url})=>[photo.path,url]))
+        const known=new Set(items.current.map(item=>item.upload?.path))
+        const refreshed=items.current.map(item=>links.has(item.upload?.path)?{...item,url:links.get(item.upload.path)}:item)
+        if(!tray.staged)for(const {photo,url} of r.stagedPhotos)if(!known.has(photo.path))refreshed.push({id:photo.path,upload:photo,url})
+        tray.staged=true
+        change(refreshed)
+      }
+      setInfo(r);setLoadError('');setPrice(tray.price??r.price??'');if(r.draft)setReceipt(r.draft)}})
       .catch(e=>{if(current)setLoadError(e.message)})
     return ()=>{current=false}
   },[row.id,revision,tray,priceRevision])
@@ -136,6 +149,15 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   const focus=useRef(null),advanceFocus=useRef(false)
   const [transfers,setTransfers]=useState([]),[queueReady,setQueueReady]=useState(false)
   const reserved=useRef(new Set())
+  useEffect(()=>{
+    function deposited({detail}){
+      if(!detail.staged)reserved.current.add(detail.id)
+      setNotice(detail.sku+' · '+detail.count+' photo'+(detail.count>1?'s déposées':' déposée'))
+      setRevision(n=>n+1)
+    }
+    window.addEventListener('stock-vinted:photos-deposited',deposited)
+    return ()=>window.removeEventListener('stock-vinted:photos-deposited',deposited)
+  },[])
   const queueOwner=owner?'prep:'+owner:''
   useEffect(()=>{
     if(!queueOwner)return
@@ -157,6 +179,15 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     return ()=>{window.removeEventListener('dragover',guard);window.removeEventListener('drop',guard)}
   },[])
   const trays=useRef(new Map())
+  useEffect(()=>{
+    function options({detail}){
+      const tray=trays.current.get(trayKey({id:detail.id,sku:detail.sku,size_label:detail.size}))
+      if(tray?.price!=null)detail.price=tray.price
+      if(tray?.files.length)detail.hold=true
+    }
+    window.addEventListener('stock-vinted:deposit-options',options)
+    return ()=>window.removeEventListener('stock-vinted:deposit-options',options)
+  },[])
   const waiting=stage==='pending'&&list?.waitingLots?.length>0
   useEffect(()=>{
     let timer

@@ -16,6 +16,11 @@ async function receive(event) {
     // The first unpacked release announced its presence without a version.
     installedVersion = typeof data.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(data.version) ? data.version : '0'
     listeners.forEach(notify => notify(installedVersion))
+  } else if (data.type === 'deposit') {
+    try {
+      const {receivePhotoDeposit}=await import('./generatedPhotoDeposit')
+      post('deposit-result',{callId:data.callId,ok:true,value:await receivePhotoDeposit(data)})
+    }catch(error){post('deposit-result',{callId:data.callId,ok:false,error:error.message||'Dépôt interrompu.'})}
   } else if (data.type === 'diagnostics-dirty') {
     diagnosticListeners.forEach(notify => notify())
   } else if (data.type === 'reply') {
@@ -37,9 +42,12 @@ async function receive(event) {
   }
 }
 
+export function connectPhotoBridge(){
+  if(!started&&window.location.origin===origin){window.addEventListener('message',receive);started=true}
+}
 export function watchPhotoExtension(notify) {
   if (typeof window.postMessage !== 'function' || window.location?.origin !== origin) return () => {}
-  if (!started) { window.addEventListener('message', receive); started = true }
+  connectPhotoBridge()
   listeners.add(notify)
   if (installedVersion) notify(installedVersion)
   post('discover')

@@ -134,7 +134,24 @@ async function photoResources(db,account){
   return {background:photo?.account?.original||null,front:photo?.account?.front||'',back:photo?.account?.back||''}
 }
 export async function taskResources(db,id){return photoResources(db,(await getTask(db,id)).account)}
-export async function taskDetails(db,id,includeResources=true){
+const stagingKey=id=>'preparation-photos:'+id
+function sameFiles(a,b){
+  return Array.isArray(a)&&Array.isArray(b)&&b.length>0&&a.length===b.length&&a.every((photo,i)=>photo.path===b[i]?.path)
+}
+async function photoPreviews(db,files){
+  if(!files?.length)return []
+  const photos=files.filter(p=>typeof p?.path==='string')
+  if(!photos.length)return []
+  const links=check(await db.storage.from(ASSET_BUCKET).createSignedUrls(photos.map(p=>p.path),3600))
+  return photos.map((photo,i)=>({photo,url:links[i]?.signedUrl||''}))
+}
+async function stagedPhotos(db,task){
+  const row=check(await db.from('scalency_settings').select('value').eq('id',stagingKey(task.id)).maybeSingle())
+  const files=row?.value?.photos
+  if(!files?.length||row.value.productId!==task.product_id||row.value.sku!==task.sku||row.value.size!==task.size_label||row.value.account!==task.account)return []
+  return photoPreviews(db,files)
+}
+export async function taskDetails(db,id,includeResources=true,includeStaged=false){
   const t=await getTask(db,id)
   const [item,meta,settings,photo,draft]=await Promise.all([
     taskProduct(db,t),
@@ -148,8 +165,8 @@ export async function taskDetails(db,id,includeResources=true){
   const assessment=t.submitted_at?{}:active?await preparationTerms(db,t):{reason:'replaced',detail:'Une autre robe a été attribuée à cette place.'}
   const measured=measurementAssessment(p,t.size_label)
   return {rule_reason:assessment.reason||null,rule_warning:assessment.reason?assessment.detail:null,
-    recorded_purchase_price:assessment.cost??null,sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:suggested,
-    product:p,measures:measured.measures,measure_conflicts:measured.conflicts,...(photo||{})}
+    recorded_purchase_price:assessment.cost??null,account:t.account,sku:t.sku,size:t.size_label,draft:t.submitted_at?{...receipt(draft),...(includeStaged?{previews:await photoPreviews(db,draft?.photos)}:{})}:null,price:suggested,
+    product:p,...(includeStaged&&!t.submitted_at?{stagedPhotos:await stagedPhotos(db,t)}:{}),measures:measured.measures,measure_conflicts:measured.conflicts,...(photo||{})}
 }
 // Older installations reject otherwise valid submissions just because their SHEIN observation has aged.
 async function savePreparedDraft(db,task,photos,price){
@@ -167,6 +184,11 @@ async function savePreparedDraft(db,task,photos,price){
 }
 export async function taskAction(db,req,body){
   const task=await getTask(db,body.id)
+  if(body.action==='task-stage-photos'&&!body.expected)throw new AppError('Attribution du dépôt manquante.',400)
+  if(body.expected){
+    const {sku,size,account,productId}=body.expected
+    if(task.sku!==sku||task.size_label!==size||task.account!==account||task.product_id!==productId)throw new AppError('Cette préparation ne correspond plus au dépôt photo.',409)
+  }
   if(body.action==='task-recheck'){
     const product=await taskProduct(db,task)
     if(!/^\d+$/.test(product.supplier_id))throw new AppError('La référence produit SHEIN est manquante.',409)
@@ -191,6 +213,14 @@ export async function taskAction(db,req,body){
     const allowed=check(await db.from('shein_preparation_uploads').select('path').eq('task_id',task.id).in('path',files.map(f=>f?.path)))
     if(files.some(f=>!allowed.some(a=>a.path===f?.path)))throw new AppError('Ces photos ne correspondent pas à cette tâche.',403)
     const photos=await verifiedPhotos(db,task.owner_id,files)
+    if(body.action==='task-stage-photos'){
+      if(!(await activePreparationRows(db,[task])).length)throw new AppError('Cette préparation a été remplacée.',409)
+      const id=stagingKey(task.id)
+      check(await db.from('scalency_settings').upsert({id,value:{...body.expected,photos}},{onConflict:'id',ignoreDuplicates:true}))
+      const staged=check(await db.from('scalency_settings').select('value').eq('id',id).single())
+      if(!sameFiles(staged.value.photos,photos))throw new AppError('Une autre série de photos est déjà déposée sur cette annonce.',409)
+      return {saved:true,status:'staged'}
+    }
     const price=String(body.price??'').trim().replace(',','.')
     if(!/^\d{1,5}(\.\d{1,2})?$/.test(price)||Number(price)<=0)throw new AppError('Renseigne ton prix de vente.')
     const [active,terms]=await Promise.all([activePreparationRows(db,[task]),preparationTerms(db,task)])
@@ -200,6 +230,9 @@ export async function taskAction(db,req,body){
   }
   // The task ID is also the ordinary atelier draft ID. Retries reuse it, including after a lost response.
   const row=await draftByTask(db,task)
+  if(body.expected&&!sameFiles(row?.photos,body.photos)){
+    throw new AppError('Des photos différentes sont déjà déposées sur cette annonce.',409)
+  }
   if(!row||row.state!=='draft')return receipt(row)
   const batch=row.payload?.batch
   if(['ready','review'].includes(batch?.status)||runningFresh(batch))return receipt(row)

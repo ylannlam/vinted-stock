@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
-import {accountGenerationPrompt,photoFile} from '../lib/photoRobot'
+import {accountGenerationPrompt,photoFile,requestedPhotoCount} from '../lib/photoRobot'
 import {usePersistedState} from '../lib/usePersistedState'
 import {safeUrl} from '../lib/fulfillment'
 import {authenticatedFetch,catalogRequest} from '../lib/api'
@@ -53,11 +53,20 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   const resources=await api.getResources(row.id)
   signal.throwIfAborted()
   const photos=mergeGalleryPhotos([detail.product.photo_url],detail.product.photos)
-  const prompt=trackingPrompt(row,resources)
+  let prompt=trackingPrompt(row,resources)
   if(!resources?.background) throw Error('Renseigne le fond de ce compte.')
   if(!photos.length) throw Error('Aucune photo fournisseur disponible.')
   const urls=[resources.background,...photos]
   const token=crypto.randomUUID()
+  let deposit
+  if(typeof extension==='string'&&extension.localeCompare('1.4.0','en',{numeric:true})>=0&&row.account&&detail.product?.id){
+    const reference=crypto.randomUUID()
+    const {authorizePhotoDeposit}=await import('../lib/generatedPhotoDeposit')
+    authorizePhotoDeposit(token,{id:row.id,account:row.account,sku:row.sku,size:row.size_label,productId:detail.product.id,reference})
+    deposit={sku:row.sku,reference,minimum:requestedPhotoCount(resources)}
+    prompt+='\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'
+    prompt+='\nRepère de génération : '+reference+'. Ne pas inscrire ce repère sur les images.'
+  }
   async function confirm(){
     const current=await api.getTask(row.id)
     sameTask(row,current)
@@ -80,7 +89,7 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   if(extension){
     const reader=registerExtensionPhotos(token,row.id,read,confirm)
     try {
-      const result=await requestPhotoExtension({...request,autoSend:true,tabLimit})
+      const result=await requestPhotoExtension({...request,autoSend:true,tabLimit,...(deposit?{deposit}:{})})
       if(result.state==='running')reader.started()
       else reader.release()
       return {...result,tracked:result.state==='running'?Date.now():null,cost:confirmed}
@@ -138,12 +147,13 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   },[status,onGenerated])
   function state(id){
     const own=local[id],remote=status[id]
+    if(remote?.pendingDeposit||remote?.deposited)return {...remote,cost:own?.cost}
     if(remote?.state==='generated'||own?.state==='generated'||rows.some(row=>row.id===id&&row.images_generated))return {state:'generated',text:'Images générées',url:remote?.url||own?.url,cost:own?.cost}
     if(remote?.state==='running'||(own?.tracked&&remote&&remote.state!=='ready'))return {...remote,cost:own?.cost}
     if(own?.tracked&&remote?.state==='ready'&&Date.now()-own.tracked>5000)return {state:'check',text:'Envoi incertain. Vérifie le chat ouvert avant de recommencer.'}
     return own||remote||{}
   }
-  const available=rows.filter(r=>!r.submitted_at&&!['generated','submitted','sent','prepared','running','check'].includes(state(r.id).state))
+  const available=rows.filter(r=>!r.submitted_at&&!['generated','submitted','sent','prepared','running','depositing','check'].includes(state(r.id).state))
   const preparing=busy||(extension&&batchIds.some(id=>state(id).state==='running'))
   const picked=preparing?batchIds:checked===null?available.slice(0,tabLimit).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id)).slice(0,tabLimit)
   const counts={}
@@ -185,7 +195,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
       if(extension&&!needsUpdate)await request({action:'confirm-generated',id:row.id})
     } catch(e){setError(e.message)}
   }
-  const statusLabel={running:'Préparation',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',check:'À confirmer',error:'Envoi interrompu',blocked:'Hors critères',prepared:'Brouillon prêt',cancelled:'Annulé'}
+  const statusLabel={depositing:'Dépôt des photos',running:'Préparation',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',check:'À confirmer',error:'Envoi interrompu',blocked:'Hors critères',prepared:'Brouillon prêt',cancelled:'Annulé'}
   const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
@@ -204,7 +214,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
       <a className="underline" href={extensionDownload} download>Télécharger la mise à jour {photoManifest.version}</a>
       <p>Extrais le ZIP dans le dossier de l’extension, remplace les fichiers puis clique sur ↻ dans la page des extensions de ton navigateur. Actualise ensuite Stock Vinted.</p>
     </div>}
-    <p>Garde Stock Vinted ouvert pendant l’envoi. Chaque onglet se ferme quand ses images sont prêtes.</p>
+    <p>{extension&&!olderThan('1.4.0')?'Garde Stock Vinted ouvert. Les photos sont déposées sur l’annonce de chaque compte avant la fermeture du chat.':'Garde Stock Vinted ouvert pendant l’envoi. Chaque onglet se ferme quand ses images sont prêtes.'}</p>
     <div className="sh-robot-actions"><label>Réflexion <select value={mode} disabled={needsUpdate||preparing} onChange={e=>setMode(e.target.value)}>
       <option value="extra">Très élevé</option><option value="high">Élevé</option></select></label>
       {adjustable&&<label>Onglets simultanés <select value={tabLimit} disabled={needsUpdate||preparing} onChange={e=>{
@@ -226,17 +236,17 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
     </div>}
     <div className="sh-robot-choices">{rows.map(row=>{
       const s=state(row.id),included=picked.includes(row.id),photo=safeUrl(row.product?.photo_url)||safeUrl(row.product?.first_photo)
-      const details=['running','error','blocked','check'].includes(s.state)
+      const details=['running','depositing','error','blocked','check'].includes(s.state)
       return <div key={row.id} className={'sh-robot-card'+(included?' is-picked':'')} data-photo-state={s.state||'ready'}>
         <label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=tabLimit)} onChange={()=>toggle(row.id)}/>
           {photo&&<img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
           <span><strong title={row.product?.title}>{row.product?.title||row.sku}</strong><small>{row.sku}</small>
             <small>{s.cost||'Taille '+row.size_label}</small></span></label>
-        <div className="sh-robot-card-foot"><span className="sh-photo-state">{statusLabel[s.state]||'À lancer'}</span>
+        <div className="sh-robot-card-foot"><span className="sh-photo-state">{s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
           {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}</div>
         {details&&s.text&&<small className="sh-robot-detail">{s.text}</small>}
-        {['check','sent','submitted'].includes(s.state)&&<button type="button" className="sh-confirm-photos" onClick={()=>confirmImages(row)}>Marquer comme générées</button>}
-        {['check','sent','prepared'].includes(s.state)&&<button type="button" className="sh-retry-photo" disabled={needsUpdate||preparing} onClick={()=>reset(row)}>Autoriser un nouvel envoi</button>}
+        {!s.pendingDeposit&&['check','sent','submitted'].includes(s.state)&&<button type="button" className="sh-confirm-photos" onClick={()=>confirmImages(row)}>Marquer comme générées</button>}
+        {!s.pendingDeposit&&['check','sent','prepared'].includes(s.state)&&<button type="button" className="sh-retry-photo" disabled={needsUpdate||preparing} onClick={()=>reset(row)}>Autoriser un nouvel envoi</button>}
       </div>
     })}</div>
     {error&&<p role="alert">{error}</p>}

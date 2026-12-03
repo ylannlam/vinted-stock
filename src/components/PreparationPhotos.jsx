@@ -63,7 +63,7 @@ export default function PreparationPhotos({items,change,disabled,onImporting,onB
       const unique=new Set(items.current.map(item=>item.file))
       const fresh=data.files.filter(file=>!unique.has(file)&&unique.add(file))
       if(!fresh.length&&!data.urls.length)throw Error('Aucune nouvelle photo reconnue.')
-      if(unique.size+data.urls.length>limit)throw Error('Tu peux ajouter 20 photos par annonce.')
+      if(items.current.length+fresh.length+data.urls.length>limit)throw Error('Tu peux ajouter 20 photos par annonce.')
       onBatchDrop([...items.current,...fresh.map(file=>({id:crypto.randomUUID(),file}))],data.urls)
     }catch(error){setError(error.message)}
   }
@@ -132,7 +132,7 @@ export default function PreparationPhotos({items,change,disabled,onImporting,onB
     {!!items.current.length&&<ol className="sh-film">{items.current.map((item,i)=><li key={item.id} draggable={!disabled}
       onDragStart={e=>{e.dataTransfer.effectAllowed='move';e.dataTransfer.setData(reorderType,item.id)}}
       onDragEnd={()=>setDragging(false)} onDrop={e=>drop(e,i)}>
-      <Thumb file={item.file}/><span className="sh-photo-index">{i===0?'Couverture':i+1}</span>
+      {item.file?<Thumb file={item.file}/>:<img src={item.url} alt={'Photo déposée '+(i+1)} draggable={false}/>}<span className="sh-photo-index">{i===0?'Couverture':i+1}</span>
       <div className="sh-thumb-actions"><button type="button" aria-label={'Avancer la photo '+(i+1)} disabled={disabled||i===0} onClick={()=>move(item.id,i-1)}>←</button>
       <button type="button" aria-label={'Reculer la photo '+(i+1)} disabled={disabled||i===items.current.length-1} onClick={()=>move(item.id,i+1)}>→</button>
       <button type="button" aria-label={'Retirer la photo '+(i+1)} disabled={disabled} onClick={()=>change(items.current.filter(p=>p.id!==item.id))}>×</button></div>

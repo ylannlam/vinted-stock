@@ -15,7 +15,7 @@
     if (event.source !== window || event.origin !== origin || data?.channel !== channel || data.from !== 'site') return
     if (data.type === 'discover') { announce(); return }
     if (!uuid(data.callId)) return
-    if (data.type === 'image-result' || data.type === 'confirm-result') {
+    if (data.type === 'image-result' || data.type === 'confirm-result' || data.type === 'deposit-result') {
       const callback = pending.get(data.callId)
       if (callback?.type === data.type) callback.finish(data.ok ? {ok: true, value: data.value} : {ok: false, error: data.error})
       return
@@ -47,15 +47,17 @@
       return
     }
     const confirming = message.type === 'confirm-send'
-    if (!confirming && (message.type !== 'read-photo' || !Number.isInteger(message.index) || message.index < 0 || message.index >= 200)) return
+    const deposit=message.type==='deposit'
+    if (!deposit && !confirming && (message.type !== 'read-photo' || !Number.isInteger(message.index) || message.index < 0 || message.index >= 200)) return
     const callId = crypto.randomUUID()
     const finish = result => {
       clearTimeout(timer)
       pending.delete(callId)
       respond(result)
     }
-    const timer = setTimeout(() => finish({ok: false, error: confirming?'Le site n’a pas pu confirmer le prix à temps.':'Le site n’a pas pu lire la photo à temps.'}), confirming?30000:90000)
-    pending.set(callId, {type: confirming?'confirm-result':'image-result', finish})
+    const timer = setTimeout(() => finish({ok: false, error: deposit?'Stock Vinted n’a pas confirmé le dépôt à temps.':confirming?'Le site n’a pas pu confirmer le prix à temps.':'Le site n’a pas pu lire la photo à temps.'}), deposit?100000:confirming?30000:90000)
+    pending.set(callId, {type: deposit?'deposit-result':confirming?'confirm-result':'image-result', finish})
+    if(deposit){const {type,...data}=message;tellSite('deposit',{...data,callId});return true}
     tellSite(confirming?'confirm':'image', {callId, token: message.token, index: message.index})
     return true
   })

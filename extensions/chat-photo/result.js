@@ -84,6 +84,8 @@
     let path = job.path || '', verified = !!job.verified, accepted = job.state==='sent'
     let sawGeneration = !!job.generationActive, recordedGeneration = sawGeneration
     let needsIdentity = job.state==='check', uncertain = job.state==='check'
+    const uploaded=new Map()
+    let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
     let keepOpen = false, cancelled = false
     let pauseReason = '', pausedSince = 0, reportedPause = ''
     let voiceSince = 0, stable = '', since = 0
@@ -129,13 +131,16 @@
         [...last.querySelectorAll('[role="alert"]')].some(el=>visible(el) && /something went wrong|failed to generate|unable to generate|une erreur est survenue|impossible de générer/i.test(text(el))))
       if(failed)return {pause:'generation_error'}
 
+      const marker=latest && (text(latest.entry.root)+' '+(latest.entry.root.textContent||'')).includes('Repère de génération : '+job.reference+'.')
+      const ownReply=!!(job.reference&&latest?.sku===job.sku&&marker&&nextUser<0)
+      const files=ownReply?stockGeneratedPhotos.collect(replies,latest.entry.root):[]
       const assets=matched || (verified && sameThread) ? replies.flatMap(outputs) : []
       const finished=last && (last.matches(done) || !!last.querySelector(done))
       const downloadReady=last && !!last.querySelector('button[aria-label*="download" i],button[aria-label*="télécharger" i],a[download]')
       const loading=last && [...last.querySelectorAll('img')].some(img=>visible(img) && !img.closest(ignored) && !img.complete)
       const voiceReady=bound && sawGeneration && nextUser<0 && control.voice && !busy
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
-      return {path:currentPath, matched, bound, empty, voiceReady, outputReady,
+      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:files.length>0&&!busy&&!loading&&(finished||downloadReady||voiceReady),
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (bound && sawGeneration)),
         mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}
@@ -183,12 +188,48 @@
         const returnedToVoice=voiceSince && now-voiceSince>=(obs.path?650:3000)
         // If a background tab missed the busy button, a completed assistant output for this SKU is independent evidence.
         const finishedOutput=obs.path && stable && obs.outputReady && now-since>=2500
-        if(accepted && (returnedToVoice || finishedOutput)){
+        const fileSignature=obs.files.map(a=>a.key).join('\n')
+        if(fileSignature!==depositSignature){depositSignature=fileSignature;depositSince=now}
+        const filesReady=obs.filesReady&&obs.files.length>=(job.minimum||1)&&now-depositSince>=(job.minimum?2500:5000)
+        if(accepted && (returnedToVoice || finishedOutput || (job.reference&&filesReady))){
+          if(job.reference){
+            const send=(action,data={})=>ask(action,{id:job.id,reference:job.reference,attemptId:job.attemptId,path:obs.path,...data})
+            const notice=async (text,issue=false)=>{if(lastNotice!==text){await send('deposit-progress',{text,issue});lastNotice=text}}
+            if(!obs.path||!verified||!obs.ownReply||!filesReady){
+              if(obs.path&&verified&&now>=retryAfter){
+                retryAfter=now+8000
+                await notice(job.minimum?'En attente des images de cette annonce · '+obs.files.length+' / '+job.minimum:'Génération terminée. En attente des fichiers de cette annonce dans ChatGPT.')
+              }
+              return
+            }
+            if(now<retryAfter)return
+            try{
+              if(obs.files.length>20)throw Error('Plus de 20 images détectées. Vérifie la conversation.')
+              await notice('Dépôt des photos sur Stock Vinted en cours…')
+              const hashes=[]
+              for(const asset of obs.files){
+                if(!uploaded.has(asset.key)){
+                  const file=await stockGeneratedPhotos.load(asset,url=>send('deposit-cdn',{url}))
+                  await send('deposit-upload',file)
+                  uploaded.set(asset.key,file.digest)
+                }
+                hashes.push(uploaded.get(asset.key))
+              }
+              const current=inspect()
+              if(cancelled||current.path!==obs.path||!current.ownReply||!current.filesReady||
+                  current.files.map(a=>a.key).join('\n')!==fileSignature)return
+              await send('deposit-submit',{digests:[...new Set(hashes)]})
+            }catch(error){
+              retryAfter=Date.now()+15000
+              await notice('Dépôt en attente · '+(error.message||'Transfert interrompu.'),true)
+              return
+            }
+          }
           canClose=(attemptId,expectedPath)=>{
             const latest=inspect()
             return !cancelled && attemptId===job.attemptId && !!expectedPath &&
               stockPhotoThread.id(expectedPath)===stockPhotoThread.id(latest.path) && latest.mayClose &&
-              (returnedToVoice?latest.voiceReady:latest.outputReady && stable===latest.signature)
+              (job.reference?latest.ownReply && latest.filesReady:returnedToVoice?latest.voiceReady:latest.outputReady && stable===latest.signature)
           }
           await report('generated',{path:obs.path,matched:obs.matched,generationActive:sawGeneration,close:obs.mayClose,
             reason:returnedToVoice?'voice_returned':'image_ready'})

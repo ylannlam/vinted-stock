@@ -46,7 +46,7 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
     details:[{name:'Mesures du vêtement',value:'cm'},{name:'Taille (FR) · Taille · Longueur',value:'40/42 · L · 74 cm'}]}
   const task={id,owner_id:owner,account:'vt-3',sku:product.supplier_sku,size_label:'L',product_id:product.id}
   const path=owner+'/'+id+'.png',photo={path,type:'image/png',size:4}
-  let draft=null,ai=0,submits=0,interrupt=aged
+  let draft=null,staging=null,ai=0,submits=0,interrupt=aged
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     const endpoint=new URL(url).pathname
     if(endpoint.endsWith('/accounts'))return Response.json({data:[{id:task.account,login:'Bobby Alicia',linked:true,agent:{paused:false}}]})
@@ -75,6 +75,8 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
     if(table==='listing_settings')return json([])
     if(table==='scalency_settings'){
       const id=q.get('id')||''
+      if(method==='POST'&&JSON.parse(init.body).id?.startsWith('preparation-photos:')){staging??=JSON.parse(init.body);return new Response(null,{status:201})}
+      if(id==='eq.preparation-photos:'+task.id)return json(staging)
       if(id==='like.supplier-catalog-entry:%')return json([{id:'supplier-catalog-entry:product:'+product.supplier_id}])
       if(id==='eq.catalog-allocation-filters-v1')return json({value:{maxPrice:24,maxRise:null}})
       if(id==='eq.category-options-fr:1835')return json({value:{at:new Date().toISOString(),options:{catalog:{id:1835,title:'Bodies'},conditions:[{id:2,title:'Très bon état'}],size_groups:[{sizes:[{id:5,title:'L'}]}],package_sizes:[{id:1,title:'Petit'}],attributes:[]}}})
@@ -99,8 +101,14 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
     if(table==='scalency_records')return json([])
     throw Error('Unexpected collection '+table)
   }}})
-  const db={from:client.from.bind(client),rpc:client.rpc.bind(client),storage:{from:()=>({info:async()=>({data:{contentType:photo.type,size:photo.size}}),download:async()=>({data:new Blob(['demo'],{type:photo.type})})})}}
+  const db={from:client.from.bind(client),rpc:client.rpc.bind(client),storage:{from:()=>({createSignedUrls:async paths=>({data:paths.map(path=>({path,signedUrl:'https://fixture.test/image.png'}))}),info:async()=>({data:{contentType:photo.type,size:photo.size}}),download:async()=>({data:new Blob(['demo'],{type:photo.type})})})}}
   const submit=()=>taskAction(db,{headers:{}},{action:'task-submit',id,price:'42.90',photos:[photo],sku:'OTHER',size:'S',measures:[{name:'Fausse',value:'500 cm'}]})
+  const expected={sku:task.sku,size:task.size_label,account:task.account,productId:task.product_id}
+  const stage=()=>taskAction(db,{headers:{}},{action:'task-stage-photos',id,expected,photos:[photo]})
+  assert.deepEqual(await stage(),{saved:true,status:'staged'})
+  assert.deepEqual(await stage(),{saved:true,status:'staged'})
+  assert.equal(submits,0);assert.equal(ai,0)
+  assert.deepEqual((await taskDetails(db,id,false,true)).stagedPhotos,[{photo,url:'https://fixture.test/image.png'}])
   const originalPrice=product.sizes[1].price
   product.category='robe';product.sizes[1].price=25.01
   await assert.rejects(submit(),/25,01.*plafond.*24,00/)
@@ -115,9 +123,23 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
   assert.equal(result.status,'review',JSON.stringify(result));assert.ok(result.missing.includes('Marque du compte'))
   assert.match(result.description,/Buste 98 cm, Longueur 74 cm/);assert.doesNotMatch(result.description,/81 cm|500 cm/)
   assert.equal(result.description,draft.fields.description);assert.equal(draft.catalog_product_id,product.id);assert.equal(draft.fields.sku,task.sku)
+  assert.deepEqual((await taskDetails(db,id,false,true)).draft.previews,[{photo,url:'https://fixture.test/image.png'}])
   const detail=await taskDetails(db,id,false);assert.deepEqual(detail.draft,result);assert.deepEqual(detail.measures.map(x=>x.value),['98 cm','74 cm'])
   assert.deepEqual(await submit(),result);assert.equal(ai,1);assert.equal(submits,aged?2:1)
   draft.payload.batch={status:'running',started:'2000-01-01T00:00:00Z'}
   assert.equal((await taskDetails(db,id,false)).draft.status,'interrupted')
   assert.equal((await submit()).status,'review');assert.equal(ai,2);assert.equal(submits,aged?2:1)
+})
+
+test('un dépôt automatique ne peut pas cibler une autre annonce du même SKU',async()=>{
+  const task={id:'11111111-2222-4333-8444-555555555555',product_id:'22222222-2222-4333-8444-555555555555',account:'compte-b',size_label:'L',sku:'SKU-COMMUN'}
+  const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url)=>{
+    assert.equal(new URL(url).pathname.split('/').pop(),'shein_preparations')
+    return Response.json(task)
+  }}})
+  for(const action of ['task-upload','task-submit','task-stage-photos']){
+    for(const different of [{account:'compte-a'},{sku:'AUTRE'},{size:'XL'},{productId:'autre-produit'}]){
+      await assert.rejects(taskAction(db,{}, {action,id:task.id,expected:{sku:task.sku,size:task.size_label,account:task.account,productId:task.product_id,...different}}),/ne correspond plus/)
+    }
+  }
 })

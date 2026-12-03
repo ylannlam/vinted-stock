@@ -5,9 +5,9 @@ const prefix='photo-extension-diagnostic:'
 const retention=14*86400000
 const maxStored=48
 const allowed=words=>new Set(words.split(' '))
-const steps=allowed('run tab editor price level prompt attachments button reservation send ack generation finish')
+const steps=allowed('run tab editor price level prompt attachments button reservation send ack generation deposit finish')
 const outcomes=allowed('start ok blocked timeout changed clicked error check closed')
-const states=allowed('running submitted sent generated check blocked error prepared')
+const states=allowed('running submitted sent depositing generated check blocked error prepared')
 const reasons=allowed('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed chat_closed chat_stalled source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable')
 const levels=allowed('extra high medium low other unknown')
 const modes=allowed('extra high')

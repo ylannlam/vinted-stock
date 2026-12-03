@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Stock Vinted – Photos dans ChatGPT",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "minimum_chrome_version": "120",
   "description": "Lance jusqu’à dix générations dans ChatGPT avec le fond du compte, les photos et le prompt de chaque robe.",
   "permissions": [
     "storage"
   ],
+  "host_permissions": ["https://*.oaiusercontent.com/*"],
   "options_page": "drafts.html",
   "background": {
     "service_worker": "background.js"
@@ -28,6 +29,7 @@
       "js": [
         "level.js",
         "thread.js",
+        "deposit.js",
         "result.js",
         "chat.js"
       ],

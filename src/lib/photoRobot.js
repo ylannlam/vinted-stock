@@ -25,3 +25,16 @@ export async function photoFile(blob){
     return {blob:converted,ext:'png'}
   }finally{bitmap.close()}
 }
+
+export function requestedPhotoCount(resources={}){
+  const words=['','une','deux','trois','quatre','cinq','six','sept','huit','neuf','dix']
+  const counts=new Set()
+  for(const prompt of [resources.front,resources.back]){
+    const text=String(prompt||'').replace(/[*_]/g,'')
+    for(const match of text.matchAll(/(?:^|[.!?\n])\s*(?:génère|crée|produis)\s+(?:exactement\s+)?(\d{1,2}|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s+(?:photo(?:graphie)?s?|images?|vues?)\b/gi)){
+      const n=Number(match[1])||words.indexOf(match[1].toLowerCase())
+      if(n>0&&n<=20)counts.add(n)
+    }
+  }
+  return counts.size===1?[...counts][0]:0
+}

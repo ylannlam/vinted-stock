@@ -40,7 +40,7 @@ async function save(id, job) {
 }
 
 function publicStatus(job) {
-  return job ? {state: job.state, text: job.text, ...(job.path ? {url: chatOrigin + job.path} : {})} : idle
+  return job ? {state: job.state, text: job.text, ...(job.path ? {url: chatOrigin + job.path} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{})} : idle
 }
 
 function messageSource(job, message) {
@@ -62,7 +62,7 @@ async function trace(job, step, outcome, details, state) {
 
 // Only the state and time of a potential send persist across browser restarts.
 const readReceipt = async id => (await chrome.storage.local.get(receiptKey(id)))[receiptKey(id)]
-const writeReceipt = (id, state, path, attemptId) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now(), ...(path ? {path} : {}), ...(attemptId ? {attemptId} : {})}})
+const writeReceipt = (id, state, path, attemptId,deposited) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now(), ...(deposited?{deposited}:{}), ...(path ? {path} : {}), ...(attemptId ? {attemptId} : {})}})
 
 async function finish(id, job, state, text, reason, advance = true) {
   if (state === 'check' || state === 'sent') {
@@ -87,7 +87,7 @@ async function reconcile(id, receipt) {
   const state = ['sent','generated'].includes(receipt.state) ? receipt.state : 'check'
   if (job?.state === state) return job
   if (job?.state === 'running') return finish(id, job, state, receiptText[state])
-  return {state, text: receiptText[state], path: receipt.path, attemptId:receipt.attemptId}
+  return {state, text: receiptText[state], path: receipt.path, attemptId:receipt.attemptId,deposited:receipt.deposited}
 }
 
 // Open the destination only when this job can prepare it. Background tabs that
@@ -149,6 +149,7 @@ async function stockRequest(req, sender) {
   if (req.action === 'confirm-generated') {
     if (!job || !['check','sent','submitted','generated'].includes(job.state)) throw Error('Aucun envoi à confirmer.')
     const last=job.attemptId || (await stockPhotoDiagnostics.list({taskId:req.id,limit:1},jobs)).attempts[0]?.attemptId
+    if(job.deposit&&!job.deposit.committed)throw Error('Le dépôt automatique attend encore les fichiers dans ChatGPT.')
     const next={state:'generated',text:receiptText.generated,path:job.path,attemptId:last}
     await writeReceipt(req.id,'generated',next.path,last)
     await trace({...job,attemptId:last},'generation','ok',{reason:'operator_confirmed'},'generated')
@@ -166,6 +167,8 @@ async function stockRequest(req, sender) {
   if (req.action !== 'run' || !uuid(req.token) || !['high', 'extra'].includes(req.mode) ||
       !Number.isInteger(req.count) || req.count < 2 || req.count > 200 ||
       typeof req.prompt !== 'string' || !req.prompt.trim() || req.prompt.length > 100000) throw Error('Données de préparation incorrectes.')
+  if(req.deposit&&(!Number.isInteger(req.deposit.minimum)||req.deposit.minimum<0||req.deposit.minimum>20||!uuid(req.deposit.reference)||typeof req.deposit.sku!=='string'||!req.deposit.sku||
+      !req.prompt.includes('Référence de suivi : '+req.deposit.sku+'.')||!req.prompt.includes('Repère de génération : '+req.deposit.reference+'.')))throw Error('Attribution du dépôt incorrecte.')
   const source = {sourceTab: sender.tab.id, sourceDocument: sender.documentId, token: req.token}
   if (job && !['error', 'blocked'].includes(job.state)) {
     if (job.token !== req.token) release(source)
@@ -183,7 +186,7 @@ async function stockRequest(req, sender) {
   }
   // Even a claim received during tabs.create waits for this transaction to persist the association.
   const attemptId = await stockPhotoDiagnostics.start(req.id, req, jobs).catch(() => null)
-  const assigned = {...source, windowId: sender.tab.windowId, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
+  const assigned = {...source,...(req.deposit?{deposit:{reference:req.deposit.reference,sku:req.deposit.sku,minimum:req.deposit.minimum,token:req.token,photos:{}}}:{}), windowId: sender.tab.windowId, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
     state: 'running', text: 'En attente du prochain envoi.'}
   await save(req.id, assigned)
   await advanceWindow(assigned.windowId)
@@ -202,7 +205,7 @@ const pauseMessages = {
   generation_error:'ChatGPT signale une erreur. Le suivi reste ouvert si les images apparaissent.',
 }
 function tracking(id, job) {
-  return {id, attemptId:job.attemptId, sku:job.sku || job.prompt?.match(/Référence de suivi\s*:\s*([\w-]+)\./i)?.[1], state:job.state, path:job.path || '', verified:!!job.verified, generationActive:!!job.generationActive}
+  return {id, attemptId:job.attemptId,...(job.deposit?{reference:job.deposit.reference,minimum:job.deposit.minimum}:{}), sku:job.sku || job.prompt?.match(/Référence de suivi\s*:\s*([\w-]+)\./i)?.[1], state:job.state, path:job.path || '', verified:!!job.verified, generationActive:!!job.generationActive}
 }
 async function resultRequest(req, sender, path) {
   const match=Object.entries(jobs).find(([,j])=>j.tab===sender.tab.id && (j.watching || (j.state==='running' && j.authorized)))
@@ -225,7 +228,7 @@ async function resultRequest(req, sender, path) {
     await writeReceipt(id,'check',job.path,job.attemptId)
     await trace(job,'generation','check',{reason},'check')
     const next={state:'check',text,attemptId:job.attemptId,path:job.path}
-    if(!stopped)Object.assign(next,{watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
+    if(!stopped)Object.assign(next,{...(job.deposit?{deposit:job.deposit}:{}),watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
       sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,sku:info.sku,verified:job.verified,generationActive:job.generationActive})
     await save(id,next)
     if(!job.watching)release(job)
@@ -235,15 +238,16 @@ async function resultRequest(req, sender, path) {
   if(job.verified && job.path && stockPhotoThread.id(job.path)!==stockPhotoThread.id(path))throw Error('La conversation a changé.')
   const stage=req.action==='photo-clicked'?'submitted':req.stage
   if ((stage==='submitted' && job.watching) || (stage==='check' && job.state==='sent')) return info
-  const next={state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
+  const next={...(job.deposit?{deposit:job.deposit}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
     sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:(stage==='submitted'?'':path)||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
     verified:!!job.verified || (stage!=='submitted' && !!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
   const final=stage==='generated'
+  if(final&&job.deposit&&!job.deposit.committed)throw Error('Le dépôt des images reste à confirmer par Stock Vinted.')
   // Persist completion and the conversation link before closing the original tab.
-  await writeReceipt(id,stage,next.path,job.attemptId)
+  await writeReceipt(id,stage,next.path,job.attemptId,final&&job.deposit?.committed)
   const reason=final?(['voice_returned','image_ready'].includes(req.reason)?req.reason:null):stage==='sent'?(req.matched?'user_message':'generation_started'):stage==='check'?'no_ack':null
   await trace(job,stage==='submitted'?'send':final?'generation':'ack',stage==='submitted'?'clicked':stage==='check'?'timeout':'ok',reason?{reason}:{},stage)
-  await save(id,final?{state:stage,text:next.text,path:next.path,attemptId:job.attemptId}:next)
+  await save(id,final?{state:stage,text:next.text,path:next.path,attemptId:job.attemptId,deposited:job.deposit?.committed}:next)
   if (!job.watching) release(job)
   if (final && req.close===true && path && next.verified) {
     const ready=await chrome.tabs.sendMessage(sender.tab.id,{type:'photo-close-ready',attemptId:job.attemptId,path},{frameId:0,documentId:sender.documentId}).catch(()=>false)
@@ -297,12 +301,70 @@ async function chatRequest(req, sender, afterClick) {
   return publicStatus(next)
 }
 
+async function depositRequest(req,sender,pathname){
+  const get=()=>{
+    const job=jobs[req.id],actual=conversation(pathname),path=conversation(req.path)
+    if(actual&&stockPhotoThread.id(actual)!==stockPhotoThread.id(path))throw Error('La conversation a changé.')
+    if(!job?.watching||!job.deposit||!path||!job.verified||job.tab!==sender.tab.id||
+        job.claimedBy!==sender.documentId||job.attemptId!==req.attemptId||job.deposit.reference!==req.reference||
+        stockPhotoThread.id(path)!==stockPhotoThread.id(job.path))throw Error('Cet onglet ne correspond plus à la préparation.')
+    return job
+  }
+  const job=await transaction(get)
+  if(req.action==='deposit-progress'){
+    const text=String(req.text||'Dépôt des photos en cours.').slice(0,200)
+    return transaction(async()=>{
+      const current=get()
+      if(current.text!==text){
+        await save(req.id,{...current,state:'depositing',text})
+        await trace(current,'deposit',req.issue===true?'check':'start',{observed:Object.keys(current.deposit.photos).length},'depositing')
+      }
+      return true
+    })
+  }
+  if(req.action==='deposit-cdn'){
+    const url=new URL(req.url)
+    if(url.protocol!=='https:'||url.port||url.username||url.password||!/(^|\.)oaiusercontent\.com$/.test(url.hostname))throw Error('Adresse de photo incorrecte.')
+    const response=await fetch(url.href,{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(30000)})
+    if(!response.ok||Number(response.headers.get('content-length'))>32000000)throw Error('Fichier ChatGPT inaccessible.')
+    const blob=await response.blob()
+    if(!blob.size||blob.size>32000000)throw Error('Fichier ChatGPT trop volumineux.')
+    const bytes=new Uint8Array(await blob.arrayBuffer())
+    let raw=''
+    for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768))
+    return {base64:btoa(raw),mime:blob.type}
+  }
+  const send=async(operation,fields)=>{
+    const data={type:'deposit',operation,token:job.deposit.token,id:req.id,reference:job.deposit.reference,...fields}
+    const result=await chrome.tabs.sendMessage(job.sourceTab,data,{frameId:0})
+    if(!result?.ok)throw Error(result?.error||'Rouvre Articles à préparer dans Stock Vinted pour reprendre le dépôt.')
+    return result.value
+  }
+  if(req.action==='deposit-upload'){
+    if(typeof req.digest!=='string'||!/^[a-f0-9]{64}$/.test(req.digest))throw Error('Empreinte de photo incorrecte.')
+    if(job.deposit.photos[req.digest])return true
+    if(Object.keys(job.deposit.photos).length>=20||!['image/png','image/webp','image/jpeg'].includes(req.mime)||
+        typeof req.base64!=='string'||!req.base64.length||req.base64.length>4*Math.ceil(8000000/3))throw Error('Fichier photo incorrect.')
+    const photo=await send('upload',{mime:req.mime,base64:req.base64})
+    if(!photo?.path||!photo.size)throw Error('Enregistrement de la photo non confirmé.')
+    return transaction(async()=>{const current=get();await save(req.id,{...current,deposit:{...current.deposit,photos:{...current.deposit.photos,[req.digest]:photo}}});return true})
+  }
+  const keys=req.digests
+  if(!Array.isArray(keys)||!keys.length||keys.length<(job.deposit.minimum||1)||keys.length>20||new Set(keys).size!==keys.length||
+      keys.some(k=>typeof k!=='string'||!/^[a-f0-9]{64}$/.test(k)||!job.deposit.photos[k]))throw Error('La série de photos est incomplète.')
+  if(job.deposit.committed)return job.deposit.committed
+  const ack=await send('submit',{photos:keys.map(k=>job.deposit.photos[k])})
+  if(!ack?.deposited||ack.count!==keys.length)throw Error('Les photos sont en attente de confirmation sur Stock Vinted.')
+  return transaction(async()=>{const current=get();await save(req.id,{...current,deposit:{...current.deposit,committed:ack.count}});await trace(current,'deposit','ok',{observed:ack.count},'depositing');return ack.count})
+}
+
 async function handle(req, sender) {
   if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) ||
       !sender.documentId || !sender.url) throw Error('Document non autorisé.')
   const {origin, pathname} = new URL(sender.url)
   if (origin === stockOrigin && req?.type === 'stock') return transaction(() => stockRequest(req.request, sender))
   if (origin !== chatOrigin || req?.type !== 'chat') throw Error('Origine non autorisée.')
+  if(['deposit-upload','deposit-submit','deposit-cdn','deposit-progress'].includes(req.action))return depositRequest(req,sender,pathname)
   const home = stockPhotoThread.home(pathname)
   // A submitted message may change the URL of the same ChatGPT document before its confirmation reaches us.
   const afterClick = conversation(pathname) &&

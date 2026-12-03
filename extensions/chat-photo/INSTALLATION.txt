@@ -26,3 +26,6 @@ Dans « Articles à préparer », ouvre « Journal de l’extension ». Retrouve
 Mettre à jour cette extension
 
 Extrais la nouvelle archive dans le même dossier que lors de l’installation et remplace les anciens fichiers. Dans chrome://extensions ou edge://extensions, clique sur la flèche d’actualisation de l’extension Stock Vinted. Actualise ensuite Stock Vinted pour utiliser la nouvelle version.
+
+Dépôt automatique des photos (version 1.4.0)
+Garde l’onglet Stock Vinted ouvert pendant la génération et le dépôt. Chaque chat dépose les images de sa réponse sur la préparation qui l’a lancé, même si tu changes de compte à l’écran. Le chat se ferme après confirmation du dépôt. Si le prix de vente reste à saisir, les photos sont déjà dans la fiche. En cas de transfert interrompu, laisse le chat et le site ouverts pour la reprise.
