@@ -89,13 +89,45 @@ async function currentOrderResult(db,entry){
   return {...result,assigned,missing}
 }
 
-export async function allocationTasks(db,account,id){
+export async function allocationDetail(db,account,id){
   if(!isId(id))throw new AppError('Répartition invalide.')
   const key=prefix+id
   const order=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value
   if(!order||order.account!==account)throw new AppError('Cette répartition est introuvable pour ce compte.',404)
   const rows=await pages(()=>db.from('shein_preparations').select('id').eq('account',account).order('id'))
-  return selectedSlots(order,key,rows).map(s=>s.id)
+  return {entry:{id:key,value:order},ids:selectedSlots(order,key,rows).map(s=>s.id)}
+}
+export async function allocationTasks(db,account,id){
+  return (await allocationDetail(db,account,id)).ids
+}
+
+async function queueAllocationChecks(db,products,owner){
+  const cutoff=new Date(Date.now()-10*60000).toISOString()
+  const jobs=await pages(()=>db.from('catalog_collection_jobs')
+    .select('id,reference_key,expected_supplier_id,expected_sku,product_id,status,manual_requested_at')
+    .or('status.in.(queued,running),created_at.gte.'+cutoff+',finished_at.gte.'+cutoff).order('id'))
+  const busy=new Set(),promote=new Set()
+  for(const job of jobs){
+    // A scheduled job for this product can be promoted by the existing enqueue RPC.
+    if(job.status==='queued'&&!job.manual_requested_at)promote.add(job.reference_key)
+    for(const key of [job.reference_key,job.product_id,job.expected_supplier_id&&'product:'+job.expected_supplier_id,
+      job.expected_sku&&'sku:'+normalize(job.expected_sku)])if(key)busy.add(key)
+  }
+  const refs=new Map()
+  for(const p of [...products].sort((a,b)=>String(a.last_checked_at||'').localeCompare(String(b.last_checked_at||'')))){
+    if(!/^\d+$/.test(p.supplier_id))continue
+    const key='product:'+p.supplier_id,sku='sku:'+normalize(p.supplier_sku)
+    const existing=[key,sku].find(k=>promote.has(k))
+    if(!existing&&[key,sku,p.id].some(k=>busy.has(k)))continue
+    const reference=existing||key
+    refs.set(reference,{reference_key:reference,input:p.supplier_url||'https://fr.shein.com/product-p-'+p.supplier_id+'.html',
+      expected_supplier_id:p.supplier_id,expected_sku:p.supplier_sku})
+    if(refs.size===20)break
+  }
+  if(!refs.size)return 0
+  const added=check(await db.rpc('library_add_references',{p_refs:[...refs.values()],p_source:'manual',p_user:owner}))
+  await notifyCollector(db)
+  return added
 }
 
 async function fill(db,command,key,candidates,budget=null){
@@ -148,19 +180,7 @@ async function fill(db,command,key,candidates,budget=null){
   const kept=closed?chosen.filter(i=>valid(final[i])):chosen
   const target=kept.length
   if(assigned<target&&stale.length){
-    try{
-      const latest=new Date(Date.now()-10*60000).toISOString()
-      const refs=stale.slice().sort((a,b)=>String(a.last_checked_at||'').localeCompare(String(b.last_checked_at||''))).filter(p=>/^\d+$/.test(p.supplier_id)).slice(0,20).map(p=>({reference_key:'product:'+p.supplier_id,
-        input:p.supplier_url||'https://fr.shein.com/product-p-'+p.supplier_id+'.html',expected_supplier_id:p.supplier_id,expected_sku:p.supplier_sku}))
-      if(refs.length){
-        const recent=check(await db.from('catalog_collection_jobs').select('reference_key').in('reference_key',refs.map(r=>r.reference_key)).gte('created_at',latest))
-        const seen=new Set(recent.map(j=>j.reference_key)),due=refs.filter(r=>!seen.has(r.reference_key))
-        if(due.length){
-          refreshing=check(await db.rpc('library_add_references',{p_refs:due,p_source:'manual',p_user:owner}))
-          if(refreshing)await notifyCollector(db)
-        }
-      }
-    }catch{refresh_failed=true}
+    try{refreshing=await queueAllocationChecks(db,stale,owner)}catch{refresh_failed=true}
   }
   return {account,assigned,missing:target-assigned,quantity,...(command.day?{effective:target}:{}),...(held.size&&!closed?{held:held.size}:{}),
     ...(kept.some((n,i)=>n!==i)?{slot_indices:kept}:{}),skipped,reasons:target>assigned?reasons:{},catalog_count:candidates.length,refreshing,refresh_failed}

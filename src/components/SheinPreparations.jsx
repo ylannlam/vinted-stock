@@ -9,6 +9,7 @@ import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
 import PhotoRobot from './PhotoRobot'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {preparationLink} from './PreparationGoals'
+import {Shortage} from './SupplierRules'
 export {default as PreparationGoals} from './PreparationGoals'
 import './SheinPreparations.css'
 
@@ -176,7 +177,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
   },[])
   const trays=useRef(new Map())
   const [lotCheck,setLotCheck]=useState(null)
-  const pendingLot=stage==='pending'&&order&&list?.requestOrder===order&&list?.requestAccount===account&&list?.order?.pending>0
+  const pendingLot=stage==='pending'&&order&&list?.requestOrder===order&&list?.requestAccount===account&&(list?.order?.pending>0||list?.order?.blocked>0)
   useEffect(()=>{
     if(!pendingLot)return
     let current=true
@@ -185,7 +186,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     return ()=>{current=false}
   },[account,order,!!pendingLot])
   const activeCheck=order&&lotCheck?.order===order&&lotCheck?.account===account?lotCheck:null
-  const waiting=stage==='pending'&&(list?.blocked>0||!!order&&list?.order?.assigned<list?.order?.requested)
+  const waiting=stage==='pending'&&(list?.waitingLots?.length>0||list?.blocked>0||!!order&&list?.order?.assigned<list?.order?.requested)
   useEffect(()=>{
     let timer
     function refresh(){
@@ -231,13 +232,19 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
     {order&&<div className="sh-lot"><span><strong>Articles de cette répartition</strong>{loaded&&list.order&&' · '+list.order.assigned+' sur '+list.order.requested+' attribués'}</span><a href={preparationLink(account)} onClick={()=>chooseAccount(account)}>Voir toute la file</a></div>}
+    {loaded&&stage==='pending'&&list.waitingLots?.length>0&&<section aria-label="Répartitions en attente">
+      <h2>Répartitions en attente</h2>
+      {list.waitingLots.map(lot=><Shortage key={lot.lot} order={lot}>
+        {!order&&<a href={preparationLink(active,lot.lot)}>Suivre ce lot →</a>}
+      </Shortage>)}
+    </section>}
     {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} requestPriceCheck={requestPriceCheck} readPriceCheck={readPriceCheck}
       onTaskChecked={()=>setRevision(n=>n+1)}/>}
     {activeCheck?.error&&<p role="status">{activeCheck.error}</p>}
     {!!Object.keys(activeCheck?.watching||{}).length&&stage==='pending'&&<p role="status" className="text-sm">Contrôle anticipé demandé pour les prix du lot à actualiser.</p>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='pending'&&list.blocked>0&&<p className="sh-notice" role="status">{list.blocked} {list.blocked>1?'articles hors de la file':'article hors de la file'} · critères SHEIN non remplis ou prix à confirmer.</p>}
-    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'La répartition attend des articles éligibles.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
+    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'La répartition attend des articles éligibles.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
     {row&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
       <div className="sh-queue-head"><h2>{stage==='pending'?'File du compte':'Articles traités'}</h2><span>{list.total}</span>

@@ -44,6 +44,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  })
  const products=[1,2,3,4,5].map(makeProduct),members=new Set(['1','2','3']),settings=new Map(),tasks=new Map()
  let remaining=19
+ const jobs=[],checkBatches=[]
  const response=(data,init)=>Response.json(data,init)
  const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
    const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop(),method=init.method,body=init.body?JSON.parse(init.body):null
@@ -61,6 +62,20 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      return response([])
    }
    if(table==='catalog_settings')return response(null)
+   if(table==='catalog_collection_jobs'){
+     assert.match(q.get('or'),/status\.in\.\(queued,running\).*finished_at\.gte\./)
+     return response(jobs)
+   }
+   if(table==='library_add_references'){
+     const keys=body.p_refs.map(r=>r.reference_key)
+     checkBatches.push(keys)
+     for(const key of keys){
+       const existing=jobs.find(j=>j.reference_key===key)
+       if(existing)existing.manual_requested_at=now
+       else jobs.push({reference_key:key,status:'queued',manual_requested_at:now})
+     }
+     return response(keys.length)
+   }
    if(table==='catalog_observations')return response([])
    if(table==='catalog_products'||table==='scalency_product_library')return response(products.filter(p=>q.has('supplier_id')?inside('supplier_id').includes(p.supplier_id):inside('id').includes(p.id)))
    if(table==='listing_drafts')return response([{account,sku:'sz1',catalog_product_id:products[0].id}])
@@ -178,4 +193,29 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.equal(first.total,41);assert.equal(first.blocked,10)
  assert.equal(first.rows.length,24);assert.equal(second.rows.length,17)
  assert.equal(new Set([...first.rows,...second.rows].map(r=>r.id)).size,41)
+ // Pending demand stays visible with zero free quota. Existing jobs may be keyed by SKU.
+ tasks.clear();settings.clear();members.clear();products.length=0;remaining=6
+ for(let n=1000;n<1026;n++){
+   const product=makeProduct(n);product.last_checked_at='2001-01-01'
+   products.push(product);members.add(String(n))
+ }
+ for(let n=1001;n<=1020;n++)jobs.push({reference_key:'sku:sz'+n,status:'running',expected_sku:'SZ'+n})
+ jobs.push({reference_key:'product:1021',status:'queued',manual_requested_at:null})
+ const pendingCard=(await dailyGoals(db)).accounts[0]
+ const retry={day:plan.day,accounts:[{account,request_id:pendingCard.request_id}]}
+ const [empty]=await distributeToday(db,owner,retry)
+ assert.equal(empty.assigned,0);assert.equal(empty.missing,5);assert.equal(empty.refresh_failed,false)
+ assert.deepEqual(checkBatches.at(-1),['product:1021','product:1022','product:1023','product:1024','product:1025'])
+ const waitingCard=(await dailyGoals(db)).accounts[0]
+ assert.equal(waitingCard.needed,0);assert.equal(waitingCard.shortage[0].lot,empty.lot)
+ assert.equal((await preparationList(db,account)).waitingLots[0].missing,5)
+ await distributeToday(db,owner,retry)
+ assert.equal(checkBatches.length,1)
+ const recovered=products.at(-1);recovered.last_checked_at=now
+ await allocatePreparations(db,null,null)
+ const partialLot=await preparationList(db,account,0,'pending',null,empty.lot)
+ assert.deepEqual(partialLot.rows.map(r=>r.sku),[recovered.supplier_sku])
+ assert.equal(partialLot.waitingLots[0].missing,4)
+ assert.equal((await distributeToday(db,owner,retry))[0].assigned,1)
+ assert.equal(tasks.size,1)
 })

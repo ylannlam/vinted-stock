@@ -12,6 +12,11 @@ test('les deux files de photos sont paginées et comptées pour le compte sélec
  const db=createClient('https://example.test','anon',{global:{fetch:async(url,init)=>{
    const u=new URL(url),q=u.searchParams
    if(u.pathname.endsWith('/scalency_records'))return Response.json([{remote_id:'a',login:'Alpha'},{remote_id:'b',login:'Beta'}])
+   if(u.pathname.endsWith('/scalency_settings')){
+     assert.equal(q.get('value->>account'),'eq.a')
+     assert.equal(q.get('value->>status'),'eq.pending')
+     return Response.json([{id:'shein-allocation:waiting',value:{account:'a',size:'S',quantity:2,status:'pending'}}])
+   }
    if(u.pathname.endsWith('/shein_preparations')&&q.get('submitted_at')==='is.null'&&!q.has('account'))return Response.json([])
    if(u.pathname.endsWith('/listing_drafts'))return Response.json([{id:'one',owner_id:'owner',state:'draft',batch_status:'review'}])
    assert.ok(u.pathname.endsWith('/shein_preparations'))
@@ -25,6 +30,7 @@ test('les deux files de photos sont paginées et comptées pour le compte sélec
  assert.equal(pending.account,'a')
  assert.deepEqual(pending.groups.map(g=>[g.remote_id,g.count]),[['a',0],['b',0]])
  assert.deepEqual([pending.total,pending.submitted],[0,25])
+ assert.deepEqual(pending.waitingLots.map(lot=>[lot.lot,lot.assigned,lot.missing,lot.attempted]),[['waiting',0,2,false]])
  const done=await preparationList(db,'a',1,'submitted','owner')
  assert.equal(done.rows[0].account,'a')
  assert.equal(done.rows[0].can_open_draft,true)

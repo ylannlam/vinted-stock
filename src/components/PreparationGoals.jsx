@@ -69,17 +69,22 @@ export default function PreparationGoals(){
     {plan&&!accounts.length&&<p>Aucun compte actif disponible.</p>}
     {!!accounts.length&&<div className="sh-day-scroll"><table className="sh-day-table"><thead><tr><th>Compte</th><th>Taille</th><th>À ajouter</th><th><span className="sr-only">Action</span></th></tr></thead>
       <tbody>{accounts.map(a=>{
-        const result=results[key(a)],lot=result?.lot||a.latest_lot
+        const result=results[key(a)],lots=a.shortage||[],lot=result?.lot||a.latest_lot
+        const last=lots.find(order=>order.lot===result?.lot)
         return <tr key={a.account}><th scope="row"><a href={preparationLink(a.account)}>{a.login}</a>
-          {(a.pending+a.drafts>0||a.waiting>0)&&<small>{[a.pending+a.drafts>0&&(a.pending+a.drafts)+' en préparation',a.waiting>0&&a.waiting+' en attente du robot'].filter(Boolean).join(' · ')}</small>}
-          {result&&<small role="status">{result.assigned} attribué{result.assigned>1?'s':''} lors de la dernière répartition</small>}
+          {(a.pending>0||a.drafts>0||a.waiting>0)&&<small>{[a.pending>0&&a.pending+' à préparer',a.drafts>0&&a.drafts+' en brouillon',a.waiting>0&&a.waiting+' en attente d’attribution'].filter(Boolean).join(' · ')}</small>}
+          {result&&(last||!result.missing)&&<small role="status">{last?'Demande enregistrée · '+last.missing+' à compléter':result.assigned+' attribué'+(result.assigned>1?'s':'')+' lors de la dernière répartition'}</small>}
           {a.blocked>0&&<small>{[a.blocked>(a.held||0)&&(a.blocked-(a.held||0))+' à remplacer',a.held>0&&a.held+' en pause avec photos ou brouillon conservés'].filter(Boolean).join(' · ')}</small>}
-          {(a.shortage||[]).map(order=><Shortage key={order.lot} order={order}/>)}
+          {lots.map(order=><Shortage key={order.lot} order={order}>
+            <div className="sh-day-actions"><a href={preparationLink(a.account,order.lot)}>Suivre ce lot →</a>
+              {order.day===plan.day&&<button type="button" disabled={!!active||!fresh} onClick={()=>assign([{...a,request_id:order.lot}])}>Reprendre ce lot</button>}
+            </div></Shortage>)}
           {errors[key(a)]&&<small role="alert">{errors[key(a)]}</small>}</th>
           <td>{a.size?<span className="sh-default-size">{a.size}</span>:a.needed>0?<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder="Taille" value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>:<span>—</span>}</td>
           <td><strong className={'sh-amount'+(a.needed?'':' sh-zero')}>{a.needed}</strong></td>
           <td><div className="sh-day-actions">{a.needed>0&&<button type="button" disabled={!!active||!fresh||!actionable(a)} onClick={()=>assign([a])} aria-label={'Répartir pour '+a.login}>{active===a.account?'En cours…':'Répartir'}</button>}
-            {lot&&<a href={preparationLink(a.account,lot)}>Ouvrir le lot →</a>}</div></td></tr>
+            {(a.pending>0||a.waiting>0||lots.length>0)&&<a href={preparationLink(a.account)}>Voir les articles du compte →</a>}
+            {lot&&!lots.some(order=>order.lot===lot)&&<a href={preparationLink(a.account,lot)}>Ouvrir le lot →</a>}</div></td></tr>
       })}</tbody></table></div>}
     <datalist id="sh-day-sizes">{['XS','S','M','L','XL','2XL','3XL','4XL'].map(s=><option key={s}>{s}</option>)}</datalist>
   </section>

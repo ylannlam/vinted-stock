@@ -11,7 +11,8 @@ import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
-import {allocationTasks} from './preparation-allocation.js'
+import {allocationDetail} from './preparation-allocation.js'
+import {dayOrderPrefix,pendingLots,todayInParis} from './preparation-day.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
 async function pendingQueue(db){
@@ -63,7 +64,11 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     Number(b.count>0)-Number(a.count>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
   const selected=groups.find(a=>a.remote_id===account)?.remote_id||groups[0]?.remote_id
   if(!selected)return {groups,rows:[],total:0,submitted:0,blocked:0,account:null}
-  const ids=orderId?await allocationTasks(db,selected,orderId):null
+  const lot=orderId?await allocationDetail(db,selected,orderId):null
+  const ids=lot?.ids
+  const requests=stage!=='pending'?[]:lot?[lot.entry]:await pages(()=>db.from('scalency_settings').select('id,value')
+    .like('id',dayOrderPrefix+'%').eq('value->>account',selected).eq('value->>status','pending').order('id'))
+  const waitingLots=pendingLots(requests,todayInParis())
   const allowed=new Set(ids),scoped=r=>r.account===selected&&(!ids||allowed.has(r.id))
   const pending=queue.ready.filter(scoped),blocked=queue.blocked.filter(scoped).length
   if(ids){
@@ -102,7 +107,7 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
       row.can_open_draft=!!editorId&&draft?.state==='draft'&&draft.owner_id===editorId
     }
   }
-  return {groups,rows,total,submitted:historyCount,blocked,account:selected,order}
+  return {groups,rows,total,submitted:historyCount,blocked,account:selected,order,waitingLots}
 }
 const taskProduct=(db,task)=>db.from('catalog_product_summary').select('*').eq('id',task.product_id).single().then(check)
 const draftByTask=(db,task)=>db.from('listing_drafts').select('*').eq('id',task.id).eq('owner_id',task.owner_id).maybeSingle().then(check)

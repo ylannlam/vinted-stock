@@ -74,6 +74,17 @@ export async function dayInputs(db,day,account){
   return {day,counts,draftCounts,blockedCounts,blockedTasks,heldCounts,checkingCounts,orders,legacy:new Map(legacy.map(g=>[g.account,g.outstanding])),sizes:new Map(sizes.map(s=>[s.id.slice('listing-size:'.length),s.value.size]))}
 }
 
+export function pendingLots(orders,day){
+  return orders.filter(({value})=>value.status==='pending'&&(!value.day||value.day===day))
+    .sort((a,b)=>(a.value.sequence||0)-(b.value.sequence||0)||a.id.localeCompare(b.id))
+    .map(({id,value})=>{
+      const result=value.result
+      return {lot:id.slice(dayOrderPrefix.length),day:value.day||null,size:value.size,
+        assigned:result?.assigned??0,missing:result?.missing??value.quantity,attempted:!!result,
+        skipped:result?.skipped,reasons:result?.reasons,refresh_failed:result?.refresh_failed}
+    }).filter(lot=>lot.missing>0)
+}
+
 export async function accountDay(db,input,account,beforeSequence=Infinity){
   const {day,counts,draftCounts,orders,legacy,sizes}=input
   const capacity=check(await db.rpc('scalency_daily_capacity',{p_account:account,p_day:day}))
@@ -84,5 +95,5 @@ export async function accountDay(db,input,account,beforeSequence=Infinity){
     .reduce((n,o)=>n+Math.max(0,(o.value.result?.missing??o.value.quantity)-(o.value.result?.held||0)),legacy.get(account)||0)
   const pending=Number(counts[account]||0),drafts=draftCounts.get(account)||0,held=input.heldCounts.get(account)||0
   return {day,account,size:sizes.get(account)||'',limit:capacity.day_limit,remaining:capacity.remaining,pending,drafts,waiting,held,checking:input.checkingCounts.get(account)||0,blocked:input.blockedCounts.get(account)||0,
-    needed:Math.max(0,capacity.remaining-pending-drafts-waiting-held),sequence:(latest?.value.sequence||0)+1,shortage:mine.filter(o=>o.value.status==='pending'&&o.value.result?.missing>0).map(o=>({lot:o.id.slice(dayOrderPrefix.length),assigned:o.value.result.assigned,missing:o.value.result.missing,skipped:o.value.result.skipped,reasons:o.value.result.reasons})),latest_lot:latest?.id.slice(dayOrderPrefix.length)||null}
+    needed:Math.max(0,capacity.remaining-pending-drafts-waiting-held),sequence:(latest?.value.sequence||0)+1,shortage:pendingLots(mine,day),latest_lot:latest?.id.slice(dayOrderPrefix.length)||null}
 }

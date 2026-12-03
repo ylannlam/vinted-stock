@@ -4,13 +4,15 @@ import {CATEGORIES} from '../lib/library'
 import {reasonLabels,dressPurchaseLimit,supplierPriceIntervalHours} from '../lib/sheinRules'
 import {parisDay} from '../lib/publications'
 
-export function Shortage({order}){
+export function Shortage({order,children}){
   if(!order?.missing)return null
-  return <details className="sh-shortage"><summary>{order.assigned} attribués · {order.missing} à compléter</summary>
+  return <details className="sh-shortage"><summary>{order.assigned} attribué{order.assigned>1?'s':''} · {order.missing} à compléter{order.size&&' · '+order.size}</summary>
     {Object.entries(order.skipped||{}).filter(([,n])=>n>0).map(([key,n])=><details key={key}><summary>{reasonLabels[key]||key} · {n}</summary>
       <ul>{(order.reasons?.[key]||[]).map((p,i)=><li key={i}><code>{p.sku}</code>{p.detail&&p.detail!==reasonLabels[key]?' · '+p.detail:''}</li>)}</ul>
       {n>(order.reasons?.[key]?.length||0)&&<small>{n-(order.reasons?.[key]?.length||0)} autres références</small>}</details>)}
-    {!Object.values(order.skipped||{}).some(Boolean)&&<small>Catalogue insuffisant pour compléter la demande.</small>}
+    {order.refresh_failed&&<small role="alert">La demande de vérification des fiches a échoué. La répartition sera retentée au prochain passage du robot.</small>}
+    {!Object.values(order.skipped||{}).some(Boolean)&&<small>{order.attempted===false?'Demande enregistrée. Premier passage en attente.':'Catalogue insuffisant pour compléter la demande.'}</small>}
+    {children}
   </details>
 }
 export function ProductExclusion({product}){
