@@ -5,6 +5,7 @@
   if (window !== window.top || location.origin !== origin) return
   const channel = 'stock-vinted-photo-v1'
   const pending = new Map()
+  let diagnosticsTimer
   const tellSite = (type, data = {}) => window.postMessage({channel, from: 'extension', type, ...data}, origin)
   const announce = () => tellSite('available', {version: chrome.runtime.getManifest().version})
   const uuid = value => typeof value === 'string' && /^[a-f0-9-]{36}$/i.test(value)
@@ -19,7 +20,7 @@
       if (callback?.type === data.type) callback.finish(data.ok ? {ok: true, value: data.value} : {ok: false, error: data.error})
       return
     }
-    if (data.type !== 'request' || !['run', 'status', 'reset'].includes(data.request?.action)) return
+    if (data.type !== 'request' || !['run', 'status', 'reset', 'diagnostics', 'ack-diagnostics'].includes(data.request?.action)) return
     try {
       const result = await chrome.runtime.sendMessage({type: 'stock', request: data.request})
       if (typeof result?.ok !== 'boolean') throw Error('Extension indisponible. Actualise Stock Vinted.')
@@ -30,7 +31,16 @@
   })
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
-    if (sender.id !== chrome.runtime.id || sender.tab || !uuid(message?.token)) return
+    if (sender.id !== chrome.runtime.id || sender.tab) return
+    if (message?.type === 'diagnostics-dirty') {
+      if (!diagnosticsTimer) diagnosticsTimer = setTimeout(() => {
+        diagnosticsTimer = null
+        tellSite('diagnostics-dirty')
+      }, 500)
+      respond({ok: true})
+      return
+    }
+    if (!uuid(message?.token)) return
     if (message.type === 'end-photo') {
       tellSite('release', {token: message.token})
       respond({ok: true})

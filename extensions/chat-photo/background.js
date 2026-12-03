@@ -1,3 +1,5 @@
+importScripts('diagnostics.js')
+
 const stockOrigin = 'https://vinted-stock.vercel.app'
 const chatOrigin = 'https://chatgpt.com'
 const sessionKey = 'stockVintedPhotoJobs'
@@ -40,18 +42,29 @@ function messageSource(job, message) {
 function release(job) {
   if (job.token) messageSource(job, {type: 'end-photo', token: job.token}).catch(() => {})
 }
+function notifyTrace(job) {
+  messageSource(job, {type: 'diagnostics-dirty'}).catch(() => {})
+}
+async function trace(job, step, outcome, details, state) {
+  // Diagnostics must never grant, cancel or repeat a send, even if their storage is full.
+  try {
+    if (await stockPhotoDiagnostics.append(job?.attemptId, step, outcome, details, state, jobs)) notifyTrace(job)
+  } catch { /* The next snapshot can still be recovered from the journal. */ }
+}
 
 // Only the state and time of a potential send persist across browser restarts.
 const readReceipt = async id => (await chrome.storage.local.get(receiptKey(id)))[receiptKey(id)]
 const writeReceipt = (id, state) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now()}})
 
-async function finish(id, job, state, text) {
+async function finish(id, job, state, text, reason) {
   if (state === 'check' || state === 'sent') {
     const receipt = await readReceipt(id)
     if (receipt?.state === 'sent' && state !== 'sent') {state = 'sent'; text = receiptText.sent}
     if (receipt?.state !== state) await writeReceipt(id, state)
   }
-  const status = {state, text}
+  const status = {state, text, attemptId: job.attemptId}
+  const outcome = state === 'sent' || state === 'prepared' ? 'ok' : state
+  await trace(job, 'finish', outcome, reason ? {reason} : {}, state)
   await save(id, status)
   release(job)
   return status
@@ -67,16 +80,18 @@ async function reconcile(id, receipt) {
   return {state, text: receiptText[state]}
 }
 
-async function interrupt(id, job, message) {
-  return finish(id, job, job.claimedBy ? 'check' : 'error', message)
+async function interrupt(id, job, message, reason) {
+  return finish(id, job, job.claimedBy ? 'check' : 'error', message, reason)
 }
 
 async function stockRequest(req, sender) {
+  if (req?.action === 'diagnostics') return stockPhotoDiagnostics.list(req, jobs)
+  if (req?.action === 'ack-diagnostics') return stockPhotoDiagnostics.acknowledge(req.receipts, jobs)
   if (req?.action === 'status') {
     if (!Array.isArray(req.ids) || req.ids.length > 100 || !req.ids.every(uuid)) throw Error('Sélection incorrecte.')
     for (const [id, job] of Object.entries(jobs)) {
       if (job.state === 'running' && job.sourceTab === sender.tab.id && job.sourceDocument !== sender.documentId) {
-        await interrupt(id, job, 'La page Stock Vinted a été rechargée. Vérifie le chat avant de reprendre.')
+        await interrupt(id, job, 'La page Stock Vinted a été rechargée. Vérifie le chat avant de reprendre.', 'source_reloaded')
       }
     }
     const receipts = await chrome.storage.local.get(req.ids.map(receiptKey))
@@ -103,13 +118,17 @@ async function stockRequest(req, sender) {
   }
   if (Object.values(jobs).filter(j => j.state === 'running').length >= 4) throw Error('Quatre chats sont déjà en préparation.')
   // Even a claim received during tabs.create waits for this transaction to persist the association.
-  const tab = await chrome.tabs.create({url: chatOrigin + '/', active: false, windowId: sender.tab.windowId})
-  const assigned = {...source, tab: tab.id, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
+  const attemptId = await stockPhotoDiagnostics.start(req.id, req, jobs).catch(() => null)
+  const assigned = {...source, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
     state: 'running', text: 'Ouvre le chat si une connexion ou une vérification est demandée.'}
   try {
+    const tab = await chrome.tabs.create({url: chatOrigin + '/', active: false, windowId: sender.tab.windowId})
+    assigned.tab = tab.id
     await save(req.id, assigned)
+    await trace(assigned, 'tab', 'ok')
   } catch {
-    await chrome.tabs.remove(tab.id).catch(() => {})
+    if (Number.isInteger(assigned.tab)) await chrome.tabs.remove(assigned.tab).catch(() => {})
+    await trace(assigned, 'finish', 'error', {reason: 'tab_open_failed'}, 'error')
     throw Error('Impossible d’ouvrir ChatGPT.')
   }
   return publicStatus(assigned)
@@ -130,14 +149,20 @@ async function chatRequest(req, sender, afterClick) {
   if (req.action === 'claim') {
     if (job.claimedBy) {
       if (job.claimedBy !== sender.documentId) {
-        await interrupt(id, job, 'Le chat a été rechargé. Vérifie les éléments déjà ajoutés avant de reprendre.')
+        await interrupt(id, job, 'Le chat a été rechargé. Vérifie les éléments déjà ajoutés avant de reprendre.', 'chat_reloaded')
       }
       return null
     }
     await save(id, {...job, claimedBy: sender.documentId, text: 'Préparation du brouillon ChatGPT.'})
+    await trace(job, 'editor', 'ok', {present: true})
     return {id, autoSend: job.autoSend === true, mode: job.mode, count: job.count, prompt: job.prompt}
   }
   if (job.claimedBy !== sender.documentId) throw Error('Ce document n’a pas reçu cette robe.')
+  if (req.action === 'diagnostic') {
+    if (!stockPhotoDiagnostics.chatStep(req.step) || !stockPhotoDiagnostics.outcome(req.outcome)) throw Error('Étape de diagnostic incorrecte.')
+    await trace(job, req.step, req.outcome, req.details)
+    return true
+  }
   if (req.action === 'before-send') {
     if (job.autoSend !== true || job.authorized || await readReceipt(id)) throw Error('Cet envoi est déjà réservé ou à vérifier.')
     return {id, job}
@@ -165,7 +190,8 @@ async function handle(req, sender) {
   const home = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(pathname)
   // A submitted message may change the URL of the same ChatGPT document before its confirmation reaches us.
   const afterClick = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?c\/[\w-]+\/?$/i.test(pathname) &&
-    req.action === 'progress' && ['sent', 'check'].includes(req.state)
+    (req.action === 'progress' && ['sent', 'check'].includes(req.state) ||
+     req.action === 'diagnostic' && ['send', 'ack'].includes(req.step))
   if (!home && !afterClick) {
     if (req.action === 'claim') return null
     throw Error('Utilise le nouveau chat ouvert pour cette robe.')
@@ -173,7 +199,8 @@ async function handle(req, sender) {
   const result = await transaction(() => chatRequest(req, sender, afterClick))
   if (req.action === 'before-send') {
     const {id, job} = result
-    const validation = await messageSource(job, {type: 'confirm-send', token: job.token})
+    const validation = await messageSource(job, {type: 'confirm-send', token: job.token}).catch(() => null)
+    if (!validation?.ok || validation.value !== true) await transaction(() => trace(job, 'reservation', 'blocked', {reason: 'reservation_denied'}))
     if (!validation?.ok || validation.value !== true) throw Error(validation?.error || 'Le prix ou la taille n’a pas été confirmé avant l’envoi.')
     return transaction(async () => {
       const current = jobs[id]
@@ -184,6 +211,7 @@ async function handle(req, sender) {
       // The durable lock must exist before the permission to click leaves this worker.
       await writeReceipt(id, 'sending')
       await save(id, {...current, authorized: true, text: 'Envoi en cours dans ChatGPT.'})
+      await trace(current, 'reservation', 'ok')
       return true
     })
   }
@@ -210,8 +238,8 @@ chrome.tabs.onRemoved.addListener(tab => {
   transaction(async () => {
     for (const [id, job] of Object.entries(jobs)) {
       if (job.state !== 'running') continue
-      if (job.tab === tab) await interrupt(id, job, 'L’onglet ChatGPT a été fermé avant la fin de la préparation.')
-      else if (job.sourceTab === tab) await interrupt(id, job, 'La page Stock Vinted a été fermée. Vérifie le chat avant de reprendre.')
+      if (job.tab === tab) await interrupt(id, job, 'L’onglet ChatGPT a été fermé avant la fin de la préparation.', 'chat_closed')
+      else if (job.sourceTab === tab) await interrupt(id, job, 'La page Stock Vinted a été fermée. Vérifie le chat avant de reprendre.', 'source_closed')
     }
   }).catch(console.error)
 })

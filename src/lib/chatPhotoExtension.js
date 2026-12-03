@@ -3,6 +3,7 @@ const channel = 'stock-vinted-photo-v1'
 const readers = new Map()
 const requests = new Map()
 const listeners = new Set()
+const diagnosticListeners = new Set()
 let started = false
 let installedVersion = null
 
@@ -15,6 +16,8 @@ async function receive(event) {
     // The first unpacked release announced its presence without a version.
     installedVersion = typeof data.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(data.version) ? data.version : '0'
     listeners.forEach(notify => notify(installedVersion))
+  } else if (data.type === 'diagnostics-dirty') {
+    diagnosticListeners.forEach(notify => notify())
   } else if (data.type === 'reply') {
     requests.get(data.callId)?.(data)
   } else if (data.type === 'release') {
@@ -41,6 +44,11 @@ export function watchPhotoExtension(notify) {
   if (installedVersion) notify(installedVersion)
   post('discover')
   return () => listeners.delete(notify)
+}
+
+export function watchPhotoDiagnostics(notify) {
+  diagnosticListeners.add(notify)
+  return () => diagnosticListeners.delete(notify)
 }
 
 export function registerExtensionPhotos(token, id, read, confirm) {

@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {runInNewContext} from 'node:vm'
+import {createContext, runInContext} from 'node:vm'
+import {webcrypto} from 'node:crypto'
 
 const script = await readFile(new URL('../extensions/chat-photo/background.js', import.meta.url), 'utf8')
+const diagnostics = await readFile(new URL('../extensions/chat-photo/diagnostics.js', import.meta.url), 'utf8')
 const uid = n => '10000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const run = n => ({type: 'stock', request: {action: 'run', autoSend: true, id: uid(n), token: uid(n + 50), count: 3, mode: 'extra', prompt: 'Fond et robe ' + n}})
 const status = ids => ({type: 'stock', request: {action: 'status', ids: ids.map(uid)}})
@@ -15,7 +17,7 @@ function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
   const state = {}, local = {}, opened = [], routed = []
   let listen, removed
   const api = {
-    runtime: {id: 'installed', onMessage: {addListener: fn => {listen = fn}}},
+    runtime: {id: 'installed', getManifest: () => ({version:'1.0.4'}), onMessage: {addListener: fn => {listen = fn}}},
     storage: {session: {
       get: async () => structuredClone(state),
       set: async v => Object.assign(state, structuredClone(v)),
@@ -41,7 +43,13 @@ function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
       },
     },
   }
-  const restart = () => runInNewContext(script, {chrome: api, URL, console})
+  const restart = () => {
+    const context = createContext({chrome: api, URL, console, crypto: webcrypto, importScripts(name) {
+      assert.equal(name, 'diagnostics.js')
+      runInContext(diagnostics, context)
+    }})
+    runInContext(script, context)
+  }
   restart()
   const send = (req, sender = source) => new Promise(resolve => listen(req, sender, result => resolve(structuredClone(result))))
   const restartBrowser = () => {delete state.stockVintedPhotoJobs; restart()}
@@ -68,9 +76,10 @@ test('four stock jobs keep distinct photos; duplicate runs and unrelated documen
   assert.equal((await app.send(chat('photo', {index: 3}), dest(100))).ok, false)
   const payload = await app.send(chat('photo', {index: 0}), dest(100))
   assert.deepEqual(payload.value, {ext: 'jpg', base64: 'Zg=='})
-  assert.equal(app.routed[0].tab, source.tab.id)
-  assert.equal(app.routed[0].options.documentId, source.documentId)
-  assert.equal(app.routed[0].message.token, uid(51))
+  const read = app.routed.find(x => x.message.type === 'read-photo')
+  assert.equal(read.tab, source.tab.id)
+  assert.equal(read.options.documentId, source.documentId)
+  assert.equal(read.message.token, uid(51))
   assert.equal((await app.send({type: 'stock', request: {action: 'reset', id: uid(1)}})).ok, false)
   app.restart()
   assert.equal((await app.send(chat('photo', {index: 1}), dest(100))).ok, true)
@@ -127,7 +136,7 @@ test('failed or late price checks cannot authorize a click and an interrupted au
   await app.send(run(1))
   await app.send(chat('claim'), dest(100))
   assert.match((await app.send(chat('before-send'), dest(100))).error, /26 €/)
-  assert.deepEqual(app.local, {})
+  assert.equal(app.local['photo-send:' + uid(1)], undefined)
   deny = false
   const grant = app.send(chat('before-send'), dest(100))
   await waiting
@@ -161,4 +170,57 @@ test('manual login precedes the claim; closure and reload preserve ambiguous dra
   assert.equal((await app.send(run(1))).value.state, 'running')
   app.close(source.tab.id)
   assert.equal((await app.send(status([1]))).value[uid(1)].state, 'error')
+})
+
+test('diagnostic snapshots are isolated to the assigned chat, bounded and replayed until the specific revision is acknowledged', async () => {
+  const app = browser()
+  const report = (step, outcome, details) => chat('diagnostic', {step, outcome, details})
+  const request = (action, data = {}) => ({type:'stock', request:{action, ...data}})
+  const read = async opts => (await app.send(request('diagnostics', opts))).value.attempts
+  await app.send(run(1))
+  const [unclaimed] = await read({taskId:uid(1)})
+  assert.deepEqual(unclaimed.events.map(e => e.step), ['run', 'tab'])
+  assert.equal(unclaimed.expected, 3)
+  assert.equal(unclaimed.state, 'running')
+  assert.ok(app.routed.some(x => x.message.type === 'diagnostics-dirty'))
+  assert.equal((await app.send(request('diagnostics'), {...source, url:'https://example.com/'})).ok, false)
+  assert.equal((await app.send(request('diagnostics'), {...source, frameId:1})).ok, false)
+  await app.send(chat('claim'), dest(100))
+  const unsafe = {requested:'extra',actual:'medium',control:'slider',reason:'value_unchanged',observed:2,
+    present:'true', token:uid(51),href:'https://private.test/',prompt:'my private prompt',image:'private image bytes'}
+  assert.equal((await app.send(report('level', 'changed', unsafe), dest(100, 'other'))).ok, false)
+  assert.equal((await app.send(report('unknown', 'ok', unsafe), dest(100))).ok, false)
+  await app.send(report('level', 'changed', unsafe), dest(100))
+  const [first] = await read({pendingOnly:true})
+  assert.deepEqual(first.events.at(-1).details, {requested:'extra',actual:'medium',control:'slider',reason:'value_unchanged',observed:2})
+  const ack = async (id, seq) => app.send(request('ack-diagnostics',{receipts:[{attemptId:id,seq}]}))
+  await ack(first.attemptId, first.events.at(-1).seq)
+  assert.deepEqual(await read({pendingOnly:true}), [])
+  // An old ACK cannot discard subsequent checkpoints.
+  for (let i=0;i<80;i++) {
+    await app.send(report('attachments', 'ok', {observed:i,expected:3}), dest(100))
+  }
+  await ack(first.attemptId, first.events.at(-1).seq)
+  const [later] = await read({pendingOnly:true})
+  assert.equal(later.events.length, 64)
+  assert.equal(later.events[0].seq, 1)
+  assert.equal(later.events.at(-1).details.observed, 79)
+  assert.equal(JSON.stringify(later).includes('private'), false)
+  assert.equal(JSON.stringify(later).includes(uid(51)), false)
+  assert.equal(JSON.stringify(later).includes('Fond et robe'), false)
+  app.close(100)
+  const [closed] = await read()
+  assert.deepEqual(closed.events.at(-1).details, {reason:'chat_closed'})
+  await app.send(request('reset',{id:uid(1)}))
+  await app.send(run(1))
+  const recent = await read({taskId:uid(1)})
+  assert.equal(recent.length, 2)
+  assert.notEqual(recent[0].attemptId, recent[1].attemptId)
+  assert.equal(recent[1].attemptId, closed.attemptId)
+  app.restartBrowser()
+  const afterRestart = await read({pendingOnly:true})
+  assert.equal(afterRestart.length, 2)
+  assert.equal(afterRestart[1].state, 'error')
+  assert.equal(afterRestart[1].events.at(-1).details.reason, 'browser_restart')
+  assert.equal(app.opened.length, 2)
 })

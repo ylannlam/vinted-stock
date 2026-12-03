@@ -6,6 +6,7 @@ import {reasonLabels} from '../lib/sheinRules'
 import {awaitPriceCheck} from '../lib/preparationPriceCheck'
 import {watchPhotoExtension,requestPhotoExtension,registerExtensionPhotos} from '../lib/chatPhotoExtension'
 import photoManifest from '../../extensions/chat-photo/manifest.json'
+import PhotoExtensionJournal from './PhotoExtensionJournal'
 
 const transfers=new Map()
 const extensionDownload='/downloads/extension-photos-chatgpt.zip'
@@ -184,6 +185,7 @@ export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,
       setChecked([row.id])
     } catch(e){setError(e.message)}
   }
+  const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
     <p>Choisis jusqu’à quatre robes. L’extension envoie le fond, les photos et le prompt dans un chat par robe quand tu cliques sur Lancer.</p>
@@ -193,8 +195,8 @@ export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,
         <li>Ouvre <code>chrome://extensions</code> dans Chrome ou <code>edge://extensions</code> dans Edge. Active le <strong>Mode développeur</strong>.</li>
         <li>Clique sur <strong>Charger l’extension non empaquetée</strong> et choisis le dossier contenant <code>manifest.json</code>.</li>
         <li>Ouvre ChatGPT dans ce navigateur et connecte-toi. Actualise ensuite Stock Vinted, sélectionne tes robes et clique sur <strong>Lancer</strong>.</li></ol></details>
-    </section>
-  if(!rows.length&&!batchIds.length&&!needsUpdate)return null
+    {journal}</section>
+  if(!rows.length&&!batchIds.length&&!needsUpdate)return journal
   return <section className="sh-source sh-photo-robot" aria-label="Robot photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
     {needsUpdate&&<div className="sh-warning">
@@ -224,5 +226,6 @@ export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,
       {busy&&counts.waiting>0&&<button type="button" className="ml-3 underline" onClick={()=>controller.current?.abort()}>Arrêter l’attente</button>}
     </div>}
     {error&&<p role="alert">{error}</p>}
+    {journal}
   </section>
 }

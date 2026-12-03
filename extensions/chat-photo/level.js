@@ -3,7 +3,7 @@
   const visible = el => el?.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
   const all = (root, selector) => [...root.querySelectorAll(selector)].filter(visible)
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
-  const controls = 'button, [role="button"], [role="combobox"]'
+  const controls = 'button, [role="button"], [role="combobox"], [aria-haspopup]:not([aria-haspopup="false"]), [tabindex="0"][aria-expanded]'
   const option = '[role="menuitemradio"], [role="menuitem"], [role="option"], [role="radio"], input[type="radio"], label, button, [role="button"]'
   const popup = '[role="menu"], [role="dialog"], [role="listbox"], [role="radiogroup"], [data-radix-popper-content-wrapper], [popover]:popover-open'
   const slider = '[role="slider"], input[type="range"]'
@@ -17,6 +17,8 @@
     const names = new Set((normalize(text).match(/\b(?:(?:tres|very|extra) (?:high|elevee?|haute?)|high|elevee?|haute?|medium|moyenne?|moyen|low|faible|standard)\b/g) || []).map(s => {
       if (s.includes(' ')) return 'extra'
       if (/^(high|eleve|haut)/.test(s)) return 'high'
+      if (/^(medium|moyen)/.test(s)) return 'medium'
+      if (/^(low|faible)/.test(s)) return 'low'
       return 'other'
     }))
     return names.size === 1 ? [...names][0] : null
@@ -52,9 +54,29 @@
     const holder = editor.closest('[data-type="unified-composer"], [data-testid="composer-container"], [data-testid="composer"]')
     const root = holder?.contains(form) ? holder : form || holder || editor.closest('#thread-bottom-container, main')
     if (!root) return null
-    const candidates = all(root, controls).filter(el => !el.matches(submit) && !el.closest(popup) && !el.disabled && el.getAttribute('aria-disabled') !== 'true')
-    const meaning = /thinking (time|level|effort)|reasoning (level|effort)|(?:niveau|temps|effort) de reflexion|^reflexion$|^thinking$/
-    return candidates.find(el => elementLevel(el)) || candidates.find(el => labels(el).some(s => meaning.test(normalize(s))))
+    const buttons = region => all(region, controls).filter(el => !el.matches(submit) && !el.closest(popup) && !el.disabled && el.getAttribute('aria-disabled') !== 'true')
+    const meaning = /thinking (time|level|effort)|reasoning (level|effort)|(?:niveau|temps|effort) de (?:reflexion|raisonnement)|^reflexion$|^thinking$/
+    const semantic = el => labels(el).some(s => meaning.test(normalize(s))) || /(?:reasoning|thinking)[-_](?:level|effort|time)/.test(el.getAttribute('data-testid') || '')
+    const shortLevel = /^(?:(?:tres|very|extra) (?:high|elevee?|haute?)|high|elevee?|haute?|medium|moyenne?|moyen|low|faible|standard)$/
+    const labelledLevel = el => labels(el).some(s => shortLevel.test(normalize(s))) ||
+      all(el, 'span, strong').some(s => !s.childElementCount && shortLevel.test(normalize(s.innerText)))
+    const local = buttons(root)
+    const inForm = local.find(semantic) || local.find(labelledLevel)
+    if (inForm) return inForm
+    // The effort toolbar can be a sibling of the writing form. Only consider an identified,
+    // nearby effort control. Other buttons in the sidebar and page header belong to different UIs.
+    const rect = root.getBoundingClientRect()
+    const adjacent = el => {
+      if (!semantic(el) && !(el.matches('[aria-haspopup], [aria-expanded]') && labelledLevel(el))) return false
+      const box = el.getBoundingClientRect()
+      return box.bottom >= rect.top - 100 && box.top <= rect.bottom + 100 && box.right >= rect.left - 100 && box.left <= rect.right + 100
+    }
+    for (let region = root.parentElement; region && region !== document.body; region = region.parentElement) {
+      if (!region.matches('#thread-bottom-container, [data-testid="composer-container"], main')) continue
+      const nearby = buttons(region).filter(adjacent)
+      if (nearby.length) return nearby.length === 1 ? nearby[0] : null
+    }
+    return null
   }
   function confirmed(mode, editor) {
     const trigger = opener(editor)
@@ -117,8 +139,28 @@
       const at = sliderNumber(el)
       if (!Number.isFinite(at) || at <= min) break
       if (native) set(Math.max(min, at - step))
-      else key('ArrowDown')
+      else { key('ArrowDown'); await wait(60) }
+      if (read() === mode) return true
+      if (at === sliderNumber(el) && !native) {
+        key('ArrowLeft')
+        await wait(60)
+      }
+      if (read() === mode) return true
       if (at === sliderNumber(el)) break
+    }
+    // Some horizontal sliders implement only Left and Right, with no Home/End
+    // handling. Scan upward from the reachable position and verify each visible label.
+    if (!native) {
+      for (let i = 0; i < 12 && visible(el); i++) {
+        if (read() === mode) return true
+        const at = sliderNumber(el)
+        if (!Number.isFinite(at) || at >= max) break
+        key('ArrowRight')
+        await wait(80)
+        if (at === sliderNumber(el)) { key('ArrowUp'); await wait(60) }
+        if (at === sliderNumber(el)) break
+      }
+      if (visible(el) && read() === mode) return true
     }
     if (visible(el)) {
       if (native) set(initial)
@@ -127,6 +169,7 @@
           const at = sliderNumber(el)
           key(at < initial ? 'ArrowUp' : 'ArrowDown')
           await wait(30)
+          if (at === sliderNumber(el)) { key(at < initial ? 'ArrowRight' : 'ArrowLeft'); await wait(50) }
           if (at === sliderNumber(el)) break
         }
       }
@@ -135,13 +178,12 @@
   }
   async function select(mode, editor) {
     if (!['extra', 'high'].includes(mode)) throw Error('Niveau de réflexion inconnu.')
-    const title = mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
-    const manual = () => Error('À côté du champ de message, ouvre le niveau de réflexion, choisis « ' + title + ' » et vérifie le niveau affiché.')
+    const stopped = (code, control = 'none') => Object.assign(Error('Le niveau de réflexion demandé n’est pas confirmé.'), {code, control})
     if (confirmed(mode, editor)) return true
     const trigger = opener(editor)
-    if (!trigger) throw manual()
+    if (!trigger) throw stopped('control_missing')
     const before = new Set(all(document, option + ', ' + slider + ', ' + popup))
-    if (!activate(trigger)) throw manual()
+    if (!activate(trigger)) throw stopped('menu_missing')
     function belongs(el) {
       if (trigger.contains(el) || el.closest(submit)) return false
       const owners = (trigger.getAttribute('aria-controls') || '').split(/\s+/).filter(Boolean)
@@ -159,7 +201,9 @@
       const displayed = new Set(displays.map(t => level(t.innerText)).filter(Boolean))
       return displayed.size === 1 ? [...displayed][0] : elementLevel(trigger)
     }
-    const target = await until(() => choices().find(c => elementLevel(c) === mode) || all(document, slider).find(belongs), 1800)
+    const target = await until(() => choices().find(c => elementLevel(c) === mode) || all(document, slider).find(belongs), 2400)
+    const menuOpened = !!target || trigger.matches('[aria-expanded="true"], [data-state="open"]') ||
+      all(document, popup).some(belongs) || choices().length > 0
     let proof = false
     if (target?.matches(slider)) proof = await setSlider(target, mode, () => readSlider(target))
     else if (target && activate(target)) {
@@ -173,8 +217,12 @@
       verified.set(currentTrigger, evidence)
       verified.set(liveEditor(editor), evidence)
     }
-    if (!await until(() => confirmed(mode, editor), 1000)) throw manual()
+    if (!await until(() => confirmed(mode, editor), 1000)) {
+      if (target) throw stopped('value_unchanged', target.matches(slider) ? 'slider' : 'choice')
+      throw stopped(menuOpened ? 'choice_missing' : 'menu_missing')
+    }
     return true
   }
-  globalThis.stockVintedPhotoLevel = Object.freeze({select, confirmed})
+  const actual = editor => {const trigger = opener(editor);return (trigger && elementLevel(trigger)) || 'unknown'}
+  globalThis.stockVintedPhotoLevel = Object.freeze({select, confirmed, actual})
 })()

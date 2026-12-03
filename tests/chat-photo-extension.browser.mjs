@@ -8,13 +8,49 @@ import {build} from 'esbuild'
 import {createCanvas} from '@napi-rs/canvas'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
-const extension=fileURLToPath(new URL('../extensions/chat-photo/',import.meta.url))
+const extension=process.env.PHOTO_TEST_EXTENSION_DIR||fileURLToPath(new URL('../extensions/chat-photo/',import.meta.url))
 const require=createRequire(new URL('../tools/shein-collector/package.json',import.meta.url))
 const {chromium}=require('playwright-core')
 const {generateSelfSignedCertificate}=require('playwright-core/lib/coreBundle').utils
 const stock='https://vinted-stock.vercel.app'
 const chat='https://chatgpt.com'
 const hex=data=>createHash('sha256').update(data).digest('hex')
+const privatePrompt='fixture-prompt-prive-78b4'
+const signedQuery='fixture-signature-58d7'
+const formSecret='fixture-mot-de-passe-d41c'
+const authToken='fixture-jeton-api-aa62'
+const taskId=n=>'c5971cde-a614-49cb-865d-'+String(n).padStart(12,'0')
+
+async function localDiagnostics(page,n){
+  return page.evaluate(taskId=>new Promise((resolve,reject)=>{
+    const channel='stock-vinted-photo-v1',callId=crypto.randomUUID()
+    const timer=setTimeout(()=>{window.removeEventListener('message',onReply);reject(Error('Journal local indisponible'))},5000)
+    function onReply({source,origin,data}){
+      if(source!==window||origin!==location.origin||data?.channel!==channel||data.from!=='extension'||data.type!=='reply'||data.callId!==callId)return
+      window.removeEventListener('message',onReply);clearTimeout(timer)
+      if(data.ok)resolve(data.value.attempts);else reject(Error(data.error))
+    }
+    window.addEventListener('message',onReply)
+    window.postMessage({channel,from:'site',type:'request',callId,request:{action:'diagnostics',taskId}},location.origin)
+  }),taskId(n))
+}
+
+function assertTimeline(record){
+  const {events}=record
+  assert.ok(events.length)
+  assert.deepEqual(events.map(e=>e.seq),[...new Set(events.map(e=>e.seq))].sort((a,b)=>a-b))
+  assert.ok(events.every((e,i)=>Number.isFinite(e.at)&&(!i||e.at>=events[i-1].at)))
+  assert.ok(events.some(e=>e.step==='run'))
+}
+
+async function assertPrivate(page,site,n,value){
+  const transferToken=await page.evaluate(id=>sessionStorage.getItem('test-transfer:'+id),taskId(n))
+  assert.ok(transferToken)
+  const text=typeof value==='string'?value:JSON.stringify(value)
+  for(const secret of [privatePrompt,signedQuery,formSecret,authToken,transferToken,'Vue de face pour','https://img.ltwebstatic.com',site.image('/compte.png').toString('base64')]){
+    assert.ok(!text.includes(secret),'Le rapport ne doit contenir que les données techniques autorisées.')
+  }
+}
 
 async function siteBundle(modern=false){
   const views=modern?['face','dos','profil','tissu','fermeture']:['face','dos']
@@ -34,13 +70,28 @@ async function siteBundle(modern=false){
           verified_purchase_price:blocked?null:21,product:{photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
           photos:${JSON.stringify(views)}.map(view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png')}}
       }
-      const getResources=async id=>({background:'/compte.png',front:'Vue de face pour '+id.slice(-1),back:'Vue de dos pour '+id.slice(-1)})
+      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:'Vue de face pour '+id.slice(-1)+' ${privatePrompt}',back:'Vue de dos pour '+id.slice(-1)})
+      window.addEventListener('message',e=>{
+        if(e.source!==window || e.origin!==location.origin || e.data?.from!=='site' || e.data?.request?.action!=='run')return
+        sessionStorage.setItem('test-transfer:'+e.data.request.id,e.data.request.token)
+      })
       createRoot(document.querySelector('main')).render(<PhotoRobot rows={rows} getTask={getTask} getResources={getResources}/>)
     `},
     bundle:true,write:false,jsx:'automatic',define:{'import.meta.env':'{}'},
     plugins:[{name:'fixture-api',setup(b){
-      b.onResolve({filter:/\.\.\/lib\/api$/},()=>({path:'test-api',namespace:'fixture'}))
-      b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export function authenticatedFetch(){ throw Error("Photos doivent provenir de la fixture") }'}))
+      b.onResolve({filter:/^(\.\.\/lib|\.)\/api$/},()=>({path:'test-api',namespace:'fixture'}))
+      b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
+        export async function authenticatedFetch(url,opts={}){
+          const target=new URL(url,location.origin)
+          if(target.origin!==location.origin||target.pathname!=='/api/catalog')throw Error('API inattendue')
+          return fetch(target,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer ${authToken}',...opts.headers}})
+        }
+        export async function catalogRequest(method='GET',body,query=''){
+          const r=await authenticatedFetch('/api/catalog'+query,{method,body:body?JSON.stringify(body):undefined})
+          if(!r.ok)throw Error('Journal indisponible')
+          return r.json()
+        }
+      `}))
     }}],
   })
   return outputFiles[0].contents
@@ -87,17 +138,18 @@ const checkpointPage=`<!doctype html><meta charset="utf-8"><title>Un instant…<
   <main><label><input id="human" type="checkbox">Vérifiez que vous êtes humain.</label></main>
   <script>window.touches=0;document.addEventListener('click',()=>window.touches++,true);</script>`
 
-function modernComposer(savedText,silent){
+function modernComposer(savedText,silent,fixedLevel){
   return `<!doctype html><meta charset="utf-8"><style>
     .ProseMirror{min-height:44px}.tile{display:inline-block}.tile img{width:60px;height:80px}
     .tile button{display:none}.tile:hover button{display:inline}
     textarea{position:absolute;opacity:0;width:1px;height:1px;left:-5000px}
   </style><main><form data-type="unified-composer">
   <div id="gallery"></div><textarea id="prompt-textarea" aria-hidden="true" tabindex="-1"></textarea>
+  <input hidden type="password" value="${formSecret}">
   <div id="editor-view"></div><input hidden type="file" multiple accept="image/*">
   <img src="/account/avatar.png" alt="Profil" width="22" height="22">
-  <button type="button" id="level" aria-haspopup="dialog" aria-expanded="false" aria-label="Temps de réflexion : Medium"><span>Medium</span></button>
-  <button type="button" data-testid="send-button">Envoyer</button></form></main>
+  <button type="button" data-testid="send-button">Envoyer</button></form>
+  <button type="button" id="level" aria-haspopup="dialog" aria-expanded="false" aria-label="Temps de réflexion : Medium"><span>Medium</span></button></main>
   <section id="effort" role="dialog" aria-label="Temps de réflexion" hidden>
   <span id="level-title">Medium</span><div tabindex="0" role="slider" aria-label="Temps de réflexion"
     aria-valuemin="0" aria-valuemax="3" aria-valuenow="1" aria-valuetext="Medium" style="width:160px;height:24px"></div>
@@ -121,9 +173,8 @@ function modernComposer(savedText,silent){
     renderEditor();
     level.onclick=()=>{menu.hidden=!menu.hidden;level.setAttribute('aria-expanded',String(!menu.hidden))};
     slider.onkeydown=e=>{
-      if(e.key==='Home')levelIndex=0;
-      else if(e.key==='End')levelIndex=3;
-      else if(e.key==='ArrowRight')levelIndex=Math.min(3,levelIndex+1);
+      if(${fixedLevel})return;
+      if(e.key==='ArrowRight')levelIndex=Math.min(3,levelIndex+1);
       else if(e.key==='ArrowLeft')levelIndex=Math.max(0,levelIndex-1);
       else return;
       slider.setAttribute('aria-valuenow',levelIndex);slider.setAttribute('aria-valuetext',levels[levelIndex]);
@@ -131,7 +182,7 @@ function modernComposer(savedText,silent){
       level.querySelector('span').textContent=menu.querySelector('span').textContent=levels[levelIndex];
     };
     document.addEventListener('keydown',e=>{if(e.key==='Escape'){menu.hidden=true;level.setAttribute('aria-expanded','false')}});
-    form.querySelector('input').onchange=async e=>{
+    form.querySelector('input[type=file]').onchange=async e=>{
       for(const file of [...e.target.files]){
         const prompt=slot.firstChild.innerText;
         const bytes=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
@@ -168,17 +219,34 @@ async function localSite(t,modern=false){
     }
     return images.get(name)
   }
-  const settings={checkpoint:false,compact:false,savedText:'',silent:false}
+  const settings={checkpoint:false,compact:false,savedText:'',silent:false,fixedLevel:false,diagnosticsOffline:false}
+  const archive=new Map(),reports=[]
   const tls=generateSelfSignedCertificate()
-  const server=createServer(tls,(req,res)=>{
+  const server=createServer(tls,async(req,res)=>{
     const url=new URL(req.url,'https://'+req.headers.host)
     const send=(contentType,body)=>{res.writeHead(200,{'content-type':contentType,'cache-control':'no-store','access-control-allow-origin':'*'});res.end(body)}
     if(url.origin===stock&&url.pathname==='/bundle.js')return send('application/javascript',bundle)
+    if(url.origin===stock&&url.pathname==='/api/catalog'){
+      if(req.headers.authorization!=='Bearer '+authToken){res.writeHead(401);res.end();return}
+      if(settings.diagnosticsOffline){res.writeHead(503);res.end();return}
+      if(req.method==='GET'&&url.searchParams.get('view')==='photo-diagnostics')
+        return send('application/json',JSON.stringify({attempts:[...archive.values()].reverse()}))
+      if(req.method==='POST'){
+        let body='';for await(const chunk of req)body+=chunk
+        const {action,attempts}=JSON.parse(body)
+        if(action==='photo-diagnostics'&&Array.isArray(attempts)){
+          reports.push(...attempts)
+          for(const a of attempts)archive.set(a.attemptId,{...a,sku:'DRESS-'+Number(a.taskId.slice(-2))})
+          return send('application/json',JSON.stringify({saved:attempts.length}))
+        }
+      }
+      res.writeHead(404);res.end();return
+    }
     if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return send('image/png',image(url.pathname))
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
     if(url.origin===chat){
       if(url.pathname.startsWith('/backend-api/files/')||url.pathname==='/account/avatar.png')return send('image/png',image(url.pathname))
-      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent):composerPage(settings.compact))
+      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel):composerPage(settings.compact))
     }
     res.writeHead(404);res.end()
   })
@@ -187,7 +255,7 @@ async function localSite(t,modern=false){
   const endpoint='127.0.0.1:'+server.address().port
   const hosts=['chatgpt.com','vinted-stock.vercel.app','img.ltwebstatic.com']
   const key=createPublicKey(tls.cert).export({format:'der',type:'spki'})
-  return {settings,image,args:['--no-proxy-server',
+  return {settings,image,archive,reports,args:['--no-proxy-server',
     '--host-resolver-rules='+[...hosts.map(host=>'MAP '+host+' '+endpoint),'MAP * ~NOTFOUND'].join(','),
     '--ignore-certificate-errors-spki-list='+createHash('sha256').update(key).digest('base64')]}
 }
@@ -267,6 +335,9 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
       assert.equal(await p.locator('#human').isChecked(),false)
       assert.equal(await p.evaluate(()=>window.touches),0)
     }
+    const [waiting]=await localDiagnostics(stockPage,5)
+    assert.equal(waiting.state,'running')
+    assert.ok(!waiting.events.some(e=>e.step==='claim'||e.step==='prompt'&&e.outcome==='ok'||e.step==='send'&&e.outcome==='clicked'))
     // While both chats wait, the seventh price increases. The local server then serves the
     // compact editor: the single image input is outside the form and filenames are plain text.
     await stockPage.evaluate(()=>{window.priceChanged=true})
@@ -281,6 +352,8 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
     assert.deepEqual(fifth.attachments.map(x=>x.name),['01-fond.png','02-robe.png','03-robe.png'])
     assert.deepEqual(seventh.attachments,[])
     assert.ok(drafts.every(d=>d.sends===0))
+    const [missing]=await localDiagnostics(stockPage,5)
+    assert.ok(missing.events.some(e=>e.step==='level'&&e.outcome==='blocked'&&e.details?.reason==='control_missing'),'Sélecteur de niveau absent renseigné explicitement')
   }finally{await context.close()}
 })
 
@@ -334,6 +407,13 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
     assert.equal((report.current.match(/DRESS-1/g)||[]).length,1)
     assert.deepEqual(report.receipt.files,report.attachments.map(x=>x.name))
     assert.equal(await page.locator('[data-message-author-role=user]').textContent(),report.current)
+    const [sent]=await localDiagnostics(stockPage,1)
+    assertTimeline(sent)
+    assert.equal(sent.state,'sent')
+    const click=sent.events.find(e=>e.step==='send'&&e.outcome==='clicked')
+    const ack=sent.events.find(e=>e.step==='ack'&&e.outcome==='ok')
+    assert.ok(click&&ack&&ack.seq>click.seq,'Le journal distingue clic et accusé de réception.')
+    await assertPrivate(stockPage,site,1,sent)
     site.settings.savedText='Texte personnel saisi par Alicia.'
     const person=await choose(2)
     const [occupied]=await Promise.all([context.waitForEvent('page'),person.click()])
@@ -362,5 +442,65 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
     assert.equal(await held.isDisabled(),true)
     assert.equal(context.pages().length,pageCount)
     assert.equal(await noAck.evaluate(()=>window.actions.sends),1)
+    const [doubt]=await localDiagnostics(stockPage,4)
+    assertTimeline(doubt)
+    assert.equal(doubt.state,'check')
+    assert.equal(doubt.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
+    assert.ok(doubt.events.some(e=>e.step==='ack'&&e.outcome!=='start'&&e.outcome!=='ok'))
+  }finally{await context.close()}
+})
+
+test('diagnostic Medium bloqué après six photos : journal partageable, ordonné et conservé', {timeout:80000},async t=>{
+  const site=await localSite(t,true)
+  site.settings.fixedLevel=true
+  site.settings.diagnosticsOffline=true
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const page=context.pages()[0]
+    await page.goto(stock+'/#alicia/preparations')
+    await page.locator('.sh-robot-choices input[type=checkbox]:enabled').first().waitFor()
+    for(let n=2;n<=4;n++)await page.getByRole('checkbox',{name:new RegExp('Robe '+n)}).uncheck()
+    const [paused]=await Promise.all([context.waitForEvent('page'),page.getByRole('button',{name:'Lancer 1 génération',exact:true}).click()])
+    await page.getByText(/envoi\(s\) à vérifier dans ChatGPT/).waitFor()
+    const draft=await paused.evaluate(()=>({level:document.getElementById('level').innerText,count:window.actions.attachments.length,
+      prompt:document.querySelector('.ProseMirror').innerText,sends:window.actions.sends}))
+    assert.equal(draft.level,'Medium');assert.equal(draft.count,6);assert.ok(draft.prompt.includes(privatePrompt));assert.equal(draft.sends,0)
+    const [local]=await localDiagnostics(page,1)
+    assertTimeline(local);assert.equal(local.state,'check')
+    const prompt=local.events.find(e=>e.step==='prompt'&&e.outcome==='ok'&&e.details?.match)
+    const photos=local.events.find(e=>e.step==='attachments'&&e.outcome==='ok'&&e.details?.expected===6&&e.details.observed===6&&!e.details.busy)
+    const failed=local.events.findLast(e=>e.step==='level'&&e.outcome==='blocked')
+    assert.ok(prompt&&photos&&failed&&prompt.seq<photos.seq&&photos.seq<failed.seq)
+    assert.equal(failed.details.requested,'extra')
+    assert.equal(failed.details.actual,'medium')
+    assert.equal(failed.details.reason,'value_unchanged')
+    assert.equal(failed.details.control,'slider')
+    assert.ok(!local.events.some(e=>e.step==='send'&&e.outcome==='clicked'))
+    await assertPrivate(page,site,1,local)
+    // Reload the app with its worker session intact, then inspect the user-facing and shared reports.
+    await page.reload()
+    assert.equal((await localDiagnostics(page,1))[0].attemptId,local.attemptId)
+    await page.locator('summary').filter({hasText:'Journal de l’extension'}).click()
+    await page.getByRole('button',{name:'Copier le diagnostic'}).waitFor()
+    assert.equal(site.archive.size,0,'Le rapport reste lisible sur ce navigateur pendant la coupure.')
+    await context.grantPermissions(['clipboard-write','clipboard-read'],{origin:stock})
+    await page.bringToFront()
+    await page.getByRole('button',{name:'Copier le diagnostic'}).click()
+    await page.waitForFunction(async()=>/medium|moyen/i.test(await navigator.clipboard.readText()))
+    const copied=await page.evaluate(()=>navigator.clipboard.readText())
+    assert.match(copied,/medium|moyen/i)
+    assert.match(copied,/extra|très élevé/i)
+    await assertPrivate(page,site,1,copied)
+    site.settings.diagnosticsOffline=false
+    await page.getByRole('button',{name:'Actualiser le journal'}).click()
+    for(let i=0;i<100&&!site.archive.get(local.attemptId)?.events.some(e=>e.seq===local.events.at(-1).seq);i++)
+      await new Promise(resolve=>setTimeout(resolve,150))
+    const saved=site.archive.get(local.attemptId)
+    assert.ok(saved,'Le rapport a été synchronisé sur la route catalogue du site.')
+    assert.deepEqual(saved.events,local.events)
+    await assertPrivate(page,site,1,site.reports)
   }finally{await context.close()}
 })

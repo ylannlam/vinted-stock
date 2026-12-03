@@ -31,6 +31,28 @@
     if (!response?.ok) throw Error(response?.error || 'Le transfert depuis Stock Vinted a été interrompu.')
     return response.value
   }
+  // Diagnostics must not delay uploads or a confirmed click. The worker accepts
+  // only enumerated codes, bounded counters and booleans from the assigned tab.
+  function diagnose(step, outcome, details = {}) {
+    void message('diagnostic', {step, outcome, details}).catch(() => {})
+  }
+  const count = n => Math.min(200, Math.max(0, n))
+  const levelFailures = new Set(['control_missing', 'menu_missing', 'choice_missing', 'value_unchanged', 'level_unknown'])
+  async function setEffort(mode, edit) {
+    const effort = globalThis.stockVintedPhotoLevel
+    const read = () => {
+      try { return effort?.actual?.(edit) || 'unknown' } catch { return 'unknown' }
+    }
+    diagnose('level', 'start', {requested: mode, actual: read()})
+    try {
+      if (!effort) throw Error()
+      await effort.select(mode, edit)
+      diagnose('level', 'ok', {requested: mode, actual: read(), match: true})
+    } catch (error) {
+      const control = ['slider', 'choice'].includes(error?.control) ? error.control : 'none'
+      diagnose('level', 'blocked', {requested: mode, actual: read(), match: false, control, reason: levelFailures.has(error?.code) ? error.code : 'level_unknown'})
+    }
+  }
 
   function composer() {
     const edit = newChat() && editor()
@@ -139,6 +161,7 @@
   function emptyDraft() {
     const {edit, root} = composer()
     if (promptText(textOf(edit)) || !expectedFiles(attachments(root), [])) {
+      diagnose('editor', 'blocked', {present: true, reason: 'existing_draft'})
       throw Error('Le contenu de cet onglet a changé. Vérifie le brouillon avant de reprendre.')
     }
     return {edit, root}
@@ -204,7 +227,7 @@
   const recovery = 'Tu peux relancer cette robe depuis Stock Vinted.'
   function watchDraft(prompt) {
     const expected = promptText(prompt)
-    let writing = false, userEdited = false
+    let writing = false, userEdited = false, writeReports = 0
     const listener = event => {
       if (!event.isTrusted || writing) return
       const el = event.target
@@ -219,14 +242,31 @@
       for (;;) {
         if (!newChat()) throw Error('Cet onglet a changé de conversation. Vérifie le brouillon de la robe.')
         const edit = editor() || await until(() => newChat() && editor(), 2500)
-        if (!edit) throw Error('La zone de message a disparu. ' + recovery)
-        if (userEdited) throw Error('Le brouillon a été modifié dans ChatGPT. Vérifie tes saisies avant de continuer.')
+        if (!edit) {
+          diagnose('editor', 'blocked', {present: false, reason: 'editor_missing'})
+          throw Error('La zone de message a disparu. ' + recovery)
+        }
+        if (userEdited) {
+          diagnose('prompt', 'changed', {match: false, reason: 'prompt_changed'})
+          throw Error('Le brouillon a été modifié dans ChatGPT. Vérifie tes saisies avant de continuer.')
+        }
         const actual = promptText(textOf(edit))
-        if (actual === expected) return composer()
-        if (actual) throw Error('Le texte présent dans ChatGPT diffère du prompt. Vérifie le brouillon. ' + recovery)
+        if (actual === expected) {
+          if (writes && writeReports < 2) {
+            diagnose('prompt', writeReports++ ? 'changed' : 'ok', {match: true, present: true})
+          }
+          return composer()
+        }
+        if (actual) {
+          diagnose('prompt', 'blocked', {match: false, present: true, reason: 'prompt_changed'})
+          throw Error('Le texte présent dans ChatGPT diffère du prompt. Vérifie le brouillon. ' + recovery)
+        }
         // A selected file can remount the rich editor. Restore only an empty
         // editor while no human has edited this draft, and verify what was inserted.
-        if (++writes > 4) throw Error('ChatGPT ne conserve pas le prompt dans la zone de message. ' + recovery)
+        if (++writes > 4) {
+          diagnose('prompt', 'blocked', {match: false, present: false, reason: 'prompt_missing'})
+          throw Error('ChatGPT ne conserve pas le prompt dans la zone de message. ' + recovery)
+        }
         writing = true
         try { await writePrompt(edit, prompt) } finally { writing = false }
         await wait(100)
@@ -235,15 +275,13 @@
     return {ensure, userEdited: () => userEdited, stop: () => {for (const type of events) document.removeEventListener(type, listener, true)}}
   }
 
-  function sendButton(root) {
-    const buttons = selectVisible(root, sendSelector).filter(button => {
-      if (button.disabled || button.getAttribute('aria-disabled') === 'true') return false
+  function sendButtons(root) {
+    return selectVisible(root, sendSelector).filter(button => {
       const kind = normalize([button.getAttribute('data-testid'), button.getAttribute('aria-label'), button.title].join(' '))
       if (/stop|arreter|voice|vocal|dict[ea]|speech|microphone/.test(kind)) return false
       return button.getAttribute('data-testid') === 'send-button' || /(?:^|\s)(?:send|envoyer)(?:\s|$)/.test(kind) ||
         (button.id === 'composer-submit-button' && !!button.querySelector('[data-icon="arrow-up"], [data-icon="send"]'))
     })
-    return buttons.length === 1 ? buttons[0] : null
   }
   function unobstructed(button) {
     let rect = button.getBoundingClientRect()
@@ -257,25 +295,43 @@
   }
   const userTurn = '[data-message-author-role="user"]'
   const stopButton = 'button[data-testid="stop-button"], button[aria-label="Stop generating"], button[aria-label="Arrêter la génération"]'
-  function sendSnapshot(draft, job, names, baseline, previous) {
-    if (!newChat() || draft.userEdited() || !editor()) return null
+  function sendSnapshot(draft, job, names, baseline, previous, report = false) {
+    const blocked = (step, reason, details = {}) => {
+      if (report) diagnose(step, 'blocked', {reason, ...details})
+      return null
+    }
+    if (!newChat() || draft.userEdited()) return blocked('send', 'draft_changed')
+    if (!editor()) return blocked('editor', 'editor_missing', {present: false})
     const {root, edit} = composer()
     const files = attachments(root, baseline)
-    if (promptText(textOf(edit)) !== promptText(job.prompt) || !expectedFiles(files, names) || !samePreviousImages(previous, files)) return null
-    const button = sendButton(root)
-    if (!button || !unobstructed(button) || selectVisible(document, stopButton).length) return null
+    if (promptText(textOf(edit)) !== promptText(job.prompt)) return blocked('prompt', 'prompt_changed', {match: false})
+    const ordered = samePreviousImages(previous, files)
+    if (!expectedFiles(files, names) || !ordered) return blocked('attachments', 'files_changed', {expected: names.length, observed: count(files.count), ordered, busy: files.busy})
+    const candidates = sendButtons(root)
+    const enabled = candidates.filter(b => !b.disabled && b.getAttribute('aria-disabled') !== 'true')
+    if (!candidates.length || enabled.length > 1) return blocked('button', 'button_missing', {present: !!candidates.length, observed: count(candidates.length)})
+    if (!enabled.length) return blocked('button', 'button_disabled', {present: true, enabled: false})
+    const button = enabled[0]
+    if (!unobstructed(button)) return blocked('button', 'button_covered', {present: true, enabled: true, covered: true})
+    if (selectVisible(document, stopButton).length) return blocked('button', 'generation_active', {present: true})
+    if (report) diagnose('button', 'ok', {present: true, enabled: true, covered: false})
     return {button, edit, files: JSON.stringify([files.names, files.media])}
   }
   async function submitOnce(draft, job, names, baseline, previous) {
-    if (!job.autoSend) throw Error('Envoi automatique indisponible pour cette demande. Actualise Stock Vinted et relance la robe.')
+    if (!job.autoSend) {
+      diagnose('reservation', 'blocked', {reason: 'reservation_denied'})
+      throw Error('Envoi automatique indisponible pour cette demande. Actualise Stock Vinted et relance la robe.')
+    }
     await draft.ensure()
     let state = await until(() => sendSnapshot(draft, job, names, baseline, previous), 12000, 200)
+    if (!state) state = sendSnapshot(draft, job, names, baseline, previous, true)
+    else diagnose('button', 'ok', {present: true, enabled: true, covered: false})
     if (!state) throw Error('Envoi suspendu : ChatGPT ne confirme pas le brouillon complet ou le bouton Envoyer. ' + recovery)
     const effort = globalThis.stockVintedPhotoLevel
     if (!effort?.confirmed(job.mode, state.edit)) {
-      try { await effort?.select(job.mode, state.edit) } catch { /* Report the final visible level below. */ }
+      await setEffort(job.mode, state.edit)
       await draft.ensure()
-      state = sendSnapshot(draft, job, names, baseline, previous)
+      state = sendSnapshot(draft, job, names, baseline, previous, true)
       if (!state || !effort?.confirmed(job.mode, state.edit)) {
         const level = job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
         throw Error('Niveau « ' + level + ' » non confirmé. Le brouillon a été conservé. ' + recovery)
@@ -283,15 +339,24 @@
     }
     // This transaction rechecks the price on Stock Vinted and reserves a single
     // submission for this article. Never retry a reservation or a click here.
-    if (await message('before-send') !== true) throw Error('Autorisation d’envoi indisponible. Le brouillon a été conservé.')
-    const final = sendSnapshot(draft, job, names, baseline, previous)
+    diagnose('reservation', 'start')
+    try {
+      if (await message('before-send') !== true) throw Error('Autorisation d’envoi indisponible. Le brouillon a été conservé.')
+    } catch (error) {
+      diagnose('reservation', 'blocked', {reason: 'reservation_denied'})
+      throw error
+    }
+    diagnose('reservation', 'ok')
+    const final = sendSnapshot(draft, job, names, baseline, previous, true)
     if (!final || state.files !== final.files || !effort.confirmed(job.mode, final.edit)) {
+      diagnose('send', 'changed', {reason: 'draft_changed'})
       throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
     }
     const turnsBefore = new Set(document.querySelectorAll(userTurn))
     const sku = job.prompt.match(/Référence de suivi\s*:\s*([^\n]+?)\.\s*Ne pas inscrire/i)?.[1]?.trim()
     const expected = promptText(job.prompt)
     final.button.click()
+    diagnose('send', 'clicked')
     const acknowledged = await until(() => {
       if (location.origin !== 'https://chatgpt.com') return false
       const matchingTurn = [...document.querySelectorAll(userTurn)].some(turn => {
@@ -299,12 +364,13 @@
         const actual = promptText(turn.innerText || '')
         return actual && (actual.includes(expected) || (sku && actual.includes('Référence de suivi : ' + sku + '.')))
       })
-      if (matchingTurn) return true
+      if (matchingTurn) return 'user_message'
       // The stop button was absent before the click. The emptied composer and
       // a *new* generation together acknowledge the submission, including a fast route change.
       const current = editor()
-      return selectVisible(document, stopButton).length && (current ? !promptText(textOf(current)) : /^\/(?:[a-z]{2}\/)?c\//.test(location.pathname))
+      return selectVisible(document, stopButton).length && (current ? !promptText(textOf(current)) : /^\/(?:[a-z]{2}\/)?c\//.test(location.pathname)) && 'generation_started'
     }, 25000, 200)
+    diagnose('ack', acknowledged ? 'ok' : 'timeout', {reason: acknowledged || 'no_ack'})
     if (!acknowledged) throw Error('Clic effectué, mais ChatGPT n’a pas confirmé la réception. Vérifie la conversation avant de relancer.')
   }
 
@@ -325,13 +391,28 @@
     try {
       if (!['extra', 'high'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
       emptyDraft()
+      diagnose('editor', 'ok', {present: true})
       // Reading image zero makes Stock Vinted confirm the price for this size.
       // Do not change the mode, add a file or write the prompt before it succeeds.
-      let firstFile = makeFile(await message('photo', {index: 0}), 0)
+      diagnose('price', 'start')
+      let raw
+      try { raw = await message('photo', {index: 0}) } catch (error) {
+        // The first reply covers both the site price check and the background image.
+        // A transport failure here cannot distinguish those two causes.
+        diagnose('price', 'blocked', {reason: 'first_resource_unavailable'})
+        throw error
+      }
+      diagnose('price', 'ok')
+      let firstFile
+      try { firstFile = makeFile(raw, 0) } catch (error) {
+        diagnose('attachments', 'blocked', {expected: job.count, observed: 0, reason: 'photo_unavailable'})
+        throw error
+      }
+      raw = null
       emptyDraft()
       await standardChat()
       const {edit} = emptyDraft()
-      try { await globalThis.stockVintedPhotoLevel?.select(job.mode, edit) } catch { /* Preserve the draft and check the final displayed level below. */ }
+      await setEffort(job.mode, edit)
       const clean = emptyDraft()
       const baseline = new Set(selectVisible(clean.root, 'img').map(imageURL))
       draft = watchDraft(job.prompt)
@@ -339,13 +420,22 @@
       await draft.ensure()
       const names = []
       let previous
+      diagnose('attachments', 'start', {expected: job.count, observed: 0})
       for (let index = 0; index < job.count; index++) {
         await message('progress', {state: 'running', text: 'Ajout de la photo ' + (index + 1) + ' sur ' + job.count + '.'})
-        const file = index === 0 ? firstFile : makeFile(await message('photo', {index}), index)
+        if (index && (index === job.count - 1 || index % 25 === 0)) diagnose('attachments', 'start', {expected: job.count, observed: index})
+        let file
+        try { file = index === 0 ? firstFile : makeFile(await message('photo', {index}), index) } catch (error) {
+          diagnose('attachments', 'blocked', {expected: job.count, observed: names.length, reason: 'photo_unavailable'})
+          throw error
+        }
         firstFile = null
         const current = await draft.ensure()
         const before = attachments(current.root, baseline)
-        if (!expectedFiles(before, names) || !samePreviousImages(previous, before)) throw Error('Les pièces jointes de ce brouillon ont changé. Vérifie leur ordre dans ChatGPT.')
+        if (!expectedFiles(before, names) || !samePreviousImages(previous, before)) {
+          diagnose('attachments', 'changed', {expected: names.length, observed: count(before.count), busy: before.busy, ordered: samePreviousImages(previous, before), reason: 'files_changed'})
+          throw Error('Les pièces jointes de ce brouillon ont changé. Vérifie leur ordre dans ChatGPT.')
+        }
         attach(current.edit, current.root, file)
         names.push(file.name)
         const deadline = Date.now() + 60000
@@ -353,10 +443,14 @@
           const current = await draft.ensure()
           const after = attachments(current.root, baseline)
           if (expectedFiles(after, names) && samePreviousImages(before, after)) { previous = after; break }
-          if (Date.now() >= deadline) throw Error('ChatGPT n’a pas confirmé le chargement de ' + file.name + '. Vérifie les pièces jointes dans cet onglet.')
+          if (Date.now() >= deadline) {
+            diagnose('attachments', 'timeout', {expected: names.length, observed: count(after.count), ordered: samePreviousImages(before, after), busy: after.busy, reason: 'upload_timeout'})
+            throw Error('ChatGPT n’a pas confirmé le chargement de ' + file.name + '. Vérifie les pièces jointes dans cet onglet.')
+          }
           await wait(250)
         }
       }
+      diagnose('attachments', 'ok', {expected: job.count, observed: count(previous.count), ordered: true, busy: false})
       await submitOnce(draft, job, names, baseline, previous)
       await message('progress', {state: 'sent', text: 'Envoyé à ChatGPT.'})
     } catch (error) {

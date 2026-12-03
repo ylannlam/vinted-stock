@@ -40,7 +40,7 @@ test('quatre transferts du site au chat, avec ordre, réglage, isolation et déd
     createRoot(document.querySelector('main')).render(<PhotoRobot rows={rows} getTask={getTask} getResources={getResources} requestPriceCheck={requestPriceCheck} readPriceCheck={readPriceCheck}/>)
   `},bundle:true,write:false,jsx:'automatic',define:{'import.meta.env':'{}'},plugins:[{name:'fixture-api',setup(b){
     b.onResolve({filter:/\.\.\/lib\/api$/},()=>({path:'api',namespace:'mock'}))
-    b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export const authenticatedFetch=()=>{throw Error("unexpected proxy call")}'}))
+    b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:'export const authenticatedFetch=()=>{throw Error("unexpected proxy call")};export const catalogRequest=()=>{throw Error("unexpected journal call")}'}))
   }}]})
   const browser=await chromium.launch({channel:process.env.TEST_PACKET_BROWSER||'chrome',headless:true})
   const dir=await mkdtemp(path.join(os.tmpdir(),'stock-vinted-photo-test-'))

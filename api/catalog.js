@@ -1,3 +1,4 @@
+import {readPhotoDiagnostics,savePhotoDiagnostics} from '../server/photo-extension-diagnostics.js'
 import {refreshPreparationLot} from '../server/preparation-refresh.js'
 import {readPreparationImage} from '../server/preparation-image.js'
 import {collectionReferences} from '../src/lib/collector.js'
@@ -24,6 +25,8 @@ export default async function handler(req, res) {
     const auth = await authorize(req,res,['admin','stock'])
     if (!auth) return
     const { db,user,role } = auth
+    if(req.method==='GET'&&req.query?.view==='photo-diagnostics')return res.json(await readPhotoDiagnostics(db,auth,req.query))
+    if(req.method==='POST'&&req.body?.action==='photo-diagnostics')return res.json(await savePhotoDiagnostics(db,auth,req.body))
     if(req.method==='GET'&&req.query?.view==='task-image'){
       const image=await readPreparationImage(db,req.query.id,req.query.image)
       res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type',image.type)

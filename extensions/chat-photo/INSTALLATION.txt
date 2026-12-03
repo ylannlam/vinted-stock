@@ -15,6 +15,10 @@ L’extension ouvre un chat par robe, règle le niveau de réflexion choisi et �
 
 Si ChatGPT te demande de te connecter ou de confirmer que tu es humain, termine cette étape dans le navigateur. Si Stock Vinted affiche « Envoi à vérifier », ouvre le chat de la robe avant d’autoriser une nouvelle tentative. Un envoi peut avoir abouti même si le navigateur a perdu sa confirmation.
 
+Suivre une tentative
+
+Dans « Articles à préparer », ouvre « Journal de l’extension ». Retrouve la robe par son SKU pour voir jusqu’où l’extension est allée, notamment le niveau de réflexion demandé, le chargement des photos et la confirmation de l’envoi. Garde Stock Vinted ouvert pour transmettre le journal du navigateur. Les nouvelles tentatives sont enregistrées à partir de la version 1.1.1.
+
 Mettre à jour cette extension
 
 Extrais la nouvelle archive dans le même dossier que lors de l’installation et remplace les anciens fichiers. Dans chrome://extensions ou edge://extensions, clique sur la flèche d’actualisation de l’extension Stock Vinted. Actualise ensuite Stock Vinted pour utiliser la nouvelle version.
