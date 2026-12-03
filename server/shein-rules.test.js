@@ -57,6 +57,8 @@ test('un prix absent, périmé, d’un autre coloris ou une tranche personnalis�
  m.price=18;m.price_observed_at=new Date(now-3*3600000).toISOString()
  assert.equal(record(p,'M'),undefined);assert.equal(checkVariant(p,'M',{now,stage:'publication'}).reason,'unverified')
  m.quote_color='Noir';assert.equal(record(p,'M'),'unverified')
+ assert.equal(record(p,'L'),'unverified')
+ m.quote_color='Bleu';m.quote_sku='autre-SKU';assert.equal(record(p,'L'),'unverified');delete m.quote_sku
  m.quote_color='Bleu';const rules=normalizeRules({...ruleDefaults,maxCost:20,minCoefficient:2,categories:{robe:{maxCost:17}}})
  assert.equal(checkVariant(p,'M',{now,rules,salePrice:50}).reason,'ceiling')
  delete rules.categories.robe;assert.equal(checkVariant(p,'M',{now,rules,salePrice:35.99}).reason,'margin')
@@ -69,6 +71,7 @@ test('le coefficient exact passe au centime près à la répartition et avant pu
  const rules=normalizeRules({...ruleDefaults,minCoefficient:'2,20'})
  const p=product([size('L',8)])
  for(const stage of ['allocation','publication']){
+   assert.equal(checkVariant(p,'L',{now,stage,rules,salePrice:null}).reason,'margin')
    assert.equal(checkVariant(p,'L',{now,stage,rules,salePrice:17.60}).reason,undefined)
    assert.equal(checkVariant(p,'L',{now,stage,rules,salePrice:17.59}).reason,'margin')
    assert.equal(checkVariant(p,'L',{now,stage,rules,salePrice:17.61}).reason,undefined)

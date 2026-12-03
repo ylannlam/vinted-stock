@@ -1,6 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {accountGenerationPrompt,photoFile} from '../lib/photoFolder'
+import {reasonLabels} from '../lib/sheinRules'
+import {awaitPriceCheck} from '../lib/preparationPriceCheck'
 import {readImage} from './PreparationPhotoFolder'
 
 const transfers=new Map()
@@ -13,11 +15,31 @@ function base64(blob) {
     reader.readAsDataURL(blob)
   })
 }
-async function submit(row,mode,getTask,getResources) {
-  const [detail,resources]=await Promise.all([getTask(row.id),getResources(row.id)])
-  if(detail.rule_warning) throw Error(detail.rule_warning)
-  if(detail.draft||row.submitted_at) throw Error('Cet article est déjà traité.')
-  if(detail.sku!==row.sku) throw Error('Le SKU a changé. Actualise la file.')
+function sameTask(row,detail) {
+  if(detail.draft||detail.submitted_at||row.submitted_at) throw Error('Cet article est déjà traité.')
+  if(detail.sku!==row.sku||detail.size!==row.size_label) throw Error('Le SKU ou la taille a changé. Actualise la file.')
+}
+async function submit(row,mode,{getTask,getResources,requestPriceCheck,readPriceCheck,onTaskChecked},signal,update) {
+  let detail=await getTask(row.id)
+  signal.throwIfAborted()
+  sameTask(row,detail)
+  if(detail.rule_reason==='unverified'){
+    await awaitPriceCheck(row.id,requestPriceCheck,readPriceCheck,signal,text=>update({state:'waiting',text}))
+    detail=await getTask(row.id)
+    signal.throwIfAborted()
+    onTaskChecked?.(row.id)
+    sameTask(row,detail)
+  }
+  if(detail.rule_reason||detail.rule_warning) {
+    const label=reasonLabels[detail.rule_reason]
+    return {state:'blocked',text:[...new Set([label,detail.rule_warning].filter(Boolean))].join(' · ')||'Critères de prix non confirmés.'}
+  }
+  const cost=detail.verified_purchase_price
+  if(!Number.isFinite(cost)||cost<=0) throw Error('Le prix SHEIN de cette taille reste à confirmer.')
+  const confirmed='Taille '+row.size_label+' · '+cost.toLocaleString('fr-FR',{style:'currency',currency:'EUR'})
+  update({state:'running',text:confirmed+' · préparation du chat…'})
+  const resources=await getResources(row.id)
+  signal.throwIfAborted()
   const photos=mergeGalleryPhotos([detail.product.photo_url],detail.product.photos)
   const prompt=accountGenerationPrompt(resources||{})
   if(!resources?.background||!prompt) throw Error('Renseigne le fond et le prompt de ce compte.')
@@ -36,20 +58,22 @@ async function submit(row,mode,getTask,getResources) {
     return read(index)
   }
   try {
-    return await window.stockVintedPhotoRobot({action:'run',id:row.id,token,mode,count:urls.length,
+    const result=await window.stockVintedPhotoRobot({action:'run',id:row.id,token,mode,count:urls.length,
       prompt:prompt+'\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'})
+    return result.state==='sent'?{...result,cost:confirmed}:result
   } finally {transfers.delete(token)}
 }
 
-export default function PhotoRobot({rows,getTask,getResources}) {
+export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,readPriceCheck,onTaskChecked}) {
   const connected=typeof window.stockVintedPhotoRobot==='function'
   const ids=JSON.stringify(rows.map(r=>r.id))
   const [status,setStatus]=useState({}),[local,setLocal]=useState({}),[checked,setChecked]=useState(null)
   const [mode,setMode]=useState('extra'),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState('')
-  const lock=useRef(false),live=useRef(true)
+  const lock=useRef(false),live=useRef(true),controller=useRef(null)
+  const [batchIds,setBatchIds]=useState([])
   useEffect(()=>{
     live.current=true
-    return ()=>{live.current=false}
+    return ()=>{live.current=false;controller.current?.abort()}
   },[])
   useEffect(()=>{
     if(!connected) return
@@ -65,21 +89,26 @@ export default function PhotoRobot({rows,getTask,getResources}) {
     return ()=>{current=false;clearTimeout(timer)}
   },[connected,ids])
   const state=id=>status[id]?.state==='running'?status[id]:local[id]||status[id]||{}
-  const available=rows.filter(r=>!r.submitted_at&&!['sent','running','check'].includes(state(r.id).state))
-  const picked=checked===null?available.slice(0,4).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id))
+  const available=rows.filter(r=>!r.submitted_at&&!['sent','waiting','running','check'].includes(state(r.id).state))
+  const picked=busy?batchIds:checked===null?available.slice(0,4).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id))
+  const counts={}
+  for(const id of batchIds){const key=state(id).state;counts[key]=(counts[key]||0)+1}
   function toggle(id) {
     setChecked(picked.includes(id)?picked.filter(v=>v!==id):[...picked,id].slice(0,4))
   }
   async function launch() {
     if(lock.current||!ready||!picked.length) return
-    lock.current=true;setBusy(true)
+    lock.current=true;setBatchIds(picked);setBusy(true)
+    controller.current=new AbortController()
+    const signal=controller.current.signal
     const batch=rows.filter(r=>picked.includes(r.id))
     setLocal(old=>({...old,...Object.fromEntries(batch.map(r=>[r.id,{state:'running',text:'Lecture de la fiche…'}]))}))
     await Promise.all(batch.map(async row=>{
       let result
-      try {result=await submit(row,mode,getTask,getResources)}
-      catch(e){result={state:'error',text:e.message||'Transfert interrompu.'}}
-      if(live.current) setLocal(old=>({...old,[row.id]:result}))
+      const update=value=>{if(live.current)setLocal(old=>({...old,[row.id]:value}))}
+      try {result=await submit(row,mode,{getTask,getResources,requestPriceCheck,readPriceCheck,onTaskChecked},signal,update)}
+      catch(e){result=e.name==='AbortError'?{state:'cancelled',text:'Attente arrêtée'}:{state:'error',text:e.message||'Transfert interrompu.'}}
+      update(result)
     }))
     lock.current=false
     if(live.current){setBusy(false);setChecked(null)}
@@ -102,7 +131,7 @@ export default function PhotoRobot({rows,getTask,getResources}) {
       const s=state(row.id),included=picked.includes(row.id)
       return <div key={row.id}><label><input type="checkbox" checked={included} disabled={busy||!ready||!available.includes(row)||(!included&&picked.length>=4)} onChange={()=>toggle(row.id)}/>
         <span>{row.product?.title||row.sku}<small>{row.sku} · Taille {row.size_label}</small></span></label>
-        {s.text&&<small>{s.text}</small>}
+        {s.text&&<small>{s.text}</small>}{s.cost&&<small>{s.cost}</small>}
         {['check','sent'].includes(s.state)&&<button type="button" className="underline" disabled={busy} onClick={()=>reset(row)}>Autoriser un nouvel envoi</button>}</div>
     })}</div>
     <div className="sh-robot-actions"><label>Réflexion <select value={mode} disabled={busy} onChange={e=>setMode(e.target.value)}>
@@ -110,6 +139,15 @@ export default function PhotoRobot({rows,getTask,getResources}) {
       <button className="sh-primary" type="button" disabled={busy||!ready||!picked.length} onClick={launch}>
         {busy?'Envoi en cours…':'Lancer '+picked.length+' chat'+(picked.length>1?'s':'')}</button>
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
+    {batchIds.length>0&&<div className="sh-robot-result" role="status">
+      <strong>{counts.sent||0} / {batchIds.length} envoyés à ChatGPT</strong>
+      {counts.waiting>0&&<span> · {counts.waiting} en attente du prix SHEIN. Garde cette page et le robot SHEIN ouverts.</span>}
+      {counts.blocked>0&&<span> · {counts.blocked} hors critères ou sans prix confirmé.</span>}
+      {counts.error>0&&<span> · {counts.error} en erreur. Le motif figure sous la robe.</span>}
+      {counts.check>0&&<span> · {counts.check} envoi(s) à vérifier dans ChatGPT.</span>}
+      {counts.cancelled>0&&<span> · {counts.cancelled} attente(s) arrêtée(s).</span>}
+      {busy&&counts.waiting>0&&<button type="button" className="ml-3 underline" onClick={()=>controller.current?.abort()}>Arrêter l’attente</button>}
+    </div>}
     {error&&<p role="alert">{error}</p>}
   </section>
 }

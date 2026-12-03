@@ -20,11 +20,11 @@ export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],sale
   const row=variantForSize(product,size)
   if(!row||row.availability==='unavailable'||otherRange.test(row.size))return block('size')
   const matches=r=>(product.price_scope!=='variant'||!!r.quote_color)&&(!r.quote_color||norm(r.quote_color)===color)&&(!r.quote_sku||norm(r.quote_sku)===sku)
-  const available=(product.sizes||[]).filter(s=>s.availability==='available'&&!otherRange.test(s.size)&&matches(s))
+  const available=(product.sizes||[]).filter(s=>s.availability==='available'&&!otherRange.test(s.size))
   if(!matches(row)||row.availability!=='available'||!quote(row)||!fresh(row.price_observed_at))return block('unverified','Prix de la taille à confirmer')
   const current=quote(row),base=row.price_record?.first??current
   if(current-base>500)return block('history',money(base)+' → '+money(current))
-  const valid=available.filter(s=>quote(s)&&fresh(s.price_observed_at))
+  const valid=available.filter(s=>matches(s)&&quote(s)&&fresh(s.price_observed_at))
   const cheapest=valid.reduce((a,b)=>quote(a)<=quote(b)?a:b,row)
   if(current-quote(cheapest)>500)return block('spread',row.size+' à '+money(current)+' · '+cheapest.size+' à '+money(quote(cheapest)))
   if(available.length!==valid.length)return block('unverified','Prix d’une autre taille disponible à confirmer')
@@ -33,6 +33,7 @@ export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],sale
   if(ceiling&&current>ceiling)return block('ceiling',money(current)+' pour un plafond de '+money(ceiling))
   const min=byCategory.minCoefficient??rules.minCoefficient
   // The configurable coefficient has at most two decimals. Compare scaled integers at the exact threshold.
-  if(min&&salePrice!=null&&moneyCents(salePrice)*100<current*Math.round(min*100))return block('margin','Prix de vente insuffisant pour un coefficient de '+min)
+  if(min&&!moneyCents(salePrice))return block('margin','Prix de vente manquant pour vérifier le coefficient de '+min)
+  if(min&&moneyCents(salePrice)*100<current*Math.round(min*100))return block('margin','Prix de vente insuffisant pour un coefficient de '+min)
   return {price:current/100,stable:(row.price_record?.streak||1)>=3,variant:row}
 }

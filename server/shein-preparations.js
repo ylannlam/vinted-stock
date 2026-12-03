@@ -1,4 +1,5 @@
 import {inspectSupplier} from './shein-publication-guard.js'
+import {norm} from '../src/lib/sheinRules.js'
 import {AppError,isId} from './dotb.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {prepareQuickDraft} from './scalency-quick.js'
@@ -105,9 +106,12 @@ export async function taskDetails(db,id,includeResources=true){
   ])
   const p={...item,...check(meta)}
   const suggested=salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null
-  const assessment=await inspectSupplier(db,{...p,supplier_sku:p.supplier_sku||t.sku},t.size_label,suggested,'allocation')
+  const assessment=p.supplier_sku&&norm(p.supplier_sku)!==norm(t.sku)
+    ?{reason:'identity',detail:'Le SKU de la fiche SHEIN diffère de celui de la répartition.'}
+    :await inspectSupplier(db,p,t.size_label,suggested,'allocation')
   const measured=measurementAssessment(p,t.size_label)
-  return {rule_warning:assessment.reason?assessment.detail:null,sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:suggested,
+  return {rule_reason:assessment.reason||null,rule_warning:assessment.reason?assessment.detail:null,
+    verified_purchase_price:assessment.reason?null:assessment.price,sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:suggested,
     product:p,measures:measured.measures,measure_conflicts:measured.conflicts,...(photo||{})}
 }
 export async function taskAction(db,req,body){
@@ -118,7 +122,7 @@ export async function taskAction(db,req,body){
     const input=product.supplier_url||'https://fr.shein.com/product-p-'+product.supplier_id+'.html'
     check(await db.rpc('library_add_references',{p_source:'manual',p_user:task.owner_id,p_refs:[{reference_key:'product:'+product.supplier_id,input,expected_supplier_id:product.supplier_id,expected_sku:task.sku}]}))
     await notifyCollector(db)
-    return {queued:true}
+    return {queued:true,reference:'https://fr.shein.com/product-p-'+product.supplier_id+'.html'}
   }
   if(body.action==='task-upload'){
     if(task.submitted_at)throw new AppError('Les photos sont déjà enregistrées.',409)

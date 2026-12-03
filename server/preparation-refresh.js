@@ -13,7 +13,8 @@ export function lotRefreshCandidates(tasks,products,policy,now=Date.now()){
     const options={...policy,stage:'publication',now}
     const current=checkVariant(product,task.size_label,options)
     const soon=checkVariant(product,task.size_label,{...options,now:now+30*60000})
-    if(current.reason&&current.reason!=='unverified'||soon.reason!=='unverified')continue
+    // This prefetch has no listing sale price. Its absence cannot decide the margin here.
+    if(current.reason&&!['unverified','margin'].includes(current.reason)||soon.reason!=='unverified')continue
     selected.set(p.id,product)
   }
   return [...selected.values()]

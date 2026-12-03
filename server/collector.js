@@ -85,7 +85,9 @@ export function preserveSizeReadings(result,prior){
     if(!previous)return row
     const saved={...row}
     if(!saved.measures?.length&&previous.measures?.length)saved.measures=previous.measures
-    if(!row.price_checked&&row.availability!=='unavailable'&&previous.currency==='EUR'&&previous.price>0&&previous.price_observed_at){
+    const sameQuote=(!previous.quote_sku||previous.quote_sku.toLowerCase()===result.supplier_sku.toLowerCase())&&
+      (!previous.quote_color||previous.quote_color===result.color)&&(prior.price_scope!=='variant'||!!previous.quote_color)
+    if(sameQuote&&!row.price_checked&&row.price==null&&row.availability!=='unavailable'&&previous.currency==='EUR'&&previous.price>0&&previous.price_observed_at){
       Object.assign(saved,{price_checked:true,price:previous.price,currency:'EUR',price_observed_at:previous.price_observed_at})
     }
     return saved

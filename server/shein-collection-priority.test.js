@@ -41,4 +41,8 @@ test('an older extension cannot silently erase measurements or renew an old size
   assert.deepEqual(size.measures,prior.sizes[0].measures)
   assert.equal(preserveSizeReadings({...base,color:'Noir'},prior).sizes[0].price,undefined)
   assert.equal(preserveSizeReadings({...base,sizes:[{...base.sizes[0],price_checked:true}]},prior).sizes[0].price,undefined)
+  const observation={...base.sizes[0],price:49,currency:'EUR',price_observed_at:'2026-01-03T09:00:00Z'}
+  assert.equal(preserveSizeReadings({...base,sizes:[observation]},prior).sizes[0].price,49)
+  const other={...prior,sizes:[{...prior.sizes[0],quote_color:'Noir'}]}
+  assert.equal(preserveSizeReadings(base,other).sizes[0].price,undefined)
 })

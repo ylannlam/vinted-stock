@@ -36,6 +36,7 @@ test('le lot cible seulement les produits bientôt périmés et les déduplique'
  assert.equal(run(p).length,0)
  const aging={...p,last_checked_at:time(100)}
  assert.equal(run(aging).length,1)
+ assert.equal(run(aging,{...policy,rules:{...ruleDefaults,minCoefficient:2}}).length,1)
  assert.equal(run(aging,{...policy,exclusions:[{sku:'SZ42'}]}).length,0)
  assert.equal(run({...p,sizes:p.sizes.map(s=>({...s,price_observed_at:time(130)}))}).length,1)
 })

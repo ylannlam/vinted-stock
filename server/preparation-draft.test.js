@@ -3,6 +3,34 @@ import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
 import {taskAction,taskDetails} from './shein-preparations.js'
 
+test('la tâche demande le bon produit puis valide le prix de L et les comparaisons avant la photo',async()=>{
+  const task={id:'11111111-2222-4333-8444-555555555555',product_id:'22222222-2222-4333-8444-555555555555',size_label:'L',sku:'sz-4321'}
+  const at=new Date().toISOString()
+  const variant=(size,price)=>({size,availability:'available',price,currency:'EUR',price_observed_at:at})
+  const product={id:task.product_id,supplier_id:'4321',supplier_sku:task.sku,color:'Bleu',collection_status:'completed',last_checked_at:at,
+    price:9,sizes:[variant('38 (M)',18),variant('40/42 (L)',null)]}
+  const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
+    const u=new URL(url),table=u.pathname.split('/').pop()
+    if(table==='shein_preparations')return Response.json(task)
+    if(table==='catalog_product_summary')return Response.json(product)
+    if(table==='catalog_product_meta'||table==='catalog_settings')return Response.json(null)
+    if(table==='catalog_observations'||table==='scalency_settings')return Response.json(u.searchParams.get('id')?.startsWith('eq.')?null:[])
+    assert.equal(table,'library_add_references')
+    const [ref]=JSON.parse(init.body).p_refs
+    assert.equal(ref.expected_supplier_id,'4321');assert.equal(ref.expected_sku,task.sku)
+    return Response.json(1)
+  }}})
+  const read=()=>taskDetails(db,task.id,false)
+  let d=await read();assert.equal(d.rule_reason,'unverified');assert.equal(d.verified_purchase_price,null)
+  assert.deepEqual(await taskAction(db,{}, {action:'task-recheck',id:task.id}),{queued:true,reference:'https://fr.shein.com/product-p-4321.html'})
+  product.sizes[1].price=23
+  d=await read();assert.equal(d.rule_reason,null);assert.equal(d.verified_purchase_price,23)
+  product.sizes[1].price=23.01
+  d=await read();assert.equal(d.rule_reason,'spread');assert.equal(d.verified_purchase_price,null)
+  product.supplier_sku='sz-other'
+  assert.equal((await read()).rule_reason,'identity')
+})
+
 test('du dépôt au brouillon relu, la tâche fixe le SKU, le coloris et les mesures de L, même si le modèle les omet',async t=>{
   const vars=['ONEPROVIDER_API_KEY','SCALENCY_API_KEY','DOTB_API_TOKEN']
   const old=vars.map(k=>process.env[k]);vars.forEach(k=>{process.env[k]='fixture'})
