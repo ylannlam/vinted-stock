@@ -5,7 +5,10 @@ const steps={run:'Démarrage',tab:'Ouverture de l’onglet',editor:'Zone de mess
   reservation:'Protection contre le double envoi',send:'Envoi du message',ack:'Confirmation par ChatGPT',generation:'Résultat des images',finish:'Fin du passage'}
 const outcomes={start:'En cours',ok:'Validé',blocked:'Bloqué',timeout:'Délai dépassé',changed:'Modifié',
   clicked:'Clic effectué',error:'Erreur',check:'À vérifier',closed:'Fermé'}
-const reasons={operator_confirmed:'Images confirmées sur Stock Vinted',control_missing:'Réglage introuvable',menu_missing:'Menu introuvable',choice_missing:'Option introuvable',
+const reasons={other_sku:'Une autre référence est affichée',other_thread:'Une autre conversation est affichée',
+  route_pending:'Adresse de la conversation en attente',operator_stopped:'Arrêt demandé dans ChatGPT',
+  generation_error:'Erreur de génération affichée',voice_returned:'Retour du bouton vocal',image_ready:'Image terminée dans la réponse',
+  operator_confirmed:'Images confirmées sur Stock Vinted',control_missing:'Réglage introuvable',menu_missing:'Menu introuvable',choice_missing:'Option introuvable',
   value_unchanged:'Le réglage n’a pas changé',level_unknown:'Niveau non reconnu',editor_missing:'Zone de message introuvable',
   existing_draft:'Le chat contenait déjà un brouillon',prompt_changed:'Le prompt a changé',prompt_missing:'Prompt manquant',
   files_changed:'Les pièces jointes ont changé',upload_timeout:'Téléversement trop long',button_missing:'Bouton Envoyer introuvable',

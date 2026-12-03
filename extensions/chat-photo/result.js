@@ -1,6 +1,6 @@
 // Observe only the response to the message sent by the assigned extension tab.
 (() => {
-  const thread = () => location.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?c\/[\w-]+\/?$/i)?.[0]
+  const thread = () => stockPhotoThread.path(location.pathname)
   const user = '[data-message-author-role="user"],[data-turn="user"]'
   const assistant = '[data-message-author-role="assistant"],[data-turn="assistant"]'
   const turn = 'article,[data-testid^="conversation-turn-"],[data-turn-id]'
@@ -72,105 +72,147 @@
     if (!reply?.ok) throw Error(reply?.error || 'Suivi interrompu.')
     return reply.value
   }
-  let canClose = () => false
+  let canClose = () => false, probe = () => {}
   chrome.runtime.onMessage.addListener((req,sender,respond) => {
-    if (sender.id === chrome.runtime.id && !sender.tab && req?.type === 'photo-close-ready') respond(canClose(req.attemptId,req.path))
+    if(sender.id!==chrome.runtime.id || sender.tab)return
+    if(req?.type==='photo-close-ready')respond(canClose(req.attemptId,req.path))
+    if(req?.type==='photo-result-probe'){probe(req.attemptId);respond(true)}
   })
 
   function watch(job, fromClick) {
     const started = Date.now()
-    let path = job.path || '', accepted = job.state === 'sent', uncertain = job.state === 'check'
-    let sawGeneration = !!job.generationActive, recordedGeneration = sawGeneration, voiceSince = 0
-    let stable = '', since = 0, checking = false, stopped = false, timer
-    let interacted = false, verifiedPath = job.verified ? path : ''
-    const userInput = e => {
-      if(e.isTrusted && e.inputType?.startsWith('insert') && e.target.closest?.(editor)) interacted=true
+    let path = job.path || '', verified = !!job.verified, accepted = job.state==='sent'
+    let sawGeneration = !!job.generationActive, recordedGeneration = sawGeneration
+    let needsIdentity = job.state==='check', uncertain = job.state==='check'
+    let keepOpen = false, cancelled = false
+    let pauseReason = '', pausedSince = 0, reportedPause = ''
+    let voiceSince = 0, stable = '', since = 0
+    let checking = false, again = false, stopped = false, timer
+
+    const userInput = event => {
+      if(event.isTrusted && event.inputType?.startsWith('insert') && event.target.closest?.(editor))keepOpen=true
     }
-    const manualStop = e => {
-      const button=e.target.closest?.('button')
-      if(e.isTrusted && button && (button.matches(stop)||stopLabel.test(button.getAttribute('aria-label')||''))) interacted=true
+    const manualStop = event => {
+      const button=event.target.closest?.('button')
+      if(event.isTrusted && button && (button.matches(stop)||stopLabel.test(button.getAttribute('aria-label')||''))){
+        cancelled=true
+        wake()
+      }
     }
-    const observer = new MutationObserver(() => schedule(250))
     function inspect() {
-      const currentPath = thread() || ''
-      const list = turns(), users = list.filter(entry => entry.role === 'user')
-      const matches = users.filter(entry => skuOf(text(entry.root)) === job.sku)
-      const transcriptMatch = users.length===0 && [...document.querySelectorAll('main p,main .whitespace-pre-wrap')].some(el=>
+      const currentPath = thread()
+      const sameThread = !!path && !!currentPath && stockPhotoThread.id(path)===stockPhotoThread.id(currentPath)
+      if(verified && !sameThread)return {pause:currentPath?'other_thread':'route_pending'}
+      if(!currentPath && !stockPhotoThread.home(location.pathname))return {pause:'route_pending'}
+
+      const list=turns(), users=list.filter(entry=>entry.role==='user')
+      const tagged=users.map(entry=>({entry,sku:skuOf(text(entry.root)) || skuOf(entry.root.textContent||'')})).filter(item=>item.sku)
+      const latest=tagged.at(-1)
+      if(latest && latest.sku!==job.sku)return {pause:'other_sku'}
+      const transcriptMatch=!users.length && [...document.querySelectorAll('main p,main .whitespace-pre-wrap')].some(el=>
         !el.closest(ignored+','+assistant) && skuOf(text(el))===job.sku)
-      const matched = matches.length > 0 || transcriptMatch
-      const foreign = users.some(entry => {const sku=skuOf(text(entry.root));return sku && sku!==job.sku})
-      const moved = (path && currentPath && path.replace(/\/$/,'') !== currentPath.replace(/\/$/,'')) || (!currentPath && !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(location.pathname))
-      if (moved || (foreign && !matched) || interacted) return {detached:true}
-      const box = [...document.querySelectorAll(editor)].find(visible)
-      const empty = box ? !(box.value || text(box)).trim() : false
-      const relevant = matches.length ? list.slice(list.indexOf(matches[0])+1) : list
-      const replies = relevant.filter(entry=>entry.role==='assistant').map(entry=>entry.root)
-      const owned = matched || (currentPath && (fromClick || path === currentPath) && (empty || replies.length))
-      const control = controls(box)
-      if (control.generating && (fromClick || matched || (verifiedPath && verifiedPath===currentPath))) sawGeneration=true
-      const busy = control.generating || replies.some(root=>root.matches(pending) || active(root,pending))
-      const bound = matched || (!!currentPath && verifiedPath===currentPath) || (fromClick && sawGeneration && (!path || currentPath===path))
-      const failed = replies.some(root=>active(root,'[data-testid="conversation-turn-error"],[data-testid="generation-error"],[role="alert"]'))
-      if(failed)return {detached:true,failed:true}
-      const voiceReady = sawGeneration && control.voice && !control.generating && bound
-      const assets = matched || (verifiedPath && verifiedPath === currentPath) ? replies.flatMap(outputs) : []
-      const last = replies.at(-1)
-      const finished = last && (last.matches(done) || !!last.querySelector(done))
-      const downloadReady = last && !!last.querySelector('button[aria-label*="download" i],button[aria-label*="télécharger" i],a[download]')
-      const loadingImage = last && [...last.querySelectorAll('img')].some(img=>visible(img) && !img.closest(ignored) && !img.complete)
-      return {path:currentPath, matched, bound, voiceReady, hasComposer:!!box, accepted:sawGeneration || matched || owned || (fromClick && empty && busy),
-        empty, signature:assets.length && !busy && !loadingImage ? JSON.stringify(assets) : '', finished, fallbackReady:downloadReady || (sawGeneration && !busy),
-        mayClose:!!currentPath && bound && (voiceReady || !box || empty)}
+      const matched=latest?.sku===job.sku || transcriptMatch
+      if(matched)needsIdentity=false
+      const following=latest?list.slice(list.indexOf(latest.entry)+1):list
+      const nextUser=latest ? following.findIndex(entry=>entry.role==='user') : -1
+      const replies=(nextUser<0?following:following.slice(0,nextUser)).filter(entry=>entry.role==='assistant').map(entry=>entry.root)
+      const last=replies.at(-1)
+      const box=[...document.querySelectorAll(editor)].find(visible)
+      const empty=box ? !(box.value || text(box)).trim() : false
+      const control=controls(box)
+      const bound=matched || (verified && sameThread && (!needsIdentity || replies.length>0)) || (fromClick && !needsIdentity && nextUser<0)
+      const pendingResponse=replies.some(root=>root.matches(pending) || active(root,pending))
+      if(bound && nextUser<0 && (control.generating || pendingResponse))sawGeneration=true
+      const busy=control.generating || pendingResponse
+      const failed=last && (last.matches('[data-testid="generation-error"],[data-testid="conversation-turn-error"]') ||
+        active(last,'[data-testid="generation-error"],[data-testid="conversation-turn-error"]') ||
+        [...last.querySelectorAll('[role="alert"]')].some(el=>visible(el) && /something went wrong|failed to generate|unable to generate|une erreur est survenue|impossible de générer/i.test(text(el))))
+      if(failed)return {pause:'generation_error'}
+
+      const assets=matched || (verified && sameThread) ? replies.flatMap(outputs) : []
+      const finished=last && (last.matches(done) || !!last.querySelector(done))
+      const downloadReady=last && !!last.querySelector('button[aria-label*="download" i],button[aria-label*="télécharger" i],a[download]')
+      const loading=last && [...last.querySelectorAll('img')].some(img=>visible(img) && !img.closest(ignored) && !img.complete)
+      const voiceReady=bound && sawGeneration && nextUser<0 && control.voice && !busy
+      const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
+      return {path:currentPath, matched, bound, empty, voiceReady, outputReady,
+        signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
+        pin:!!currentPath && (matched || (bound && sawGeneration)),
+        mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}
     }
-    function clean() {
+    const report=(stage,fields={})=>ask('photo-result',{id:job.id,attemptId:job.attemptId,stage,...fields})
+    function clean(){
       stopped=true;clearTimeout(timer);observer.disconnect()
       document.removeEventListener('beforeinput',userInput,true)
       document.removeEventListener('click',manualStop,true)
     }
-    function schedule(delay) {
-      if (stopped || checking || timer) return
-      timer=setTimeout(()=>{timer=null;void check()},delay)
+    function wake(){
+      if(stopped)return
+      if(checking){again=true;return}
+      clearTimeout(timer)
+      void check()
     }
-    async function check() {
+    async function check(){
       checking=true
-      try {
-        const obs=inspect()
-        if (obs.detached) {
-          await ask('photo-result',{id:job.id,attemptId:job.attemptId,stage:'detached',path,matched:false,failed:!!obs.failed})
+      try{
+        if(cancelled){
+          await report('stopped',{path})
           clean();return
         }
-        if (obs.accepted && (!accepted || (!path && obs.path) || (obs.bound && obs.path && !verifiedPath) || (sawGeneration && !recordedGeneration))) {
-          await ask('photo-result',{id:job.id,attemptId:job.attemptId,stage:'sent',path:obs.path,matched:obs.matched,generationActive:sawGeneration})
-          accepted=true;recordedGeneration=sawGeneration
-          if(obs.path)path=obs.path
-          if(obs.path&&obs.bound)verifiedPath=obs.path
-        }
-        if (obs.signature!==stable) {stable=obs.signature;since=Date.now()}
-        // Wait for the response controls as well as a loaded output. A preview during streaming is not final.
-        voiceSince=obs.voiceReady ? voiceSince || Date.now() : 0
-        const returnedToVoice=voiceSince && Date.now()-voiceSince>=650
-        const finishedOutput=!fromClick && !obs.hasComposer && stable && ((obs.finished && Date.now()-since>=2200) || (obs.fallbackReady && Date.now()-since>=12000))
-        // A new chat can finish before its permanent URL is assigned. Keep its tab available in that case.
-        if (accepted && ((returnedToVoice && (obs.path || (!path && Date.now()-voiceSince>=3000))) || (obs.path && finishedOutput))) {
-          canClose=(attemptId,expectedPath)=>{
-            const now=inspect()
-            return attemptId===job.attemptId && !!expectedPath && expectedPath===now.path && now.mayClose && (returnedToVoice ? now.voiceReady : (now.finished || now.fallbackReady) && now.signature===stable)
+        const obs=inspect(),now=Date.now()
+        if(obs.pause){
+          if(obs.pause!=='generation_error')needsIdentity=true
+          stable='';voiceSince=0
+          if(pauseReason!==obs.pause){pauseReason=obs.pause;pausedSince=now}
+          // Keep the tab/attempt association, even if a different transcript is shown for several seconds.
+          if(now-pausedSince>=10000 && reportedPause!==pauseReason){
+            await report('paused',{path,reason:pauseReason})
+            reportedPause=pauseReason;uncertain=true;accepted=false
           }
-          await ask('photo-result',{id:job.id,attemptId:job.attemptId,stage:'generated',path:obs.path,matched:obs.matched,generationActive:sawGeneration,close:obs.mayClose})
+          return
+        }
+        pauseReason=''
+        if(obs.accepted && (!accepted || (obs.pin && (!verified || !path)) || (sawGeneration && !recordedGeneration))){
+          const response=await report('sent',{path:obs.pin?obs.path:path,matched:obs.matched,generationActive:sawGeneration})
+          accepted=true;uncertain=false;reportedPause=''
+          recordedGeneration=sawGeneration
+          if(response?.path){path=response.path;verified=response.verified}
+        }
+        if(obs.signature!==stable){stable=obs.signature;since=now}
+        voiceSince=obs.voiceReady ? voiceSince || now : 0
+        const returnedToVoice=voiceSince && now-voiceSince>=(obs.path?650:3000)
+        // If a background tab missed the busy button, a completed assistant output for this SKU is independent evidence.
+        const finishedOutput=obs.path && stable && obs.outputReady && now-since>=2500
+        if(accepted && (returnedToVoice || finishedOutput)){
+          canClose=(attemptId,expectedPath)=>{
+            const latest=inspect()
+            return !cancelled && attemptId===job.attemptId && !!expectedPath &&
+              stockPhotoThread.id(expectedPath)===stockPhotoThread.id(latest.path) && latest.mayClose &&
+              (returnedToVoice?latest.voiceReady:latest.outputReady && stable===latest.signature)
+          }
+          await report('generated',{path:obs.path,matched:obs.matched,generationActive:sawGeneration,close:obs.mayClose,
+            reason:returnedToVoice?'voice_returned':'image_ready'})
           clean();return
         }
-        if (!accepted && !uncertain && Date.now()-started>(obs.empty?120000:25000)) {
-          await ask('photo-result',{id:job.id,attemptId:job.attemptId,stage:'check',path:obs.path,matched:false})
-          uncertain=true
+        if(!accepted && !uncertain && now-started>(obs.empty?120000:25000)){
+          await report('check',{path,matched:false});uncertain=true
         }
-      } catch { /* Retry after a worker wake. No request in this observer sends a prompt. */ }
-      finally {checking=false;schedule(1100)}
+      }catch{ /* The next observation retries without sending a second prompt. */ }
+      finally{
+        checking=false
+        if(!stopped){
+          if(again){again=false;queueMicrotask(wake)}
+          else timer=setTimeout(wake,1100)
+        }
+      }
     }
+    const observer=new MutationObserver(wake)
     observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true})
     document.addEventListener('beforeinput',userInput,true)
     document.addEventListener('click',manualStop,true)
-    void check()
+    probe=attemptId=>{if(attemptId===job.attemptId)wake()}
+    wake()
   }
   globalThis.stockPhotoResult = {watch, generating:()=>controls([...document.querySelectorAll(editor)].find(visible)).generating}
-  if (thread()) ask('resume-result').then(job=>{if(job)watch(job,false)}).catch(()=>{})
+  ask('resume-result').then(job=>{if(job)watch(job,false)}).catch(()=>{})
 })()

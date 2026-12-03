@@ -806,3 +806,78 @@ test('ferme uniquement le chat de la robe après son résultat, y compris après
     assert.equal(context.pages().length,2)
   } finally {await context.close()}
 })
+
+test('trois envois restent associés aux bonnes robes malgré une autre référence transitoire et un bouton Arrêter manqué', {timeout:95000},async t=>{
+  const site=await localSite(t,true)
+  site.settings.silent=true
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    await context.addInitScript(()=>{
+      if(location.hostname!=='chatgpt.com')return
+      document.addEventListener('click',event=>{
+        if(!event.target.closest('[data-testid="send-button"]'))return
+        queueMicrotask(()=>{
+          const prompt=window.actions?.receipt?.prompt
+          if(!prompt)return
+          const n=Number(prompt.match(/DRESS-(\d+)/)?.[1])
+          const main=document.querySelector('main'),form=main.querySelector('form')
+          const user=document.createElement('article')
+          user.dataset.turn='user';user.textContent=n===1?'Référence de suivi : PREVIOUS.':prompt
+          main.prepend(user)
+          const edit=form.querySelector('.ProseMirror')
+          edit.textContent=''
+          history.replaceState({},'',n===1?'/images':'/c/receipt-'+n)
+          const stop=document.createElement('button')
+          stop.type='button';stop.dataset.testid='stop-button';stop.textContent='Arrêter'
+          if(n!==2)form.append(stop)
+          const voice=document.createElement('button');voice.type='button';voice.dataset.testid='composer-voice-button';voice.textContent='Mode vocal'
+          if(n===2)form.append(voice)
+          window.returnToPending=()=>history.replaceState({},'','/g/g-dresses/c/receipt-'+n)
+          window.completeFixture=()=>{
+            user.textContent=prompt
+            if(n===1)window.returnToPending()
+            stop.remove()
+            form.append(voice)
+            const reply=document.createElement('article');reply.dataset.turn='assistant'
+            reply.innerHTML='<img alt="Image générée" src="/opaque-preview.png"><button data-testid="copy-turn-action-button">Copier</button>'
+            main.append(reply)
+          }
+        })
+      })
+    })
+    const source=context.pages()[0]
+    await source.goto(stock+'/#alicia/preparations')
+    await source.evaluate(()=>{window.testSharedBatch=true})
+    await source.getByRole('checkbox',{name:/Robe 4/}).uncheck()
+    await source.getByRole('button',{name:'Lancer 3 générations',exact:true}).click()
+    const card=n=>source.locator('.sh-robot-card').filter({has:source.getByRole('checkbox',{name:new RegExp('Robe '+n)})})
+    await card(3).getByText('Génération en cours',{exact:true}).waitFor()
+    const tabs={}
+    for(const page of context.pages().filter(p=>p.url().startsWith(chat))){
+      const n=await page.evaluate(()=>Number(window.actions.receipt.prompt.match(/DRESS-(\d+)/)[1]))
+      tabs[n]=page
+      assert.equal(await page.evaluate(()=>window.actions.sends),1)
+    }
+    assert.deepEqual(Object.keys(tabs),['1','2','3'])
+    await tabs[1].evaluate(()=>{window.returnToPending();document.querySelector('article').append(' ')})
+    await card(1).getByText('À confirmer',{exact:true}).waitFor()
+    assert.equal(tabs[1].isClosed(),false)
+    assert.equal(await card(2).getAttribute('data-photo-state'),'sent','un bouton vocal présent depuis le départ ne confirme rien seul')
+    await Promise.all(Object.values(tabs).map(async page=>{
+      await Promise.all([page.waitForEvent('close',{timeout:14000}),page.evaluate(()=>window.completeFixture())])
+    }))
+    for(const n of [1,2,3]){
+      await card(n).getByText('Images générées',{exact:true}).waitFor()
+      assert.equal(await card(n).getByRole('link',{name:/Ouvrir le chat/}).getAttribute('href'),chat+(n===1?'/g/g-dresses':'')+'/c/receipt-'+n)
+      const [attempt]=await localDiagnostics(source,n)
+      assert.equal(attempt.state,'generated')
+      assert.equal(attempt.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
+      if(n===1)assert.ok(attempt.events.some(e=>e.step==='generation' && ['route_pending','other_sku'].includes(e.details.reason)))
+      if(n===2)assert.ok(attempt.events.some(e=>e.step==='generation'&&e.details.reason==='image_ready'))
+    }
+    await source.getByText('Dernier lot · 3 / 3 robes avec images générées',{exact:true}).waitFor()
+  }finally{await context.close()}
+})

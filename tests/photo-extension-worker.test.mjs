@@ -6,6 +6,7 @@ import {webcrypto} from 'node:crypto'
 
 const script = await readFile(new URL('../extensions/chat-photo/background.js', import.meta.url), 'utf8')
 const diagnostics = await readFile(new URL('../extensions/chat-photo/diagnostics.js', import.meta.url), 'utf8')
+const thread = await readFile(new URL('../extensions/chat-photo/thread.js', import.meta.url), 'utf8')
 const uid = n => '10000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const run = n => ({type: 'stock', request: {action: 'run', autoSend: true, id: uid(n), token: uid(n + 50), count: 3, mode: 'extra', prompt: 'Fond et robe ' + n}})
 const status = ids => ({type: 'stock', request: {action: 'status', ids: ids.map(uid)}})
@@ -47,8 +48,8 @@ function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
   }
   const restart = () => {
     const context = createContext({chrome: api, URL, console, crypto: webcrypto, importScripts(name) {
-      assert.equal(name, 'diagnostics.js')
-      runInContext(diagnostics, context)
+      assert.ok(['diagnostics.js','thread.js'].includes(name))
+      runInContext(name==='thread.js'?thread:diagnostics, context)
     }})
     runInContext(script, context)
   }
@@ -245,4 +246,30 @@ test('diagnostic snapshots are isolated to the assigned chat, bounded and replay
   assert.equal(afterRestart[1].state, 'error')
   assert.equal(afterRestart[1].events.at(-1).details.reason, 'browser_restart')
   assert.equal(app.opened.length, 2)
+})
+
+test('un suivi suspendu survit au redémarrage du worker et reste lié à la même conversation',async()=>{
+  const app=browser(),id=uid(1),launch=run(1)
+  launch.request.prompt='Référence de suivi : DRESS-1.'
+  const original=dest(100)
+  await app.send(launch)
+  await app.send(chat('claim'),original)
+  await app.send(chat('before-send'),original)
+  const {attemptId}= (await app.send(chat('photo-clicked',{generationActive:true}),original)).value
+  const report=(stage,fields={})=>chat('photo-result',{id,attemptId,stage,...fields})
+  const firstPath='/fr/c/first'
+  assert.equal((await app.send(report('sent',{path:firstPath,matched:true}),original)).value.verified,true)
+  const other={...dest(100,'new-document'),url:'https://chatgpt.com/c/other'}
+  assert.equal((await app.send(report('paused',{reason:'other_thread'}),other)).ok,true)
+  app.restart()
+  assert.equal((await app.send(chat('resume-result'),other)).value.state,'check')
+  assert.equal((await app.send(report('generated',{path:'/c/other',matched:true}),other)).ok,false)
+  assert.equal((await app.send(report('generated',{path:firstPath,matched:true}),dest(101))).ok,false)
+  const restored={...dest(100,'restored'),url:'https://chatgpt.com/g/g-test/c/first'}
+  const path='/g/g-test/c/first'
+  assert.equal((await app.send(report('sent',{path,matched:true}),restored)).value.state,'sent')
+  assert.equal((await app.send(report('generated',{path,matched:true,reason:'image_ready'}),restored)).value.state,'generated')
+  assert.equal((await app.send(status([1]))).value[id].url,'https://chatgpt.com'+path)
+  assert.equal((await app.send(chat('before-send'),original)).ok,false)
+  assert.equal(app.opened.length,1)
 })

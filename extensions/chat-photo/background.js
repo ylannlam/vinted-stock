@@ -1,4 +1,5 @@
 importScripts('diagnostics.js')
+importScripts('thread.js')
 
 const stockOrigin = 'https://vinted-stock.vercel.app'
 const chatOrigin = 'https://chatgpt.com'
@@ -13,7 +14,7 @@ const receiptText = {
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 const idle = {state: 'ready', text: ''}
 let jobs
-let pending = Promise.resolve()
+let pending = Promise.resolve(), nextProbe = 0
 
 // Tab creation, claims and state changes must stay ordered, even across a batch of four clicks.
 function transaction(fn) {
@@ -113,7 +114,10 @@ async function stockRequest(req, sender) {
   if (req?.action === 'status') {
     if (!Array.isArray(req.ids) || req.ids.length > 100 || !req.ids.every(uuid)) throw Error('Sélection incorrecte.')
     const windows = new Set()
+    const probe=Date.now()>=nextProbe
+    if(probe)nextProbe=Date.now()+3500
     for (const [id, job] of Object.entries(jobs)) {
+      if(probe && job.watching)chrome.tabs.sendMessage(job.tab,{type:'photo-result-probe',attemptId:job.attemptId},{frameId:0}).catch(()=>{})
       if (job.state === 'running') windows.add(job.windowId)
       if (job.state === 'running' && job.claimedBy && job.activity && Date.now() - job.activity > 240000) {
         await interrupt(id, job, 'Le chat ne répond plus. Vérifie le brouillon de cette robe.', 'chat_stalled', false)
@@ -167,7 +171,13 @@ function assignedTo(tab) {
   return Object.entries(jobs).find(([, job]) => job.state === 'running' && job.tab === tab)
 }
 
-const conversation = path => /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?c\/[\w-]+\/?$/i.test(path) ? path : ''
+const conversation = stockPhotoThread.path
+const pauseMessages = {
+  other_sku:'Une autre référence est affichée. Le suivi reprend si cette robe réapparaît.',
+  other_thread:'Une autre conversation est affichée. Le suivi reste ouvert pour cette robe.',
+  route_pending:'En attente de la conversation de cette robe.',
+  generation_error:'ChatGPT signale une erreur. Le suivi reste ouvert si les images apparaissent.',
+}
 function tracking(id, job) {
   return {id, attemptId:job.attemptId, sku:job.sku || job.prompt?.match(/Référence de suivi\s*:\s*([\w-]+)\./i)?.[1], state:job.state, path:job.path || '', verified:!!job.verified, generationActive:!!job.generationActive}
 }
@@ -178,28 +188,36 @@ async function resultRequest(req, sender, path) {
     throw Error('Aucun envoi à suivre dans cet onglet.')
   }
   const [id,job]=match
-  if (job.path && job.path!==path) throw Error('La conversation a changé.')
   const info=tracking(id,job),sameDoc=job.claimedBy===sender.documentId
-  if (req.action==='resume-result') return path ? info : null
+  if (req.action==='resume-result') return job.watching || path ? info : null
   if (req.action==='photo-clicked' && !sameDoc) throw Error('Ce document ne peut pas déclarer ce clic.')
-  if (req.action==='photo-result' && (req.id!==id || req.attemptId!==job.attemptId || !['sent','generated','check','detached'].includes(req.stage) ||
-    (!sameDoc && !(path && (job.path===path || req.matched===true))))) throw Error('Résultat sans envoi correspondant.')
-  if(req.stage==='detached') {
+  if (req.action==='photo-result' && (req.id!==id || req.attemptId!==job.attemptId || !['sent','generated','check','paused','stopped'].includes(req.stage) ||
+    (!sameDoc && req.stage!=='paused' && !(path && (stockPhotoThread.id(job.path)===stockPhotoThread.id(path) || req.matched===true))))) throw Error('Résultat sans envoi correspondant.')
+  if(req.stage==='paused' || req.stage==='stopped') {
+    const stopped=req.stage==='stopped'
+    const reason=stopped?'operator_stopped':req.reason
+    if(!stopped&&!Object.hasOwn(pauseMessages,reason))throw Error('Motif de suivi inconnu.')
+    const text=stopped?'Génération arrêtée dans cet onglet.':pauseMessages[reason]
+    if(job.state==='check' && job.text===text)return info
     await writeReceipt(id,'check',job.path,job.attemptId)
-    await trace(job,'generation','check',{reason:'draft_changed'},'check')
-    await save(id,{state:'check',text:req.failed?'ChatGPT a signalé un problème pendant la génération.':'Le suivi de cette robe a été interrompu. Vérifie ses images dans ChatGPT.',path:job.path,attemptId:job.attemptId})
+    await trace(job,'generation','check',{reason},'check')
+    const next={state:'check',text,attemptId:job.attemptId,path:job.path}
+    if(!stopped)Object.assign(next,{watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
+      sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,sku:info.sku,verified:job.verified,generationActive:job.generationActive})
+    await save(id,next)
     if(!job.watching){release(job);await advanceWindow(job.windowId)}
-    return info
+    return tracking(id,next)
   }
+  if(job.verified && job.path && stockPhotoThread.id(job.path)!==stockPhotoThread.id(path))throw Error('La conversation a changé.')
   const stage=req.action==='photo-clicked'?'submitted':req.stage
   if ((stage==='submitted' && job.watching) || (stage==='check' && job.state==='sent')) return info
   const next={state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
-    sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:path||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
-    verified:!!job.verified || (!!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
+    sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:(stage==='submitted'?'':path)||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
+    verified:!!job.verified || (stage!=='submitted' && !!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
   const final=stage==='generated'
   // Persist completion and the conversation link before closing the original tab.
   await writeReceipt(id,stage,next.path,job.attemptId)
-  const reason=stage==='sent'?(req.matched?'user_message':'generation_started'):stage==='check'?'no_ack':null
+  const reason=final?(['voice_returned','image_ready'].includes(req.reason)?req.reason:null):stage==='sent'?(req.matched?'user_message':'generation_started'):stage==='check'?'no_ack':null
   await trace(job,stage==='submitted'?'send':final?'generation':'ack',stage==='submitted'?'clicked':stage==='check'?'timeout':'ok',reason?{reason}:{},stage)
   await save(id,final?{state:stage,text:next.text,path:next.path,attemptId:job.attemptId}:next)
   if (!job.watching) {release(job);await advanceWindow(job.windowId)}
@@ -260,12 +278,12 @@ async function handle(req, sender) {
   const {origin, pathname} = new URL(sender.url)
   if (origin === stockOrigin && req?.type === 'stock') return transaction(() => stockRequest(req.request, sender))
   if (origin !== chatOrigin || req?.type !== 'chat') throw Error('Origine non autorisée.')
-  const home = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/?)?$/i.test(pathname)
+  const home = stockPhotoThread.home(pathname)
   // A submitted message may change the URL of the same ChatGPT document before its confirmation reaches us.
-  const afterClick = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?c\/[\w-]+\/?$/i.test(pathname) &&
+  const afterClick = conversation(pathname) &&
     (req.action === 'progress' && ['sent', 'check'].includes(req.state) ||
      req.action === 'diagnostic' && ['send', 'ack'].includes(req.step))
-  if (['resume-result','photo-clicked','photo-result'].includes(req.action) && (home || conversation(pathname))) return transaction(()=>resultRequest(req,sender,conversation(req.path)||conversation(pathname)))
+  if (['resume-result','photo-clicked','photo-result'].includes(req.action)) return transaction(()=>resultRequest(req,sender,conversation(req.path)||conversation(pathname)))
   if (!home && !afterClick) {
     if (req.action === 'claim') return null
     throw Error('Utilise le nouveau chat ouvert pour cette robe.')

@@ -206,7 +206,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
         {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button>
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
-      <strong>{counts.generated||0} / {batchIds.length} robes avec images générées</strong>
+      <strong>Dernier lot · {counts.generated||0} / {batchIds.length} robes avec images générées</strong>
       <progress aria-label="Robes avec images générées" value={counts.generated||0} max={batchIds.length}/>
       {((!counts.check && !counts.submitted) || counts.sent || counts.generated) ? <span>{(counts.sent||0)+(counts.generated||0)} / {batchIds.length} envoyés à ChatGPT</span> : null}
       {counts.submitted>0&&<span> · {counts.submitted} en attente de confirmation</span>}
