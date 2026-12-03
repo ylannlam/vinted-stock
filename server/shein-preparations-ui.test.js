@@ -48,7 +48,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>props(document.querySelector('select')).onChange({target:{value:'b'}}))
    assert.match(document.querySelector('.sh-product').textContent,/Beta.*Taille L.*SKU-B/)
    assert.doesNotMatch(document.body.textContent,/Glisser vers ChatGPT|Voir le prompt et la planche|Enregistrer les photos en fichiers séparés/)
-   assert.match(document.body.textContent,/Robot photo pour ChatGPT/)
+   assert.match(document.body.textContent,/Télécharger l’extension photo/)
    assert.equal(document.querySelector('.sh-measures'),null)
    assert.doesNotMatch(document.querySelector('form').textContent,/Buste|98 cm|Mesures pour la bio/)
    const frontFile=new File([new Uint8Array(150)],'robe.jpg',{type:'image/jpeg'})

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/package-chat-robot.mjs && node scripts/scalency-connect.mjs",
+    "build": "vite build && node scripts/package-chat-robot.mjs && node scripts/package-photo-extension.mjs && node scripts/scalency-connect.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

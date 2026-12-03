@@ -1,0 +1,16 @@
+Extension photos de Stock Vinted
+
+Installation sur le PC d’Alicia
+
+1. Extrais tout le ZIP dans un dossier que tu peux garder sur le PC.
+2. Dans ton navigateur habituel, ouvre chrome://extensions (Chrome) ou edge://extensions (Edge).
+3. Active le mode développeur. Clique sur « Charger l’extension non empaquetée » et sélectionne le dossier qui contient manifest.json.
+4. Actualise Stock Vinted puis ouvre Espace Alicia > Articles à préparer. Connecte-toi à ChatGPT dans ce même profil de navigateur.
+
+Préparer les photos
+
+Sélectionne jusqu’à quatre articles. Garde Stock Vinted ouvert pendant le transfert. Chaque robe a son propre onglet ChatGPT. Le fond du compte vient en premier, suivi des photos de la robe. Le prompt reprend les consignes du compte et le SKU.
+
+Dans chaque onglet, vérifie les pièces jointes, le prompt et le niveau de réflexion, puis clique sur Envoyer. Lorsque les images sont prêtes, glisse-les depuis Images dans la fiche de la robe sur Stock Vinted.
+
+Si ChatGPT te demande de te connecter ou de confirmer que tu es humain, termine cette étape toi-même. Si un chat contient déjà des photos ou du texte, vérifie-le avant de relancer la préparation de la robe.
