@@ -23,6 +23,7 @@ function eventDetails(value){
   for(const key of ['present','enabled','covered','busy','match','ordered'])if(typeof value[key]==='boolean')out[key]=value[key]
   for(const key of ['expected','observed'])if(integer(value[key],0,200))out[key]=value[key]
   if(['slider','choice','none'].includes(value.control))out.control=value.control
+  if(['empty','matching','same_sku','other_stock','custom'].includes(value.draftKind))out.draftKind=value.draftKind
   if(modes.has(value.requested))out.requested=value.requested
   if(levels.has(value.actual))out.actual=value.actual
   if(reasons.has(value.reason))out.reason=value.reason

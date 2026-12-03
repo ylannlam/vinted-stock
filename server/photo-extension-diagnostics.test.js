@@ -57,7 +57,7 @@ test('le journal authentifié conserve seulement des champs autorisés, même pe
   await assert.rejects(save({role:'employe',user:{id:id(8)}},sample()),e=>e.status===403)
   await assert.rejects(readPhotoDiagnostics(db,{},{}),e=>e.status===403)
   const start={...sample(),sku:'secret',token:'secret'}
-  start.events[0].details={token:'secret',actual:'my-secret',enabled:true,control:'slider'}
+  start.events[0].details={token:'secret',actual:'my-secret',enabled:true,control:'slider',draftKind:'my-secret'}
   assert.equal((await save(stock,start)).saved,1)
   assert.equal(logs.length,1);assert.equal(logs[0].step,'run')
   const failed={...start,state:'error',updatedAt:now+3,events:[...start.events,event(2,'button','timeout',{reason:'button_disabled',prompt:'secret'}),event(3,'finish','error')]}
@@ -72,6 +72,9 @@ test('le journal authentifié conserve seulement des champs autorisés, même pe
   assert.equal(writes.length,before)
   assert.doesNotMatch(JSON.stringify([...records.values(),...logs]),/secret/)
   assert.equal(sanitizeAttempt(start).events[0].details.control,'slider')
+  assert.equal(sanitizeAttempt(start).events[0].details.draftKind,undefined)
+  start.events[0].details.draftKind='matching'
+  assert.equal(sanitizeAttempt(start).events[0].details.draftKind,'matching')
 })
 
 test('chaque tentative est liée à sa tâche et à son auteur ; une référence supprimée ne bloque pas les autres',async()=>{

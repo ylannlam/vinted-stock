@@ -97,13 +97,32 @@
     if (selected(work) && !await until(() => !selected(work), 2000)) throw Error('Choisis Chat en haut de cet onglet pour préparer cet article.')
   }
 
-  const fileLabel = /\b\d{2,3}-(?:fond|robe)\.(?:png|jpe?g|gif|webp)\b/i
   const filePreview = '[data-testid*="file-thumbnail"], [data-testid*="attachment-thumbnail"], [data-testid="composer-file-preview"], [data-testid="composer-file-attachment"]'
-  const imageURL = img => img.currentSrc || img.getAttribute('src') || ''
+  const outsideFiles = '[contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], [role="listbox"], [role="dialog"], [data-message-author-role], nav, aside, [hidden], [inert]'
+  const composerRegion = 'form, [data-type="unified-composer"], [data-testid="composer-container"], [data-testid="composer"]'
+  const plainFileName = /^[^<>:"/\\|?*\r\n]{1,180}\.(?:png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|pdf|txt|docx?|pptx?|xlsx?|csv|zip)$/i
+  function fileName(label, inTile) {
+    const text = String(label || '').trim()
+    // A filename in a sentence about a reference image is not an attachment.
+    // Stock filenames can also appear in descriptive accessibility labels on the tile.
+    const annotated = text.match(/^(?:(?:remove|delete|supprimer|retirer|aperçu|preview|téléversé|uploaded)(?:[^\n]{0,40})\s+)(\d{2,3}-(?:fond|robe)\.(?:png|jpe?g|gif|webp))$/i)
+    if (annotated) return annotated[1].toLowerCase()
+    return plainFileName.test(text) && (inTile || !/\s/.test(text)) ? text.toLowerCase() : null
+  }
+  const imageURL = img => img.currentSrc || (img.getAttribute('src') ? img.src : '')
   const removesFile = el => /^(?:remove|delete|supprimer|retirer)(?:$| (?:file|image|attachment|uploaded|le fichier|ce fichier|l.image|la piece|la photo|l.annexe|cette image|cette photo|cette piece)\b)/.test(normalize(
     el.getAttribute('aria-label') || el.title || el.getAttribute('data-testid')?.replaceAll('-', ' ') || el.innerText))
-  function imageTile(img, root, baseline) {
-    if (img.closest('[contenteditable="true"], [role="textbox"], [role="menu"], [role="listbox"]')) return false
+  function fileScope(root) {
+    if (root.matches(composerRegion)) return root
+    // On layouts without a form, main may also hold starter cards or illustrations.
+    // Bound unnamed thumbnails to the editor controls, not every image in main.
+    for (let box = editor()?.parentElement; box && box !== root; box = box.parentElement) {
+      if (box.querySelector(sendSelector + ', input[type="file"]')) return box
+    }
+    return null
+  }
+  function imageTile(img, root, baseline, scope) {
+    if (img.closest(outsideFiles)) return false
     const src = imageURL(img)
     if (!src || /(?:avatar|profil(?:e)? picture|photo de profil|\blogo\b)/.test(normalize([src, img.alt, img.className].join(' ')))) return false
     if (img.closest(filePreview) || /^(?:blob:)|\/(?:estuary\/content|backend-api\/(?:files|attachments))(?:\/|\?|$)/i.test(src)) return true
@@ -116,28 +135,39 @@
     // Some views only add an unnamed, opaque HTTPS thumbnail. Decorative images
     // already rendered before this transfer are excluded, even if React remounts them.
     const bounds = img.getBoundingClientRect()
-    return baseline && !baseline.has(src) && /^https:\/\//.test(src) && bounds.width >= 32 && bounds.height >= 32
+    return scope?.contains(img) && baseline && !baseline.has(src) && /^(?:https:\/\/|data:image\/)/i.test(src) && bounds.width >= 32 && bounds.height >= 32
   }
   function attachments(root, baseline) {
     const named = new Set()
+    const scope = fileScope(root)
     // Walk in DOM order even when some previews expose names through text and others
     // through accessibility labels. Text from the prompt must never count as a file.
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
-        if (node.nodeType === Node.ELEMENT_NODE && node.matches('textarea, input, [contenteditable="true"], [role="textbox"], script, style, [hidden]')) return NodeFilter.FILTER_REJECT
+        if (node.nodeType === Node.ELEMENT_NODE && node.matches(outsideFiles + ', textarea, input, script, style, [data-placeholder][aria-hidden="true"]')) return NodeFilter.FILTER_REJECT
         return NodeFilter.FILTER_ACCEPT
       },
     })
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement
-      const label = node.nodeType === Node.TEXT_NODE ? node.nodeValue : [element.title, element.alt, element.getAttribute('aria-label')].join(' ')
-      const name = label?.match(fileLabel)?.[0]
-      if (name && visible(element)) named.add(name.toLowerCase())
+      const labels = node.nodeType === Node.TEXT_NODE ? [node.nodeValue] : [element.title, element.alt, element.getAttribute('aria-label')]
+      const inTile = !!element.closest(filePreview)
+      if (!inTile && !scope?.contains(element)) continue
+      const name = labels.map(label => fileName(label, inTile)).find(Boolean)
+      if (name && visible(element)) named.add(name)
     }
-    const previews = selectVisible(root, filePreview + ', img').filter(el => el.tagName !== 'IMG' || imageTile(el, root, baseline))
+    const previews = selectVisible(root, filePreview + ', img').filter(el => !el.closest(outsideFiles) && (el.tagName !== 'IMG' || imageTile(el, root, baseline, scope)))
     const count = previews.filter(el => !previews.some(other => other !== el && other.contains(el))).length
-    const removers = selectVisible(root, 'button, [role="button"]').filter(removesFile)
-    const busy = root.getAttribute('aria-busy') === 'true' || selectVisible(root, '[role="progressbar"], [aria-busy="true"], [data-testid*="uploading"]').length > 0
+    const removers = selectVisible(root, 'button, [role="button"]').filter(el => {
+      if (el.closest(outsideFiles) || !removesFile(el) || (!scope?.contains(el) && !el.closest(filePreview))) return false
+      const label = normalize(el.getAttribute('aria-label') || el.title || el.getAttribute('data-testid') || el.innerText)
+      return !/^(?:remove|delete|supprimer|retirer)$/.test(label) || !!el.closest(filePreview)
+    })
+    const busy = (scope?.getAttribute('aria-busy') === 'true') ||
+      selectVisible(root, '[role="progressbar"], [aria-busy="true"], [data-testid*="uploading"]').some(el =>
+        !el.closest(outsideFiles) && (el.closest(filePreview) || (scope?.contains(el) &&
+          (/upload|attachment|chargement.*(photo|fichier)/i.test([el.getAttribute('data-testid'), el.getAttribute('aria-label')].join(' ')) ||
+          (el.getAttribute('role') === 'progressbar' && !el.closest('button, [role="button"], [role="toolbar"]'))))))
     const images = previews.filter(el => el.tagName === 'IMG')
     return {count: Math.max(count, removers.length, named.size), names: [...named], media: images.map(imageURL), images, busy}
   }
@@ -158,13 +188,26 @@
     // previous ones. React can replace a node or change a blob URL after upload.
     return before.media.every((src, index) => src === after.media[index] || before.images[index] === after.images[index])
   }
-  function emptyDraft() {
+  const trackedSKU = text => text.match(/(?:^|\n)Référence de suivi : ([^\r\n]+?)\. Ne pas inscrire cette référence sur les images\.$/u)?.[1]?.trim()
+  function inspectStartingDraft(prompt, userEdited = false) {
     const {edit, root} = composer()
-    if (promptText(textOf(edit)) || !expectedFiles(attachments(root), [])) {
-      diagnose('editor', 'blocked', {present: true, reason: 'existing_draft'})
-      throw Error('Le contenu de cet onglet a changé. Vérifie le brouillon avant de reprendre.')
+    const input = promptText(textOf(edit)), expected = promptText(prompt)
+    const sku = trackedSKU(expected), existingSKU = trackedSKU(input)
+    const match = !!sku && input === expected
+    let draftKind = 'empty'
+    if (input) draftKind = match ? 'matching' : !existingSKU ? 'custom' : sku === existingSKU ? 'same_sku' : 'other_stock'
+    // During admission an unlabelled HTTPS thumbnail must count too. It may be
+    // a personal image restored alongside the draft. No URL or filename leaves this script.
+    const snapshot = attachments(root, new Set())
+    const selectedFiles = [...root.querySelectorAll('input[type="file"]')].reduce((n, el) => n + (el.files?.length || 0), 0)
+    const observed = count(Math.max(snapshot.count, selectedFiles))
+    const details = {draftKind, present: !!input, match, observed, busy: snapshot.busy}
+    if (userEdited || (input && !match) || observed || snapshot.busy) {
+      diagnose('editor', 'blocked', {...details, reason: 'existing_draft'})
+      if (observed || snapshot.busy) throw Error('Des pièces jointes sont déjà présentes ou en cours de chargement dans ce chat. Son contenu a été conservé.')
+      throw Error('Ce chat contient un autre brouillon. Son texte a été conservé.')
     }
-    return {edit, root}
+    return {edit, root, details}
   }
   function attach(edit, root, file) {
     const transfer = new DataTransfer()
@@ -390,8 +433,20 @@
     let touched = false, draft
     try {
       if (!['extra', 'high'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
-      emptyDraft()
-      diagnose('editor', 'ok', {present: true})
+      let restored = false
+      function admissible(initial = false) {
+        const checked = inspectStartingDraft(job.prompt, draft?.userEdited())
+        if (initial) diagnose('editor', 'ok', checked.details)
+        if (checked.details.match && !restored) {
+          restored = true
+          diagnose('prompt', 'ok', checked.details)
+        }
+        return checked
+      }
+      admissible(true)
+      // Observe genuine user edits during the price check too. No text is written
+      // until the price/identity check for this job and its background image succeeds.
+      draft = watchDraft(job.prompt)
       // Reading image zero makes Stock Vinted confirm the price for this size.
       // Do not change the mode, add a file or write the prompt before it succeeds.
       diagnose('price', 'start')
@@ -409,13 +464,12 @@
         throw error
       }
       raw = null
-      emptyDraft()
+      admissible()
       await standardChat()
-      const {edit} = emptyDraft()
+      const {edit} = admissible()
       await setEffort(job.mode, edit)
-      const clean = emptyDraft()
+      const clean = admissible()
       const baseline = new Set(selectVisible(clean.root, 'img').map(imageURL))
-      draft = watchDraft(job.prompt)
       touched = true
       await draft.ensure()
       const names = []

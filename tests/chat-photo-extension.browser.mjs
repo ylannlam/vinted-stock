@@ -6,6 +6,7 @@ import test from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {build} from 'esbuild'
 import {createCanvas} from '@napi-rs/canvas'
+import {accountGenerationPrompt} from '../src/lib/photoRobot.js'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const extension=process.env.PHOTO_TEST_EXTENSION_DIR||fileURLToPath(new URL('../extensions/chat-photo/',import.meta.url))
@@ -65,7 +66,8 @@ async function siteBundle(modern=false){
       const getTask=async id=>{
         const n=id.slice(-1),count=(reads.get(id)||0)+1
         reads.set(id,count)
-        const blocked=n==='6'||(n==='7'&&window.priceChanged)||(${modern}&&n==='3'&&count>=3)
+        const blocked=n==='6'||(n==='7'&&window.priceChanged)||(${modern}&&n==='3'&&count>=3)||
+          (window.rejectPhotoPreflightFor===n&&count===2)
         return {size:'L',sku:'DRESS-'+n,rule_reason:blocked?'ceiling':null,rule_warning:blocked?(n==='6'?'Prix trop élevé':'Prix révisé à 27 €'):null,
           verified_purchase_price:blocked?null:21,product:{photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
           photos:${JSON.stringify(views)}.map(view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png')}}
@@ -138,13 +140,14 @@ const checkpointPage=`<!doctype html><meta charset="utf-8"><title>Un instant…<
   <main><label><input id="human" type="checkbox">Vérifiez que vous êtes humain.</label></main>
   <script>window.touches=0;document.addEventListener('click',()=>window.touches++,true);</script>`
 
-function modernComposer(savedText,silent,fixedLevel){
+function modernComposer(savedText,silent,fixedLevel,foreignPreview){
   return `<!doctype html><meta charset="utf-8"><style>
     .ProseMirror{min-height:44px}.tile{display:inline-block}.tile img{width:60px;height:80px}
     .tile button{display:none}.tile:hover button{display:inline}
     textarea{position:absolute;opacity:0;width:1px;height:1px;left:-5000px}
   </style><main><form data-type="unified-composer">
-  <div id="gallery"></div><textarea id="prompt-textarea" aria-hidden="true" tabindex="-1"></textarea>
+  <div id="gallery">${foreignPreview?'<div class="tile"><img src="/opaque-preview.png" width="60" height="80"></div>':''}</div>
+  <textarea id="prompt-textarea" aria-hidden="true" tabindex="-1"></textarea>
   <input hidden type="password" value="${formSecret}">
   <div id="editor-view"></div><input hidden type="file" multiple accept="image/*">
   <img src="/account/avatar.png" alt="Profil" width="22" height="22">
@@ -219,7 +222,7 @@ async function localSite(t,modern=false){
     }
     return images.get(name)
   }
-  const settings={checkpoint:false,compact:false,savedText:'',silent:false,fixedLevel:false,diagnosticsOffline:false}
+  const settings={checkpoint:false,compact:false,savedText:'',silent:false,fixedLevel:false,foreignPreview:false,diagnosticsOffline:false}
   const archive=new Map(),reports=[]
   const tls=generateSelfSignedCertificate()
   const server=createServer(tls,async(req,res)=>{
@@ -245,8 +248,8 @@ async function localSite(t,modern=false){
     if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return send('image/png',image(url.pathname))
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
     if(url.origin===chat){
-      if(url.pathname.startsWith('/backend-api/files/')||url.pathname==='/account/avatar.png')return send('image/png',image(url.pathname))
-      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel):composerPage(settings.compact))
+      if(url.pathname.startsWith('/backend-api/files/')||['/account/avatar.png','/opaque-preview.png'].includes(url.pathname))return send('image/png',image(url.pathname))
+      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel,settings.foreignPreview):composerPage(settings.compact))
     }
     res.writeHead(404);res.end()
   })
@@ -357,6 +360,18 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
   }finally{await context.close()}
 })
 
+async function chooseOne(stockPage,n){
+  await stockPage.locator('.sh-robot-choices input[type=checkbox]:enabled').first().waitFor()
+  for(let index=1;index<=4;index++){
+    const option=stockPage.getByRole('checkbox',{name:new RegExp('Robe '+index)})
+    if(await option.isEnabled() && index!==n && await option.isChecked())await option.uncheck()
+  }
+  await stockPage.getByRole('checkbox',{name:new RegExp('Robe '+n)}).check()
+  const selected=stockPage.getByRole('button',{name:'Lancer 1 génération',exact:true})
+  await selected.waitFor({timeout:3000})
+  return selected
+}
+
 test('éditeur riche : prompt visible, six photos et un seul clic pour la robe admissible', {timeout:110000},async t=>{
   const site=await localSite(t,true)
   const context=await chromium.launchPersistentContext('',{
@@ -366,17 +381,7 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
   try{
     const stockPage=context.pages()[0]
     await stockPage.goto(stock+'/#alicia/preparations')
-    async function choose(n){
-      await stockPage.locator('.sh-robot-choices input[type=checkbox]:enabled').first().waitFor()
-      for(let index=1;index<=4;index++){
-        const option=stockPage.getByRole('checkbox',{name:new RegExp('Robe '+index)})
-        if(await option.isEnabled() && index!==n && await option.isChecked())await option.uncheck()
-      }
-      await stockPage.getByRole('checkbox',{name:new RegExp('Robe '+n)}).check()
-      const selected=stockPage.getByRole('button',{name:'Lancer 1 génération',exact:true})
-      await selected.waitFor({timeout:3000})
-      return selected
-    }
+    const choose=n=>chooseOne(stockPage,n)
     async function checkSummary(pattern){
       try{
         await stockPage.waitForFunction(source=>new RegExp(source).test(document.querySelector('.sh-robot-result')?.textContent||''),pattern.source,{timeout:35000})
@@ -447,6 +452,73 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
     assert.equal(doubt.state,'check')
     assert.equal(doubt.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
     assert.ok(doubt.events.some(e=>e.step==='ack'&&e.outcome!=='start'&&e.outcome!=='ok'))
+  }finally{await context.close()}
+})
+
+test('reprend le prompt restauré du même SKU, protège les autres brouillons et revérifie le prix avant toute modification', {timeout:70000},async t=>{
+  const site=await localSite(t,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  const prompt=n=>accountGenerationPrompt({front:'Vue de face pour '+n+' '+privatePrompt,back:'Vue de dos pour '+n})+
+    '\n\nRéférence de suivi : DRESS-'+n+'. Ne pas inscrire cette référence sur les images.'
+  try{
+    const page=context.pages()[0]
+    await page.goto(stock+'/#alicia/preparations')
+    async function start(n,text,foreign=false){
+      site.settings.savedText=text;site.settings.foreignPreview=foreign
+      const previous=(await localDiagnostics(page,n))[0]?.attemptId
+      const launch=await chooseOne(page,n)
+      const [tab]=await Promise.all([context.waitForEvent('page'),launch.click()])
+      let record
+      const deadline=Date.now()+15000
+      do{
+        record=(await localDiagnostics(page,n))[0]
+        if(record&&record.attemptId!==previous&&record.state!=='running')break
+        await new Promise(resolve=>setTimeout(resolve,150))
+      }while(Date.now()<deadline)
+      assert.ok(record&&record.attemptId!==previous&&record.state!=='running','La nouvelle tentative doit avoir atteint son état final.')
+      await page.waitForFunction(()=>/en erreur|hors critères|à vérifier|1 \/ 1 envoyés/.test(document.querySelector('.sh-robot-result')?.textContent||''))
+      return {tab,record,view:await tab.evaluate(()=>({text:document.querySelector('.ProseMirror').innerText,
+        level:document.querySelector('#level').innerText,files:[...document.querySelectorAll('#gallery img')].map(img=>img.getAttribute('src')),
+        ...window.actions}))}
+    }
+    // The first attempt has the right untouched restored text, but price eligibility has expired.
+    await page.evaluate(()=>{window.rejectPhotoPreflightFor='1'})
+    const first=await start(1,prompt(1))
+    assert.ok(first.record.events.some(e=>e.step==='price'&&e.outcome==='blocked'),'Le prix doit être revérifié pour le prompt reconnu.')
+    assert.ok(first.record.events.some(e=>e.step==='editor'&&e.outcome==='ok'&&e.details?.draftKind==='matching'&&e.details?.observed===0))
+    assert.equal(first.view.text,prompt(1));assert.equal(first.view.level,'Medium')
+    assert.equal(first.view.sends,0);assert.equal(first.view.draftUpdates,0);assert.deepEqual(first.view.files,[])
+    await page.evaluate(()=>{window.rejectPhotoPreflightFor=''})
+    // Retry from Stock, keeping the exact tracking prompt restored by the browser.
+    const retried=await start(1,prompt(1))
+    assert.equal(retried.record.state,'sent')
+    assert.notEqual(retried.record.attemptId,first.record.attemptId)
+    assert.equal(retried.view.sends,1);assert.equal(retried.view.receipt.prompt,prompt(1));assert.equal(retried.view.receipt.level,'Extra High')
+    const paths=['/compte.png',...['face','dos','profil','tissu','fermeture'].map(view=>'/1-'+view+'.png')]
+    assert.deepEqual(retried.view.attachments.map(x=>x.hash),paths.map(path=>hex(site.image(path))))
+    assert.ok(retried.view.attachments.every(x=>x.prompt===prompt(1)))
+    assert.ok(retried.record.events.some(e=>e.step==='prompt'&&e.outcome==='ok'&&e.details?.draftKind==='matching'&&e.details.match))
+    assert.equal(retried.record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
+    // Same visible text except for the tracking SKU, same SKU with personal text, or an anonymous photo.
+    const unsafeDrafts=[
+      [2,prompt(2).replace('DRESS-2','DRESS-1'),false,'other_stock'],
+      [3,prompt(3).replace(privatePrompt,'Mon ajout personnel.'),false,'same_sku'],
+      [4,prompt(4),true,'matching'],
+    ]
+    for(const [n,text,foreign,kind] of unsafeDrafts){
+      const {record,view}=await start(n,text,foreign)
+      assert.notEqual(record.state,'sent');assert.equal(view.text,text);assert.equal(view.level,'Medium')
+      assert.equal(view.sends,0);assert.equal(view.draftUpdates,0);assert.deepEqual(view.attachments,[])
+      assert.deepEqual(view.files,foreign?['/opaque-preview.png']:[])
+      assert.ok(record.events.some(e=>e.step==='editor'&&e.outcome==='blocked'&&e.details.draftKind===kind&&e.details.observed===(foreign?1:0)))
+    }
+    const count=context.pages().length
+    await page.reload()
+    await page.getByRole('button',{name:'Autoriser un nouvel envoi'}).first().waitFor()
+    assert.equal(context.pages().length,count);assert.equal(await retried.tab.evaluate(()=>window.actions.sends),1)
   }finally{await context.close()}
 })
 

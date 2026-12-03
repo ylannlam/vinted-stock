@@ -18,6 +18,8 @@ const reasons={control_missing:'Réglage introuvable',menu_missing:'Menu introuv
 const flags={present:'Présent',enabled:'Activé',covered:'Recouvert',busy:'Occupé',match:'Conforme',ordered:'Ordre correct'}
 const levels={extra:'Très élevé',high:'Élevé',medium:'Moyen',low:'Faible',other:'Autre',unknown:'Inconnu'}
 const controls={slider:'Curseur',choice:'Choix dans le menu',none:'Aucun contrôle visible'}
+const draftKinds={empty:'Champ vide',matching:'Prompt exact de cette robe',same_sku:'Texte différent pour le même SKU',
+  other_stock:'Texte portant un autre SKU',custom:'Autre texte déjà présent'}
 const uuid=/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
 export const attemptStates={running:'En cours',sent:'Envoyé',error:'Échec',check:'Envoi à vérifier',blocked:'Bloqué',prepared:'Brouillon préparé'}
 const failed=new Set(['blocked','timeout','changed','error','check','closed'])
@@ -39,6 +41,7 @@ export function eventDetails({details={}}){
   if(levels[details.requested])parts.push('Demandé : '+levels[details.requested])
   if(levels[details.actual])parts.push('Lu : '+levels[details.actual])
   if(controls[details.control])parts.push('Contrôle : '+controls[details.control])
+  if(Object.hasOwn(draftKinds,details.draftKind))parts.push(draftKinds[details.draftKind])
   const count=n=>Number.isInteger(n)&&n>=0&&n<=200
   if(count(details.observed)&&count(details.expected))parts.push(details.observed+' / '+details.expected)
   else if(count(details.expected))parts.push('Attendu : '+details.expected)

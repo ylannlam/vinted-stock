@@ -22,6 +22,7 @@ const stockPhotoDiagnostics = (() => {
     if (['extra', 'high'].includes(raw.requested)) safe.requested = raw.requested
     if (['extra', 'high', 'medium', 'low', 'other', 'unknown'].includes(raw.actual)) safe.actual = raw.actual
     if (['slider', 'choice', 'none'].includes(raw.control)) safe.control = raw.control
+    if (['empty', 'matching', 'same_sku', 'other_stock', 'custom'].includes(raw.draftKind)) safe.draftKind = raw.draftKind
     if (reasons.has(raw.reason)) safe.reason = raw.reason
     return safe
   }
