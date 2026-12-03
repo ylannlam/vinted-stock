@@ -191,17 +191,28 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
     } catch(e){setError(e.message)}
   }
   const [recovery,setRecovery]=useState({})
-  async function recoverImages(row){
+  const nextRecovery=useRef(new Map())
+  useEffect(()=>{
+    if(!extension||olderThan('1.4.2'))return
+    for(const row of rows){
+      if(!status[row.id]?.needsDepositRecovery||Date.now()<(nextRecovery.current.get(row.id)||0))continue
+      nextRecovery.current.set(row.id,Infinity)
+      void recoverImages(row,true)
+    }
+  },[extension,rows,status])
+  async function recoverImages(row,automatic=false){
     setRecovery(prev=>({...prev,[row.id]:{busy:true}}))
     try{
       const {findPhotoDeposit}=await import('../lib/generatedPhotoDeposit')
       const grant=findPhotoDeposit(row)
+      if(!grant&&automatic){setRecovery(prev=>({...prev,[row.id]:{}}));return}
       if(!grant)throw Error('Ouvre l’onglet Stock Vinted qui a lancé cette génération pour reprendre son dépôt.')
       const minimum=grant.minimum??requestedPhotoCount(await getResources(row.id))
-      const next=await request({action:'recover-deposit',id:row.id,sku:row.sku,token:grant.token,reference:grant.reference,minimum})
+      const next=await request({action:'recover-deposit',openExistingOnly:automatic,id:row.id,sku:row.sku,token:grant.token,reference:grant.reference,minimum})
       setStatus(prev=>({...prev,[row.id]:next}))
       setRecovery(prev=>({...prev,[row.id]:{}}))
     }catch(e){setRecovery(prev=>({...prev,[row.id]:{error:e.message}}))}
+    finally{nextRecovery.current.set(row.id,Date.now()+30000)}
   }
   async function confirmImages(row) {
     if(!window.confirm('Les images de cette robe sont-elles prêtes dans ChatGPT ?'))return
@@ -254,7 +265,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
     </div>}
     <div className="sh-robot-choices">{rows.map(row=>{
       const s=state(row.id),included=picked.includes(row.id),photo=safeUrl(row.product?.photo_url)||safeUrl(row.product?.first_photo)
-      const details=['running','depositing','error','blocked','check'].includes(s.state)
+      const details=['running','sent','depositing','error','blocked','check'].includes(s.state)
       return <div key={row.id} className={'sh-robot-card'+(included?' is-picked':'')} data-photo-state={s.state||'ready'}>
         <label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=tabLimit)} onChange={()=>toggle(row.id)}/>
           {photo&&<img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
@@ -263,7 +274,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
         <div className="sh-robot-card-foot"><span className="sh-photo-state">{s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
           {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}</div>
         {details&&s.text&&<small className="sh-robot-detail">{s.text}</small>}
-        {extension&&!olderThan('1.4.1')&&s.url&&['depositing','check','sent','submitted'].includes(s.state)&&
+        {extension&&!olderThan('1.4.1')&&(s.url||!olderThan('1.4.2'))&&['depositing','check','sent','submitted'].includes(s.state)&&
           <button type="button" className="sh-confirm-photos" disabled={recovery[row.id]?.busy} onClick={()=>recoverImages(row)}>Reprendre le dépôt</button>}
         {recovery[row.id]?.error&&<p role="alert">{recovery[row.id].error}</p>}
         {!s.pendingDeposit&&['check','sent','submitted'].includes(s.state)&&<button type="button" className="sh-confirm-photos" onClick={()=>confirmImages(row)}>Marquer comme générées</button>}

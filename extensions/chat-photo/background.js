@@ -15,6 +15,7 @@ const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4})
 const idle = {state: 'ready', text: ''}
 let jobs, tabLimit
 const validTabLimit=n=>Number.isInteger(n)&&n>=1&&n<=10
+const probeRetries=new Map()
 let pending = Promise.resolve(), nextProbe = 0
 
 // Tab creation, claims and state changes must stay ordered, when several articles start together.
@@ -40,7 +41,7 @@ async function save(id, job) {
 }
 
 function publicStatus(job) {
-  return job ? {state: job.state, text: job.text, ...(job.path ? {url: chatOrigin + job.path} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{})} : idle
+  return job ? {state: job.state, text: job.text, ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...(job.detached ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{})} : idle
 }
 
 function messageSource(job, message) {
@@ -62,7 +63,7 @@ async function trace(job, step, outcome, details, state) {
 
 // Only the state and time of a potential send persist across browser restarts.
 const readReceipt = async id => (await chrome.storage.local.get(receiptKey(id)))[receiptKey(id)]
-const writeReceipt = (id, state, path, attemptId,deposited) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now(), ...(deposited?{deposited}:{}), ...(path ? {path} : {}), ...(attemptId ? {attemptId} : {})}})
+const writeReceipt = (id, state, path, attemptId,deposited,candidatePath=jobs?.[id]?.candidatePath) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now(), ...(deposited?{deposited}:{}), ...(!path && candidatePath?{candidatePath}:{}), ...(path ? {path} : {}), ...(attemptId ? {attemptId} : {})}})
 
 async function finish(id, job, state, text, reason, advance = true) {
   if (state === 'check' || state === 'sent') {
@@ -87,7 +88,7 @@ async function reconcile(id, receipt) {
   const state = ['sent','generated'].includes(receipt.state) ? receipt.state : 'check'
   if (job?.state === state) return job
   if (job?.state === 'running') return finish(id, job, state, receiptText[state])
-  return {state, text: receiptText[state], path: receipt.path, attemptId:receipt.attemptId,deposited:receipt.deposited}
+  return {state, detached:!!receipt.attemptId&&state!=='generated', text: receiptText[state], path: receipt.path,candidatePath:receipt.candidatePath, attemptId:receipt.attemptId,deposited:receipt.deposited}
 }
 
 // Open the destination only when this job can prepare it. Background tabs that
@@ -120,27 +121,66 @@ async function interrupt(id, job, message, reason, advance = true) {
   return finish(id, job, job.claimedBy ? 'check' : 'error', message, reason, advance)
 }
 
+const observerFiles=['thread.js','transcript.js','deposit.js','result.js']
+async function wakeWatcher(job){
+  try{
+    if(await chrome.tabs.sendMessage(job.tab,{type:'photo-result-probe',attemptId:job.attemptId},{frameId:0})===true)return
+    if(!chrome.scripting)return
+  }catch{}
+  const now=Date.now()
+  if(now<(probeRetries.get(job.tab)||0))return
+  probeRetries.set(job.tab,now+30000)
+  try{
+    const tab=await chrome.tabs.get(job.tab)
+    const url=new URL(tab.url)
+    if(url.origin!==chatOrigin||!conversation(url.pathname)||tab.status==='loading')return
+    if(tab.discarded){await chrome.tabs.reload(job.tab);return}
+    await chrome.scripting.executeScript({target:{tabId:job.tab,frameIds:[0]},files:observerFiles})
+  }catch{/* A closed or navigating tab is reconciled on the next status read. */}
+}
+
 async function recoverDeposit(req,sender){
   const receipt=await readReceipt(req.id)
-  const path=conversation(receipt?.path)
-  if(!path||!uuid(receipt.attemptId)||!['sent','submitted','check'].includes(receipt.state))throw Error('Aucun chat enregistré à reprendre pour cette annonce.')
+  let path=conversation(receipt?.path)
+  const candidatePath=conversation(receipt?.candidatePath)
+  let matchedConversation=!!path
+  if(!uuid(receipt?.attemptId)||!['sent','submitted','check'].includes(receipt.state))throw Error('Aucun chat enregistré à reprendre pour cette annonce.')
   if(!uuid(req.reference)||!uuid(req.token)||typeof req.sku!=='string'||!req.sku||!Number.isInteger(req.minimum)||req.minimum<0||req.minimum>20)
     throw Error('Autorisation de dépôt incomplète.')
   const prior=jobs[req.id]
   if(prior?.deposit&&(prior.deposit.reference!==req.reference||prior.deposit.token!==req.token))throw Error('Cette autorisation correspond à une autre tentative.')
   if(prior?.state==='running'||prior?.deposit?.committed)throw Error('Cette annonce est déjà en cours de traitement.')
   const tabs=await chrome.tabs.query({url:chatOrigin+'/*'})
+  if(!path){
+    const candidates=tabs.filter(tab=>tab.url&&conversation(new URL(tab.url).pathname)&&
+      !Object.entries(jobs).some(([id,j])=>id!==req.id&&j.tab===tab.id&&(j.watching||j.state==='running')))
+    const matches=await Promise.all(candidates.map(async tab=>{
+      const target={tabId:tab.id,frameIds:[0]}
+      try{
+        await chrome.scripting.executeScript({target,files:['transcript.js']})
+        const [proof]=await chrome.scripting.executeScript({target,func:async job=>
+          await globalThis.stockPhotoTranscript.belongs(job)?location.pathname:null,args:[{sku:req.sku,reference:req.reference}]})
+        return conversation(proof?.result)
+      }catch{return ''}
+    }))
+    const paths=[...new Set(matches.filter(Boolean))]
+    matchedConversation=paths.length===1
+    if(!paths.length && candidatePath && !req.openExistingOnly)paths.push(candidatePath)
+    if(paths.length!==1)throw Error('Recherche du chat de cette annonce dans les onglets ouverts. Le dépôt reprendra dès que le message portant son repère sera retrouvé.')
+    path=paths[0]
+  }
   const matching=tabs.filter(tab=>tab.url&&stockPhotoThread.id(new URL(tab.url).pathname)===stockPhotoThread.id(path))
   let tab=matching.find(t=>t.id===prior?.tab)||matching.find(t=>t.windowId===sender.tab.windowId)||matching[0]
   if(tab && Object.entries(jobs).some(([id,j])=>id!==req.id&&j.tab===tab.id&&(j.watching||j.state==='running')))throw Error('Cet onglet suit déjà une autre annonce.')
+  if(!tab&&req.openExistingOnly)throw Error('Rouvre la conversation de cette annonce pour reprendre son dépôt.')
   if(!tab)tab=await chrome.tabs.create({url:chatOrigin+path,active:false,windowId:sender.tab.windowId})
   const next={...prior,state:'sent',text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
-    tab:tab.id,windowId:tab.windowId,sourceTab:sender.tab.id,sourceDocument:sender.documentId,sku:req.sku,watching:true,verified:true,
+    tab:tab.id,windowId:tab.windowId,sourceTab:sender.tab.id,sourceDocument:sender.documentId,sku:req.sku,watching:true,verified:matchedConversation,
     deposit:prior?.deposit||{reference:req.reference,minimum:req.minimum,sku:req.sku,token:req.token,photos:{}}}
   await save(req.id,next)
   // A tab already open during the extension update has no current content script.
   // A newly opened conversation resumes via its document_idle content script.
-  if(matching.length)await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},files:['thread.js','deposit.js','result.js']})
+  if(matching.length)await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},files:observerFiles})
   return publicStatus(next)
 }
 
@@ -153,7 +193,7 @@ async function stockRequest(req, sender) {
     const probe=Date.now()>=nextProbe
     if(probe)nextProbe=Date.now()+3500
     for (const [id, job] of Object.entries(jobs)) {
-      if(probe && job.watching)chrome.tabs.sendMessage(job.tab,{type:'photo-result-probe',attemptId:job.attemptId},{frameId:0}).catch(()=>{})
+      if(probe && job.watching)void wakeWatcher(job)
       if (job.state === 'running') windows.add(job.windowId)
       if (job.state === 'running' && job.claimedBy && job.activity && Date.now() - job.activity > 240000) {
         await interrupt(id, job, 'Le chat ne répond plus. Vérifie le brouillon de cette robe.', 'chat_stalled', false)
@@ -245,6 +285,17 @@ async function resultRequest(req, sender, path) {
       await save(id,{...job,claimedBy:sender.documentId})
     return job.watching || path ? info : null
   }
+  if(req.action==='photo-observation'){
+    if(req.id!==id||req.attemptId!==job.attemptId||!job.watching||!sameDoc||!job.deposit)return null
+    const messages={route_pending:'En attente du lien de la conversation ChatGPT.',prompt_identity_pending:'Recherche du message de cette annonce dans ChatGPT.',
+      result_files_pending:'En attente des images dans la réponse de cette annonce.',result_read_error:'Lecture de la réponse interrompue. Reprise automatique en cours.'}
+    if(!Object.hasOwn(messages,req.reason))return null
+    if(job.text!==messages[req.reason]){
+      await save(id,{...job,text:messages[req.reason]})
+      await trace(job,'generation','start',{reason:req.reason,present:req.present,match:req.match,observed:req.observed},job.state)
+    }
+    return true
+  }
   if (req.action==='photo-clicked' && !sameDoc) throw Error('Ce document ne peut pas déclarer ce clic.')
   if (req.action==='photo-result' && (req.id!==id || req.attemptId!==job.attemptId || !['sent','generated','check','paused','stopped'].includes(req.stage) ||
     (!sameDoc && req.stage!=='paused' && !(path && (stockPhotoThread.id(job.path)===stockPhotoThread.id(path) || req.matched===true))))) throw Error('Résultat sans envoi correspondant.')
@@ -267,7 +318,7 @@ async function resultRequest(req, sender, path) {
   if(job.verified && job.path && stockPhotoThread.id(job.path)!==stockPhotoThread.id(path))throw Error('La conversation a changé.')
   const stage=req.action==='photo-clicked'?'submitted':req.stage
   if ((stage==='submitted' && job.watching) || (stage==='check' && job.state==='sent')) return info
-  const next={...(job.deposit?{deposit:job.deposit}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
+  const next={...(job.candidatePath?{candidatePath:job.candidatePath}:{}),...(job.deposit?{deposit:job.deposit}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
     sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:(stage==='submitted'?'':path)||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
     verified:!!job.verified || (stage!=='submitted' && !!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
   const final=stage==='generated'
@@ -399,7 +450,7 @@ async function handle(req, sender) {
   const afterClick = conversation(pathname) &&
     (req.action === 'progress' && ['sent', 'check'].includes(req.state) ||
      req.action === 'diagnostic' && ['send', 'ack'].includes(req.step))
-  if (['resume-result','photo-clicked','photo-result'].includes(req.action)) return transaction(()=>resultRequest(req,sender,conversation(req.path)||conversation(pathname)))
+  if (['resume-result','photo-clicked','photo-result','photo-observation'].includes(req.action)) return transaction(()=>resultRequest(req,sender,conversation(req.path)||conversation(pathname)))
   if (!home && !afterClick) {
     if (req.action === 'claim') return null
     throw Error('Utilise le nouveau chat ouvert pour cette robe.')
@@ -442,7 +493,23 @@ chrome.runtime.onMessage.addListener((req, sender, respond) => {
   return true
 })
 
+// Chrome can assign the conversation URL after the content document sent its first acknowledgement.
+chrome.tabs.onUpdated?.addListener((tabId,change)=>{
+  if(!change.url)return
+  const url=new URL(change.url)
+  const candidatePath=url.origin===chatOrigin&&conversation(url.pathname)
+  if(!candidatePath)return
+  transaction(async()=>{
+    const match=Object.entries(jobs).find(([,j])=>j.tab===tabId && j.deposit && (j.watching||j.authorized) && !j.path && !j.candidatePath)
+    if(!match)return
+    const [id,job]=match
+    await save(id,{...job,candidatePath})
+    const receipt=await readReceipt(id)
+    if(receipt&&!receipt.path)await chrome.storage.local.set({[receiptKey(id)]:{...receipt,candidatePath}})
+  }).catch(()=>{})
+})
 chrome.tabs.onRemoved.addListener(tab => {
+  probeRetries.delete(tab)
   transaction(async () => {
     let changed=false
     for (const [id, job] of Object.entries(jobs)) {

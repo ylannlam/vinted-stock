@@ -72,7 +72,7 @@ async function siteBundle(modern=false,nine=false,total,deposit=false){
           recorded_purchase_price:blocked?null:21,product:{...(${deposit}?{id:'p-'+n}:{}),photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
           photos:${JSON.stringify(views)}.map(view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png')}}
       }
-      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:'Vue de face pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))+' ${privatePrompt}',back:'Vue de dos pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))})
+      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:(window.testPhotoCount?'Génère trois photos. ':'')+'Vue de face pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))+' ${privatePrompt}',back:'Vue de dos pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))})
       window.addEventListener('message',e=>{
         if(e.source!==window || e.origin!==location.origin || e.data?.from!=='site' || e.data?.request?.action!=='run')return
         sessionStorage.setItem('test-transfer:'+e.data.request.id,e.data.request.token)
@@ -282,6 +282,7 @@ async function localSite(t,modern=false,nine=false,total,deposit=false){
     if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return send('image/png',image(url.pathname))
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
     if(url.origin===chat){
+      if(url.pathname==='/backend-api/estuary/content')return send('image/png',image('/'+url.searchParams.get('id')+'.png'))
       if(url.pathname==='/c/restored-2')return send('text/html; charset=utf-8','<main><article data-turn="user">Référence de suivi : DRESS-2.</article><article data-turn="assistant"><img alt="Image générée" src="/opaque-preview.png"><button data-testid="copy-turn-action-button">Copier</button></article></main>')
       if(url.pathname.startsWith('/backend-api/files/')||['/account/avatar.png','/opaque-preview.png'].includes(url.pathname))return send('image/png',image(url.pathname))
       if(nine)return send('text/html',modernComposer(settings.savedText,false,false,false)+`<script>
@@ -1072,5 +1073,105 @@ test('reprend une galerie 1.4.0 dans son chat existant, vérifie le repère repl
     assert.deepEqual(site.settings.submissions.get(id),['face','dos','zoom'].map(v=>hex(site.image('/backend-api/files/full-'+v+'.png'))))
     assert.equal(site.settings.files.size,3)
     await source.getByText('Photos déposées',{exact:true}).waitFor()
+  }finally{await context.close()}
+})
+
+test('reprend cinq envois 1.4.1 sans URL enregistrée, avec des messages sans rôle et des fichiers sans bouton de fin', {timeout:75000},async t=>{
+  const site=await localSite(t,false,false,5,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0],ids=[1,2,3,4,5]
+    await source.goto(stock+'/#alicia/preparations')
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+    const chats=await Promise.all([...ids,6].map(async n=>{
+      const tab=await context.newPage()
+      await tab.goto(chat+'/c/photographs-'+n)
+      await tab.evaluate(({n,ref})=>{
+        const shell=document.createElement('article')
+        shell.innerHTML='<div class="prompt"><p>Génère les photos demandées ci-dessous avec les images jointes.</p><p class="tag"></p></div><div class="markdown"><p>Les trois photos sont prêtes.</p></div>'
+        shell.querySelector('.tag').textContent='Repère de génération : '+ref+'\u200b · Référence de suivi : SHARED-SKU'
+        if(n===2){
+          const tag=shell.querySelector('.tag'),full=tag.textContent,more=document.createElement('button')
+          tag.textContent='';more.textContent='Afficher plus';tag.append(more)
+          more.onclick=()=>setTimeout(()=>{tag.textContent=full},80)
+        }
+        const reply=shell.querySelector('.markdown')
+        for(const v of ['face','dos','detail']){
+          const a=document.createElement('a');a.setAttribute('download','');a.href='/backend-api/estuary/content?id='+n+'-'+v
+          if(n===1){
+            const remote=a.href,filename=n+'-'+v+'.png'
+            a.href='sandbox:/mnt/data/'+filename;a.download=filename
+            a.onclick=async event=>{
+              event.preventDefault()
+              const url=URL.createObjectURL(await (await fetch(remote)).blob())
+              const download=document.createElement('a')
+              download.href=url;download.download=filename;document.body.append(download)
+              download.click();URL.revokeObjectURL(url);download.remove()
+            }
+          }
+          a.textContent=v;reply.append(a)
+        }
+        document.querySelector('main').prepend(shell)
+      },{n,ref:taskId(50+n)})
+      return tab
+    }))
+    await source.evaluate(data=>sessionStorage.setItem('stock-vinted:generated-photo-transfers',JSON.stringify(data)),
+      Object.fromEntries(ids.map(n=>[taskId(70+n),{id:taskId(n),account:'shop-'+(n-1),sku:'SHARED-SKU',size:'L',productId:'p-'+n,reference:taskId(50+n),created:Date.now(),minimum:3}])))
+    const closed=Promise.all(chats.slice(0,5).map(tab=>tab.waitForEvent('close',{timeout:45000})))
+    await worker.evaluate(async records=>chrome.storage.local.set(records),Object.fromEntries(ids.map(n=>
+      ['photo-send:'+taskId(n),{state:'sent',at:Date.now(),attemptId:taskId(90+n)}])))
+    await closed
+    for(const n of ids){
+      assert.deepEqual(site.settings.submissions.get(taskId(n)),['face','dos','detail'].map(v=>hex(site.image('/'+n+'-'+v+'.png'))))
+    }
+    assert.equal(site.settings.files.size,15);assert.equal(context.pages().length,2)
+    assert.equal(chats[5].isClosed(),false);assert.equal(await chats[5].evaluate(()=>window.actions.sends),0)
+  }finally{await context.close()}
+})
+
+test('un nouvel envoi reste lié à la robe après un changement tardif d’adresse et une galerie dans un article englobant', {timeout:55000},async t=>{
+  const site=await localSite(t,false,false,1,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0]
+    await source.goto(stock+'/#alicia/preparations')
+    await source.evaluate(()=>{window.testPhotoCount=true})
+    await source.getByRole('button',{name:'Lancer 1 génération',exact:true}).click()
+    await source.getByText(/^1\s*\/\s*1 envoyés à ChatGPT/).waitFor()
+    const chatTab=context.pages().find(p=>p.url().startsWith(chat))
+    const path='/c/late-result'
+    await chatTab.evaluate(path=>{
+      const prompt=document.querySelector('[data-message-author-role=user]')
+      const main=document.querySelector('main'),shell=document.createElement('article')
+      main.prepend(shell)
+      const input=document.createElement('img');input.src='/backend-api/files/supplier.png';prompt.append(input)
+      const user=document.createElement('section');user.dataset.testid='conversation-turn-1';user.append(prompt);shell.append(user)
+      history.replaceState({},'',path)
+      document.querySelector('[data-testid=stop-button]').remove()
+      const reply=document.createElement('section');reply.dataset.turn='assistant'
+      reply.innerHTML='<div style="display:flex"><img class="main-image" width="360" height="450"><div class="strip"></div></div>'
+      const mainImage=reply.querySelector('.main-image'),strip=reply.querySelector('.strip')
+      const url=(type,v)=>'/backend-api/files/'+type+'-'+v+'.png'
+      mainImage.src=url('original','face')
+      for(const v of ['face','dos','detail']){
+        const b=document.createElement('button'),img=document.createElement('img')
+        img.width=56;img.height=56;img.src=url('thumb',v);b.append(img)
+        b.style.display='block';b.setAttribute('aria-pressed',String(v==='face'))
+        b.onclick=()=>{for(const peer of strip.querySelectorAll('button'))peer.setAttribute('aria-pressed',String(peer===b));mainImage.src=url('original',v)}
+        strip.append(b)
+      }
+      const more=document.createElement('button');more.textContent='Suivant';strip.append(more)
+      shell.append(reply)
+    },path)
+    await chatTab.waitForEvent('close',{timeout:35000})
+    assert.deepEqual(site.settings.submissions.get(taskId(1)),['face','dos','detail'].map(v=>hex(site.image('/backend-api/files/original-'+v+'.png'))))
+    const [record]=await localDiagnostics(source,1)
+    assert.equal(record.state,'generated')
+    assert.ok(record.events.some(e=>e.step==='deposit'&&e.outcome==='ok'&&e.details.observed===3))
+    assert.equal(record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
   }finally{await context.close()}
 })

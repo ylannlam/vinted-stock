@@ -1,7 +1,7 @@
 // The caller passes only assistant turns following the uniquely tagged product prompt.
 (() => {
   const sizeLimit=8000000
-  const ignored='form,nav,[role="dialog"],[hidden],[aria-hidden="true"],[data-message-author-role="user"],[data-turn="user"]'
+  const ignored='[data-testid="composer"],[data-type="unified-composer"],[contenteditable="true"],nav,[role="dialog"],[hidden],[aria-hidden="true"],[data-message-author-role="user"],[data-turn="user"]'
   const imageName=/\.(?:png|webp|jpe?g|avif|gif)(?:[?#\s)\]]|$)/i
   function urlOf(value){
     try{
@@ -36,14 +36,16 @@
       if(sample.closest(ignored))continue
       for(let node=sample,depth=0;node&&node!==root&&depth<5;node=node.parentElement,depth++){
         const strip=node.parentElement
-        if(seen.has(strip)||strip.children.length<2||strip.children.length>20)continue
-        const options=Array.from(strip.children)
-        const previews=options.map(option=>{
+        if(seen.has(strip)||strip.children.length<2)continue
+        const options=[],previews=[]
+        for(const option of strip.children){
           const rect=option.getBoundingClientRect()
-          if(rect.width<20||rect.height<20||rect.width>160||rect.height>160||option.closest(ignored))return null
-          return picture(option)
-        })
-        if(previews.some(p=>!p?.src||inputs.has(key(p.src)))||new Set(previews.map(p=>key(p.src))).size!==options.length)continue
+          if(rect.width<20||rect.height<20||rect.width>160||rect.height>160||option.closest(ignored))continue
+          const preview=picture(option)
+          if(preview?.src){options.push(option);previews.push(preview)}
+        }
+        if(options.length<2||options.length>20||previews.some(p=>inputs.has(key(p.src)))||
+            new Set(previews.map(p=>key(p.src))).size!==options.length)continue
         let box=strip.parentElement
         while(box&&root.contains(box)){
           const main=()=>{
@@ -129,18 +131,21 @@
         const img=node.tagName==='IMG'?node:node.querySelector('img')
         const link=node.tagName==='A'?node:node.closest('a[href]')
         const href=link?.getAttribute('href')||''
-        const fileLink=link&&(imageName.test([href,link.download,link.textContent].join(' '))||
-          !!img||/^\/backend-api\/estuary\/content\?/.test(href)&&!!link.download)
+        const caption=link&&[href,link.download,link.textContent,link.title,link.ariaLabel,link.dataset.filename].join(' ')
+        const fileLink=link&&(imageName.test(caption)||!!img||(link.hasAttribute('download')&&!!urlOf(href)))
         const imageSrc=img?.currentSrc||img?.src||''
         if(img&&/avatar|profile picture|photo de profil/i.test(img.alt+' '+imageSrc))continue
         const marked=img&&(/generated image|image générée|image créée|image generated/i.test(img.alt)||img.closest('[data-testid*="imagegen"],[data-testid*="generated-image"]'))
-        const displayed=img&&(marked||Math.min(img.naturalWidth,img.naturalHeight)>=128&&!imageSrc.startsWith('data:')&&urlOf(imageSrc))
+        const renderedOriginal=img&&Math.min(img.naturalWidth,img.naturalHeight)>=256&&
+          Math.min(img.getBoundingClientRect().width,img.getBoundingClientRect().height)>=160
+        const displayed=img&&(marked||renderedOriginal||Math.min(img.naturalWidth,img.naturalHeight)>=128&&!imageSrc.startsWith('data:')&&urlOf(imageSrc))
         if(!displayed&&!fileLink)continue
         const url=fileLink&&(urlOf(href)||urlOf(link.dataset.downloadUrl||'')||urlOf(link.dataset.fileUrl||''))||displayed&&urlOf(imageSrc)
         if(!url&&!displayed&&!/^sandbox:\/mnt\/data\//i.test(href))continue
         const k=key(url||href||imageSrc)
         if(inputs.has(k)||(imageSrc&&inputs.has(key(imageSrc))))continue
-        if(!assets.has(k)||img)assets.set(k,{key:k,url,img:displayed?img:null})
+        if(!assets.has(k)||img)assets.set(k,{key:k,url,img:displayed?img:null,
+          downloadLink:!url&&/^sandbox:\/mnt\/data\//i.test(href)?link:null})
       }
     }
     return [...assets.values()]
@@ -168,8 +173,59 @@
       throw Error('Image trop volumineuse pour le dépôt.')
     }finally{canvas.width=0;canvas.height=0}
   }
+  const nextDownloadTry=new WeakMap()
+  async function resolveDownload(link,stillAssigned){
+    const target=link.getAttribute('href')||''
+    const name=decodeURIComponent(target.split('/').pop()).split(/[?#]/)[0]
+    const direct=()=>urlOf(link.dataset.downloadUrl||link.dataset.fileUrl||link.href)
+    if(direct())return {url:direct()}
+    if(!imageName.test(name)||!link.isConnected||!stillAssigned())throw Error('Le lien du fichier a changé.')
+    if(Date.now()<(nextDownloadTry.get(link)||0))throw Error('Le fichier '+name+' ne fournit pas encore de lien image dans cette réponse.')
+    nextDownloadTry.set(link,Date.now()+120000)
+    return new Promise((resolve,reject)=>{
+      let finished=false
+      const end=(value,error)=>{
+        if(finished)return
+        finished=true;clearTimeout(timer);observer.disconnect()
+        document.removeEventListener('click',capture,true);window.removeEventListener('click',avoidNavigation)
+        if(error)reject(error)
+        else{nextDownloadTry.delete(link);resolve(value)}
+      }
+      const inspect=a=>{
+        if(finished||!stillAssigned()||!a)return false
+        const url=a===link?direct():a.download===name&&urlOf(a.href)
+        if(!url)return false
+        // The page can revoke a generated blob URL immediately after its download click.
+        end(url.startsWith('blob:')?{bytes:fetch(url).then(r=>r.blob())}:{url})
+        return true
+      }
+      const capture=e=>{
+        const anchor=e.target.closest?.('a[download]')
+        if(anchor&&anchor!==link&&inspect(anchor))e.preventDefault()
+      }
+      const avoidNavigation=e=>{if(e.target.closest?.('a')===link&&link.getAttribute('href')===target)e.preventDefault()}
+      const observer=new MutationObserver(records=>{
+        if(inspect(link))return
+        for(const record of records)for(const el of record.addedNodes){
+          if(el.nodeType!==1)continue
+          if(el.matches('a[download]')&&inspect(el))return
+          for(const a of el.querySelectorAll('a[download]'))if(inspect(a))return
+        }
+      })
+      const timer=setTimeout(()=>end(null,Error('ChatGPT n’a pas fourni le fichier '+name+' pour le dépôt.')),12000)
+      observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['href','data-file-url','data-download-url']})
+      document.addEventListener('click',capture,true);window.addEventListener('click',avoidNavigation)
+      link.click()
+    })
+  }
   async function load(asset,remote,stillAssigned){
     if(asset.group)asset=await galleryPhoto(asset,stillAssigned)
+    if(asset.downloadLink){
+      const resolved=await resolveDownload(asset.downloadLink,stillAssigned)
+      if(!resolved.bytes)return load({...asset,downloadLink:null,url:resolved.url},remote,stillAssigned)
+      const url=URL.createObjectURL(await resolved.bytes)
+      try{return await load({...asset,downloadLink:null,url},remote,stillAssigned)}finally{URL.revokeObjectURL(url)}
+    }
     let blob
     try{
       if(!asset.url)throw Error('ChatGPT ne fournit pas encore de fichier image téléchargeable.')

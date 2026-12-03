@@ -1,18 +1,10 @@
 // Observe only the response to the message sent by the assigned extension tab.
 (() => {
   if(globalThis.stockPhotoResult?.resume){globalThis.stockPhotoResult.resume();return}
-  const expanded=new WeakSet()
-  function expandPrompt(root){
-    if(!root)return
-    const button=[...root.querySelectorAll('button,[role="button"],summary,a,[tabindex],.cursor-pointer')].find(el=>
-      !expanded.has(el)&&visible(el)&&!el.closest(ignored)&&[text(el),el.getAttribute('aria-label')||''].some(label=>
-        /^(?:afficher plus|voir plus|lire la suite|show more|read more|expand message)$/iu.test(label.trim())))
-    if(button){expanded.add(button);button.click()}
-  }
+  const {turns,expand,identity,skuOf}=stockPhotoTranscript
   const thread = () => stockPhotoThread.path(location.pathname)
   const user = '[data-message-author-role="user"],[data-turn="user"]'
   const assistant = '[data-message-author-role="assistant"],[data-turn="assistant"]'
-  const turn = 'article,[data-testid^="conversation-turn-"],[data-turn-id]'
   const editor = '#prompt-textarea,[contenteditable="true"].ProseMirror,main form textarea'
   const ignored = 'form,[contenteditable="true"],nav,aside,[role="dialog"],[hidden],[aria-hidden="true"]'
   const stop = 'button[data-testid*="stop" i],button[aria-label*="stop generating" i],button[aria-label*="stop streaming" i],button[aria-label*="arrêter" i],button[aria-label*="interrompre" i]'
@@ -44,21 +36,6 @@
   const visible = el => el.getClientRects().length && !el.closest('[hidden],[aria-hidden="true"]') && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0'
   const active = (root, selector) => [...root.querySelectorAll(selector)].some(visible)
   const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/gu, ' ').trim()
-  const skuOf = value => value.match(/Référence\s+de\s+suivi\s*:\s*([\w-]+)\./iu)?.[1]
-  function turns() {
-    const all = [...document.querySelectorAll(user + ',' + assistant + ',' + turn)]
-    const result = []
-    for (const el of all) {
-      if (el.closest(ignored)) continue
-      const root = el.closest('[data-testid^="conversation-turn-"]') || el.closest('[data-turn]') || el.closest(turn) || el
-      if (result.some(entry => entry.root.contains(root))) continue
-      const heading = text(root.querySelector('h5,h6,.sr-only')).toLowerCase()
-      const role = root.matches(user) || root.querySelector(user) || /^(you said|vous avez dit|tu as dit)/.test(heading) ? 'user'
-        : root.matches(assistant) || root.querySelector(assistant) || /^(chatgpt|l.assistant) (said|a dit)/.test(heading) || root.querySelector(done) ? 'assistant' : null
-      if (role) result.push({root,role})
-    }
-    return result
-  }
   function outputs(root) {
     const results = new Set()
     for (const img of root.querySelectorAll('img')) {
@@ -85,7 +62,7 @@
   chrome.runtime.onMessage.addListener((req,sender,respond) => {
     if(sender.id!==chrome.runtime.id || sender.tab)return
     if(req?.type==='photo-close-ready')respond(canClose(req.attemptId,req.path))
-    if(req?.type==='photo-result-probe'){probe(req.attemptId);respond(true)}
+    if(req?.type==='photo-result-probe'){if(currentWatch?.attemptId===req.attemptId)probe(req.attemptId);else resume();respond(true)}
   })
 
   let currentWatch=null
@@ -98,6 +75,12 @@
     let needsIdentity = job.state==='check', uncertain = job.state==='check'
     const uploaded=new Map()
     let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
+    let lastObservation='',lastObserved=0
+    const observe=async(reason,details={})=>{
+      if(!job.reference||reason===lastObservation||Date.now()-lastObserved<4000)return
+      await ask('photo-observation',{id:job.id,attemptId:job.attemptId,reason,...details})
+      lastObservation=reason;lastObserved=Date.now()
+    }
     let keepOpen = false, cancelled = false
     let pauseReason = '', pausedSince = 0, reportedPause = ''
     let voiceSince = 0, stable = '', since = 0
@@ -119,11 +102,10 @@
       if(verified && !sameThread)return {pause:currentPath?'other_thread':'route_pending'}
       if(!currentPath && !stockPhotoThread.home(location.pathname))return {pause:'route_pending'}
 
-      const list=turns(), users=list.filter(entry=>entry.role==='user')
+      const list=turns(job), users=list.filter(entry=>entry.role==='user')
       const lastUser=users.at(-1)?.root
-      const matchesRun=root=>!!job.reference&&[text(root),root?.textContent||''].some(value=>
-        [...value.matchAll(/Repère\s+de\s+génération\s*:\s*([\da-f-]{36})\./giu)].some(m=>m[1]===job.reference))
-      if(lastUser && job.reference && !matchesRun(lastUser))expandPrompt(lastUser)
+      const matchesRun=root=>identity(root,job)
+      if(lastUser && job.reference && !matchesRun(lastUser))expand(lastUser)
       const tagged=users.map(entry=>({entry,sku:skuOf(text(entry.root)) || skuOf(entry.root.textContent||'')})).filter(item=>item.sku)
       const latest=tagged.at(-1)
       if(latest && latest.sku!==job.sku)return {pause:'other_sku'}
@@ -151,12 +133,15 @@
       const ownReply=!!(job.reference&&latest?.sku===job.sku&&marker&&nextUser<0)
       const files=ownReply?stockGeneratedPhotos.collect(replies,latest.entry.root):[]
       const assets=matched || (verified && sameThread) ? replies.flatMap(outputs) : []
-      const finished=last && (last.matches(done) || !!last.querySelector(done))
+      const finished=replies.some(root=>root.matches(done)||root.querySelector(done))
       const downloadReady=last && !!last.querySelector('button[aria-label*="download" i],button[aria-label*="télécharger" i],a[download]')
-      const loading=last && [...last.querySelectorAll('img')].some(img=>visible(img) && !img.closest(ignored) && !img.complete)
+      const loading=files.some(asset=>asset.img && !asset.img.complete)
       const voiceReady=bound && sawGeneration && nextUser<0 && control.voice && !busy
+      const completedMedia=ownReply && job.minimum>0 && files.length>=job.minimum && files.every(a=>a.group || a.url || a.downloadLink || a.img?.complete) &&
+        replies.some(root=>root.matches('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]')||
+          root.querySelector('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]'))
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
-      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:files.length>0&&!busy&&!loading&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)),
+      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:files.length>0&&!busy&&!loading&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia),
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
         mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}
@@ -198,6 +183,10 @@
           accepted=true;uncertain=false;reportedPause=''
           recordedGeneration=sawGeneration
           if(response?.path){path=response.path;verified=response.verified}
+        }
+        if(job.reference && now-started>12000 && !obs.pause){
+          const reason=!obs.path?'route_pending':!obs.ownReply?'prompt_identity_pending':!obs.files.length?'result_files_pending':''
+          if(reason)await observe(reason,{present:!!obs.path,match:!!obs.ownReply,observed:obs.files.length})
         }
         if(obs.signature!==stable){stable=obs.signature;since=now}
         voiceSince=obs.voiceReady ? voiceSince || now : 0
@@ -260,7 +249,9 @@
         if(!accepted && !uncertain && now-started>(obs.empty?120000:25000)){
           await report('check',{path,matched:false});uncertain=true
         }
-      }catch{ /* The next observation retries without sending a second prompt. */ }
+      }catch{
+        await observe('result_read_error').catch(()=>{})
+      }
       finally{
         checking=false
         if(!stopped){

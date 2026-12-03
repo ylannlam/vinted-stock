@@ -10,7 +10,7 @@ const stockPhotoDiagnostics = (() => {
   const reasons = new Set(('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft ' +
     'prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active ' +
     'price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed ' +
-    'chat_closed chat_stalled other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable').split(' '))
+    'chat_closed chat_stalled other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed prompt_identity_pending result_files_pending result_read_error source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable').split(' '))
   const states = new Set(['running', 'prepared', 'error', 'blocked', 'check', 'sent', 'submitted', 'depositing', 'generated'])
   let cache
 
@@ -78,7 +78,7 @@ const stockPhotoDiagnostics = (() => {
     if (!id || !steps.has(step) || !outcomes.has(outcome)) return false
     const records = await load(jobs), record = records.get(id)
     if (!record) return false
-    const tracking = ['submitted','sent','check'].includes(record.state) && ['ack','generation'].includes(step)
+    const tracking = ['submitted','sent','check','depositing'].includes(record.state) && ['ack','generation','deposit'].includes(step)
     if (record.state !== 'running' && !tracking) return false
     const state = states.has(nextState) ? nextState : record.state
     const next = extend(record, step, outcome, safeDetails(raw), state)
