@@ -1,4 +1,5 @@
-import {activePreparationRows,preparationEligibility,pages} from './preparation-eligibility.js'
+import {preparationTerms,priceEligibleTasks} from './catalog-allocation-filters.js'
+import {activePreparationRows,pages} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {prepareQuickDraft} from './scalency-quick.js'
@@ -17,9 +18,11 @@ export {allocatePreparations,distribute} from './preparation-allocation.js'
 async function pendingQueue(db){
   const rows=await pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,created_at').is('submitted_at',null).order('created_at').order('id'))
   const active=await activePreparationRows(db,rows)
-  const counts=new Map()
-  for(const row of active)counts.set(row.account,(counts.get(row.account)||0)+1)
-  return {ready:active,blocked:[],counts,paused:new Map()}
+  const {ready,blocked}=await priceEligibleTasks(db,active)
+  const counts=new Map(),paused=new Map()
+  for(const row of ready)counts.set(row.account,(counts.get(row.account)||0)+1)
+  for(const row of blocked)paused.set(row.account,(paused.get(row.account)||0)+1)
+  return {ready,blocked,counts,paused}
 }
 const queueColumns='id,account,sku,size_label,submitted_at,product:catalog_products(title,photo_url,first_photo:photos->>0)'
 export async function preparationGoals(db,user){
@@ -45,22 +48,17 @@ const getTask=async(db,id)=>{
 export async function preparationList(db,account,page=0,stage='pending',editorId=null,orderId=null){
   if(!Number.isSafeInteger(page)||page<0||page>10000)throw new AppError('Page invalide.')
   if(!['pending','submitted'].includes(stage))throw new AppError('Étape de préparation invalide.')
-  const [accounts,queue]=await Promise.all([
-    db.from('scalency_records').select('remote_id,login:payload->>login').eq('kind','accounts').then(check),pendingQueue(db)
-  ])
-  const known=new Set(accounts.map(a=>a.remote_id))
-  for(const key of new Set([...queue.counts.keys(),...queue.paused.keys(),...(typeof account==='string'&&account&&account.length<=120?[account]:[])])){
-    if(!known.has(key))accounts.push({remote_id:key,login:key})
-  }
+  const [health,queue]=await Promise.all([readAccountHealth(db),pendingQueue(db)])
+  const accounts=health.accounts.filter(a=>a.linked&&!a.block).map(a=>({remote_id:a.id,login:a.login}))
   const groups=accounts.map(a=>({...a,count:queue.counts.get(a.remote_id)||0,blocked:queue.paused.get(a.remote_id)||0})).sort((a,b)=>
     Number(b.count>0)-Number(a.count>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
   const selected=groups.find(a=>a.remote_id===account)?.remote_id||groups[0]?.remote_id
   if(!selected)return {groups,rows:[],total:0,submitted:0,blocked:0,account:null}
-  const lot=orderId?await allocationDetail(db,selected,orderId):null
+  const lot=orderId&&selected===account?await allocationDetail(db,selected,orderId):null
   const ids=lot?.ids
   const waitingLots=[]
   const allowed=new Set(ids),scoped=r=>r.account===selected&&(!ids||allowed.has(r.id))
-  const pending=queue.ready.filter(scoped),blocked=queue.blocked.filter(scoped).length
+  const pending=queue.ready.filter(scoped),excluded=queue.blocked.filter(scoped),blocked=excluded.length
   if(ids){
     const positions=new Map(ids.map((id,i)=>[id,i]))
     pending.sort((a,b)=>positions.get(a.id)-positions.get(b.id))
@@ -97,7 +95,7 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
       row.can_open_draft=!!editorId&&draft?.state==='draft'&&draft.owner_id===editorId
     }
   }
-  return {groups,rows,total,submitted:historyCount,blocked,account:selected,order,waitingLots}
+  return {groups,rows,total,submitted:historyCount,blocked,account:selected,order,waitingLots,excluded:excluded.slice(0,24).map(({sku,title,size_label,detail})=>({sku,title,size:size_label,detail}))}
 }
 const taskProduct=(db,task)=>db.from('catalog_product_summary').select('*').eq('id',task.product_id).single().then(check)
 const draftByTask=(db,task)=>db.from('listing_drafts').select('*').eq('id',task.id).eq('owner_id',task.owner_id).maybeSingle().then(check)
@@ -124,11 +122,25 @@ export async function taskDetails(db,id,includeResources=true){
   const p={...item,category:item.category??null,...check(meta)}
   const suggested=salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null
   const active=t.submitted_at||!!(await activePreparationRows(db,[t])).length
-  const assessment=active?(await preparationEligibility(db,[t])).get(t):{reason:'replaced',detail:'Une autre robe a été attribuée à cette place.'}
+  const assessment=t.submitted_at?{}:active?await preparationTerms(db,t):{reason:'replaced',detail:'Une autre robe a été attribuée à cette place.'}
   const measured=measurementAssessment(p,t.size_label)
   return {rule_reason:assessment.reason||null,rule_warning:assessment.reason?assessment.detail:null,
-    verified_purchase_price:assessment.reason?null:assessment.price,sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:suggested,
+    recorded_purchase_price:assessment.cost??null,sku:t.sku,size:t.size_label,draft:t.submitted_at?receipt(draft):null,price:suggested,
     product:p,measures:measured.measures,measure_conflicts:measured.conflicts,...(photo||{})}
+}
+// Older installations reject otherwise valid submissions just because their SHEIN observation has aged.
+async function savePreparedDraft(db,task,photos,price){
+  const saved=await db.rpc('shein_submit_task',{p_task:task.id,p_photos:photos,p_price:price})
+  if(!saved.error)return
+  if(!saved.error.message?.includes('size_unconfirmed')&&saved.error.code!=='23505')throw saved.error
+  if(saved.error.code!=='23505'){
+    check(await db.from('listing_drafts').upsert({id:task.id,owner_id:task.owner_id,catalog_product_id:task.product_id,
+      fields:{account_id:task.account,sku:task.sku,size_text:task.size_label,price},photos,payload:{scalency_source:'stock-vinted'}},
+      {onConflict:'id',ignoreDuplicates:true}))
+  }
+  const draft=await draftByTask(db,task)
+  if(!draft||draft.catalog_product_id!==task.product_id||draft.fields?.account_id!==task.account||draft.fields?.sku!==task.sku||draft.fields?.size_text!==task.size_label)throw new AppError('Ce brouillon ne correspond plus à la tâche.',409)
+  check(await db.from('shein_preparations').update({submitted_at:new Date().toISOString()}).eq('id',task.id).eq('owner_id',task.owner_id).is('submitted_at',null))
 }
 export async function taskAction(db,req,body){
   const task=await getTask(db,body.id)
@@ -158,16 +170,10 @@ export async function taskAction(db,req,body){
     const photos=await verifiedPhotos(db,task.owner_id,files)
     const price=String(body.price??'').trim().replace(',','.')
     if(!/^\d{1,5}(\.\d{1,2})?$/.test(price)||Number(price)<=0)throw new AppError('Renseigne ton prix de vente.')
-    const candidate={...task,price}
-    const [active,assessments]=await Promise.all([activePreparationRows(db,[candidate]),preparationEligibility(db,[candidate])])
+    const [active,terms]=await Promise.all([activePreparationRows(db,[task]),preparationTerms(db,task)])
     if(!active.length)throw new AppError('Cette attribution a été remplacée. Actualise la file du compte.',409)
-    const assessment=assessments.get(candidate)
-    if(!assessment||assessment.reason||!(assessment.price>0)){
-      throw new AppError('Préparation en pause pour '+task.sku+' ('+task.size_label+'). '+(assessment?.detail||'Prix SHEIN non confirmé.'),409)
-    }
-    const saved=await db.rpc('shein_submit_task',{p_task:task.id,p_photos:photos,p_price:price})
-    if(saved.error?.message?.includes('size_unconfirmed'))throw new AppError('La disponibilité de cette taille doit être confirmée sur SHEIN.',409)
-    check(saved)
+    if(terms.reason)throw new AppError(terms.detail,409)
+    await savePreparedDraft(db,task,photos,price)
   }
   // The task ID is also the ordinary atelier draft ID. Retries reuse it, including after a lost response.
   const row=await draftByTask(db,task)

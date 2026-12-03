@@ -1,9 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {catalogRequest,uploadListingPhoto} from '../lib/api'
 import {safeUrl} from '../lib/fulfillment'
-import {variantForSize} from '../lib/library'
-import {supplierPriceIntervalHours} from '../lib/sheinRules'
-import {awaitPriceCheck} from '../lib/preparationPriceCheck'
 import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
 import PhotoRobot from './PhotoRobot'
@@ -16,20 +13,10 @@ import './SheinPreparations.css'
 const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchParams({view,...fields}))
 const getTaskResources=id=>get('task-resources',{id})
 const post=(action,body)=>catalogRequest('POST',{...body,action})
-const requestPriceCheck=id=>post('task-recheck',{id})
-const readPriceCheck=reference=>get('collection-status',{reference})
 const trayKey=row=>JSON.stringify([row.id,row.sku,row.size_label])
 const draftStatus={ready:'Brouillon prêt',review:'Brouillon à compléter',error:'Rédaction à reprendre',running:'Rédaction en cours',interrupted:'Rédaction interrompue',absent:'Brouillon supprimé',transferred:'Transmis'}
 const imageOf=p=>safeUrl(p?.photo_url)||safeUrl(p?.first_photo)||safeUrl(p?.photos?.[0])
 const fileWord=n=>n+' photo'+(n>1?'s':'')
-function sizeState(p,size){
-  const v=variantForSize(p,size)
-  if(v?.availability==='unavailable')return 'Cette taille est épuisée.'
-  const time=Date.parse(p?.last_checked_at)
-  if(v?.availability!=='available'||!Number.isFinite(time)||Date.now()-time>supplierPriceIntervalHours*3600000||['blocked','failed'].includes(p?.collection_status))return 'La disponibilité de cette taille doit être revérifiée.'
-  return ''
-}
-
 function DraftCopy({draft,onRetry,onNext,busy,row}){
   return <section className="sh-copy" aria-label="Brouillon enregistré">
     <div className="sh-section-head"><h3>{draftStatus[draft.status]||'Photos enregistrées'}</h3>
@@ -60,11 +47,10 @@ function AccountResources({id}){
 function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked,retained}){
   const [info,setInfo]=useState(null),[loadError,setLoadError]=useState(''),[revision,setRevision]=useState(0),[receipt,setReceipt]=useState(null)
   const [price,setPrice]=useState(tray.price??''),[busy,setBusy]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState('')
-  const [importing,setImporting]=useState(false),[checkMessage,setCheckMessage]=useState('')
-  const manualCheck=useRef(null)
+  const [importing,setImporting]=useState(false)
   const [,paint]=useState(0),items=useRef(tray.files),locked=useRef(false),live=useRef(true)
   function change(files){items.current=files;tray.files=files;paint(x=>x+1)}
-  useEffect(()=>{live.current=true;return()=>{live.current=false;manualCheck.current?.abort()}},[])
+  useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
   useEffect(()=>{
     let current=true
     get('task',{id:row.id,resources:'lazy'}).then(r=>{if(current){setInfo(r);setLoadError('');setPrice(tray.price??r.price??'');if(r.draft)setReceipt(r.draft)}})
@@ -76,33 +62,25 @@ function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked
     const timer=setTimeout(()=>setRevision(n=>n+1),6000)
     return ()=>clearTimeout(timer)
   },[receipt?.status,revision])
-  async function recheck(){
-    if(manualCheck.current)return
-    const control=new AbortController()
-    manualCheck.current=control;setError('')
-    try{await awaitPriceCheck(row.id,requestPriceCheck,readPriceCheck,control.signal,setCheckMessage)}
-    catch(e){if(live.current&&e.name!=='AbortError')setError(e.message)}
-    finally{manualCheck.current=null;if(live.current){setCheckMessage('');onPriceChecked()}}
-  }
   async function finish(e){
     e?.preventDefault()
     if(locked.current||importing)return
-    if(!row.submitted_at&&!receipt&&(retained||!info||info.rule_reason||info.rule_warning||sizeState(info.product,row.size_label)))return
+    if(!row.submitted_at&&!receipt&&(retained||!info||info.rule_reason||info.rule_warning))return
     locked.current=true;setBusy(true);onLock(true);setError('')
     try{
       let photos=[]
       if(!row.submitted_at&&!receipt){
         const entries=items.current.slice()
         if(!entries.length)throw Error('Ajoute au moins une photo.')
-        setPhase('Contrôle du prix SHEIN…')
+        setPhase('Ouverture de la préparation…')
         const fresh=await get('task',{id:row.id,resources:'lazy'})
         if(fresh.sku!==row.sku||fresh.size!==row.size_label)throw Error('Cette attribution a changé. Les photos restent dans la fiche ouverte.')
         setInfo(fresh)
         if(fresh.draft){setReceipt(fresh.draft);onPriceChecked();return}
-        const reason=fresh.rule_warning||fresh.rule_reason||sizeState(fresh.product,row.size_label)
-        if(reason||!(fresh.verified_purchase_price>0)){
+        const reason=fresh.rule_warning||fresh.rule_reason
+        if(reason){
           onPriceChecked()
-          throw Error(reason||'Le prix SHEIN pour cette taille reste à confirmer.')
+          throw Error(reason)
         }
         let cursor=0,count=entries.filter(a=>a.upload).length
         const update=()=>{if(live.current)setPhase('Envoi des photos · '+count+' / '+entries.length)}
@@ -125,7 +103,6 @@ function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked
     }catch(e){if(live.current)setError(e.message)}finally{locked.current=false;onLock(false);if(live.current){setBusy(false);setPhase('')}}
   }
   if(!info)return <section className="sh-focus sh-empty" aria-live="polite">{loadError?<><p role="alert">{loadError}</p><button onClick={()=>setRevision(n=>n+1)}>Réessayer</button></>:'Ouverture de la fiche…'}</section>
-  const warning=sizeState(info.product,row.size_label)
   const refs=mergeGalleryPhotos([info.product.photo_url],info.product.photos)
   const cover=imageOf(info.product)
   return <article className="sh-focus">
@@ -133,18 +110,16 @@ function Task({row,login,tray,onLock,onSaved,onNext,priceRevision,onPriceChecked
       <div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
     {loadError&&<p role="alert">{loadError}</p>}
     {retained&&<p className="sh-warning" role="status">Cette robe est sortie de la file. Tes photos restent dans cette fiche ouverte.</p>}
-    {info.rule_warning&&<p className="sh-warning" role="status">Contrôle SHEIN pour la taille {row.size_label} · {info.rule_warning}</p>}
+    {Number.isFinite(info.recorded_purchase_price)&&<p className="text-sm">Prix d’achat retenu pour {row.size_label} · {info.recorded_purchase_price.toLocaleString('fr-FR',{style:'currency',currency:'EUR'})}</p>}
+    {info.rule_warning&&<p className="sh-warning" role="status">Répartition · taille {row.size_label} · {info.rule_warning}</p>}
     {!!info.measure_conflicts?.length&&<details className="sh-warning"><summary>Mesures contradictoires pour cette taille · écartées de la bio</summary>
       {info.measure_conflicts.map(m=><p key={m.name}>{m.name} · {m.values.join(' / ')}</p>)}</details>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form className="sh-editor" onSubmit={finish}>
       <PreparationPhotos items={items} change={change} disabled={busy} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
-      {(warning||info.rule_reason==='unverified')&&<div className="sh-warning"><p>{warning||'Le prix SHEIN de cette taille doit être confirmé.'} Tu peux déjà déposer tes photos.</p>
-        {checkMessage?<p role="status">{checkMessage}</p>:
-        <button type="button" disabled={busy} onClick={recheck}>Revérifier cette fiche sur SHEIN</button>}</div>}
       <div className="sh-save"><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} disabled={busy}
         onChange={e=>{tray.price=e.target.value;setPrice(e.target.value)}}/></label>
-        <button className="sh-primary" disabled={busy||importing||retained||!!warning||!!info.rule_reason||!!info.rule_warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et rédiger l’annonce'}</button></div>
+        <button className="sh-primary" disabled={busy||importing||retained||!!info.rule_reason||!!info.rule_warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et rédiger l’annonce'}</button></div>
     </form>}
     {error&&<p role="alert">{error}</p>}
     <details className="sh-source"><summary>Photos SHEIN <span>{refs.length}</span></summary>
@@ -170,7 +145,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     return ()=>{window.removeEventListener('dragover',guard);window.removeEventListener('drop',guard)}
   },[])
   const trays=useRef(new Map())
-  const waiting=stage==='pending'&&(list?.waitingLots?.length>0||list?.blocked>0||!!order&&list?.order?.assigned<list?.order?.requested)
+  const waiting=stage==='pending'&&list?.waitingLots?.length>0
   useEffect(()=>{
     let timer
     function refresh(){
@@ -187,6 +162,10 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     let live=true;setError('')
     get('tasks',{account,page:String(page),stage,...(order?{lot:order}:{})}).then(r=>{
       if(!live)return
+      if(account&&r.account&&r.account!==account){
+        if(order)window.location.hash=preparationLink(r.account)
+        setOrder('');setAccount(r.account);setPage(0);setId('');return
+      }
       const last=Math.max(0,Math.ceil(r.total/24)-1)
       if(page>last)setPage(last)
       else{setList({...r,requestAccount:account,requestOrder:order,page,stage});if(r.account)setStored(r.account)}
@@ -211,7 +190,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
   return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Prépare les photos et le texte de chaque annonce par compte.</p></div>
     <button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button></header>
     {error&&<p role="alert">{error}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
-    {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={account||active} onChange={e=>chooseAccount(e.target.value)}>
+    {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={active} onChange={e=>chooseAccount(e.target.value)}>
       {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}</option>)}</select></label>
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
@@ -222,10 +201,11 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
         {!order&&<a href={preparationLink(active,lot.lot)}>Suivre ce lot →</a>}
       </Shortage>)}
     </section>}
-    {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} requestPriceCheck={requestPriceCheck} readPriceCheck={readPriceCheck}
-      onTaskChecked={()=>setRevision(n=>n+1)}/>}
+    {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
-    {loaded&&stage==='pending'&&list.blocked>0&&<p className="sh-notice" role="status">{list.blocked} {list.blocked>1?'articles hors de la file':'article hors de la file'} · critères SHEIN non remplis ou prix à confirmer.</p>}
+    {loaded&&stage==='pending'&&list.blocked>0&&<details className="sh-notice"><summary>{list.blocked} {list.blocked>1?'articles écartés':'article écarté'} par les filtres de répartition</summary>
+      {(list.excluded||[]).map(item=><p key={item.sku}>{item.title||item.sku} · {item.size} · {item.detail}</p>)}
+      {list.blocked>24&&<small>Les 24 premiers articles écartés sont affichés.</small>}</details>}
     {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'Aucun autre article attribué dans cette répartition.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
     {row&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>

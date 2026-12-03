@@ -69,7 +69,7 @@ async function siteBundle(modern=false,nine=false){
         const blocked=n==='6'||(n==='7'&&window.priceChanged)||(${modern}&&n==='3'&&count>=3)||
           (window.rejectPhotoPreflightFor===n&&count===2)
         return {size:'L',sku:'DRESS-'+n,rule_reason:blocked?'ceiling':null,rule_warning:blocked?(n==='6'?'Prix trop élevé':'Prix révisé à 27 €'):null,
-          verified_purchase_price:blocked?null:21,product:{photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
+          recorded_purchase_price:blocked?null:21,product:{photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
           photos:${JSON.stringify(views)}.map(view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png')}}
       }
       const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:'Vue de face pour '+id.slice(-1)+' ${privatePrompt}',back:'Vue de dos pour '+id.slice(-1)})

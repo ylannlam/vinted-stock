@@ -7,16 +7,20 @@ import {listingFacts} from '../src/lib/library.js'
 import {createClient} from '@supabase/supabase-js'
 import {preparationList} from './shein-preparations.js'
 
-test('les deux files de photos sont paginées et comptées pour le compte sélectionné',async()=>{
+test('les deux files de photos sont paginées et comptées pour le compte sélectionné parmi les comptes Scalency actifs',async t=>{
+ const oldKey=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='fixture'
+ t.after(()=>{if(oldKey===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=oldKey})
+ t.mock.method(globalThis,'fetch',async url=>{
+   assert.match(String(url),/\/accounts/)
+   return Response.json({data:[{id:'a',login:'Alpha',linked:true,agent:{paused:false}},{id:'b',login:'Beta',linked:true,agent:{paused:false}},
+     {id:'old',linked:false,login:'Ancien'},{id:'banned',linked:true,banned:true,login:'Suspendu'}]})
+ })
+
  const requests=[]
  const db=createClient('https://example.test','anon',{global:{fetch:async(url,init)=>{
    const u=new URL(url),q=u.searchParams
-   if(u.pathname.endsWith('/scalency_records'))return Response.json([{remote_id:'a',login:'Alpha'},{remote_id:'b',login:'Beta'}])
-   if(u.pathname.endsWith('/scalency_settings')){
-     assert.equal(q.get('value->>account'),'eq.a')
-     assert.equal(q.get('value->>status'),'eq.pending')
-     return Response.json([{id:'shein-allocation:waiting',value:{account:'a',size:'S',quantity:2,status:'pending'}}])
-   }
+   if(u.pathname.endsWith('/vinted_accounts'))return Response.json([],{headers:{'content-range':'*/0'}})
+   if(u.pathname.endsWith('/scalency_settings'))return Response.json([])
    if(u.pathname.endsWith('/shein_preparations')&&q.get('submitted_at')==='is.null'&&!q.has('account'))return Response.json([])
    if(u.pathname.endsWith('/listing_drafts'))return Response.json([{id:'one',owner_id:'owner',state:'draft',batch_status:'review'}])
    assert.ok(u.pathname.endsWith('/shein_preparations'))
@@ -36,6 +40,7 @@ test('les deux files de photos sont paginées et comptées pour le compte sélec
  assert.equal(done.rows[0].can_open_draft,true)
  assert.equal(done.rows[0].draft_status,'review')
  assert.deepEqual(requests.sort(),[['HEAD','not.is.null',null],['GET','not.is.null','24']].sort())
+ assert.equal((await preparationList(db,'old')).account,'a')
  await assert.rejects(preparationList(db,'a',0,'published'),/Étape/)
  assert.equal((await preparationList(db,'a',1,'submitted','someone-else')).rows[0].can_open_draft,false)
 })

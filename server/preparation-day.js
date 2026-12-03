@@ -1,3 +1,4 @@
+import {priceEligibleTasks} from './catalog-allocation-filters.js'
 import {activePreparationRows} from './preparation-eligibility.js'
 import {parisDay} from '../src/lib/publications.js'
 import {AppError} from './dotb.js'
@@ -37,7 +38,8 @@ export async function dayInputs(db,day,account){
   ])
   // Submitting a task retains its ID on the draft. Parallel reads can see both sides of that transition.
   const draftIds=new Set(drafts.map(d=>d.id).filter(Boolean))
-  const pending=await activePreparationRows(db,tasks.filter(t=>!draftIds.has(t.id)))
+  const active=await activePreparationRows(db,tasks.filter(t=>!draftIds.has(t.id)))
+  const {ready:pending}=await priceEligibleTasks(db,active)
   const counts=Object.create(null),draftCounts=new Map()
   for(const task of pending)counts[task.account]=(counts[task.account]||0)+1
   for(const draft of drafts)draftCounts.set(draft.account,(draftCounts.get(draft.account)||0)+1)

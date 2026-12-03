@@ -2,8 +2,6 @@ import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {accountGenerationPrompt,photoFile} from '../lib/photoRobot'
 import {authenticatedFetch} from '../lib/api'
-import {reasonLabels} from '../lib/sheinRules'
-import {awaitPriceCheck} from '../lib/preparationPriceCheck'
 import {watchPhotoExtension,requestPhotoExtension,registerExtensionPhotos} from '../lib/chatPhotoExtension'
 import photoManifest from '../../extensions/chat-photo/manifest.json'
 import PhotoExtensionJournal from './PhotoExtensionJournal'
@@ -36,26 +34,6 @@ function sameTask(row,detail) {
   if(detail.draft||detail.submitted_at||row.submitted_at) throw Error('Cet article est déjà traité.')
   if(detail.sku!==row.sku||detail.size!==row.size_label) throw Error('Le SKU ou la taille a changé. Actualise la file.')
 }
-async function verifiedTask(row,{getTask,requestPriceCheck,readPriceCheck,onTaskChecked},signal,waiting) {
-  let detail=await getTask(row.id)
-  signal.throwIfAborted()
-  sameTask(row,detail)
-  if(detail.rule_reason==='unverified'){
-    await awaitPriceCheck(row.id,requestPriceCheck,readPriceCheck,signal,waiting)
-    detail=await getTask(row.id)
-    signal.throwIfAborted()
-    onTaskChecked?.(row.id)
-    sameTask(row,detail)
-  }
-  if(detail.rule_reason||detail.rule_warning) {
-    const label=reasonLabels[detail.rule_reason]
-    return {blocked:[...new Set([label,detail.rule_warning].filter(Boolean))].join(' · ')||'Critères de prix non confirmés.'}
-  }
-  const cost=detail.verified_purchase_price
-  if(!Number.isFinite(cost)||cost<=0) throw Error('Le prix SHEIN de cette taille reste à confirmer.')
-  return {detail,cost}
-}
-
 function trackingPrompt(row,resources){
   const prompt=accountGenerationPrompt(resources||{})
   if(!prompt)throw Error('Renseigne le prompt de ce compte.')
@@ -63,9 +41,12 @@ function trackingPrompt(row,resources){
 }
 
 async function submit(row,mode,api,signal,update,extension) {
-  const {detail,cost,blocked}=await verifiedTask(row,api,signal,text=>update({state:'waiting',text}))
-  if(blocked)return {state:'blocked',text:blocked}
-  const confirmed='Taille '+row.size_label+' · '+cost.toLocaleString('fr-FR',{style:'currency',currency:'EUR'})
+  const detail=await api.getTask(row.id)
+  signal.throwIfAborted()
+  sameTask(row,detail)
+  if(detail.rule_reason)return {state:'blocked',text:detail.rule_warning||'Cette attribution a changé.'}
+  const cost=detail.recorded_purchase_price
+  const confirmed='Taille '+row.size_label+(Number.isFinite(cost)?' · '+cost.toLocaleString('fr-FR',{style:'currency',currency:'EUR'}):'')
   update({state:'running',text:confirmed+' · préparation du chat…'})
   const resources=await api.getResources(row.id)
   signal.throwIfAborted()
@@ -83,9 +64,7 @@ async function submit(row,mode,api,signal,update,extension) {
         throw Error('La référence ou la couleur de la robe a changé. Vérifie la fiche dans Stock Vinted.')
       }
     }
-    if(current.rule_reason||current.rule_warning||!Number.isFinite(current.verified_purchase_price)||current.verified_purchase_price<=0){
-      throw Error(current.rule_warning||'Le prix SHEIN de cette taille doit être confirmé avant la génération.')
-    }
+    if(current.rule_reason)throw Error(current.rule_warning||'Cette attribution a changé.')
     return true
   }
   async function read(index){
@@ -117,7 +96,7 @@ async function submit(row,mode,api,signal,update,extension) {
   } finally {transfers.delete(token)}
 }
 
-export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,readPriceCheck,onTaskChecked}) {
+export default function PhotoRobot({rows,getTask,getResources}) {
   const [extension,setExtension]=useState(false)
   const needsUpdate=Boolean(extension&&extension.localeCompare(photoManifest.version,'en',{numeric:true})<0)
   const connected=extension||typeof window.stockVintedPhotoRobot==='function'
@@ -126,7 +105,7 @@ export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,
   const [mode,setMode]=useState('extra'),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState('')
   const lock=useRef(false),live=useRef(true),controller=useRef(null)
   const [batchIds,setBatchIds]=useState([])
-  const api={getTask,getResources,requestPriceCheck,readPriceCheck,onTaskChecked}
+  const api={getTask,getResources}
   const ids=JSON.stringify([...new Set([...rows.map(r=>r.id),...batchIds])])
   useEffect(()=>watchPhotoExtension(setExtension),[])
   useEffect(()=>{
@@ -152,7 +131,7 @@ export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,
     if(own?.tracked&&remote?.state==='ready'&&Date.now()-own.tracked>5000)return {state:'check',text:'Envoi incertain. Vérifie le chat ouvert avant de recommencer.'}
     return own||remote||{}
   }
-  const available=rows.filter(r=>!r.submitted_at&&!['sent','prepared','waiting','running','check'].includes(state(r.id).state))
+  const available=rows.filter(r=>!r.submitted_at&&!['sent','prepared','running','check'].includes(state(r.id).state))
   const preparing=busy||(extension&&batchIds.some(id=>state(id).state==='running'))
   const picked=preparing?batchIds:checked===null?available.slice(0,4).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id))
   const counts={}
@@ -218,12 +197,10 @@ export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
       <strong>{counts.sent||0} / {batchIds.length} envoyés à ChatGPT</strong>
-      {counts.waiting>0&&<span> · {counts.waiting} en attente du prix SHEIN. Garde cette page et le robot SHEIN ouverts.</span>}
-      {counts.blocked>0&&<span> · {counts.blocked} hors critères ou sans prix confirmé.</span>}
+      {counts.blocked>0&&<span> · {counts.blocked} hors des critères de répartition.</span>}
       {counts.error>0&&<span> · {counts.error} en erreur. Le motif figure sous la robe.</span>}
       {counts.check>0&&<span> · {counts.check} envoi(s) à vérifier dans ChatGPT.</span>}
       {counts.cancelled>0&&<span> · {counts.cancelled} attente(s) arrêtée(s).</span>}
-      {busy&&counts.waiting>0&&<button type="button" className="ml-3 underline" onClick={()=>controller.current?.abort()}>Arrêter l’attente</button>}
     </div>}
     {error&&<p role="alert">{error}</p>}
     {journal}

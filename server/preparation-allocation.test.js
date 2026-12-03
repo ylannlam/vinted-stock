@@ -38,6 +38,13 @@ test('un même compte exclut ses anciennes annonces, une taille ambigüe et acce
 })
 test('les filtres facultatifs s’appliquent aux robes au centime et au pourcentage choisis',()=>{
  const p={category:'robe',productQuote:{first:1000,current:1100,at:now}}
+ const limit={maxPrice:24,maxRise:null},older='2026-01-01T10:00:00Z',later='2026-01-01T11:00:00Z'
+ const dress={category:'robe',productQuote:{current:1999,at:later}}
+ const large={currency:'EUR',price:24.01,price_observed_at:older}
+ assert.equal(priceReason(dress,large,limit),'max_price')
+ assert.equal(priceReason(dress,{...large,price:24},limit),null)
+ assert.equal(priceReason({...dress,productQuote:{current:2600,at:later}},{...large,price:22},limit),'max_price')
+ assert.equal(priceReason({...dress,productQuote:{current:2600,at:older}},{...large,price:22,price_observed_at:later},limit),null)
  assert.equal(priceReason(p,null,{maxPrice:11,maxRise:10}),null)
  assert.equal(priceReason(p,null,{maxPrice:10.99,maxRise:null}),'max_price')
  assert.equal(priceReason(p,null,{maxPrice:null,maxRise:9.99}),'max_rise')
@@ -138,7 +145,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  const batch=await preparationList(db,account,0,'pending',null,partial.lot)
  assert.deepEqual(batch.rows.map(r=>r.sku).sort(),['SZ4','SZ5'])
  assert.equal(batch.order.pending,2);assert.deepEqual(batch.waitingLots,[])
- await assert.rejects(preparationList(db,'autre',0,'pending',null,partial.lot),/introuvable pour ce compte/)
+ assert.equal((await preparationList(db,'autre',0,'pending',null,partial.lot)).order,null)
  const after=(await dailyGoals(db)).accounts[0]
  assert.equal(after.waiting,0);assert.equal(after.needed,3)
  assert.notEqual(after.request_id,card.request_id)
@@ -154,6 +161,18 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.equal(click1[0].assigned,3);assert.equal(click2[0].assigned,3);assert.equal(tasks.size,7)
  assert.ok([...tasks.values()].every(t=>t.size_label==='L'))
  assert.equal((await dailyGoals(db)).accounts[0].needed,0)
+ const policy='catalog-allocation-filters-v1'
+ settings.set(policy,{id:policy,value:{maxPrice:24,maxRise:null}})
+ const expensive=products[1]
+ Object.assign(expensive,{price_scope:'product',category:'robe',currency:'EUR',price:19,observed_at:now})
+ const existingQueue=await preparationList(db,account)
+ assert.equal(existingQueue.rows.some(r=>r.product_id===expensive.id),false)
+ assert.equal(existingQueue.blocked,1)
+ assert.match(existingQueue.excluded[0].detail,/29,00.*L.*24,00/)
+ assert.equal((await dailyGoals(db)).accounts[0].needed,1)
+ assert.equal(tasks.size,7)
+ settings.delete(policy)
+ assert.equal((await preparationList(db,account)).total,7)
  assert.equal(checkBatches.length,0)
  await assert.rejects(distributeToday(db,owner,{...extra,day:'2000-01-01'}),/jour a changé/)
  for(let n=30;n<60;n++){const p=makeProduct(n);tasks.set(p.id,{id:p.id,account,product_id:p.id,sku:p.supplier_sku,size_label:'L'})}

@@ -88,8 +88,8 @@ test('la répartition directe utilise ses filtres et la publication conserve son
       assert.equal(limited.pool.length,product.sizes[1].price>25?0:1)
       assert.equal(assessPreparation(task,new Map([[productId,product]]),now).reason||null,reason)
       const info=await taskDetails(db,task.id,false)
-      assert.equal(info.rule_reason,reason)
-      assert.equal(info.verified_purchase_price,reason?null:product.sizes[1].price)
+      assert.equal(info.rule_reason,null)
+      assert.equal(info.recorded_purchase_price,product.sizes[1].price)
       let sent=false,outcome
       await runLotEntry({
         prepare:()=>guardSupplierSend(db,{id:task.id,fields:{sku,size_text:'L',price:54.90}},{product}),
@@ -110,7 +110,7 @@ test('la répartition directe utilise ses filtres et la publication conserve son
     await verify(null)
     state.product.sizes[1].price_observed_at=new Date(now-3*hour).toISOString()
     assert.equal(allocationPool([state.product],[],'L').pool.length,1)
-    assert.equal((await taskDetails(db,task.id,false)).verified_purchase_price,25)
+    assert.equal((await taskDetails(db,task.id,false)).recorded_purchase_price,25)
     await assert.rejects(guardSupplierSend(db,{fields:{sku,size_text:'L',price:54.90}},{product:state.product}),/Envoi en pause/)
     const oldQuote=new Date(now-4*hour-60000).toISOString()
     state.product.sizes[1].price_observed_at=oldQuote

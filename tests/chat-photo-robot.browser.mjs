@@ -28,15 +28,15 @@ test('quatre transferts du site au chat, avec ordre, réglage, isolation et déd
     import React from 'react';import {createRoot} from 'react-dom/client'
     import PhotoRobot from './src/components/PhotoRobot.jsx'
     const rows=[1,2,3,4,5,6,7,8].map(n=>({id:'job-'+n,sku:'SKU-'+n,product:{title:'Robe '+n},size_label:'L'}))
-    window.checks=[];window.completePrices=false;window.cancelCase=false
-    const getTask=async id=>{const n=Number(id.split('-')[1]),stale=(n<=4&&!window.completePrices)||n===7||window.cancelCase
-      return {sku:'SKU-'+n,size:'L',rule_reason:stale?'unverified':n===5?'history':null,
-        rule_warning:stale?(n===1?'Prix ou fiche à revérifier':'Prix de la taille à confirmer'):n===5?'18 € → 26 €':null,
-        verified_purchase_price:stale||n===5||n===8?null:18,product:{
+    window.checks=[]
+    const getTask=async id=>{const n=Number(id.split('-')[1])
+      return {sku:'SKU-'+n,size:'L',rule_reason:n===5?'max_price':null,
+        rule_warning:n===5?'26,00 € dépasse le plafond de 24,00 €.':null,
+        recorded_purchase_price:n===8?null:18,product:{
       photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',photos:['https://img.ltwebstatic.com/'+n+'-face.png','https://img.ltwebstatic.com/'+n+'-dos.png']}}}
     const getResources=async id=>({background:'/fond.png',front:'Face '+id,back:'Dos '+id})
     const requestPriceCheck=async id=>{window.checks.push(id);return {reference:id}}
-    const readPriceCheck=async id=>({job:window.cancelCase?{status:'queued'}:id==='job-7'?{status:'failed',message:'Le prix est illisible sur SHEIN.'}:{status:window.completePrices?'completed':'queued'}})
+    const readPriceCheck=async()=>{throw Error('Aucun relevé SHEIN à attendre')}
     createRoot(document.querySelector('main')).render(<PhotoRobot rows={rows} getTask={getTask} getResources={getResources} requestPriceCheck={requestPriceCheck} readPriceCheck={readPriceCheck}/>)
   `},bundle:true,write:false,jsx:'automatic',define:{'import.meta.env':'{}'},plugins:[{name:'fixture-api',setup(b){
     b.onResolve({filter:/\.\.\/lib\/api$/},()=>({path:'api',namespace:'mock'}))
@@ -70,10 +70,6 @@ test('quatre transferts du site au chat, avec ordre, réglage, isolation et déd
     const page=await context.newPage()
     await page.goto(stockOrigin,{waitUntil:'domcontentloaded'})
     await page.getByRole('button',{name:'Lancer 4 chats'}).click()
-    await page.getByText(/4 en attente du prix SHEIN/).waitFor()
-    assert.deepEqual((await page.evaluate(()=>window.checks)).sort(),['job-1','job-2','job-3','job-4'])
-    assert.equal(context.pages().length,1)
-    await page.evaluate(()=>{window.completePrices=true})
     await page.getByText('Envoyé à ChatGPT',{exact:true}).nth(3).waitFor({timeout:45000})
     assert.equal(submissions.length,4)
     assert.equal(new Set(submissions.map(s=>s.page)).size,4)
@@ -95,25 +91,17 @@ test('quatre transferts du site au chat, avec ordre, réglage, isolation et déd
     await assert.rejects(submissions[0].page.evaluate(()=>window.stockVintedPhotoRobot({action:'status',ids:[]})),/Stock Vinted/)
     await page.getByRole('combobox').selectOption('high')
     await page.getByRole('button',{name:'Lancer 4 chats'}).click()
-    await page.getByText(/Hausse supérieure à 5 € · 18 € → 26 €/).waitFor()
-    await page.getByText('Le prix est illisible sur SHEIN.',{exact:true}).waitFor()
-    await page.getByText('Le prix SHEIN de cette taille reste à confirmer.',{exact:true}).waitFor()
-    await page.getByText('Envoyé à ChatGPT',{exact:true}).nth(4).waitFor({timeout:25000})
-    assert.equal(submissions.length,5)
-    assert.equal(submissions[4].level,'High')
-    assert.ok(submissions[4].text.includes('SKU-6'))
-    assert.deepEqual((await page.evaluate(()=>window.checks)).sort(),['job-1','job-2','job-3','job-4','job-7'])
-    await page.evaluate(()=>{window.cancelCase=true})
-    await page.getByRole('button',{name:'Lancer 3 chats'}).click()
-    await page.getByText(/3 en attente du prix SHEIN/).waitFor()
-    await page.getByRole('button',{name:'Arrêter l’attente'}).click()
-    await page.getByText(/3 attente\(s\) arrêtée\(s\)/).waitFor()
-    assert.equal(submissions.length,5)
+    await page.getByText(/26,00 € dépasse le plafond de 24,00 €/).waitFor()
+    await page.getByText('Envoyé à ChatGPT',{exact:true}).nth(6).waitFor({timeout:45000})
+    assert.equal(submissions.length,7)
+    assert.ok(submissions.slice(4).every(s=>s.level==='High'))
+    assert.deepEqual(submissions.slice(4).map(s=>s.text.match(/SKU-(\d+)/)[1]).sort(),['6','7','8'])
+    assert.deepEqual(await page.evaluate(()=>window.checks),[])
     await page.evaluate(()=>window.postMessage({
       channel:'stock-vinted-photo-v1',from:'extension',type:'available',version:'1.0.1'
     },location.origin))
     await page.getByRole('link',{name:/Télécharger la mise à jour/}).waitFor()
     assert.equal(await page.getByRole('button',{name:/Lancer \d+ générations?/}).isDisabled(),true)
-    assert.equal(submissions.length,5)
+    assert.equal(submissions.length,7)
   } finally {await browser.close();await rm(dir,{recursive:true,force:true})}
 })
