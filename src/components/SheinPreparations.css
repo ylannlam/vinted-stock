@@ -93,3 +93,8 @@
 .sh-robot-detail{margin-top:.3rem}.sh-robot-card button{margin:.45rem .45rem 0 0;font-size:.76rem;padding:.32rem .5rem}
 .sh-robot-card .sh-retry-photo{border:0;background:transparent;text-decoration:underline;color:#53645c}
 @media(max-width:550px){.sh-robot-actions{gap:.5rem}.sh-robot-actions a{margin-left:0}.sh-robot-choices{grid-template-columns:1fr}}
+
+.sh-heading-buttons{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.45rem}
+.sh-prep .sh-clear{font-size:.82rem;font-weight:650;color:#993c32;border-color:#e3c9c4;padding:.45rem .7rem}
+.sh-prep .sh-clear:hover:enabled{background:#fcf1ee;border-color:#bd746a}
+@media(max-width:540px){.sh-work>.sh-heading{flex-wrap:wrap}.sh-heading-buttons{margin-left:auto}}

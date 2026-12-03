@@ -129,7 +129,9 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
 export default function SheinPreparations({initialAccount='',initialOrder='',owner=''}){
   const [stored,setStored]=usePersistedState('shein-preparation-account','')
   const [account,setAccount]=useState(initialAccount||stored),[order,setOrder]=useState(initialOrder),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
-  const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[taskBusy,setBusy]=useState(false)
+  const [clearing,setClearing]=useState(false),[clearError,setClearError]=useState('')
+  const busy=taskBusy||clearing
   const [mobileList,setMobileList]=useState(false),[notice,setNotice]=useState('')
   const focus=useRef(null),advanceFocus=useRef(false)
   const [transfers,setTransfers]=useState([]),[queueReady,setQueueReady]=useState(false)
@@ -186,6 +188,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   const loaded=list&&list.requestAccount===account&&list.requestOrder===order&&list.stage===stage&&list.page===page
   const hidden=new Set([...reserved.current,...transfers.map(t=>t.fields.task)])
   const rows=loaded?list.rows.filter(r=>stage!=='pending'||!hidden.has(r.id)):[]
+  const clearIds=loaded&&stage==='pending'&&(!queueOwner||queueReady)?(list.pendingIds||[]).filter(key=>!hidden.has(key)):[]
   const accountTransfers=transfers.filter(t=>t.fields.account===active)
   useEffect(()=>{
     if(loaded && stage==='pending' && list.rows.length && !rows.length && (page+1)*24<list.total)setPage(page+1)
@@ -205,9 +208,24 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       return {...current,rows:current.rows.map(r=>ids.includes(r.id)?{...r,images_generated:true}:r)}
     })
   }
-  function chooseAccount(value){advanceFocus.current=false;if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
-  function chooseStage(value){advanceFocus.current=false;setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
+  function chooseAccount(value){setClearError('');advanceFocus.current=false;if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
+  function chooseStage(value){setClearError('');advanceFocus.current=false;setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
+  async function clearPending(){
+    if(busy||!clearIds.length)return
+    const n=clearIds.length,items=n===1?'1 article':n+' articles'
+    if(!window.confirm('Supprimer '+items+' à préparer '+(order?'de ce lot ':'')+'du compte '+login+' ?'))return
+    setClearing(true);setClearError('');setNotice('')
+    try{
+      const {removed}=await post('clear-preparations',{account:active,lot:order||null,ids:clearIds})
+      const selected=new Set(clearIds)
+      for(const key of trays.current.keys())if(selected.has(JSON.parse(key)[0]))trays.current.delete(key)
+      focus.current=null;advanceFocus.current=false;setId('');setPage(0);setMobileList(false)
+      setNotice(removed===0?'Aucun article de cette sélection à supprimer sur '+login+'.':(removed===1?'1 article supprimé':removed+' articles supprimés')+' de la file de '+login+'.')
+    }catch(e){setClearError(e.message||'La suppression a été interrompue.')}
+    finally{if(!account)setAccount(active);setClearing(false);setList(null);setRevision(n=>n+1)}
+  }
   function enqueue(r,price,entries,urls){
+    if(clearing)throw Error('Suppression des articles en cours.')
     if(!queueReady)throw Error('Chargement des dépôts en cours. Réessaie dans un instant.')
     if(reserved.current.has(r.id)||transfers.some(t=>t.fields.task===r.id))throw Error('Cette robe est déjà en cours de dépôt.')
     const fields={task:r.id,account:r.account,page,sku:r.sku,size:r.size_label,title:r.product?.title||r.sku,price}
@@ -231,8 +249,9 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   }
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
   return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Prépare les photos et le texte de chaque annonce par compte.</p></div>
-    <button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button></header>
-    {error&&<p role="alert">{error}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
+    <div className="sh-heading-buttons"><button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
+      {stage==='pending'&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
+    {(error||clearError)&&<p role="alert">{error||clearError}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
     {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={active} onChange={e=>chooseAccount(e.target.value)}>
       {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}</option>)}</select></label>
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>

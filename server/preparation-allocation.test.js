@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
 import {distribute,allocatePreparations,allocationPool,dailyGoals,distributeToday} from './preparation-allocation.js'
-import {preparationList} from './shein-preparations.js'
+import {replacementId} from './preparation-eligibility.js'
+import {clearPreparations,preparationList} from './shein-preparations.js'
 import {variantForSize,measuresForSize} from '../src/lib/library.js'
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 
@@ -117,6 +118,11 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      if(eq('account'))rows=rows.filter(r=>r.account===eq('account'))
      if(q.get('submitted_at')==='not.is.null')rows=rows.filter(r=>r.submitted_at)
      if(q.get('submitted_at')==='is.null')rows=rows.filter(r=>!r.submitted_at)
+     if(method==='DELETE'){
+       assert.equal(eq('account'),account);assert.equal(q.get('submitted_at'),'is.null');assert.ok(q.has('id'))
+       for(const row of rows)tasks.delete(row.id)
+       return response(rows.map(({id})=>({id})))
+     }
      if(q.has('submitted_at'))return response(rows,{headers:{'content-range':'0-1/'+rows.length}})
      return response(rows)
    }
@@ -180,4 +186,25 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.equal(first.total,37);assert.equal(first.blocked,0)
  assert.equal(first.rows.length,24);assert.equal(second.rows.length,13)
  assert.equal(new Set([...first.rows,...second.rows].map(r=>r.id)).size,37)
+ assert.equal(first.pendingIds.length,37)
+ assert.deepEqual(first.pendingIds,second.pendingIds)
+ const other=makeProduct(100).id,fresh=makeProduct(101).id
+ tasks.set(other,{...first.rows[0],id:other,account:'other'})
+ tasks.set(fresh,{...first.rows[0],id:fresh})
+ const preserve=batch.rows[0].id
+ tasks.get(preserve).submitted_at=now
+ const args={account,lot:partial.lot,ids:[...first.pendingIds,other]}
+ assert.deepEqual(await clearPreparations(db,args),{removed:1})
+ assert.deepEqual(await clearPreparations(db,args),{removed:0})
+ const parent=first.rows[0]
+ const child=replacementId(parent.id)
+ tasks.set(child,{...parent,id:child})
+ const current=await preparationList(db,account)
+ assert.ok(current.pendingIds.includes(child));assert.ok(!current.pendingIds.includes(parent.id))
+ const ids=current.pendingIds.filter(id=>id!==fresh)
+ assert.deepEqual(await clearPreparations(db,{account,ids:[...ids,other,preserve]}),{removed:ids.length})
+ assert.deepEqual((await preparationList(db,account)).pendingIds,[fresh])
+ assert.ok(tasks.has(other));assert.ok(tasks.has(preserve))
+ assert.ok(tasks.has(parent.id));assert.ok(!tasks.has(child))
+ assert.deepEqual(await clearPreparations(db,{account,ids}),{removed:0})
 })

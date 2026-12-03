@@ -12,6 +12,8 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  globalThis.window=window;globalThis.document=window.document;globalThis.CustomEvent=window.CustomEvent;globalThis.IS_REACT_ACT_ENVIRONMENT=true
  const product={title:'Robe bleue',sizes:[{size:'L',availability:'available'}],last_checked_at:new Date().toISOString()}
  const row={id:'robe-b',sku:'SKU-B',account:'b',size_label:'L',product}
+ const clearIds=Array.from({length:25},(_,i)=>'article-'+i)
+ let clearingFixture=false,cleared=false
  let saved=false,blocked=false,retrying=false
  const pendingId='22222222-2222-4222-8222-222222222222'
  const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
@@ -26,6 +28,10 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
      assert.deepEqual(body.accounts,[{account:'b',request_id:'11111111-1111-4111-8111-111111111111'}])
      return [{account:'b',assigned:14,quantity:14,missing:0,lot:body.accounts[0].request_id}]
    }
+   if(body?.action==='clear-preparations'){
+     assert.equal(body.account,'b');assert.equal(body.lot,null);assert.deepEqual(body.ids,clearIds)
+     cleared=true;return {removed:clearIds.length}
+   }
    if(method==='POST'){assert.equal(body.id,row.id);saved=true;return draft}
    const q=new URLSearchParams(query)
    if(retrying&&q.get('view')==='daily-goals')return {day:parisDay(),accounts:[
@@ -35,6 +41,10 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
      {account:'b',login:'Beta',size:'L',needed:14,pending:0,drafts:0,waiting:0,request_id:'11111111-1111-4111-8111-111111111111'}]}
    if(q.get('view')==='task')return {product,sku:row.sku,size:row.size_label,price:42,verified_purchase_price:blocked?null:25,rule_reason:blocked?'ceiling':null,rule_warning:blocked?'Prix de 26 € supérieur au plafond de 25 €':null,draft:saved?draft:null,measures:[{name:'Buste',value:'98 cm'}]}
    const account=q.get('account')||'a',submitted=q.get('stage')==='submitted'
+   if(clearingFixture&&account==='b'&&!submitted){
+     return {account,groups:[{remote_id:'b',login:'Beta',count:cleared?0:25}],rows:cleared?[]:[{...row,id:clearIds[0]}],pendingIds:cleared?[]:clearIds,
+       total:cleared?0:25,blocked:0,submitted:1,waitingLots:[]}
+   }
    const rows=account==='b'&&submitted===saved&&(submitted||!blocked)?[{...row,submitted_at:saved?'2026-12-01':null,draft_status:saved?'review':null}]:[]
    return {account,groups:[{remote_id:'a',login:'Alpha',count:0},{remote_id:'b',login:'Beta',count:saved||blocked?0:1}],rows,blocked:account==='a'?2:Number(blocked),total:rows.length,submitted:saved?1:0,waitingLots:[]}
  }
@@ -106,7 +116,19 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    assert.match(document.body.textContent,/Prix maximum dépassé/)
    await act(async()=>root.render(createElement(mod.exports.default,{owner:'fixture-user',initialAccount:'b'})))
    assert.doesNotMatch(document.body.textContent,/Répartitions en attente/)
-
+   clearingFixture=true
+   await act(async()=>button('Actualiser').click())
+   window.confirm=message=>{assert.match(message,/25 articles.*compte Beta/);return false}
+   await act(async()=>button('Tout supprimer').click())
+   assert.equal(cleared,false)
+   window.confirm=()=>true
+   await act(async()=>button('Tout supprimer').click())
+   assert.equal(cleared,true)
+   assert.match(document.body.textContent,/25 articles supprimés de la file de Beta/)
+   assert.ok(button('Tout supprimer').disabled)
+   await act(async()=>button('Photos déposées').click())
+   assert.equal(button('Tout supprimer'),undefined)
+   assert.equal(document.querySelector('.sh-bio').textContent,bio)
  }finally{
    await act(async()=>root.unmount())
    delete globalThis.window;delete globalThis.document;delete globalThis.preparationRequest;delete globalThis.IS_REACT_ACT_ENVIRONMENT

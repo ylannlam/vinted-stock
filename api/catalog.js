@@ -12,7 +12,7 @@ import {removalPage,removeCatalogDresses} from '../server/catalog-removal.js'
 import {handleLibraryAction,missingRelation} from '../server/library.js'
 
 import {ScalencyError} from '../server/scalency-api.js'
-import {allocatePreparations,distribute,preparationGoals,preparationList,taskDetails,taskResources,taskAction} from '../server/shein-preparations.js'
+import {allocatePreparations,clearPreparations,distribute,preparationGoals,preparationList,taskDetails,taskResources,taskAction} from '../server/shein-preparations.js'
 
 import {readAllocationFilters,saveAllocationFilters} from '../server/catalog-allocation-filters.js'
 import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
@@ -35,6 +35,7 @@ export default async function handler(req, res) {
       return res.status(200).send(image.data)
     }
     if(req.method==='POST'&&req.body?.action==='refresh-preparation-lot')return res.json(await refreshPreparationLot(db,req.body.account,req.body.lot,user.id))
+    if(req.method==='POST'&&req.body?.action==='clear-preparations')return res.json(await clearPreparations(db,req.body))
     if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0),req.query.stage,role==='admin'?user.id:null,req.query.lot))
     if(req.method==='GET'&&req.query?.view==='task'){
       res.setHeader('Cache-Control','private, no-store')

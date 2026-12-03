@@ -1,6 +1,6 @@
 import {addGenerationStatus} from './photo-extension-diagnostics.js'
 import {preparationTerms,priceEligibleTasks} from './catalog-allocation-filters.js'
-import {activePreparationRows,pages} from './preparation-eligibility.js'
+import {activePreparationRows,pages,replacementId,rememberReplacedPreparations} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {prepareQuickDraft} from './scalency-quick.js'
@@ -16,14 +16,17 @@ const check=r=>{if(r.error)throw r.error;return r.data}
 import {allocationDetail} from './preparation-allocation.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
-async function pendingQueue(db){
-  const rows=await pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,created_at').is('submitted_at',null).order('created_at').order('id'))
+async function pendingQueue(db,account){
+  const rows=await pages(()=>{
+    const q=db.from('shein_preparations').select('id,account,product_id,sku,size_label,created_at').is('submitted_at',null).order('created_at').order('id')
+    return account?q.eq('account',account):q
+  })
   const active=await activePreparationRows(db,rows)
   const {ready,blocked}=await priceEligibleTasks(db,active)
   const counts=new Map(),paused=new Map()
   for(const row of ready)counts.set(row.account,(counts.get(row.account)||0)+1)
   for(const row of blocked)paused.set(row.account,(paused.get(row.account)||0)+1)
-  return {ready,blocked,counts,paused}
+  return {rows,ready,blocked,counts,paused}
 }
 const queueColumns='id,account,sku,size_label,submitted_at,product:catalog_products(title,photo_url,first_photo:photos->>0)'
 export async function preparationGoals(db,user){
@@ -96,7 +99,26 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
       row.can_open_draft=!!editorId&&draft?.state==='draft'&&draft.owner_id===editorId
     }
   }
-  return {groups,rows,total,submitted:historyCount,blocked,account:selected,order,waitingLots,excluded:excluded.slice(0,24).map(({sku,title,size_label,detail})=>({sku,title,size:size_label,detail}))}
+  return {groups,rows,total,pendingIds:submitted?[]:pending.map(r=>r.id),submitted:historyCount,blocked,account:selected,order,waitingLots,excluded:excluded.slice(0,24).map(({sku,title,size_label,detail})=>({sku,title,size:size_label,detail}))}
+}
+export async function clearPreparations(db,{account,lot,ids}){
+  if(typeof account!=='string'||!account.trim()||account.length>150||!Array.isArray(ids)||!ids.length||!ids.every(isId))
+    throw new AppError('Sélection de préparations invalide.')
+  await requireWorkspaceAccount(db,account)
+  const [queue,order]=await Promise.all([pendingQueue(db,account),lot?allocationDetail(db,account,lot):null])
+  const requested=new Set(ids),inLot=order&&new Set(order.ids)
+  const selected=queue.ready.filter(r=>requested.has(r.id)&&(!inLot||inLot.has(r.id))).map(r=>r.id)
+  // Older allocations kept their superseded rows. Removing the successor must
+  // not bring the previous assignment back into this account's queue.
+  const clearing=new Set(selected)
+  await rememberReplacedPreparations(db,queue.rows.filter(r=>clearing.has(replacementId(r.id))))
+  let removed=0
+  for(let i=0;i<selected.length;i+=75){
+    const deleted=check(await db.from('shein_preparations').delete().eq('account',account)
+      .is('submitted_at',null).in('id',selected.slice(i,i+75)).select('id'))
+    removed+=deleted.length
+  }
+  return {removed}
 }
 const taskProduct=(db,task)=>db.from('catalog_product_summary').select('*').eq('id',task.product_id).single().then(check)
 const draftByTask=(db,task)=>db.from('listing_drafts').select('*').eq('id',task.id).eq('owner_id',task.owner_id).maybeSingle().then(check)

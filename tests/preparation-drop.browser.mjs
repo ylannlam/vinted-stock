@@ -34,7 +34,7 @@ test('un dépôt ouvre la robe suivante pendant le transfert, conserve chaque lo
   const browser=await chromium.launch({executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),headless:true})
   const page=await browser.newPage()
   const rows=[1,2,3].map(n=>({id:'id-'+n,account:'account-1',size_label:'L',sku:'SKU-'+n,product:{title:'Robe '+n,photos:[]}}))
-  const saved=new Set(),uploads=[],submits=[]
+  const saved=new Set(),removed=new Set(),uploads=[],submits=[]
   let resumeFirst,failSecond=true,attempt=0
   const gate=new Promise(resolve=>{resumeFirst=resolve})
   await page.route(base+'/**',async route=>{
@@ -48,6 +48,11 @@ test('un dépôt ouvre la robe suivante pendant le transfert, conserve chaque lo
       uploads.push({path:data.upload,name:data.name});return reply({path:data.upload})
     }
     const body=data.body,q=new URLSearchParams(data.query)
+    if(body?.action==='clear-preparations'){
+      assert.deepEqual(body.ids,['id-3'])
+      for(const id of body.ids)removed.add(id)
+      return reply({removed:body.ids.length})
+    }
     if(body?.action==='task-upload')return reply({path:body.id+'/'+(++attempt)})
     if(body?.action==='task-submit'){
       submits.push(body)
@@ -55,8 +60,8 @@ test('un dépôt ouvre la robe suivante pendant le transfert, conserve chaque lo
       saved.add(body.id);return reply({status:'ready'})
     }
     if(q.get('view')==='tasks'){
-      const visible=rows.filter(row=>q.get('stage')==='submitted'?saved.has(row.id):!saved.has(row.id))
-      return reply({account:'account-1',groups:[{remote_id:'account-1',login:'Test',count:3-saved.size}],rows:visible,
+      const visible=rows.filter(row=>q.get('stage')==='submitted'?saved.has(row.id):!saved.has(row.id)&&!removed.has(row.id))
+      return reply({account:'account-1',groups:[{remote_id:'account-1',login:'Test',count:3-saved.size-removed.size}],rows:visible,pendingIds:visible.map(r=>r.id),
         total:visible.length,submitted:saved.size,blocked:0})
     }
     if(q.get('view')==='task'){
@@ -82,6 +87,10 @@ test('un dépôt ouvre la robe suivante pendant le transfert, conserve chaque lo
     await page.locator('.sh-product').getByText('Robe 3').waitFor()
     const failed=page.getByRole('region',{name:'Dépôts en arrière-plan'}).getByText(/Coupure de test/)
     await failed.waitFor()
+    const clear=page.getByRole('button',{name:'Tout supprimer'})
+    page.once('dialog',dialog=>{assert.match(dialog.message(),/1 article.*compte Test/);return dialog.dismiss()})
+    await clear.click()
+    assert.equal(removed.size,0)
     resumeFirst()
     await page.waitForFunction(()=>!document.querySelector('[aria-label="Dépôts en arrière-plan"]')?.textContent.includes('SKU-1'))
     await page.reload()
@@ -90,6 +99,11 @@ test('un dépôt ouvre la robe suivante pendant le transfert, conserve chaque lo
     await page.waitForFunction(()=>!document.querySelector('[aria-label="Dépôts en arrière-plan"]'))
     await page.locator('.sh-product').getByText('Robe 3').waitFor()
     assert.deepEqual([...saved].sort(),['id-1','id-2'])
+    page.once('dialog',dialog=>dialog.accept())
+    await clear.click()
+    await page.getByText('1 article supprimé de la file de Test.').waitFor()
+    assert.deepEqual([...removed],['id-3'])
+    assert.equal(await clear.isDisabled(),true)
     assert.equal(submits.length,2)
     for(const submission of submits){
       assert.equal(submission.price,'45')

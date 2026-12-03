@@ -73,10 +73,17 @@ async function matchingIds(db,table,column,ids){
   }
   return matches
 }
+const replacedKey=id=>'shein-replaced:'+id
+export async function rememberReplacedPreparations(db,rows){
+  if(rows.length)check(await db.from('scalency_settings').upsert(rows.map(r=>({id:replacedKey(r.id),value:true})),{onConflict:'id',ignoreDuplicates:true}))
+}
 export async function activePreparationRows(db,rows){
   const pending=rows.filter(r=>!r.submitted_at&&r.id)
-  const successors=await matchingIds(db,'shein_preparations','id',pending.map(r=>replacementId(r.id)))
-  return rows.filter(r=>r.submitted_at||!r.id||!successors.has(replacementId(r.id)))
+  const [successors,retired]=await Promise.all([
+    matchingIds(db,'shein_preparations','id',pending.map(r=>replacementId(r.id))),
+    matchingIds(db,'scalency_settings','id',pending.map(r=>replacedKey(r.id))),
+  ])
+  return rows.filter(r=>r.submitted_at||!r.id||(!successors.has(replacementId(r.id))&&!retired.has(replacedKey(r.id))))
 }
 export async function replaceablePreparations(db,tasks){
   const ids=tasks.filter(t=>!t.submitted_at&&t.id).map(t=>t.id)
