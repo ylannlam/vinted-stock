@@ -13,13 +13,18 @@ const receiptText = {
 }
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 const idle = {state: 'ready', text: ''}
-let jobs
+let jobs, tabLimit
+const validTabLimit=n=>Number.isInteger(n)&&n>=1&&n<=10
 let pending = Promise.resolve(), nextProbe = 0
 
-// Tab creation, claims and state changes must stay ordered, even across a batch of four clicks.
+// Tab creation, claims and state changes must stay ordered, when several articles start together.
 function transaction(fn) {
   const result = pending.then(async () => {
-    jobs ??= (await chrome.storage.session.get(sessionKey))[sessionKey] || {}
+    if(!jobs){
+      const stored=await chrome.storage.session.get([sessionKey,'photoTabLimit'])
+      jobs=stored[sessionKey]||{}
+      tabLimit=validTabLimit(stored.photoTabLimit)?stored.photoTabLimit:4
+    }
     return fn()
   })
   pending = result.catch(() => {})
@@ -70,7 +75,7 @@ async function finish(id, job, state, text, reason, advance = true) {
   await trace(job, 'finish', outcome, reason ? {reason} : {}, state)
   await save(id, status)
   release(job)
-  if (advance) await advanceWindow(job.windowId)
+  if (advance) await advanceQueues()
   return status
 }
 
@@ -88,6 +93,8 @@ async function reconcile(id, receipt) {
 // Open the destination only when this job can prepare it. Background tabs that
 // have never loaded ChatGPT cannot restore or write another job's shared draft.
 async function advanceWindow(windowId) {
+  const occupied=Object.values(jobs).filter(job=>Number.isInteger(job.tab)&&(job.watching||job.state==='running')).length
+  if(occupied>=tabLimit)return
   const running = Object.entries(jobs).filter(([,job]) => job.state === 'running' && job.windowId === windowId)
   if (running.some(([,job]) => Number.isInteger(job.tab))) return
   for (const [id, job] of running) {
@@ -102,6 +109,11 @@ async function advanceWindow(windowId) {
       await finish(id, job, 'error', 'Impossible d’ouvrir ChatGPT.', 'tab_open_failed', false)
     }
   }
+}
+
+async function advanceQueues(){
+  const windows=new Set(Object.values(jobs).filter(j=>j.state==='running').map(j=>j.windowId))
+  for(const windowId of windows)await advanceWindow(windowId)
 }
 
 async function interrupt(id, job, message, reason, advance = true) {
@@ -141,12 +153,14 @@ async function stockRequest(req, sender) {
     await writeReceipt(req.id,'generated',next.path,last)
     await trace({...job,attemptId:last},'generation','ok',{reason:'operator_confirmed'},'generated')
     await save(req.id,next)
+    await advanceQueues()
     return publicStatus(next)
   }
   if (req.action === 'reset') {
     if (job?.state === 'running' || job?.state==='submitted') throw Error('Ferme le chat de cette robe pour interrompre sa préparation.')
     await save(req.id, null)
     await chrome.storage.local.remove(receiptKey(req.id))
+    await advanceQueues()
     return idle
   }
   if (req.action !== 'run' || !uuid(req.token) || !['high', 'extra'].includes(req.mode) ||
@@ -157,7 +171,16 @@ async function stockRequest(req, sender) {
     if (job.token !== req.token) release(source)
     return publicStatus(job)
   }
-  if (Object.values(jobs).filter(j => j.state === 'running').length >= 4) throw Error('Quatre chats sont déjà en préparation.')
+  const limit=req.tabLimit===undefined?4:req.tabLimit
+  if(!validTabLimit(limit))throw Error('Choisis entre 1 et 10 onglets ChatGPT.')
+  // Older sites submit a batch of four without a limit. New sites may queue
+  // a batch while the previous chats are generating in another window.
+  if(req.tabLimit===undefined&&Object.values(jobs).filter(j=>j.state==='running').length>=4)
+    throw Error('Quatre chats sont déjà en préparation.')
+  if(limit!==tabLimit){
+    await chrome.storage.session.set({photoTabLimit:limit})
+    tabLimit=limit
+  }
   // Even a claim received during tabs.create waits for this transaction to persist the association.
   const attemptId = await stockPhotoDiagnostics.start(req.id, req, jobs).catch(() => null)
   const assigned = {...source, windowId: sender.tab.windowId, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
@@ -205,7 +228,8 @@ async function resultRequest(req, sender, path) {
     if(!stopped)Object.assign(next,{watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
       sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,sku:info.sku,verified:job.verified,generationActive:job.generationActive})
     await save(id,next)
-    if(!job.watching){release(job);await advanceWindow(job.windowId)}
+    if(!job.watching)release(job)
+    if(stopped||!job.watching)await advanceQueues()
     return tracking(id,next)
   }
   if(job.verified && job.path && stockPhotoThread.id(job.path)!==stockPhotoThread.id(path))throw Error('La conversation a changé.')
@@ -220,11 +244,12 @@ async function resultRequest(req, sender, path) {
   const reason=final?(['voice_returned','image_ready'].includes(req.reason)?req.reason:null):stage==='sent'?(req.matched?'user_message':'generation_started'):stage==='check'?'no_ack':null
   await trace(job,stage==='submitted'?'send':final?'generation':'ack',stage==='submitted'?'clicked':stage==='check'?'timeout':'ok',reason?{reason}:{},stage)
   await save(id,final?{state:stage,text:next.text,path:next.path,attemptId:job.attemptId}:next)
-  if (!job.watching) {release(job);await advanceWindow(job.windowId)}
+  if (!job.watching) release(job)
   if (final && req.close===true && path && next.verified) {
     const ready=await chrome.tabs.sendMessage(sender.tab.id,{type:'photo-close-ready',attemptId:job.attemptId,path},{frameId:0,documentId:sender.documentId}).catch(()=>false)
     if (ready===true) await chrome.tabs.remove(sender.tab.id).catch(()=>{})
   }
+  if(final||!job.watching)await advanceQueues()
   return tracking(id,next)
 }
 
@@ -328,19 +353,20 @@ chrome.runtime.onMessage.addListener((req, sender, respond) => {
 
 chrome.tabs.onRemoved.addListener(tab => {
   transaction(async () => {
-    const windows = new Set()
+    let changed=false
     for (const [id, job] of Object.entries(jobs)) {
       if (job.watching && job.tab===tab) {
+        changed=true
         await writeReceipt(id,'check',job.path,job.attemptId)
         await trace(job,'generation','check',{reason:'chat_closed'},'check')
         await save(id,{state:'check',text:'Onglet fermé avant la confirmation des images.',path:job.path,attemptId:job.attemptId})
         continue
       }
       if (job.state !== 'running' || (job.tab !== tab && job.sourceTab !== tab)) continue
-      windows.add(job.windowId)
+      changed=true
       if (job.tab === tab) await interrupt(id, job, 'L’onglet ChatGPT a été fermé avant la fin de la préparation.', 'chat_closed', false)
       else await interrupt(id, job, 'La page Stock Vinted a été fermée. Vérifie le chat avant de reprendre.', 'source_closed', false)
     }
-    for (const windowId of windows) await advanceWindow(windowId)
+    if(changed)await advanceQueues()
   }).catch(console.error)
 })

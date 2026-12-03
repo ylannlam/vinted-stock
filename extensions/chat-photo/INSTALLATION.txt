@@ -9,7 +9,7 @@ Installation sur le PC d’Alicia
 
 Lancer les générations
 
-Dans Stock Vinted, sélectionne jusqu’à quatre articles et clique sur « Lancer » pour autoriser l’envoi de chaque demande à ChatGPT. Garde la page de préparation et les chats ouverts jusqu’à la fin des envois.
+Dans Stock Vinted, choisis de 1 à 10 dans « Onglets simultanés » (4 au départ). Ce réglage est mémorisé dans ce navigateur. Sélectionne tes articles et clique sur « Lancer » pour autoriser l’envoi de chaque demande à ChatGPT. Garde la page de préparation et les chats ouverts jusqu’à la fin des envois.
 
 L’extension ouvre un chat par robe, au premier plan, au moment où son tour arrive. Les robes suivantes attendent sur Stock Vinted. Après chaque envoi ou arrêt de la tentative, le chat suivant s’ouvre automatiquement. Un chat peut générer ses images pendant la préparation de la robe suivante. Dans chaque chat, elle règle le niveau de réflexion choisi et écrit le prompt du compte avec le SKU. Elle joint le fond en premier, puis les photos de la robe dans l’ordre du catalogue. Elle utilise les données déjà enregistrées sur Stock Vinted avant de cliquer sur Envoyer. La fiche passe de « Demande transmise » à « Génération en cours ». Si l’onglet affiche momentanément une autre robe, le suivi reprend quand la bonne conversation réapparaît. Une image terminée dans la réponse de cette robe permet aussi de confirmer le résultat si le navigateur a manqué le changement de bouton. Lorsque le bouton Arrêter de cette génération laisse place au bouton du mode vocal, la fiche affiche « Images générées » et son onglet se ferme. « Ouvrir le chat » retrouve la conversation dans ce navigateur. Tu peux aussi ouvrir Images puis déposer les photos dans la fiche de la robe sur Stock Vinted.
 

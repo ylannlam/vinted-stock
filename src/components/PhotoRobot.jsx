@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {accountGenerationPrompt,photoFile} from '../lib/photoRobot'
+import {usePersistedState} from '../lib/usePersistedState'
 import {safeUrl} from '../lib/fulfillment'
 import {authenticatedFetch,catalogRequest} from '../lib/api'
 import {watchPhotoExtension,requestPhotoExtension,registerExtensionPhotos} from '../lib/chatPhotoExtension'
@@ -41,7 +42,7 @@ function trackingPrompt(row,resources){
   return prompt+'\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'
 }
 
-async function submit(row,mode,api,signal,update,extension) {
+async function submit(row,mode,api,signal,update,extension,tabLimit) {
   const detail=await api.getTask(row.id)
   signal.throwIfAborted()
   sameTask(row,detail)
@@ -79,7 +80,7 @@ async function submit(row,mode,api,signal,update,extension) {
   if(extension){
     const reader=registerExtensionPhotos(token,row.id,read,confirm)
     try {
-      const result=await requestPhotoExtension({...request,autoSend:true})
+      const result=await requestPhotoExtension({...request,autoSend:true,tabLimit})
       if(result.state==='running')reader.started()
       else reader.release()
       return {...result,tracked:result.state==='running'?Date.now():null,cost:confirmed}
@@ -99,7 +100,11 @@ async function submit(row,mode,api,signal,update,extension) {
 
 export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   const [extension,setExtension]=useState(false)
-  const needsUpdate=Boolean(extension&&extension.localeCompare(photoManifest.version,'en',{numeric:true})<0)
+  const olderThan=version=>Boolean(extension&&extension.localeCompare(version,'en',{numeric:true})<0)
+  const needsUpdate=olderThan('1.2.2'),updateAvailable=olderThan(photoManifest.version)
+  const adjustable=Boolean(extension)&&!olderThan('1.3.0')
+  const [preferredTabs,setPreferredTabs]=usePersistedState('photo-chat-tab-limit',4)
+  const tabLimit=adjustable&&Number.isInteger(preferredTabs)&&preferredTabs>=1&&preferredTabs<=10?preferredTabs:4
   const connected=extension||typeof window.stockVintedPhotoRobot==='function'
   const request=extension?requestPhotoExtension:window.stockVintedPhotoRobot
   const [status,setStatus]=useState({}),[local,setLocal]=useState({}),[checked,setChecked]=useState(null)
@@ -140,11 +145,11 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   }
   const available=rows.filter(r=>!r.submitted_at&&!['generated','submitted','sent','prepared','running','check'].includes(state(r.id).state))
   const preparing=busy||(extension&&batchIds.some(id=>state(id).state==='running'))
-  const picked=preparing?batchIds:checked===null?available.slice(0,4).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id))
+  const picked=preparing?batchIds:checked===null?available.slice(0,tabLimit).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id)).slice(0,tabLimit)
   const counts={}
   for(const id of batchIds){const key=state(id).state;counts[key]=(counts[key]||0)+1}
   function toggle(id) {
-    setChecked(picked.includes(id)?picked.filter(v=>v!==id):[...picked,id].slice(0,4))
+    setChecked(picked.includes(id)?picked.filter(v=>v!==id):[...picked,id].slice(0,tabLimit))
   }
   async function launch() {
     if(lock.current||preparing||needsUpdate||!ready||!picked.length) return
@@ -156,7 +161,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
     await Promise.all(batch.map(async row=>{
       let result
       const update=value=>{if(live.current)setLocal(old=>({...old,[row.id]:value}))}
-      try {result=await submit(row,mode,api,signal,update,extension)}
+      try {result=await submit(row,mode,api,signal,update,extension,tabLimit)}
       catch(e){result=e.name==='AbortError'?{state:'cancelled',text:'Attente arrêtée'}:{state:'error',text:e.message||'Transfert interrompu.'}}
       update(result)
     }))
@@ -184,7 +189,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
-    <p>Choisis jusqu’à quatre robes. L’extension envoie le fond, les photos et le prompt dans un chat par robe quand tu cliques sur Lancer.</p>
+    <p>L’extension ouvre un chat par article et y envoie le fond, les photos et le prompt du compte.</p>
     <a className="underline" href={extensionDownload} download>Télécharger l’extension photo</a>
     <details className="mt-2"><summary>Installer dans Chrome ou Edge</summary>
       <ol className="list-decimal space-y-1 pl-6 pt-2 text-sm"><li>Décompresse le ZIP dans un dossier que tu garderas sur ce PC.</li>
@@ -192,16 +197,20 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
         <li>Clique sur <strong>Charger l’extension non empaquetée</strong> et choisis le dossier contenant <code>manifest.json</code>.</li>
         <li>Ouvre ChatGPT dans ce navigateur et connecte-toi. Actualise ensuite Stock Vinted, sélectionne tes robes et clique sur <strong>Lancer</strong>.</li></ol></details>
     {journal}</section>
-  if(!rows.length&&!batchIds.length&&!needsUpdate)return journal
+  if(!rows.length&&!batchIds.length&&!updateAvailable)return journal
   return <section className="sh-source sh-photo-robot" aria-label="Robot photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
-    {needsUpdate&&<div className="sh-warning">
+    {updateAvailable&&<div className="sh-warning">
       <a className="underline" href={extensionDownload} download>Télécharger la mise à jour {photoManifest.version}</a>
       <p>Extrais le ZIP dans le dossier de l’extension, remplace les fichiers puis clique sur ↻ dans la page des extensions de ton navigateur. Actualise ensuite Stock Vinted.</p>
     </div>}
-    <p>Sélectionne jusqu’à quatre articles. Garde Stock Vinted ouvert pendant l’envoi. Chaque onglet se ferme quand ses images sont prêtes.</p>
+    <p>Garde Stock Vinted ouvert pendant l’envoi. Chaque onglet se ferme quand ses images sont prêtes.</p>
     <div className="sh-robot-actions"><label>Réflexion <select value={mode} disabled={needsUpdate||preparing} onChange={e=>setMode(e.target.value)}>
       <option value="extra">Très élevé</option><option value="high">Élevé</option></select></label>
+      {adjustable&&<label>Onglets simultanés <select value={tabLimit} disabled={needsUpdate||preparing} onChange={e=>{
+        const limit=Number(e.target.value)
+        setPreferredTabs(limit);setChecked(ids=>ids===null?null:ids.slice(0,limit))
+      }}>{Array.from({length:10},(_,i)=><option key={i+1} value={i+1}>{i+1}</option>)}</select></label>}
       <button className="sh-primary" type="button" disabled={needsUpdate||preparing||!ready||!picked.length} onClick={launch}>
         {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button>
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
@@ -219,7 +228,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
       const s=state(row.id),included=picked.includes(row.id),photo=safeUrl(row.product?.photo_url)||safeUrl(row.product?.first_photo)
       const details=['running','error','blocked','check'].includes(s.state)
       return <div key={row.id} className={'sh-robot-card'+(included?' is-picked':'')} data-photo-state={s.state||'ready'}>
-        <label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=4)} onChange={()=>toggle(row.id)}/>
+        <label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=tabLimit)} onChange={()=>toggle(row.id)}/>
           {photo&&<img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
           <span><strong title={row.product?.title}>{row.product?.title||row.sku}</strong><small>{row.sku}</small>
             <small>{s.cost||'Taille '+row.size_label}</small></span></label>

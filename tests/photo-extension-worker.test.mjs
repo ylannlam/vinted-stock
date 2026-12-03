@@ -273,3 +273,33 @@ test('un suivi suspendu survit au redémarrage du worker et reste lié à la mê
   assert.equal((await app.send(chat('before-send'),original)).ok,false)
   assert.equal(app.opened.length,1)
 })
+
+test('le plafond inclut les générations en cours, même après un redémarrage du worker',async()=>{
+  const app=browser()
+  const launch=(n,tabLimit)=>{const job=run(n);job.request.tabLimit=tabLimit;return app.send(job)}
+  for(const invalid of [0,11,1.5,'10'])assert.equal((await launch(99,invalid)).ok,false)
+  assert.equal(app.opened.length,0)
+  async function submit(n,tab){
+    const from=dest(tab)
+    assert.equal((await app.send(chat('claim'),from)).value.id,uid(n))
+    assert.ok((await app.send(chat('before-send'),from)).ok)
+    const result=await app.send(chat('photo-clicked',{generationActive:true}),from)
+    return result.value.attemptId
+  }
+  await launch(1,2);await launch(2,2)
+  const first=await submit(1,100)
+  await submit(2,101)
+  await launch(3,2);await launch(4,2)
+  assert.deepEqual(app.opened,[100,101])
+  app.restart()
+  await app.send(status([1,2,3,4]))
+  assert.deepEqual(app.opened,[100,101])
+  assert.ok((await app.send(chat('photo-result',{id:uid(1),attemptId:first,stage:'generated',path:'/c/one',matched:true,reason:'image_ready'}),dest(100))).ok)
+  assert.deepEqual(app.opened,[100,101,102])
+  await submit(3,102)
+  assert.deepEqual(app.opened,[100,101,102])
+  app.close(101)
+  await app.send(status([2,4]))
+  assert.equal(app.opened.length,4)
+  assert.equal((await app.send(chat('claim'),dest(103))).value.id,uid(4))
+})

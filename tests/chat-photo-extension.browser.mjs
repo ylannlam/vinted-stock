@@ -53,26 +53,26 @@ async function assertPrivate(page,site,n,value){
   }
 }
 
-async function siteBundle(modern=false,nine=false){
+async function siteBundle(modern=false,nine=false,total){
   const views=nine?['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet']:modern?['face','dos','profil','tissu','fermeture']:['face','dos']
   const {outputFiles}=await build({
     stdin:{resolveDir:root,loader:'jsx',contents:`
       import React from 'react'
       import {createRoot} from 'react-dom/client'
       import PhotoRobot from './src/components/PhotoRobot.jsx'
-      const rows=Array.from({length:${modern?4:7}},(_,i)=>({id:'c5971cde-a614-49cb-865d-00000000000'+(i+1),sku:'DRESS-'+(i+1),
+      const rows=Array.from({length:${total??(modern?4:7)}},(_,i)=>({id:'c5971cde-a614-49cb-865d-'+String(i+1).padStart(12,'0'),sku:'DRESS-'+(i+1),
         product:{title:'Robe '+(i+1),photo_url:'https://img.ltwebstatic.com/'+(i+1)+'-face.png'},size_label:'L'}))
       const reads=new Map()
       const getTask=async id=>{
-        const n=id.slice(-1),count=(reads.get(id)||0)+1
+        const n=String(Number(id.slice(-12))),count=(reads.get(id)||0)+1
         reads.set(id,count)
-        const blocked=n==='6'||(n==='7'&&window.priceChanged)||(${modern}&&!window.testSharedBatch&&n==='3'&&count>=3)||
+        const blocked=(!${Boolean(total)}&&n==='6')||(n==='7'&&window.priceChanged)||(${modern}&&!window.testSharedBatch&&n==='3'&&count>=3)||
           (window.rejectPhotoPreflightFor===n&&count===2)
         return {size:'L',sku:'DRESS-'+n,rule_reason:blocked?'ceiling':null,rule_warning:blocked?(n==='6'?'Prix trop élevé':'Prix révisé à 27 €'):null,
           recorded_purchase_price:blocked?null:21,product:{photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
           photos:${JSON.stringify(views)}.map(view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png')}}
       }
-      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:'Vue de face pour '+(window.testSharedBatch?'compte':id.slice(-1))+' ${privatePrompt}',back:'Vue de dos pour '+(window.testSharedBatch?'compte':id.slice(-1))})
+      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:'Vue de face pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))+' ${privatePrompt}',back:'Vue de dos pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))})
       window.addEventListener('message',e=>{
         if(e.source!==window || e.origin!==location.origin || e.data?.from!=='site' || e.data?.request?.action!=='run')return
         sessionStorage.setItem('test-transfer:'+e.data.request.id,e.data.request.token)
@@ -218,8 +218,8 @@ function modernComposer(savedText,silent,fixedLevel,foreignPreview){
 
 // Chrome can start an extension-created tab before Playwright attaches its request handler.
 // Route at DNS level so even its first navigation can only reach the local HTTPS fixture.
-async function localSite(t,modern=false,nine=false){
-  const bundle=await siteBundle(modern,nine),images=new Map()
+async function localSite(t,modern=false,nine=false,total){
+  const bundle=await siteBundle(modern,nine,total),images=new Map()
   function image(name){
     if(!images.has(name)){
       const canvas=createCanvas(8,12),g=canvas.getContext('2d')
@@ -368,6 +368,7 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
     assert.deepEqual(verified.sort(),['1','2','3','4'])
     assert.equal(await unrelated.locator('#prompt-textarea').innerText(),'Brouillon personnel')
     assert.deepEqual(await unrelated.evaluate(()=>window.actions),{attachments:[],sends:0})
+    await Promise.all(destinations.map(page=>page.close()))
     const total=context.pages().length
     await stockPage.reload()
     const second=stockPage.getByRole('button',{name:'Lancer 3 générations'})
@@ -879,5 +880,50 @@ test('trois envois restent associés aux bonnes robes malgré une autre référe
       if(n===2)assert.ok(attempt.events.some(e=>e.step==='generation'&&e.details.reason==='image_ready'))
     }
     await source.getByText('Dernier lot · 3 / 3 robes avec images générées',{exact:true}).waitFor()
+  }finally{await context.close()}
+})
+
+test('dix articles en un lancement : réglage mémorisé, fichiers distincts et fermeture après chaque résultat', {timeout:140000},async t=>{
+  const site=await localSite(t,false,false,10)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const source=context.pages()[0]
+    await source.goto(stock+'/#alicia/preparations')
+    const limit=source.getByLabel('Onglets simultanés')
+    assert.equal(await limit.inputValue(),'4')
+    await limit.selectOption('10')
+    await source.getByRole('button',{name:'Lancer 10 générations',exact:true}).waitFor()
+    await source.reload()
+    assert.equal(await limit.inputValue(),'10')
+    await source.getByRole('button',{name:'Lancer 10 générations',exact:true}).click()
+    await source.getByText(/^10\s*\/\s*10 envoyés à ChatGPT/).waitFor({timeout:105000})
+    const tabs=context.pages().filter(p=>p.url().startsWith(chat+'/'))
+    assert.equal(tabs.length,10)
+    const seen=new Set()
+    for(const page of tabs){
+      const {sends,receipt}=await page.evaluate(()=>window.actions)
+      const n=Number(receipt.prompt.match(/DRESS-(\d+)/)[1])
+      assert.equal(sends,1)
+      assert.deepEqual(receipt.attachments.map(x=>x.hash),['/compte.png','/'+n+'-face.png','/'+n+'-dos.png'].map(p=>hex(site.image(p))))
+      seen.add(n)
+    }
+    assert.equal(seen.size,10)
+    await Promise.all(tabs.map(page=>Promise.all([page.waitForEvent('close',{timeout:20000}),page.evaluate(()=>{
+      const n=window.actions.receipt.prompt.match(/DRESS-(\d+)/)[1]
+      history.replaceState({},'','/c/ten-'+n)
+      document.querySelector('[data-testid=stop-button]').remove()
+      const reply=document.createElement('article')
+      reply.dataset.turn='assistant'
+      reply.innerHTML='<img alt="Image générée" src="/opaque-preview.png"><button data-testid="copy-turn-action-button">Copier</button>'
+      document.querySelector('main').append(reply)
+      const voice=document.createElement('button')
+      voice.type='button';voice.dataset.testid='composer-voice-button';voice.setAttribute('aria-label','Démarrer le mode vocal')
+      document.querySelector('form').append(voice)
+    })])))
+    await source.getByText('Dernier lot · 10 / 10 robes avec images générées',{exact:true}).waitFor()
+    assert.deepEqual(context.pages(),[source])
   }finally{await context.close()}
 })
