@@ -1,12 +1,26 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
-import {accountGenerationPrompt,photoFile} from '../lib/photoFolder'
+import {accountGenerationPrompt,photoFile} from '../lib/photoRobot'
+import {authenticatedFetch} from '../lib/api'
 import {reasonLabels} from '../lib/sheinRules'
 import {awaitPriceCheck} from '../lib/preparationPriceCheck'
-import {readImage} from './PreparationPhotoFolder'
 
 const transfers=new Map()
 const download='/downloads/robot-photos-chatgpt.zip'
+async function readImage(id,url,index){
+  let response
+  try{
+    response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)})
+    if(!response.ok||!response.headers.get('content-type')?.startsWith('image/'))throw Error()
+    return await response.blob()
+  }catch{
+    if(!index)throw Error('Le fond du compte est inaccessible. Vérifie le fond enregistré puis réessaie.')
+    const params=new URLSearchParams({view:'task-image',id,image:url})
+    response=await authenticatedFetch('/api/catalog?'+params,{signal:AbortSignal.timeout(35000)})
+    if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'La photo est momentanément inaccessible.')
+    return response.blob()
+  }
+}
 function base64(blob) {
   return new Promise((resolve,reject)=>{
     const reader=new FileReader()
@@ -76,7 +90,7 @@ export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,
     return ()=>{live.current=false;controller.current?.abort()}
   },[])
   useEffect(()=>{
-    if(!connected) return
+    if(!connected||ids==='[]') return
     let current=true,timer
     async function refresh() {
       try {
@@ -121,6 +135,7 @@ export default function PhotoRobot({rows,getTask,getResources,requestPriceCheck,
       setChecked([row.id])
     } catch(e){setError(e.message)}
   }
+  if(!rows.length&&!batchIds.length)return null
   if(!connected) return <details className="sh-source"><summary>Robot photo pour ChatGPT</summary>
     <p>Extrais le ZIP sur ton PC et ouvre <strong>Demarrer.cmd</strong>. Connecte-toi aux deux sites dans la fenêtre du robot.</p>
     <a className="underline" href={download} download>Télécharger le robot Windows</a></details>

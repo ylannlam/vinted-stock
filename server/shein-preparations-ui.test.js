@@ -12,7 +12,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
  const product={title:'Robe bleue',sizes:[{size:'L',availability:'available'}],last_checked_at:new Date().toISOString()}
  const row={id:'robe-b',sku:'SKU-B',account:'b',size_label:'L',product}
- let saved=false
+ let saved=false,blocked=false
  const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
  const draft={status:'review',title:'Robe bleue taille L',description:bio,missing:['Catégorie Vinted']}
  globalThis.preparationRequest=async(method,body,query)=>{
@@ -26,10 +26,10 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    if(q.get('view')==='daily-goals')return {day:parisDay(),accounts:[
      {account:'a',login:'Alpha',size:'S',needed:0,pending:1,drafts:0,waiting:0},
      {account:'b',login:'Beta',size:'L',needed:14,pending:0,drafts:0,waiting:0,request_id:'11111111-1111-4111-8111-111111111111'}]}
-   if(q.get('view')==='task')return {product,price:42,draft:saved?draft:null,measures:[{name:'Buste',value:'98 cm'}]}
+   if(q.get('view')==='task')return {product,sku:row.sku,size:row.size_label,price:42,verified_purchase_price:blocked?null:25,rule_reason:blocked?'ceiling':null,rule_warning:blocked?'Prix de 26 € supérieur au plafond de 25 €':null,draft:saved?draft:null,measures:[{name:'Buste',value:'98 cm'}]}
    const account=q.get('account')||'a',submitted=q.get('stage')==='submitted'
-   const rows=account==='b'&&submitted===saved?[{...row,submitted_at:saved?'2026-12-01':null,draft_status:saved?'review':null}]:[]
-   return {account,groups:[{remote_id:'a',login:'Alpha',count:2},{remote_id:'b',login:'Beta',count:saved?0:1}],rows,total:rows.length,submitted:saved?1:0}
+   const rows=account==='b'&&submitted===saved&&(submitted||!blocked)?[{...row,submitted_at:saved?'2026-12-01':null,draft_status:saved?'review':null}]:[]
+   return {account,groups:[{remote_id:'a',login:'Alpha',count:0},{remote_id:'b',login:'Beta',count:saved||blocked?0:1}],rows,blocked:account==='a'?2:Number(blocked),total:rows.length,submitted:saved?1:0}
  }
  const {act,createElement}=require('react'),{createRoot}=require('react-dom/client'),root=createRoot(document.getElementById('root'))
  const props=e=>e[Object.keys(e).find(k=>k.startsWith('__reactProps$'))]
@@ -39,12 +39,16 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
      bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'},
      plugins:[{name:'api-fixture',setup(b){
        b.onResolve({filter:/\.\.\/lib\/api$/},()=>({path:'api',namespace:'fixture'}))
-       b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const catalogRequest=globalThis.preparationRequest;export const uploadListingPhoto=async()=>({path:"photo.jpg"})'}))
+       b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const catalogRequest=globalThis.preparationRequest;export const uploadListingPhoto=async()=>({path:"photo.jpg"});export const authenticatedFetch=async()=>{throw Error("unexpected image proxy request") }'}))
      }}]})
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
    await act(async()=>root.render(createElement(mod.exports.default)))
+   assert.match(document.body.textContent,/Aucun article éligible/)
+   assert.equal(document.querySelector('.sh-focus'),null)
    await act(async()=>props(document.querySelector('select')).onChange({target:{value:'b'}}))
    assert.match(document.querySelector('.sh-product').textContent,/Beta.*Taille L.*SKU-B/)
+   assert.doesNotMatch(document.body.textContent,/Glisser vers ChatGPT|Voir le prompt et la planche|Enregistrer les photos en fichiers séparés/)
+   assert.match(document.body.textContent,/Robot photo pour ChatGPT/)
    assert.equal(document.querySelector('.sh-measures'),null)
    assert.doesNotMatch(document.querySelector('form').textContent,/Buste|98 cm|Mesures pour la bio/)
    const frontFile=new File([new Uint8Array(150)],'robe.jpg',{type:'image/jpeg'})
@@ -52,6 +56,19 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>props(document.querySelector('.sh-photos')).onDrop({preventDefault(){},stopPropagation(){},dataTransfer:{files:[frontFile,file2],getData:()=>''}}))
    assert.equal(document.querySelectorAll('.sh-film li').length,2)
    await act(async()=>document.querySelector('[aria-label="Avancer la photo 2"]').click())
+   assert.equal(document.querySelector('.sh-film img').getAttribute('alt'),'dos.jpg')
+   assert.equal(button('Enregistrer et rédiger').disabled,false)
+   blocked=true
+   await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
+   assert.equal(saved,false)
+   assert.equal(button('Enregistrer et rédiger').disabled,true)
+   assert.equal(document.querySelectorAll('.sh-queue-item').length,0)
+   assert.match(document.querySelector('.sh-focus').textContent,/sortie de la file/)
+   assert.equal(document.querySelectorAll('.sh-film li').length,2)
+   blocked=false
+   await act(async()=>{window.dispatchEvent(new window.Event('focus'));await new Promise(r=>setTimeout(r,150))})
+   assert.equal(button('Enregistrer et rédiger').disabled,false)
+   assert.equal(document.querySelectorAll('.sh-queue-item').length,1)
    assert.equal(document.querySelector('.sh-film img').getAttribute('alt'),'dos.jpg')
    await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
    assert.equal(saved,true)

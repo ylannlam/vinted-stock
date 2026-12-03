@@ -5,8 +5,13 @@ import {attachObservations,variantObservations,requestPriceCheck} from './shein-
 import {ScalencyError} from './scalency-api.js'
 
 export async function inspectSupplier(db,product,size,salePrice,stage){
-  const [policy,observations]=await Promise.all([readRules(db),variantObservations(db,[product.id])])
-  return checkVariant(attachObservations(product,observations),size,{...policy,stage,salePrice})
+  const [policy,observations,meta]=await Promise.all([
+    readRules(db),variantObservations(db,[product.id]),Object.hasOwn(product,'category')?null:
+      db.from('catalog_product_meta').select('category').eq('product_id',product.id).maybeSingle()
+  ])
+  if(meta?.error)throw meta.error
+  const item=meta?.data?.category?{...product,category:meta.data.category}:product
+  return checkVariant(attachObservations(item,observations),size,{...policy,stage,salePrice})
 }
 export async function guardSupplierSend(db,row,source){
   if(source.stock||!source.product)return

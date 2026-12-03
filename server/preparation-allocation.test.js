@@ -79,10 +79,12 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      if(eq('id'))rows=rows.filter(r=>r.id===eq('id'))
      if(q.get('id')?.startsWith('in.'))rows=rows.filter(r=>inside('id').includes(r.id))
      if(eq('account'))rows=rows.filter(r=>r.account===eq('account'))
+     if(q.get('submitted_at')==='not.is.null')rows=rows.filter(r=>r.submitted_at)
+     if(q.get('submitted_at')==='is.null')rows=rows.filter(r=>!r.submitted_at)
      if(q.has('submitted_at'))return response(rows,{headers:{'content-range':'0-1/'+rows.length}})
      return response(rows)
    }
-   assert.ok(['scalency_posted_catalog','scalency_lot_entries','shein_preparation_goals','catalog_sku_links'].includes(table),table)
+   assert.ok(['shein_preparation_uploads','scalency_posted_catalog','scalency_lot_entries','shein_preparation_goals','catalog_sku_links'].includes(table),table)
    return response([])
  }}})
  const order={account,quantity:2,size:'L',request_id:'11111111-1111-4111-8111-111111111111'}
@@ -134,4 +136,46 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  settings.set(id,{id,value:{account,owner:owner.id,size:'L',day:'2000-01-01',quantity:14,sequence:1,status:'pending'}})
  await allocatePreparations(db,null,null)
  assert.equal(settings.get(id).value.status,'completed');assert.equal(settings.get(id).value.result.effective,0);assert.equal(tasks.size,11)
+ const oldRow=[...tasks.values()].find(r=>r.sku==='SZ2'),item=products.find(p=>p.id===oldRow.product_id)
+ item.sizes[0].price=26;item.sizes[0].price_record={first:1800,at:now}
+ const pausedLot=await preparationList(db,account,0,'pending',null,order.request_id)
+ assert.equal(pausedLot.total,1);assert.equal(pausedLot.blocked,1);assert.equal(pausedLot.order.assigned,1)
+ assert.equal(pausedLot.rows.some(r=>r.id===oldRow.id),false)
+ assert.equal((await distribute(db,owner,order)).assigned,1)
+ const replacePlan=(await dailyGoals(db)).accounts[0]
+ assert.equal(replacePlan.needed,1)
+ const [replaced]=await distributeToday(db,owner,{day:plan.day,accounts:[{account,request_id:replacePlan.request_id}]})
+ assert.equal(replaced.assigned,1);assert.equal(tasks.size,12)
+ const oldLot=await preparationList(db,account,0,'pending',null,order.request_id)
+ const newLot=await preparationList(db,account,0,'pending',null,replaced.lot)
+ assert.equal(oldLot.total,2);assert.equal(newLot.total,1)
+ assert.ok(oldLot.rows.some(r=>r.id===newLot.rows[0].id))
+ assert.notEqual(newLot.rows[0].id,oldRow.id);assert.notEqual(newLot.rows[0].sku,oldRow.sku)
+ item.sizes[0].price=18
+ const restored=await preparationList(db,account)
+ assert.equal(restored.total,11);assert.equal(restored.groups[0].count,11);assert.equal(restored.rows.some(r=>r.id===oldRow.id),false)
+ assert.equal((await dailyGoals(db)).accounts[0].needed,0)
+ const unconfirmed=products.find(p=>p.supplier_sku===newLot.rows[0].sku)
+ unconfirmed.last_checked_at=unconfirmed.sizes[0].price_observed_at='2000-01-01'
+ const waiting=await preparationList(db,account,0,'pending',null,replaced.lot)
+ assert.equal(waiting.total,0);assert.equal(waiting.blocked,1)
+ const checkPlan=(await dailyGoals(db)).accounts[0];assert.equal(checkPlan.needed,0);assert.equal(checkPlan.checking,1)
+ unconfirmed.last_checked_at=now
+ const checked=(await dailyGoals(db)).accounts[0];assert.equal(checked.needed,1);assert.equal(checked.checking,0)
+ unconfirmed.collection_status='failed'
+ assert.equal((await dailyGoals(db)).accounts[0].needed,1)
+ unconfirmed.collection_status='completed'
+ unconfirmed.sizes[0].price_observed_at=now
+ assert.equal((await preparationList(db,account,0,'pending',null,replaced.lot)).rows[0].id,newLot.rows[0].id)
+ // The first page must fill with eligible rows even when the oldest tasks have been blocked.
+ for(let n=100;n<140;n++){
+   const p=makeProduct(n);products.push(p);members.add(String(n))
+   if(n<110){p.sizes[0].price=26;p.sizes[0].price_record={first:1800,at:now}}
+   const task={id:p.id,account,product_id:p.id,sku:p.supplier_sku,size_label:'L'}
+   tasks.set(task.id,task)
+ }
+ const first=await preparationList(db,account,0),second=await preparationList(db,account,1)
+ assert.equal(first.total,41);assert.equal(first.blocked,10)
+ assert.equal(first.rows.length,24);assert.equal(second.rows.length,17)
+ assert.equal(new Set([...first.rows,...second.rows].map(r=>r.id)).size,41)
 })

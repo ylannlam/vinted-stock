@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {CATEGORIES} from '../lib/library'
-import {reasonLabels} from '../lib/sheinRules'
+import {reasonLabels,dressPurchaseLimit,supplierPriceIntervalHours} from '../lib/sheinRules'
 import {parisDay} from '../lib/publications'
 
 export function Shortage({order}){
@@ -53,9 +53,9 @@ function RuleEditor(){
     catch(e){setMessage(e.message)}finally{setBusy(false)}
   }
   const input=(key,label,value,max,group=false,optional=false)=><label>{label}<input type="number" step={group?'0.01':'1'} min={group?'0.01':'1'} max={max} required={!optional} value={value??''} placeholder={optional?'Facultatif':undefined} onChange={e=>change(key,e.target.value,group)}/></label>
-  return <div>{draft&&<form onSubmit={save}><p>Une hausse de plus de 5 € ou un écart de plus de 5 € avec une taille disponible écarte la taille concernée.</p>
-    <div className="sh-rule-fields">{input('allocationHours','Âge maximal du prix à la répartition (h)',draft.allocationHours,24)}
-    {input('publicationHours','Âge maximal du prix avant envoi (h)',draft.publicationHours,24)}
+  return <div>{draft&&<form onSubmit={save}><p>Une robe peut coûter jusqu’à {dressPurchaseLimit} € dans la taille du compte. Un plafond général ou par catégorie plus bas s’applique aussi. Une hausse de plus de 5 € ou un écart de plus de 5 € avec une taille disponible écarte la taille concernée.</p>
+    <div className="sh-rule-fields">{input('allocationHours','Âge maximal du prix à la répartition (h)',draft.allocationHours,supplierPriceIntervalHours)}
+    {input('publicationHours','Âge maximal du prix avant envoi (h)',draft.publicationHours,draft.allocationHours||supplierPriceIntervalHours)}
     {input('testAccounts','Comptes par robe avant la première vente',draft.testAccounts,100,false,true)}</div>
     <div className="sh-rule-fields"><label>Rentabilité par catégorie<select value={category} onChange={e=>setCategory(e.target.value)}><option value="">Toutes les catégories</option>{CATEGORIES.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
     {input('maxCost','Prix d’achat maximum (€)',configured.maxCost,10000,true,true)}

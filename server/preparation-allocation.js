@@ -1,55 +1,24 @@
 import {dayInputs,accountDay,todayInParis,dayOrderPrefix} from './preparation-day.js'
-import {createHash} from 'node:crypto'
+import {catalogCandidates,assessPreparation,preparationEligibility,pages,allocationSlot,replacementId,activePreparationRows,replaceablePreparations} from './preparation-eligibility.js'
+export {allocationSlot} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {notifyCollector} from './collector-wake.js'
-import {manualProductIds} from './manual-catalog.js'
+
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {salePriceOf,variantForSize} from '../src/lib/library.js'
 import {checkVariant,ruleDefaults} from '../src/lib/sheinRules.js'
-import {readRules,reserveTrial} from './shein-rule-store.js'
-import {variantObservations,attachObservations} from './shein-quotes.js'
+import {reserveTrial} from './shein-rule-store.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
 const prefix=dayOrderPrefix
 const activeJobs=['queued','pending','waiting','scheduled','planned','running','sent','retry']
 
-async function pages(query){
-  const result=[]
-  for(let offset=0;;offset+=250){
-    const page=await query().range(offset,offset+249)
-    if(offset&&page.error?.code==='PGRST103')return result
-    const rows=check(page)
-    result.push(...rows)
-    if(rows.length<250)return result
-  }
-}
 
-async function catalogCandidates(db){
-  const [ids,policy,pricing]=await Promise.all([manualProductIds(db),readRules(db),db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle().then(check)])
-  const products=[]
-  for(let i=0;i<ids.length;i+=75){
-    const batch=ids.slice(i,i+75)
-    const [rows,uses,observations]=await Promise.all([
-      db.from('scalency_product_library').select('id,supplier_id,supplier_url,supplier_sku,color,price_scope,title,category,sale_price,sold,sizes,collection_status,last_checked_at,created_at').in('id',batch).then(check),
-      pages(()=>db.from('shein_preparations').select('product_id').in('product_id',batch).order('id')),
-      variantObservations(db,batch),
-    ])
-    const counts=new Map()
-    for(const row of uses)counts.set(row.product_id,(counts.get(row.product_id)||0)+1)
-    const missing=rows.filter(p=>!p.supplier_sku).map(p=>p.id),aliases=new Map()
-    if(missing.length){
-      const keys=await pages(()=>db.from('scalency_product_keys').select('product_id,sku').in('product_id',missing).order('sku'))
-      for(const row of keys){const values=aliases.get(row.product_id)||[];values.push(row.sku);aliases.set(row.product_id,values)}
-    }
-    products.push(...rows.map(p=>({...attachObservations(p,observations),policy,pricing:pricing?.pricing,supplier_sku:p.supplier_sku||(aliases.get(p.id)?.length===1?aliases.get(p.id)[0]:null),uses:counts.get(p.id)||0})))
-  }
-  return products
-}
 
 async function priorWork(db,account){
   const results=await Promise.all([
-    pages(()=>db.from('shein_preparations').select('id,product_id,sku').eq('account',account).order('id')),
+    pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,submitted_at').eq('account',account).order('id')),
     pages(()=>db.from('listing_drafts').select('catalog_product_id,sku:fields->>sku').eq('fields->>account_id',account).order('id')),
     pages(()=>db.from('scalency_posted_catalog').select('product_id,sku').eq('account_id',account).order('id')),
     pages(()=>db.from('scalency_records').select('sku:payload->refs->>sku').eq('kind','jobs').eq('account',account).eq('payload->>type','publish').in('payload->>status',activeJobs).order('remote_id')),
@@ -95,9 +64,29 @@ export function allocationPool(products,previous,size,now=Date.now()){
   return {pool:ranked,skipped,stale,reasons,skip}
 }
 
-export function allocationSlot(key,index){
-  const h=createHash('sha256').update(key+'|'+index).digest('hex')
-  return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32)
+function orderSlots(command,key,count,byId){
+  return Array.from({length:count},(_,i)=>{
+    const parent=command.replaces?.[i],root=parent||allocationSlot(key,i)
+    let id=root
+    for(let child=replacementId(id);byId.has(child);child=replacementId(id))id=child
+    return {row:byId.get(id),id:parent&&id===root&&!byId.has(root)?replacementId(root):id}
+  })
+}
+function selectedSlots(order,key,rows){
+  const slots=orderSlots(order,key,order.quantity,new Map(rows.map(r=>[r.id,r])))
+  return order.result?.slot_indices?order.result.slot_indices.map(i=>slots[i]):slots.slice(0,order.result?.effective??order.quantity)
+}
+
+async function currentOrderResult(db,entry){
+  const {account,result}=entry.value
+  const rows=await pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,submitted_at').eq('account',account).order('id'))
+  const slots=selectedSlots(entry.value,entry.id,rows)
+  const pending=slots.map(s=>s.row).filter(r=>r&&!r.submitted_at)
+  const checks=await preparationEligibility(db,pending)
+  const assigned=slots.filter(({row})=>row&&(row.submitted_at||checks.has(row)&&!checks.get(row).reason)).length
+  const missing=slots.length-assigned
+  if(result.assigned===assigned&&result.missing===missing)return result
+  return {...result,assigned,missing}
 }
 
 export async function allocationTasks(db,account,id){
@@ -105,18 +94,31 @@ export async function allocationTasks(db,account,id){
   const key=prefix+id
   const order=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value
   if(!order||order.account!==account)throw new AppError('Cette répartition est introuvable pour ce compte.',404)
-  return Array.from({length:order.result?.effective??order.quantity},(_,i)=>allocationSlot(key,i))
+  const rows=await pages(()=>db.from('shein_preparations').select('id').eq('account',account).order('id'))
+  return selectedSlots(order,key,rows).map(s=>s.id)
 }
 
 async function fill(db,command,key,candidates,budget=null){
   const {account,owner,size,quantity}=command
   const previous=await priorWork(db,account)
-  const present=new Set(previous.map(p=>p.id).filter(Boolean))
-  const ids=Array.from({length:quantity},(_,i)=>allocationSlot(key,i))
-  const existing=ids.filter(id=>present.has(id)).length
-  const effective=budget===null?quantity:Math.max(existing,Math.min(command.result?.effective??quantity,existing+budget))
+  const byProduct=new Map(candidates.map(p=>[p.id,p]))
+  const slots=rows=>orderSlots(command,key,quantity,new Map(rows.filter(r=>r.id).map(r=>[r.id,r])))
+  const valid=s=>s.row&&(s.row.submitted_at||!assessPreparation(s.row,byProduct).reason)
+  const initial=slots(previous)
+  const indices=command.result?.slot_indices??Array.from({length:command.result?.effective??quantity},(_,i)=>i)
+  const invalid=indices.filter(i=>initial[i].row&&!valid(initial[i]))
+  const replaceable=await replaceablePreparations(db,invalid.map(i=>initial[i].row))
+  const held=new Set(invalid.filter(i=>!replaceable.has(initial[i].id)||assessPreparation(initial[i].row,byProduct).awaitingCheck))
+  const occupied=indices.filter(i=>valid(initial[i])||held.has(i))
+  const open=indices.filter(i=>!valid(initial[i])&&!held.has(i))
+  const chosen=budget===null?indices:[...occupied,...open.slice(0,budget)].sort((a,b)=>a-b)
+  const effective=chosen.length
   const {pool,skipped,stale,reasons,skip}=allocationPool(candidates,previous,size)
-  const remaining=ids.slice(0,effective).filter(id=>!present.has(id))
+  const remaining=chosen.filter(i=>!valid(initial[i])&&!held.has(i)).map(i=>initial[i].row?replacementId(initial[i].id):initial[i].id)
+  for(const i of held){
+    const row=initial[i].row,p=byProduct.get(row.product_id)
+    if(p&&assessPreparation(row,byProduct).reason==='unverified'&&!stale.includes(p))stale.push(p)
+  }
   while(remaining.length&&pool.length&&(!command.day||command.day===todayInParis())){
     const next=pool.splice(0,Math.min(remaining.length,pool.length,8))
     const allowed=await Promise.all(next.map(({product})=>reserveTrial(db,product,account,(product.policy?.rules||ruleDefaults).testAccounts)))
@@ -139,13 +141,12 @@ async function fill(db,command,key,candidates,budget=null){
     }
   }
   // Another request may have finished the last slots while this one was inserting.
-  let assigned=0
-  for(let i=0;i<ids.length;i+=75){
-    assigned+=check(await db.from('shein_preparations').select('id').in('id',ids.slice(i,i+75))).length
-  }
+  const final=slots(await pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,submitted_at').eq('account',account).order('id')))
+  const assigned=chosen.filter(i=>valid(final[i])).length
   let refreshing=0,refresh_failed=false
   const closed=command.day&&command.day!==todayInParis()
-  const target=closed?assigned:Math.max(assigned,effective)
+  const kept=closed?chosen.filter(i=>valid(final[i])):chosen
+  const target=kept.length
   if(assigned<target&&stale.length){
     try{
       const latest=new Date(Date.now()-10*60000).toISOString()
@@ -161,12 +162,13 @@ async function fill(db,command,key,candidates,budget=null){
       }
     }catch{refresh_failed=true}
   }
-  return {account,assigned,missing:target-assigned,quantity,...(command.day?{effective:target}:{}),skipped,reasons:target>assigned?reasons:{},catalog_count:candidates.length,refreshing,refresh_failed}
+  return {account,assigned,missing:target-assigned,quantity,...(command.day?{effective:target}:{}),...(held.size&&!closed?{held:held.size}:{}),
+    ...(kept.some((n,i)=>n!==i)?{slot_indices:kept}:{}),skipped,reasons:target>assigned?reasons:{},catalog_count:candidates.length,refreshing,refresh_failed}
 }
 
 async function runOrder(db,entry,products){
   const command=entry.value
-  if(command.status==='completed')return command.result
+  if(command.status==='completed')return currentOrderResult(db,entry)
   let budget=null
   if(command.day){
     if(command.day!==todayInParis())budget=0
@@ -175,7 +177,7 @@ async function runOrder(db,entry,products){
       budget=(await accountDay(db,inputs,command.account,command.sequence)).needed
     }
   }
-  const result=await fill(db,command,entry.id,budget===0?[]:(products??await catalogCandidates(db)),budget)
+  const result=await fill(db,command,entry.id,products??await catalogCandidates(db),budget)
   const value={...command,status:result.missing?'pending':'completed',result,attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').update({value}).eq('id',entry.id).eq('value->>status','pending'))
   return result
@@ -222,7 +224,10 @@ export async function distributeToday(db,user,body){
       if(!plan.needed)return {account,quantity:0,effective:0,assigned:0,missing:0,lot:null}
       const size=plan.size||String(row.size||'').trim()
       if(!size||size.length>80||/[\x00-\x1f]/.test(size))return {account,error:'Renseigne la taille de ce compte.'}
-      return {entry:{id,value:{account,owner:user.id,size,sequence:plan.sequence,day,quantity:Math.min(250,plan.needed),status:'pending',attempt:new Date().toISOString()}}}
+      const quantity=Math.min(250,plan.needed)
+      const reserved=new Set(inputs.orders.filter(o=>o.value.account===account&&o.value.status==='pending').flatMap(o=>o.value.replaces||[]))
+      const replaces=(inputs.blockedTasks.get(account)||[]).filter(id=>!reserved.has(id)).slice(0,quantity)
+      return {entry:{id,value:{account,owner:user.id,size,sequence:plan.sequence,day,quantity,replaces,status:'pending',attempt:new Date().toISOString()}}}
     }))
     for(const result of part){if(result.entry)commands.push(result.entry);else results.set(result.account,result)}
   }
@@ -244,7 +249,7 @@ export async function distributeToday(db,user,body){
       if(entry.value.status==='pending'&&Date.now()<until){
         products??=await catalogCandidates(db)
         result=await runOrder(db,entry,products)
-      }
+      }else if(entry.value.status==='completed')result=await currentOrderResult(db,entry)
       results.set(account,{...result,account,lot})
     }
   }
@@ -283,16 +288,22 @@ export async function allocatePreparations(db,user,goals){
     else check(await db.from('scalency_settings').update({value:{...order.value,attempt:new Date().toISOString()}}).eq('id',order.id).eq('value->>status','pending'))
   }
   for(const g of legacy.filter(g=>allowed.has(g.account))){
-    const [work,setting]=await Promise.all([
+    const [work,pending,setting]=await Promise.all([
       pages(()=>db.from('shein_work_in_progress').select('item').eq('account',g.account).order('item')),
+      pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label').eq('account',g.account).is('submitted_at',null).order('id')),
       db.from('scalency_settings').select('value').eq('id','listing-size:'+g.account).maybeSingle().then(check),
     ])
-    const quantity=Math.min(g.outstanding,Math.max(0,g.target-work.length)),size=setting?.value?.size
-    const key=['legacy',g.account,g.target,...work.map(w=>w.item)].join('|')
-    const result=quantity&&size?await fill(db,{...g,owner:g.owner_id,quantity:Math.min(quantity,32),size},key,products):{account:g.account,assigned:0}
+    const active=await activePreparationRows(db,pending),liveIds=new Set(active.map(t=>t.id)),byId=new Map(products.map(p=>[p.id,p]))
+    const invalid=active.filter(t=>{const assessment=assessPreparation(t,byId);return assessment.reason&&!assessment.awaitingCheck})
+    const replaceable=await replaceablePreparations(db,invalid)
+    const ignored=new Set(pending.filter(t=>!liveIds.has(t.id)||replaceable.has(t.id)).map(t=>'draft:'+t.id))
+    const current=work.filter(row=>!ignored.has(row.item))
+    const quantity=Math.min(g.outstanding,Math.max(0,g.target-current.length)),size=setting?.value?.size
+    const key=['legacy',g.account,g.target,...current.map(w=>w.item)].join('|')
+    const result=quantity&&size?await fill(db,{...g,owner:g.owner_id,quantity:Math.min(quantity,32),size,replaces:[...replaceable]},key,products):{account:g.account,assigned:0}
     result.missing=quantity-result.assigned
     check(await db.from('shein_preparation_goals').update({outstanding:result.missing}).eq('account',g.account).eq('outstanding',g.outstanding).eq('target',g.target))
-    report.push({...result,total:work.length+result.assigned})
+    report.push({...result,total:current.length+result.assigned})
   }
   return report
 }

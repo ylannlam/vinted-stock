@@ -1,0 +1,27 @@
+const types={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'}
+
+export function accountGenerationPrompt(resources={}){
+  const front=String(resources.front||'').trim(),back=String(resources.back||'').trim()
+  if(!front&&!back)return ''
+  return [
+    'Génère les photos demandées ci-dessous avec les images jointes.',
+    'Le fichier dont le nom contient « -fond » est le fond de référence du compte. Les fichiers « -robe » montrent le vêtement à reproduire.',
+    front&&'Consigne du compte — vue de face\n'+front,
+    back&&'Consigne du compte — vue de dos\n'+back,
+  ].filter(Boolean).join('\n\n')
+}
+
+export async function photoFile(blob){
+  if(!blob?.size)throw Error('Image vide.')
+  const type=blob.type.toLowerCase().split(';')[0]
+  if(types[type])return {blob,ext:types[type]}
+  if(!['image/avif','image/bmp','image/heic','image/heif'].includes(type))throw Error('Format d’image illisible.')
+  const bitmap=await createImageBitmap(blob)
+  try{
+    const canvas=document.createElement('canvas')
+    canvas.width=bitmap.width;canvas.height=bitmap.height
+    canvas.getContext('2d').drawImage(bitmap,0,0)
+    const converted=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Conversion impossible.')),'image/png'))
+    return {blob:converted,ext:'png'}
+  }finally{bitmap.close()}
+}

@@ -2,10 +2,10 @@ import {useEffect,useRef,useState} from 'react'
 import {catalogRequest,uploadListingPhoto} from '../lib/api'
 import {safeUrl} from '../lib/fulfillment'
 import {variantForSize} from '../lib/library'
+import {supplierPriceIntervalHours} from '../lib/sheinRules'
 import {awaitPriceCheck} from '../lib/preparationPriceCheck'
 import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
-import PreparationPhotoFolder from './PreparationPhotoFolder'
 import PhotoRobot from './PhotoRobot'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {preparationLink} from './PreparationGoals'
@@ -17,6 +17,7 @@ const getTaskResources=id=>get('task-resources',{id})
 const post=(action,body)=>catalogRequest('POST',{...body,action})
 const requestPriceCheck=id=>post('task-recheck',{id})
 const readPriceCheck=reference=>get('collection-status',{reference})
+const trayKey=row=>JSON.stringify([row.id,row.sku,row.size_label])
 const draftStatus={ready:'Brouillon prêt',review:'Brouillon à compléter',error:'Rédaction à reprendre',running:'Rédaction en cours',interrupted:'Rédaction interrompue',absent:'Brouillon supprimé',transferred:'Transmis'}
 const imageOf=p=>safeUrl(p?.photo_url)||safeUrl(p?.first_photo)||safeUrl(p?.photos?.[0])
 const fileWord=n=>n+' photo'+(n>1?'s':'')
@@ -24,7 +25,7 @@ function sizeState(p,size){
   const v=variantForSize(p,size)
   if(v?.availability==='unavailable')return 'Cette taille est épuisée.'
   const time=Date.parse(p?.last_checked_at)
-  if(v?.availability!=='available'||!Number.isFinite(time)||Date.now()-time>36000000||['blocked','failed'].includes(p?.collection_status))return 'La disponibilité de cette taille doit être revérifiée.'
+  if(v?.availability!=='available'||!Number.isFinite(time)||Date.now()-time>supplierPriceIntervalHours*3600000||['blocked','failed'].includes(p?.collection_status))return 'La disponibilité de cette taille doit être revérifiée.'
   return ''
 }
 
@@ -55,7 +56,7 @@ function AccountResources({id}){
     {resources.front&&<><h4>Vue de face</h4><p>{resources.front}</p></>}{resources.back&&<><h4>Vue de dos</h4><p>{resources.back}</p></>}
     {!resources.front&&!resources.back&&!resources.background&&<p>Aucun fond ou prompt enregistré pour ce compte.</p>}</>}</details>
 }
-function Task({row,login,tray,onLock,onSaved,onNext,watchSince,priceRevision}){
+function Task({row,login,tray,onLock,onSaved,onNext,watchSince,priceRevision,onPriceChecked,retained}){
   const [info,setInfo]=useState(null),[loadError,setLoadError]=useState(''),[revision,setRevision]=useState(0),[receipt,setReceipt]=useState(null)
   const [price,setPrice]=useState(tray.price??''),[busy,setBusy]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState('')
   const [importing,setImporting]=useState(false),[checkMessage,setCheckMessage]=useState('')
@@ -86,17 +87,28 @@ function Task({row,login,tray,onLock,onSaved,onNext,watchSince,priceRevision}){
     manualCheck.current=control;setError('')
     try{await awaitPriceCheck(row.id,requestPriceCheck,readPriceCheck,control.signal,setCheckMessage)}
     catch(e){if(live.current&&e.name!=='AbortError')setError(e.message)}
-    finally{manualCheck.current=null;if(live.current){setCheckMessage('');setRevision(n=>n+1)}}
+    finally{manualCheck.current=null;if(live.current){setCheckMessage('');onPriceChecked()}}
   }
   async function finish(e){
     e?.preventDefault()
     if(locked.current||importing)return
+    if(!row.submitted_at&&!receipt&&(retained||!info||info.rule_reason||info.rule_warning||sizeState(info.product,row.size_label)))return
     locked.current=true;setBusy(true);onLock(true);setError('')
     try{
       let photos=[]
       if(!row.submitted_at&&!receipt){
         const entries=items.current.slice()
         if(!entries.length)throw Error('Ajoute au moins une photo.')
+        setPhase('Contrôle du prix SHEIN…')
+        const fresh=await get('task',{id:row.id,resources:'lazy'})
+        if(fresh.sku!==row.sku||fresh.size!==row.size_label)throw Error('Cette attribution a changé. Les photos restent dans la fiche ouverte.')
+        setInfo(fresh)
+        if(fresh.draft){setReceipt(fresh.draft);onPriceChecked();return}
+        const reason=fresh.rule_warning||fresh.rule_reason||sizeState(fresh.product,row.size_label)
+        if(reason||!(fresh.verified_purchase_price>0)){
+          onPriceChecked()
+          throw Error(reason||'Le prix SHEIN pour cette taille reste à confirmer.')
+        }
         let cursor=0,count=entries.filter(a=>a.upload).length
         const update=()=>{if(live.current)setPhase('Envoi des photos · '+count+' / '+entries.length)}
         update()
@@ -125,10 +137,10 @@ function Task({row,login,tray,onLock,onSaved,onNext,watchSince,priceRevision}){
     <header className="sh-product">{cover&&<a href={cover} target="_blank" rel="noreferrer"><img src={cover} alt="" referrerPolicy="no-referrer"/></a>}
       <div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
     {loadError&&<p role="alert">{loadError}</p>}
+    {retained&&<p className="sh-warning" role="status">Cette robe est sortie de la file. Tes photos restent dans cette fiche ouverte.</p>}
     {info.rule_warning&&<p className="sh-warning" role="status">Contrôle SHEIN pour la taille {row.size_label} · {info.rule_warning}</p>}
     {!!info.measure_conflicts?.length&&<details className="sh-warning"><summary>Mesures contradictoires pour cette taille · écartées de la bio</summary>
       {info.measure_conflicts.map(m=><p key={m.name}>{m.name} · {m.values.join(' / ')}</p>)}</details>}
-    {!row.submitted_at&&!receipt&&<PreparationPhotoFolder id={row.id} login={login} sku={row.sku} size={row.size_label} photos={refs} getResources={getTaskResources}/>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form className="sh-editor" onSubmit={finish}>
       <PreparationPhotos items={items} change={change} disabled={busy} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
@@ -137,7 +149,7 @@ function Task({row,login,tray,onLock,onSaved,onNext,watchSince,priceRevision}){
         <button type="button" disabled={busy} onClick={recheck}>Revérifier cette fiche sur SHEIN</button>}</div>}
       <div className="sh-save"><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} disabled={busy}
         onChange={e=>{tray.price=e.target.value;setPrice(e.target.value)}}/></label>
-        <button className="sh-primary" disabled={busy||importing||!!warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et rédiger l’annonce'}</button></div>
+        <button className="sh-primary" disabled={busy||importing||retained||!!warning||!!info.rule_reason||!!info.rule_warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et rédiger l’annonce'}</button></div>
     </form>}
     {error&&<p role="alert">{error}</p>}
     <details className="sh-source"><summary>Photos SHEIN <span>{refs.length}</span></summary>
@@ -152,7 +164,7 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
   const [account,setAccount]=useState(initialAccount||stored),[order,setOrder]=useState(initialOrder),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
   const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const [mobileList,setMobileList]=useState(false),[notice,setNotice]=useState('')
-  const [priceRevisions,setPriceRevisions]=useState({})
+  const focus=useRef(null)
   useEffect(()=>{
     function guard(event){
       if(event.defaultPrevented||!acceptsPhotoDrag(event.dataTransfer))return
@@ -173,6 +185,18 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
     return ()=>{current=false}
   },[account,order,!!pendingLot])
   const activeCheck=order&&lotCheck?.order===order&&lotCheck?.account===account?lotCheck:null
+  const waiting=stage==='pending'&&(list?.blocked>0||!!order&&list?.order?.assigned<list?.order?.requested)
+  useEffect(()=>{
+    let timer
+    function refresh(){
+      clearTimeout(timer)
+      if(!document.hidden)timer=setTimeout(()=>setRevision(n=>n+1),100)
+    }
+    document.addEventListener('visibilitychange',refresh)
+    window.addEventListener('focus',refresh)
+    const interval=stage==='pending'?setInterval(refresh,waiting?20000:60000):null
+    return ()=>{clearInterval(interval);clearTimeout(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('focus',refresh)}
+  },[stage,waiting])
   useEffect(()=>{if(initialAccount){setAccount(initialAccount);setOrder(initialOrder);setId('');setStage('pending');setPage(0)}},[initialAccount,initialOrder])
   useEffect(()=>{
     let live=true;setError('')
@@ -186,8 +210,16 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
   },[account,order,page,stage,revision,setStored])
   const active=list?.account,group=list?.groups.find(a=>a.remote_id===active),login=group?.login||active
   const loaded=list&&list.requestAccount===account&&list.requestOrder===order&&list.stage===stage&&list.page===page
-  const rows=loaded?list.rows:[],row=rows.find(r=>r.id===id)||rows[0]
-  if(row&&!trays.current.has(row.id))trays.current.set(row.id,{files:[]})
+  const rows=loaded?list.rows:[]
+  const scope=JSON.stringify([active,account,order,stage,page])
+  const last=focus.current?.scope===scope?focus.current.row:null,previousTray=last&&trays.current.get(trayKey(last))
+  const retained=!!(loaded&&stage==='pending'&&previousTray&&(busy||previousTray.files.length||previousTray.price!=null)&&
+    !rows.some(r=>trayKey(r)===trayKey(last)))
+  const row=retained?last:rows.find(r=>r.id===id)||rows[0]
+  if(row){
+    focus.current={scope,row}
+    if(!trays.current.has(trayKey(row)))trays.current.set(trayKey(row),{files:[]})
+  }else if(loaded)focus.current=null
   function chooseAccount(value){if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
   function chooseStage(value){setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
@@ -199,21 +231,23 @@ export default function SheinPreparations({initialAccount='',initialOrder=''}){
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
     {order&&<div className="sh-lot"><span><strong>Articles de cette répartition</strong>{loaded&&list.order&&' · '+list.order.assigned+' sur '+list.order.requested+' attribués'}</span><a href={preparationLink(account)} onClick={()=>chooseAccount(account)}>Voir toute la file</a></div>}
-    {stage==='pending'&&loaded&&rows.length>0&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} requestPriceCheck={requestPriceCheck} readPriceCheck={readPriceCheck}
-      onTaskChecked={id=>setPriceRevisions(old=>({...old,[id]:(old[id]||0)+1}))}/>}
+    {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} requestPriceCheck={requestPriceCheck} readPriceCheck={readPriceCheck}
+      onTaskChecked={()=>setRevision(n=>n+1)}/>}
     {activeCheck?.error&&<p role="status">{activeCheck.error}</p>}
     {!!Object.keys(activeCheck?.watching||{}).length&&stage==='pending'&&<p role="status" className="text-sm">Contrôle anticipé demandé pour les prix du lot à actualiser.</p>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
-    {loaded&&!rows.length&&<div className="sh-empty"><h2>{group?(stage==='pending'?(order?(list.order?.assigned<list.order?.requested?'Le robot recherche les articles restants.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
+    {loaded&&stage==='pending'&&list.blocked>0&&<p className="sh-notice" role="status">{list.blocked} {list.blocked>1?'articles hors de la file':'article hors de la file'} · critères SHEIN non remplis ou prix à confirmer.</p>}
+    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'La répartition attend des articles éligibles.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
-    {!!rows.length&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
+    {row&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
       <div className="sh-queue-head"><h2>{stage==='pending'?'File du compte':'Articles traités'}</h2><span>{list.total}</span>
         <button type="button" className="sh-mobile-toggle" aria-expanded={mobileList} onClick={()=>setMobileList(!mobileList)}>{mobileList?'Fermer':'Changer d’article'}</button></div>
       <div className="sh-queue-body">{rows.map(r=><button type="button" key={r.id} disabled={busy} className="sh-queue-item" aria-pressed={r.id===row.id}
-        onClick={()=>{setId(r.id);setMobileList(false);setNotice('')}}>
+        onClick={()=>{focus.current=null;setId(r.id);setMobileList(false);setNotice('')}}>
         {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
         <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
-    </aside><Task key={row.id} row={row} login={login} watchSince={activeCheck?.watching?.[row.id]} priceRevision={priceRevisions[row.id]} tray={trays.current.get(row.id)} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
+    </aside><Task key={trayKey(row)} row={row} login={login} watchSince={activeCheck?.watching?.[row.id]} priceRevision={revision} onPriceChecked={()=>setRevision(n=>n+1)}
+      tray={trays.current.get(trayKey(row))} retained={retained} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
   </main>
 }

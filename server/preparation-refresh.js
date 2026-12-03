@@ -26,7 +26,7 @@ export async function refreshPreparationLot(db,account,lot,user){
     const tasks=checked(await db.from('shein_preparations').select('id,product_id,sku,size_label')
       .eq('account',account).in('id',ids.slice(i,i+60)).is('submitted_at',null))
     if(!tasks.length)continue
-    const products=checked(await db.from('catalog_product_summary').select('id,supplier_id,supplier_sku,supplier_url,color,sizes,last_checked_at,collection_status,price_scope')
+    const products=checked(await db.from('scalency_product_library').select('id,supplier_id,supplier_sku,supplier_url,title,category,color,sizes,last_checked_at,collection_status,price_scope')
       .in('id',[...new Set(tasks.map(t=>t.product_id))]))
     const candidates=lotRefreshCandidates(tasks,products,policy)
     if(!candidates.length)continue

@@ -11,9 +11,12 @@ test('la tâche demande le bon produit puis valide le prix de L et les comparais
     price:9,sizes:[variant('38 (M)',18),variant('40/42 (L)',null)]}
   const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
     const u=new URL(url),table=u.pathname.split('/').pop()
-    if(table==='shein_preparations')return Response.json(task)
+    if(table==='shein_preparations')return Response.json(u.searchParams.get('id')?.startsWith('eq.')?task:[])
     if(table==='catalog_product_summary')return Response.json(product)
+    if(table==='catalog_products'||table==='scalency_product_library')return Response.json([product])
+    if(table==='catalog_sku_links')return Response.json([])
     if(table==='catalog_product_meta'||table==='catalog_settings')return Response.json(null)
+    if(table==='scalency_settings'&&u.searchParams.get('id')==='like.supplier-catalog-entry:%')return Response.json([{id:'supplier-catalog-entry:product:'+product.supplier_id}])
     if(table==='catalog_observations'||table==='scalency_settings')return Response.json(u.searchParams.get('id')?.startsWith('eq.')?null:[])
     assert.equal(table,'library_add_references')
     const [ref]=JSON.parse(init.body).p_refs
@@ -36,8 +39,10 @@ test('du dépôt au brouillon relu, la tâche fixe le SKU, le coloris et les mes
   const old=vars.map(k=>process.env[k]);vars.forEach(k=>{process.env[k]='fixture'})
   t.after(()=>vars.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i]}))
   const id='22222222-2222-4222-8222-222222222222',owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'
-  const product={id:'11111111-1111-4111-8111-111111111111',color:'Noir',title:'Body noir',supplier_sku:'SZFIXTURE',sizes:[
-    {size:'36 (S)',measures:[{name:'Buste',value:'81 cm'}]},{size:'40/42 (L)',measures:[{name:'Buste',value:'98 cm'}]}],
+  const at=new Date().toISOString()
+  const observed={availability:'available',currency:'EUR',price:24,price_observed_at:at}
+  const product={id:'11111111-1111-4111-8111-111111111111',supplier_id:'4321',color:'Noir',title:'Body noir',category:'body',supplier_sku:'SZFIXTURE',collection_status:'completed',last_checked_at:at,sizes:[
+    {...observed,size:'36 (S)',measures:[{name:'Buste',value:'81 cm'}]},{...observed,size:'40/42 (L)',measures:[{name:'Buste',value:'98 cm'}]}],
     details:[{name:'Mesures du vêtement',value:'cm'},{name:'Taille (FR) · Taille · Longueur',value:'40/42 · L · 74 cm'}]}
   const task={id,owner_id:owner,account:'vt-3',sku:product.supplier_sku,size_label:'L',product_id:product.id}
   const path=owner+'/'+id+'.png',photo={path,type:'image/png',size:4}
@@ -55,7 +60,9 @@ test('du dépôt au brouillon relu, la tâche fixe le SKU, le coloris et les mes
   const client=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
     const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop(),method=init.method
     if(table==='vinted_accounts')return json([],{headers:{'content-range':'*/0'}})
-    if(table==='shein_preparations')return json(task)
+    if(table==='shein_preparations')return json(q.has('id')&&q.get('id').startsWith('eq.')?task:[])
+    if(table==='catalog_products'||table==='scalency_product_library')return json([product])
+    if(table==='catalog_sku_links')return json([])
     if(table==='catalog_product_summary'){assert.equal(q.get('id'),'eq.'+task.product_id);return json(product)}
     if(table==='catalog_settings'||table==='catalog_product_meta')return json(null)
     if(table==='shein_preparation_uploads')return json([{path}])
@@ -63,6 +70,7 @@ test('du dépôt au brouillon relu, la tâche fixe le SKU, le coloris et les mes
     if(table==='listing_settings')return json([])
     if(table==='scalency_settings'){
       const id=q.get('id')||''
+      if(id==='like.supplier-catalog-entry:%')return json([{id:'supplier-catalog-entry:product:'+product.supplier_id}])
       if(id==='eq.category-options-fr:1835')return json({value:{at:new Date().toISOString(),options:{catalog:{id:1835,title:'Bodies'},conditions:[{id:2,title:'Très bon état'}],size_groups:[{sizes:[{id:5,title:'L'}]}],package_sizes:[{id:1,title:'Petit'}],attributes:[]}}})
       return json(id.startsWith('eq.')?null:[])
     }
@@ -80,6 +88,11 @@ test('du dépôt au brouillon relu, la tâche fixe le SKU, le coloris et les mes
   }}})
   const db={from:client.from.bind(client),rpc:client.rpc.bind(client),storage:{from:()=>({info:async()=>({data:{contentType:photo.type,size:photo.size}}),download:async()=>({data:new Blob(['demo'],{type:photo.type})})})}}
   const submit=()=>taskAction(db,{headers:{}},{action:'task-submit',id,price:'42.90',photos:[photo],sku:'OTHER',size:'S',measures:[{name:'Fausse',value:'500 cm'}]})
+  const originalPrice=product.sizes[1].price
+  product.category='robe';product.sizes[1].price=25.01
+  await assert.rejects(submit(),/Préparation en pause.*25/)
+  assert.equal(submits,0);assert.equal(ai,0)
+  product.category='body';product.sizes[1].price=originalPrice
   const result=await submit()
   assert.equal(result.status,'review',JSON.stringify(result));assert.ok(result.missing.includes('Marque du compte'))
   assert.match(result.description,/Buste 98 cm, Longueur 74 cm/);assert.doesNotMatch(result.description,/81 cm|500 cm/)

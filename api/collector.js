@@ -4,6 +4,7 @@ import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
 import { authorizeCollector, newCollectorToken, validateCollection, preserveSizeReadings, preserveGallery, resumeOpenCollection, retryCollections } from '../server/collector.js'
 import {recordCollection,requestPriceCheck} from '../server/shein-quotes.js'
+import {queueDuePriceChecks,recordNextPriceCheck} from '../server/shein-price-cadence.js'
 import { collectionReferences } from '../src/lib/collector.js'
 import {importSheinOrder} from '../server/shein-orders.js'
 import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from '../server/shein-assistant.js'
@@ -11,6 +12,16 @@ import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from 
 export const config={maxDuration:30}
 const check=error=>{if(error)throw error}
 let retryManualClaimAt=0
+let priceSweep=null,nextPriceSweep=0
+async function maintainPriceQueue(db){
+  if(Date.now()<nextPriceSweep)return
+  if(!priceSweep){
+    priceSweep=queueDuePriceChecks(db).catch(error=>{
+      console.warn('Vérification périodique SHEIN à reprendre au prochain passage.',error.code||'database')
+    }).finally(()=>{nextPriceSweep=Date.now()+60000;priceSweep=null})
+  }
+  await priceSweep
+}
 async function claimQueued(db,id){
   if(Date.now()>=retryManualClaimAt){
     const first=await db.rpc('claim_manual_catalog_collection',{p_device:id})
@@ -42,7 +53,9 @@ export default async function handler(req,res) {
       }
       if(body.action==='claim') {
         if(!device.enabled)return res.json({paused:true,job:null})
-        if(body.queued_only===true){
+        if(body.queued_only!==true){
+          await maintainPriceQueue(db)
+        }else{
           const waiting=await db.from('catalog_collection_jobs').select('id').eq('status','queued').limit(1)
           check(waiting.error)
           if(!waiting.data.length)return res.json({paused:false,job:null})
@@ -99,6 +112,7 @@ export default async function handler(req,res) {
         message=messages[body.code]||'Cet article n’a pas pu être récupéré. Vérifie sa fiche puis relance-le.'
       }
       const r=await db.rpc('finish_catalog_collection',{p_job:job.id,p_device:device.id,p_lease:job.lease,p_result:result,p_failure:failure,p_message:message});check(r.error)
+      if(r.data&&result)await recordNextPriceCheck(db,r.data,result.observed_at)
       if(result?.sizes.some(s=>s.confirm_price))await requestPriceCheck(db,result,{user:device.created_by,confirmation:true})
       return res.json({saved:true,product_id:r.data})
     }

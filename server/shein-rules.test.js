@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
 import {checkVariant,ruleDefaults} from '../src/lib/sheinRules.js'
 import {recordCollection,attachObservations} from './shein-quotes.js'
-import {normalizeRules,reserveTrial} from './shein-rule-store.js'
-import {guardSupplierSend} from './shein-publication-guard.js'
+import {normalizeRules,readRules,reserveTrial} from './shein-rule-store.js'
+import {guardSupplierSend,inspectSupplier} from './shein-publication-guard.js'
 import {runLotEntry} from './scalency-lots.js'
 import {readSheinPage} from '../tools/shein-collector/extract.mjs'
 
@@ -13,11 +13,12 @@ const size=(name,price,at=stamp)=>({size:name,availability:'available',price,cur
 const product=(sizes,extra={})=>({id:'10000000-0000-4000-8000-000000000001',supplier_id:'111',supplier_sku:'SZ-1',title:'Robe bleue',color:'Bleu',collection_status:'completed',price_scope:'product',last_checked_at:stamp,observed_at:stamp,sizes,...extra})
 const record=(p,s)=>checkVariant(p,s,{now}).reason
 function database(){
- const settings=new Map(),observations=[],tasks=[],drafts=[]
+ const settings=new Map(),categories=new Map(),observations=[],tasks=[],drafts=[]
  const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
    const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop(),method=init.method
    const eq=k=>q.get(k)?.slice(3),body=init.body?JSON.parse(init.body):null
    if(table==='catalog_observations')return Response.json(observations)
+   if(table==='catalog_product_meta')return Response.json(categories.has(eq('product_id'))?{category:categories.get(eq('product_id'))}:null)
    if(table==='catalog_collection_jobs')return Response.json([{id:'recheck-already-queued'}])
    if(table==='shein_preparations'||table==='listing_drafts')return Response.json(table==='listing_drafts'?drafts:tasks)
    assert.equal(table,'scalency_settings')
@@ -40,8 +41,38 @@ function database(){
    const prefix=q.get('id').slice(5,-1)
    return Response.json([...settings.values()].filter(r=>r.id.startsWith(prefix)))
  }}})
- return {db,observations,tasks,drafts}
+ return {db,settings,categories,observations,tasks,drafts}
 }
+test('une robe à 25 € passe, sa taille à 25,01 € reste exclue du catalogue à la publication',async()=>{
+ const {db,settings,categories}=database(),p=product([size('M',25),size('40/42 (L)',25.01)],{price:9,title:'Modèle 102'})
+ categories.set(p.id,'robe')
+ const row={fields:{size_text:'L',sku:p.supplier_sku,price:'70.00'},photos:[]}
+ for(const stage of ['allocation','publication']){
+   assert.equal((await inspectSupplier(db,p,'M',70,stage)).price,25)
+   assert.equal((await inspectSupplier(db,p,'L',70,stage)).reason,'ceiling')
+ }
+ await assert.rejects(guardSupplierSend(db,row,{product:p}),/25,01 € pour un plafond de 25,00 €/)
+ settings.set('shein-distribution-rules-v1',{id:'shein-distribution-rules-v1',value:{allocationHours:10,publicationHours:8,maxCost:80,categories:{robe:{maxCost:40}}}})
+ assert.equal((await inspectSupplier(db,p,'L',70,'allocation')).reason,'ceiling')
+ const rules=(await readRules(db)).rules
+ assert.equal(rules.allocationHours,4);assert.equal(rules.publicationHours,4)
+ assert.equal(checkVariant({...p,category:'robe'},'M',{rules:{...rules,maxCost:24.50},now}).reason,'ceiling')
+ assert.equal(checkVariant({...p,category:'robe'},'M',{rules:{...rules,categories:{robe:{maxCost:24}}},now}).reason,'ceiling')
+ assert.equal(checkVariant({...p,title:'Robe du soir'},'L',{now}).reason,'ceiling')
+ categories.set(p.id,'jupe');await guardSupplierSend(db,row,{product:p})
+})
+test('une sélection de taille doit disposer d’un relevé de quatre heures au plus même sous un ancien réglage',()=>{
+ const before=hours=>new Date(now-hours*3600000).toISOString()
+ const p=product([size('M',21,before(4)),size('L',25,before(4))],{last_checked_at:before(4)})
+ const rules={...ruleDefaults,allocationHours:10,publicationHours:2}
+ assert.equal(checkVariant(p,'L',{now,rules}).price,25)
+ assert.equal(checkVariant(p,'L',{now,rules,stage:'publication'}).reason,'unverified')
+ p.sizes[0].price_observed_at=new Date(now-4*3600000-1).toISOString()
+ assert.equal(checkVariant(p,'L',{now,rules}).reason,'unverified')
+ assert.equal(normalizeRules({}).allocationHours,4)
+ assert.equal(normalizeRules({...ruleDefaults,allocationHours:10}).allocationHours,4)
+ assert.throws(()=>normalizeRules({...ruleDefaults,allocationHours:25}),/Valeur de règle invalide/)
+})
 test('5 € exactement passe, un centime au-delà bloque indépendamment la hausse et le surcoût de taille',()=>{
  const l=size('40/42 (L)',23);l.price_record={first:1800,at:stamp}
  const p=product([size('M',18),l,size('Curvy',5),{...size('S',7),availability:'unavailable'}])

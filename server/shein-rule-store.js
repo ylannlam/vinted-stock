@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {AppError} from './dotb.js'
 import {CATEGORIES} from '../src/lib/library.js'
-import {norm,ruleDefaults} from '../src/lib/sheinRules.js'
+import {norm,ruleDefaults,priceWindows} from '../src/lib/sheinRules.js'
 import {parisDay,validDay} from '../src/lib/publications.js'
 
 export const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -32,16 +32,18 @@ export function normalizeRules(raw={}){
     const entry=caps(value)
     if(entry.maxCost||entry.minCoefficient)categories[key]=entry
   }
-  const allocationHours=number(raw.allocationHours??10,1,24,true),publicationHours=number(raw.publicationHours??2,1,24,true)
+  const allocationHours=number(raw.allocationHours??ruleDefaults.allocationHours,1,24,true)
+  const publicationHours=number(raw.publicationHours??ruleDefaults.publicationHours,1,24,true)
   if(!allocationHours||!publicationHours||publicationHours>allocationHours)throw new AppError('Le relevé avant envoi doit être au moins aussi récent que pour la répartition.')
-  return {...caps(raw),allocationHours,publicationHours,testAccounts:number(raw.testAccounts,1,100,true),categories}
+  return {...caps(raw),...priceWindows({allocationHours,publicationHours}),testAccounts:number(raw.testAccounts,1,100,true),categories}
 }
 export async function readRules(db){
   const [settings,excluded]=await Promise.all([
     db.from(table).select('value').eq('id',policyId).maybeSingle().then(checked),
     allRows(()=>db.from(table).select('id,value').like('id',excludePrefix+'%').order('id'))
   ])
-  return {rules:{...ruleDefaults,...settings?.value},exclusions:excluded.map(row=>row.value).filter(e=>!e.until||e.until>=parisDay())}
+  const rules={...ruleDefaults,...settings?.value}
+  return {rules:{...rules,...priceWindows(rules)},exclusions:excluded.map(row=>row.value).filter(e=>!e.until||e.until>=parisDay())}
 }
 export async function saveRules(db,raw){
   const rules=normalizeRules(raw)

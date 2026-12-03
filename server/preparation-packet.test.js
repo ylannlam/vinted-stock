@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {listingFacts,measurementAssessment,withMeasures} from '../src/lib/library.js'
-import {accountGenerationPrompt,preparePhotoFolder} from '../src/lib/photoFolder.js'
+import {accountGenerationPrompt} from '../src/lib/photoRobot.js'
 import {collectionReceipt} from '../src/lib/collectionReceipt.js'
 import {ruleDefaults} from '../src/lib/sheinRules.js'
 import {lotRefreshCandidates,refreshPreparationLot} from './preparation-refresh.js'
@@ -47,7 +47,7 @@ test('la relecture anticipée cible le lot du compte et évite un doublon à la 
  let enqueues=0
  const db={from(table){
    let isOrder=false
-   const response=()=>({data:table==='shein_preparations'?[task]:table==='catalog_product_summary'?[ancient]:table==='catalog_collection_jobs'?(enqueues?[{reference_key:'product:42'}]:[]):[]})
+   const response=()=>({data:table==='shein_preparations'?[task]:table==='scalency_product_library'?[ancient]:table==='catalog_collection_jobs'?(enqueues?[{reference_key:'product:42'}]:[]):[]})
    const q={select(){return q},eq(k,v){if(v===lotKey)isOrder=true;return q},like(){return q},order(){return q},range(){return Promise.resolve(response())},in(){return q},is(){return q},gte(){return q},
      maybeSingle(){return Promise.resolve({data:isOrder?{value:{account:'a',quantity:1}}:null})},then(resolve,reject){return Promise.resolve(response()).then(resolve,reject)}}
    return q
@@ -71,27 +71,4 @@ test('le texte contient les consignes exactes du compte et seulement les vues co
  const text=accountGenerationPrompt({front,back})
  assert.ok(text.includes(front));assert.ok(text.indexOf(front)<text.indexOf(back));assert.match(text,/-fond/)
  assert.equal(accountGenerationPrompt({}), '');assert.doesNotMatch(accountGenerationPrompt({back}),/vue de face/i)
-})
-function memoryRoot(){
- const folders=new Map()
- const root={name:'Atelier',
-   async getDirectoryHandle(name,opts){
-     if(!folders.has(name)&&!opts?.create)throw new DOMException('absent','NotFoundError')
-     if(!folders.has(name))folders.set(name,new Map())
-     return {getFileHandle:async file=>({createWritable:async()=>({write:async data=>folders.get(name).set(file,data),close:async()=>{},abort:async()=>{}})})}
-   },async removeEntry(name){folders.delete(name)}}
- return {folders,root}
-}
-test('le dossier contient le fond, toute la galerie numérotée puis le prompt exact, même si les lectures finissent dans le désordre',async()=>{
- const {folders,root}=memoryRoot()
- const args={root,login:'alice',sku:'SZ/42',size:'L',background:'fond',photos:['face','dos'],prompt:'Consigne du compte',
- loadPhoto:async(url,i)=>{if(!i)await new Promise(r=>setTimeout(r,10));return new Blob([url],{type:'image/png'})}}
- const saved=await preparePhotoFolder(args),dir=folders.get(saved.name)
- assert.equal(saved.count,3);assert.match(saved.name,/alice - SZ-42 - L/)
- assert.deepEqual([...dir.keys()].sort(),['01-fond.png','02-robe.png','03-robe.png','prompt.txt'])
- assert.deepEqual(await Promise.all([...dir.keys()].sort().map(f=>dir.get(f).text())),['fond','face','dos',args.prompt])
- await assert.rejects(preparePhotoFolder({...args,loadPhoto:async(url,i)=>{if(i===2)throw Error('refus');return args.loadPhoto(url,i)}}),/Photo de la robe 2/)
- assert.deepEqual([...folders.keys()],[saved.name])
- await assert.rejects(preparePhotoFolder({...args,background:null}),/fond photo/)
- const extra=await preparePhotoFolder({...args,prompt:''});assert.equal(folders.get(extra.name).has('prompt.txt'),false)
 })

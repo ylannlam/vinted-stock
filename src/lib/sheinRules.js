@@ -1,7 +1,13 @@
 import {variantForSize,productCategory} from './library.js'
 import {parisDay} from './publications.js'
 
-export const ruleDefaults={allocationHours:10,publicationHours:2,testAccounts:2,maxCost:null,minCoefficient:null,categories:{}}
+export const supplierPriceIntervalHours=4
+export const dressPurchaseLimit=25
+export const ruleDefaults={allocationHours:supplierPriceIntervalHours,publicationHours:2,testAccounts:2,maxCost:null,minCoefficient:null,categories:{}}
+export function priceWindows(rules){
+  const allocationHours=Math.min(rules.allocationHours??ruleDefaults.allocationHours,supplierPriceIntervalHours)
+  return {allocationHours,publicationHours:Math.min(rules.publicationHours??ruleDefaults.publicationHours,allocationHours)}
+}
 export const reasonLabels={already:'Déjà utilisé sur le compte',unverified:'Prix ou fiche à revérifier',size:'Taille indisponible',history:'Hausse supérieure à 5 €',spread:'Écart entre tailles supérieur à 5 €',excluded:'Exclusion manuelle',ceiling:'Plafond d’achat dépassé',margin:'Coefficient insuffisant',trials:'Limite de comptes test atteinte'}
 export const norm=v=>String(v??'').trim().normalize('NFKC').toLocaleLowerCase('fr')
 const otherRange=/(?:^|[^a-z])(tall|curvy?|petite|maternity|plus size|curve)(?:$|[^a-z])/i
@@ -14,7 +20,8 @@ export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],sale
   const block=(reason,detail=reasonLabels[reason])=>({reason,detail})
   const sku=norm(product.supplier_sku),color=norm(product.color),day=parisDay(new Date(now))
   if(exclusions.some(e=>norm(e.sku)===sku&&(!e.color||norm(e.color)===color)&&(!e.until||e.until>=day)))return block('excluded')
-  const ttl=(stage==='publication'?rules.publicationHours:rules.allocationHours)*3600000
+  const windows=priceWindows(rules)
+  const ttl=(stage==='publication'?windows.publicationHours:windows.allocationHours)*3600000
   const fresh=t=>Number.isFinite(Date.parse(t))&&now-Date.parse(t)<=ttl&&Date.parse(t)<=now+60000
   if(!sku||!color||!fresh(product.last_checked_at)||!['completed','running','queued'].includes(product.collection_status))return block('unverified')
   const row=variantForSize(product,size)
@@ -27,10 +34,12 @@ export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],sale
   const valid=available.filter(s=>matches(s)&&quote(s)&&fresh(s.price_observed_at))
   const cheapest=valid.reduce((a,b)=>quote(a)<=quote(b)?a:b,row)
   if(current-quote(cheapest)>500)return block('spread',row.size+' à '+money(current)+' · '+cheapest.size+' à '+money(quote(cheapest)))
-  if(available.length!==valid.length)return block('unverified','Prix d’une autre taille disponible à confirmer')
-  const byCategory=rules.categories?.[productCategory(product)]||{}
-  const ceiling=moneyCents(byCategory.maxCost??rules.maxCost)
+  const category=productCategory(product),byCategory=rules.categories?.[category]||{}
+  const ceiling=category==='robe'
+    ?Math.min(dressPurchaseLimit*100,moneyCents(rules.maxCost)??Infinity,moneyCents(byCategory.maxCost)??Infinity)
+    :moneyCents(byCategory.maxCost??rules.maxCost)
   if(ceiling&&current>ceiling)return block('ceiling',money(current)+' pour un plafond de '+money(ceiling))
+  if(available.length!==valid.length)return block('unverified','Prix d’une autre taille disponible à confirmer')
   const min=byCategory.minCoefficient??rules.minCoefficient
   // The configurable coefficient has at most two decimals. Compare scaled integers at the exact threshold.
   if(min&&!moneyCents(salePrice))return block('margin','Prix de vente manquant pour vérifier le coefficient de '+min)

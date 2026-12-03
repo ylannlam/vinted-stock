@@ -27,4 +27,10 @@ if [[ "$priority" != t ]]; then
   [[ -f "$priority_file" ]] || priority_file=../../supabase/migrations/20261201235500_shein_manual_priority.sql
   psql_stock -f - < "$priority_file"
 fi
+cadence=$(psql_stock -Atc "select public.shein_refresh_due('00000000-0000-0000-0000-000000000001',now())=now()+interval '4 hours'")
+if [[ "$cadence" != t ]]; then
+  cadence_file=shein-cadence.sql
+  [[ -f "$cadence_file" ]] || cadence_file=../../supabase/migrations/20261203104500_shein_four_hour_prices.sql
+  psql_stock -f - < "$cadence_file"
+fi
 psql_stock -Atc "select case when public.shein_task_counts() is not null then 'Bibliothèque SHEIN activée.' end"

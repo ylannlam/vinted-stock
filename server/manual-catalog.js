@@ -63,7 +63,7 @@ async function matching(db,table,columns,column,values,order,bySku=false){
   return rows
 }
 
-export async function manualProductIds(db){
+async function manualReferences(db){
   const entries=await all(()=>db.from('scalency_settings').select('id').like('id',prefix+'%').order('id'))
   const keys=entries.map(r=>r.id.slice(prefix.length))
   const ids=keys.filter(k=>k.startsWith('product:')).map(k=>k.slice(8))
@@ -73,7 +73,8 @@ export async function manualProductIds(db){
     matching(db,'catalog_products','id,supplier_sku','supplier_sku',skus,['id'],true),
     matching(db,'catalog_sku_links','product_id,sku','sku',skus,['sku'],true),
   ])
-  const resolved=new Set(direct.map(p=>p.id))
+  const resolved=new Map(keys.map(key=>[key,null]))
+  for(const p of direct)resolved.set('product:'+p.supplier_id,p.id)
   const primary=new Map(),aliases=new Map()
   function add(map,sku,id){
     if(!id)return
@@ -85,9 +86,27 @@ export async function manualProductIds(db){
   for(const l of links)add(aliases,l.sku,l.product_id)
   for(const sku of skus){
     const candidates=primary.get(sku)||aliases.get(sku)
-    if(candidates?.size===1)resolved.add([...candidates][0])
+    if(candidates?.size===1)resolved.set('sku:'+sku,[...candidates][0])
+    else if(candidates?.size>1)resolved.delete('sku:'+sku)
   }
-  return [...resolved].sort()
+  return resolved
+}
+
+export async function manualProductIds(db){
+  return unique([...(await manualReferences(db)).values()]).sort()
+}
+
+// Inspect only explicit catalogue members. Keep unresolved SKU/link entries so a first
+// failed read can be retried alongside products that already have a catalogue row.
+export async function manualPriceCheckInputs(db,cutoff){
+  const refs=await manualReferences(db)
+  if(!refs.size)return {refs,products:[],jobs:[]}
+  const [products,jobs]=await Promise.all([
+    matching(db,'catalog_products','id,supplier_id,supplier_sku,supplier_url,last_checked_at','id',[...refs.values()],['id']),
+    all(()=>db.from('catalog_collection_jobs').select('id,reference_key,product_id,expected_sku,expected_supplier_id,status,created_at,finished_at')
+      .or('status.in.(queued,running),finished_at.gt.'+cutoff+',created_at.gt.'+cutoff).order('id')),
+  ])
+  return {refs,products,jobs}
 }
 
 const dedupe=(rows,key)=>[...new Map(rows.map(r=>[key(r),r])).values()]
