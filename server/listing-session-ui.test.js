@@ -96,7 +96,7 @@ test('several articles are written at the same time, then published by hand line
   await ui.act(()=>wait(1100))
   assert.ok([...s.rows.values()].every(r=>r.fields.price==='24.90'&&r.fields.size_text==='M'))
   assert.equal(s.calls.filter(c=>c.action==='generate').length,0,'automatic writing switched off')
-  await ui.click('Rédiger les 3 articles avec l’IA')
+  await ui.click('Rédiger les 3 articles localement')
   await ui.act(()=>wait(500))
   assert.equal(s.calls.filter(c=>c.action==='generate').length,3)
   assert.equal(s.live.max,3,'the three articles are written in parallel')
@@ -249,7 +249,7 @@ test('automatic and batch writing share three slots and stop on quota errors',as
  try{
   await ui.act(async()=>ui.root.render(ui.React.createElement(ui.Session,{request,upload:s.upload,account,meta,onBack(){},onOpenDraft(){}})))
   await ui.act(()=>wait(20));assert.equal(attempts,3)
-  await ui.click('Rédiger les 7 articles avec l’IA')
+  await ui.click('Rédiger les 7 articles localement')
   await ui.act(()=>wait(20));assert.equal(attempts,3,'batch waits for the existing automatic writes')
   await ui.act(async()=>{releases.splice(0).forEach(resolve=>resolve());await wait(50)})
   await ui.act(()=>wait(50))
