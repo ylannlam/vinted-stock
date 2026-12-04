@@ -82,6 +82,8 @@ function lastAccount(profile){
 export default function ScalencyBatchStudio({params,focused=false}){
   const [profilesAtEntry]=useState(()=>readViewCache(query,'studio-profiles'))
   const [loadedProfiles,setProfiles]=useState(profilesAtEntry?.accounts??null),[owner,setOwner]=useState('')
+  const [geminiEnabled,setGeminiEnabled]=useState(false)
+  const testGemini=geminiEnabled&&!focused
   const [requestedAccount,setAccount]=useState(()=>params.account||lastAccount(profilesAtEntry))
   const profiles=loadedProfiles??[]
   const [page,setPage]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState('')
@@ -120,7 +122,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
       try{
         const r=await query('quick-profiles');if(!live)return
         writeViewCache(query,'studio-profiles',r,epoch)
-        setProfileError('');setProfiles(r.accounts);setOwner(r.owner)
+        setProfileError('');setProfiles(r.accounts);setOwner(r.owner);setGeminiEnabled(r.private_gemini===true)
         if(!userPicked.current&&!params.account)setAccount(lastAccount(r))
       }catch(e){if(live)setProfileError(e.message)}
     }
@@ -180,7 +182,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
     setNotice({id:row.id,label:row.fields.sku||row.fields.title||'Brouillon',before:row.version})
     setRequestErrors(all=>{const next={...all};delete next[row.id];return next})
     reload()
-    act('batch-generate',{id:row.id,version:row.version}).catch(e=>{
+    act('batch-generate',{id:row.id,version:row.version,...(testGemini?{writer:'gemini-free-test'}:{})}).catch(e=>{
       if(active.current)setRequestErrors(all=>({...all,[row.id]:{version:row.version,message:e.message||'Connexion interrompue.'}}))
     })
       .finally(()=>{pending.current.delete(row.id);if(active.current){setLocal(all=>{const next={...all};delete next[row.id];return next});reload()}})
@@ -332,6 +334,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
           return <article className="bs-row bs-draft-row" key={row.id} aria-busy={state==='running'}><input type="checkbox" aria-label={'Sélectionner '+(f.sku||f.title||'ce brouillon')} checked={!!selected[row.id]} disabled={!account||f.account_id!==account||state==='running'} onChange={()=>toggle(row)}/>
             <Cover row={row}/><div className="bs-row-body"><h3>{f.title||f.sku||'Brouillon sans titre'}</h3>
             <p className="bs-meta">{[f.sku&&'SKU '+f.sku,f.size_text&&'Taille '+f.size_text,f.price&&formatMoney(f.price),!account&&profiles.find(a=>a.id===f.account_id)?.login].filter(Boolean).join(' · ')}</p>
+              {row.batch?.writing?.free_test&&<p className="bs-meta">Gemini · {(f.color_ids||[]).map(id=>listingColors.find(c=>c.id===id)?.title).filter(Boolean).join(' / ')||'Couleur à vérifier'}</p>}
               {row.batch?.category&&<p className="bs-meta">Catégorie Vinted · {row.batch.category}</p>}
             <span className={'bs-badge '+state}>{state==='running'&&row.batch?.catalog_pending?'Vérification de la catégorie…':labels[state]}</span>
             {state==='catalog'&&<p className="bs-meta">{row.batch.catalog_issue||'Le titre et la description sont enregistrés.'}</p>}
@@ -339,7 +342,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
             {(state==='review'||state==='error')&&<p className="bs-problem">{failure||issues||'Remplissage interrompu, tu peux le relancer.'}</p>}
             </div><div className="bs-row-tools"><button disabled={state==='running'} className="bs-link" onClick={()=>edit(row.id)}>Modifier</button>
             {state!=='running'&&f.account_id&&<button type="button" className="bs-link bs-danger" onClick={()=>setDiscarding([row])}>Supprimer</button>}
-            {state!=='running'&&state!=='ready'&&login?.brand&&f.account_id===account&&row.count>0&&Number(f.price)>0&&<button className="bs-link" disabled={!!blocked} onClick={()=>generate(row)}>{row.batch?.catalog_pending?'Actualiser la catégorie':state==='error'?'Réessayer':'Remplir'}</button>}</div></article>
+            {state!=='running'&&(state!=='ready'||(testGemini&&!row.batch?.writing?.free_test))&&login?.brand&&f.account_id===account&&row.count>0&&Number(f.price)>0&&<button className="bs-link" disabled={!!blocked} onClick={()=>generate(row)}>{testGemini?'Remplir avec Gemini':row.batch?.catalog_pending?'Actualiser la catégorie':state==='error'?'Réessayer':'Remplir'}</button>}</div></article>
         })}
         {data&&data.total>data.pageSize&&<div className="bs-actions"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Précédent</button><span>{page+1} / {Math.ceil(data.total/data.pageSize)}</span><button disabled={(page+1)*data.pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>}</>}
       </section>

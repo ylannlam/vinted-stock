@@ -120,7 +120,7 @@ export function dressCatalogId(catalogs,{ball,hint=null,roots=null}={}){
  const evening=pick(t=>/\bsoiree\b/.test(t)&&/\brobes?\b/.test(t)),gown=pick(t=>/\bbal\b/.test(t)&&/\brobes?\b/.test(t))
  return ball?(gown??evening):evening
 }
-const stemWords=value=>plain(value).replace(/[^a-z0-9]+/g,' ').split(' ').filter(w=>w.length>2&&!['femmes','femme','pour','avec','des','les','vetements','women','shein'].includes(w)).map(w=>w.replace(/s$/,''))
+const stemWords=value=>plain(value).replace(/[^a-z0-9]+/g,' ').split(' ').filter(w=>w.length>2&&!['femmes','femme','pour','avec','des','les','vetements','women','shein','article','articles','autre','autres','vetement','taille','produit','produits'].includes(w)).map(w=>w.replace(/s$/,''))
 function rankedChoices(choices,title){
  const words=new Set(stemWords(title))
  return choices.map(c=>{
@@ -134,14 +134,15 @@ function rankedChoices(choices,title){
 export function generateListingText(row,_photos,catalogs=[],colors=[],{settings=DEFAULT_LISTING_SETTINGS,roots=null,shein=null,quick=false}={}){
  const fields=row.fields||{}
  const leaves=rootChoices(catalogs,roots)
- const selected=leaves.find(c=>c.id===fields.catalog_id)
+ const staleGeneric=/^article(?: taille .+)?$/i.test(String(fields.title||'').trim())&&row.payload?.batch?.writing?.local
+ const selected=staleGeneric?null:leaves.find(c=>c.id===fields.catalog_id)
  const copy=localCopy(fields,shein,colors,selected?.title)
  let catalog=selected?.id||null
  if(!catalog){
    if(copy.category==='robe'&&!copy.audienceExcluded)catalog=dressCatalogId(catalogs,{ball:copy.ball,roots})??(quick?(copy.ball?1777:1778):null)
    else if(copy.category==='body'&&!copy.audienceExcluded)catalog=leaves.find(c=>c.id===1835)?.id??(quick?1835:null)
    else if(!copy.audienceExcluded){
-     const [first,second]=rankedChoices(leaves,fields.title||shein?.title||copy.title)
+     const [first,second]=rankedChoices(leaves,shein?.title||fields.title||copy.title)
      if(first?.leafMatch&&first.score>(second?.score||0))catalog=first.c.id
    }
  }

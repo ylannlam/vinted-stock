@@ -6,7 +6,7 @@ const colorPatterns={
   'noir':/\b(?:noire?s?|black)\b/, 'bleu marine':/\b(?:bleu marine|navy(?: blue)?)\b/, 'bleu clair':/\b(?:bleu (?:ciel|clair)|light blue|sky blue)\b/,
   'bordeaux':/\b(?:bordeaux|burgundy|wine red)\b/, 'blanc':/\b(?:blancs?|blanches?|white)\b/, 'bleu':/\b(?:bleue?s?|blue)\b/,
   'rouge':/\b(?:rouges?|red)\b/, 'vert':/\b(?:vertes?|verts?|green)\b/, 'rose':/\b(?:roses?|pink)\b/,
-  'marron':/\b(?:marron|brun|brown)\b/, 'violet':/\b(?:violet(?:te)?|purple)\b/, 'gris':/\b(?:grise?|grey|gray)\b/,
+  'marron':/\b(?:marron|brun|brown)\b/, 'lilas':/\b(?:lilas|lilac|lavande|lavender)\b/, 'violet':/\b(?:viole(?:t|ts|tte|ttes)|mauves?|purple)\b/, 'gris':/\b(?:grise?|grey|gray)\b/,
   'jaune':/\b(?:jaune|yellow)\b/, 'dore':/\b(?:doree?|gold(?:en)?)\b/, 'argente':/\b(?:argentee?|silver)\b/
 }
 const feminine=new Set(['robe','jupe','chemise','veste','combinaison'])
@@ -36,7 +36,8 @@ function knownColors(colors,source,selected){
 
 export function localCopy(fields,facts,colors,categoryTitle){
  const seller=trimText(fields.title).replace(/\s+taille\s+[^|]+$/i,'').replace(/\bshein\b/ig,'').trim()
- const safeTitle=fields.sku?seller.split(fields.sku).join('').trim():seller
+ const cleanTitle=fields.sku?seller.split(fields.sku).join('').trim():seller
+ const safeTitle=/^(?:articles?|v[eê]tements?|produits?)$/i.test(cleanTitle)?'':cleanTitle
  const source=trimText(facts?.title)||safeTitle
  const details=(facts?.details||[]).filter(d=>d?.name&&d?.value)
  const kind=guessCategory(safeTitle)
@@ -46,7 +47,8 @@ export function localCopy(fields,facts,colors,categoryTitle){
  const specific=[source,...details.filter(d=>/coupe|longueur|manche|encolure|motif|tissu|d[eé]tail|style|type|mati[eè]re/i.test(d.name)).map(d=>d.value)].join(' ')
  const normalized=fold(specific).replace(/\b(?:sans|without|no)\s+(?:dentelle|tulle|lace|sequins?|paillettes?)\b/g,'')
  const isFeminine=feminine.has(category)
- const matches=knownColors(colors,fold(facts?.color||details.find(d=>/^(?:couleur|coloris|color)$/i.test(d.name))?.value||source),fields.color_ids)
+ const colorSources=[facts?.color,details.find(d=>/^(?:couleur|coloris|colou?r)$/i.test(d.name))?.value,source]
+ const matches=colorSources.map(value=>knownColors(colors,fold(value),fields.color_ids)).find(found=>found.length)||[]
  const color=matches.map(c=>String(c.title||c.name).toLowerCase()).join(' et ')
  const colorAdj=matches.map(c=>{const label=String(c.title||c.name).toLowerCase();return isFeminine?(feminineColors[label]||label):label}).join(' et ')
  // Sleeve length is not garment length. Match a standalone garment-length attribute or the supplier title.

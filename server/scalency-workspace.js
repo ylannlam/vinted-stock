@@ -1,3 +1,4 @@
+import {privateGeminiAvailable,writePrivateGemini} from './listing-gemini-free.js'
 import {saveOrderPage} from './scalency-order-store.js'
 import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
@@ -19,7 +20,7 @@ import {managePublication} from './scalency-publication-actions.js'
 import {reschedulePublications} from './scalency-reschedule.js'
 import {activePublicationCounts,publicationTracking} from './scalency-publications.js'
 import {guardSupplierSend} from './shein-publication-guard.js'
-import {batchDrafts,checkBatchSubmission,reviewEditedDraft,reviewMetadata} from './scalency-batch.js'
+import {batchImages,batchDrafts,checkBatchSubmission,reviewEditedDraft,reviewMetadata} from './scalency-batch.js'
 import {acceptPublicationLot,publicationLots,retryLotEntry,reviewDuplicates,transmitPublicationLot} from './scalency-lots.js'
 import {catalogProduct,connectedRecords,draftSource} from './scalency-relations.js'
 import {skuFeed,skuReferences,linkSku} from './scalency-sku.js'
@@ -241,7 +242,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       if(q.account)return res.json(await requireWorkspaceAccount(db,q.account))
       return res.json(await readAccountHealth(db))
     }
-    if(action==='quick-profiles')return res.json(await quickProfiles(db,user))
+    if(action==='quick-profiles')return res.json({...await quickProfiles(db,user),private_gemini:privateGeminiAvailable(user)})
     if(action==='relations')return res.json(await connectedRecords(db,user,role,q))
     if(action==='product')return res.json(await catalogProduct(db,q.id))
     if(action==='draft-source')return res.json(await draftSource(db,q.piece,q.product,q.sku))
@@ -418,12 +419,15 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(row.version!==b.version||row.state!=='draft')fail('Ce brouillon a changé. Actualise avant de continuer.',409)
     if(['generate','autofill','autopost','batch-generate'].includes(action))await requireWorkspaceAccount(db,row.fields.account_id)
     if(action==='batch-generate'){
+      const useGemini=b.writer==='gemini-free-test'
+      if(useGemini&&!privateGeminiAvailable(user))fail('Essai Gemini réservé au propriétaire.',403)
+      const writer=useGemini?args=>writePrivateGemini({...args,loadCover:async()=>(await batchImages(db,user.id,args.row.photos.slice(0,1)))[0]}):null
       const started=now(),version=row.version+1
       const payload={...row.payload,scalency_source:'stock-vinted',batch:{...row.payload?.batch,status:'running',started}}
       if(row.payload?.batch?.status==='running'&&Date.now()-Date.parse(row.payload.batch.started)<600000)fail('Cette annonce est déjà en cours de remplissage.',409)
       const locked=checked(await db.from('listing_drafts').update({payload,version,updated_at:started}).eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',row.version).select('id').maybeSingle())
       if(!locked)fail('Le brouillon a changé. Actualise la liste.',409)
-      try{return res.json(await prepareQuickDraft(db,user,req,{...row,payload,version},null,reviewMetadata))}
+      try{return res.json(await prepareQuickDraft(db,user,req,{...row,payload,version},null,reviewMetadata,null,writer))}
       catch(error){
         const batch={...payload.batch,status:'error',missing:[error.message||'Le remplissage a été interrompu.']}
         checked(await db.from('listing_drafts').update({payload:{...payload,batch},version:version+1,updated_at:now()}).eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',version))

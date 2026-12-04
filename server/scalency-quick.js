@@ -55,7 +55,7 @@ export async function verifyQuickFields(db,fields,options){
   const missing=quickIssues(fields,options)
   if(missing.length)throw new ScalencyError('À compléter : '+missing.join(', ')+'.',409)
 }
-async function generateQuickFields(db,row,settings,assignedProduct){
+async function generateQuickFields(db,row,settings,assignedProduct,writer){
   const {fields}=row
   const [catalogs,source,defaultSize]=await Promise.all([
     listingCatalogs(db),
@@ -70,7 +70,9 @@ async function generateQuickFields(db,row,settings,assignedProduct){
     if(labels.size===1)sizeText=[...labels][0]
   }
   const facts=listingFacts(product,sizeText)
-  const result=generateListingText({...row,fields:{...fields,size_text:sizeText,seo_condition:bioCondition}},[],catalogs,listingColors,{settings,quick:true,shein:facts})
+  const writingFields={...fields,size_text:sizeText,seo_condition:bioCondition}
+  const result=writer?await writer({row,fields:writingFields,facts})
+    :generateListingText({...row,fields:writingFields},[],catalogs,listingColors,{settings,quick:true,shein:facts})
   return {fields:{...fields,title:result.title,description:result.description,seo_condition:bioCondition,
     catalog_id:result.catalog_id,status_id:null,size_id:null,package_size_id:null,size_text:sizeText,color_ids:result.color_ids,item_attributes:[]},
     productId:product?.id||null,model:result.ai_model||null,
@@ -103,18 +105,19 @@ export function completeDraftOptions(fields,options){
   return next
 }
 
-export async function prepareQuickDraft(db,user,req,row,photosFor,review,assignedProduct=null){
+export async function prepareQuickDraft(db,user,req,row,photosFor,review,assignedProduct=null,writer=null){
   const {fields}=row
   if(!/^\d{1,5}(?:[.]\d{1,2})?$/.test(fields.price)||Number(fields.price)<=0||!row.photos.length)throw new ScalencyError('Ajoute les photos et un prix positif.')
   const [brand,presets]=await Promise.all([accountBrand(db,fields.account_id,!assignedProduct),readListingSettings(db,fields.account_id)])
   const settings={...presets.effective,condition:vintedCondition,package:'Petit',no_brand:false,description_footer:''}
   const batch=row.payload?.batch
   const savedCategory=fields.catalog_id||garmentCategory(fields.title)
-  const generated=review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description
+  const reuseCatalogDraft=!writer&&review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description
+  const generated=reuseCatalogDraft
     ?{fields:savedCategory===fields.catalog_id?fields:{...fields,catalog_id:savedCategory,size_id:null,item_attributes:[]},
       productId:row.catalog_product_id,model:batch.ai_model,writing:batch.writing}
-    :await generateQuickFields(db,row,settings,assignedProduct)
-  if(review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description&&(assignedProduct||row.catalog_product_id)){
+    :await generateQuickFields(db,row,settings,assignedProduct,writer)
+  if(reuseCatalogDraft&&(assignedProduct||row.catalog_product_id)){
     const product=assignedProduct||(await draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku)).product
     const facts=listingFacts(product,fields.size_text)
     generated.fields={...generated.fields,...syncDraftMeasures(generated.fields,facts)}

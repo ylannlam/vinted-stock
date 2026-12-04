@@ -33,3 +33,13 @@ test('les renseignements de la taille voisine et les dimensions du mannequin ne 
     quick:true,shein:{title:'Body noir',size:'S',measures:[{name:'Buste',value:'81 cm'}]}})
   assert.doesNotMatch(result.description,/81 cm/);assert.equal(result.catalog_id,1835)
 })
+
+test('un titre de secours ne peut pas classer une robe en articles pour bébé',()=>{
+  const baby={id:345,title:'Autres articles pour bébé et enfant'}
+  const fields={title:'Article taille L',size_text:'L',catalog_id:baby.id}
+  const row={fields,payload:{batch:{writing:{local:true}}}}
+  const blank=generateListingText(row,[],[baby],listingColors,{quick:true})
+  assert.equal(blank.catalog_id,null)
+  const result=generateListingText(row,[],[baby],listingColors,{quick:true,shein:{title:'Robe longue lavande',color:'Code 01',size:'L'}})
+  assert.match(result.title,/robe longue lilas/i);assert.equal(result.catalog_id,1778);assert.deepEqual(result.color_ids,[25])
+})

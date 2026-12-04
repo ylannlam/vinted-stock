@@ -30,7 +30,7 @@ function database(tables){
         if(patch)matches.forEach(r=>Object.assign(r,patch))
         return {data:structuredClone(matches)}
       }
-      const query={select(){return query},is(k,v){return query.eq(k,v)},order(){return query},
+      const query={select(){return query},in(k,values){filters.push(r=>values.includes(r[k]));return query},is(k,v){return query.eq(k,v)},order(){return query},
         range(from,to){const {data}=execute();return {data:data.slice(from,to+1),count:data.length}},eq(k,v){filters.push(r=>r[k]===v);return query},like(k,v){filters.push(r=>r[k].startsWith(v.slice(0,-1)));return query},update(v){patch=v;return query},
         insert(v){if(table.some(r=>r.request_id===v.request_id))return {error:{code:'23505'}};table.push({...v});return {data:v}},
         upsert(v){table.push(...v);return {data:v}},maybeSingle(){return {data:execute().data[0]||null}},
@@ -124,4 +124,37 @@ test('enregistrer puis vérifier une fiche prête conserve son statut et simule 
   assert.equal(row.fields.description.includes('Body noir brodé.'),true)
   assert.equal(row.fields.status_id,2)
   assert.deepEqual(row.photos,photos)
+})
+
+test('Remplir avec Gemini sauvegarde une robe violette et laisse les autres utilisateurs en rédaction locale',async t=>{
+  const owner='79eafe37-47f9-42eb-835b-de39800f5288',account='vt-28'
+  const old={...process.env}
+  Object.assign(process.env,{gemini_vinted:'fixture',STOCK_VINTED_GEMINI_TESTER_ID:owner,SCALENCY_API_KEY:'fixture'})
+  t.after(()=>{for(const key of ['gemini_vinted','STOCK_VINTED_GEMINI_TESTER_ID','SCALENCY_API_KEY']){if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key]}})
+  const cover=owner+'/d130e154-92e7-4bd9-92e4-2f38db67d3a7.png',photos=[{path:cover},{path:owner+'/dos.png'}]
+  const row={id:'draft-violette',owner_id:owner,state:'draft',version:3,photos,fields:{account_id:account,size_text:'L',price:'74.90',title:'Article taille L',catalog_id:999,sku:''},
+    payload:{batch:{status:'review',missing:['Couleur'],writing:{local:true}}}}
+  const options={catalog:{id:1777,title:'Robes de bal'},conditions:[{id:2,title:'Très bon état'}],size_groups:[{sizes:[{id:1740,title:'L'}]}],package_sizes:[{id:1,title:'Petit'}],attributes:[]}
+  const db=database({listing_drafts:[row],listing_settings:[],vinted_accounts:[],scalency_records:[{kind:'accounts',remote_id:account,payload:{linked:true}}],
+    scalency_settings:[{id:'listing-brand:'+account,value:{name:'Maison'}},{id:'category-options-fr:1777',value:{options,at:new Date().toISOString()}}]})
+  const {createCanvas}=await import('@napi-rs/canvas')
+  const png=await createCanvas(8,8).encode('png')
+  let reads=0,requests=0
+  db.storage.from=()=>({download:async path=>{reads++;assert.equal(path,cover);return {data:new Blob([png])}}})
+  t.mock.method(globalThis,'fetch',async(url,request)=>{
+    if(new URL(url).pathname.endsWith('/accounts'))return Response.json({data:[{id:account,linked:true,agent:{publication_pause:null}}]})
+    assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');requests++
+    const parts=JSON.parse(request.body).contents[0].parts
+    assert.deepEqual(parts.filter(p=>p.inlineData).map(p=>p.inlineData.mimeType),['image/webp'])
+    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({title:'Robe de bal violette',sentences:['Le bustier souligne la taille.','La jupe longue forme de larges plis.'],color:'Violet',catalog_id:1777})}]}}]})
+  })
+  const run=()=>scalencyHandler({method:'POST',query:{},body:{action:'batch-generate',id:row.id,version:row.version,writer:'gemini-free-test'}},{json:r=>r},{db,user:{id:owner},role:'admin'})
+  process.env.STOCK_VINTED_GEMINI_TESTER_ID='autre'
+  await assert.rejects(run(),{status:403});assert.equal(row.version,3)
+  process.env.STOCK_VINTED_GEMINI_TESTER_ID=owner
+  await run();await run()
+  assert.equal(row.fields.title,'Robe de bal violette taille L');assert.match(row.fields.description,/larges plis/)
+  assert.equal(row.fields.catalog_id,1777);assert.deepEqual(row.fields.color_ids,[6])
+  assert.equal(row.payload.batch.status,'ready');assert.equal(row.payload.batch.writing.cached,true)
+  assert.equal(row.photos.length,2);assert.equal(reads,1);assert.equal(requests,1)
 })
