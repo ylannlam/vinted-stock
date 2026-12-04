@@ -5,6 +5,7 @@ import {FilterTabs,PageBar,PrintArticles,SelectionBar,ShopCover,ShopFilters,Shop
 import BatchLabelsDialog from './BatchLabelsDialog'
 import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {calendar,price,printableLabel,saleBucket,salesLabels,sortSales,textMatch} from '../lib/shopView'
+import {saleDateLabel} from '../lib/salesOrder'
 import {salesPeriodLabel} from '../lib/shopPeriod'
 import {query} from '../lib/scalency'
 import './ShopBoard.css'
@@ -14,10 +15,15 @@ async function getLabel(_method,{id}){
   const blob=await query('label',{id})
   return {pdf:await blob.arrayBuffer()}
 }
+function displaySaleDate({date,estimated}){
+  if(!Number.isFinite(Date.parse(date)))return '—'
+  if(estimated)return 'Vers le '+calendar(date)
+  return /[T ]\d{2}:\d{2}/.test(date)?saleDateLabel(date):calendar(date)
+}
 function SalesGrid({board,params}){
   const accounts=useMemo(()=>[...new Set(board.sales.map(r=>r.account).filter(Boolean))].sort(),[board])
   const [account,setAccount]=useState(params.login||board.sales.find(r=>r.accountId===params.account)?.account||params.account||''),[search,setSearch]=useState('')
-  const [tab,setTab]=useState('dispatch'),[sort,setSort]=useState('due'),[page,setPage]=useState(0)
+  const [tab,setTab]=useState('dispatch'),[sort,setSort]=useState('recent'),[page,setPage]=useState(0)
   const [labels,setLabels]=useState(null),[sheets,setSheets]=useState(null)
   const selection=useShopSelection()
   const update=setter=>value=>{setter(value);setPage(0);selection.clear()}
@@ -38,8 +44,8 @@ function SalesGrid({board,params}){
     setLabels(available.map(r=>({id:r.id,order_id:r.id,account_login:r.account,source:{title:r.title||r.lines[0]?.title}})))
   }
   return <><ShopFilters search={search} setSearch={update(setSearch)} hint="Titre, SKU, compte ou n° de commande" account={account} setAccount={update(setAccount)} accounts={accounts}
-      sort={sort} setSort={setSort} options={[[ 'due','Échéance la plus proche'],['recent','Ventes récentes'],['amount','Montant décroissant']]}/>
-    <FilterTabs options={tabs} counts={counts} value={tab} onChange={value=>{update(setTab)(value);setSort(value==='dispatch'?'due':'recent')}} label="État de la vente"/>
+      sort={sort} setSort={value=>{setSort(value);setPage(0)}} options={[[ 'recent','Ventes récentes'],['due','Échéance la plus proche'],['amount','Montant décroissant']]}/>
+    <FilterTabs options={tabs} counts={counts} value={tab} onChange={update(setTab)} label="État de la vente"/>
     <SelectionBar count={picked.length} totalVisible={rows.length} noun="commandes" selection={selection} pageKeys={displayed.map(key)}>
       {eligible.length>0&&<button className="shop-link" onClick={()=>selection.togglePage(eligible)}>{eligible.every(k=>selection.keys.has(k))?'Décocher':'Cocher'} les bordereaux disponibles ({eligible.length})</button>}
       <button className="shop-button" disabled={!picked.length} onClick={printSheets}>Fiches articles</button>
@@ -53,7 +59,7 @@ function SalesGrid({board,params}){
           <td className="sale-products">{lines.map((line,i)=><div className="sale-product" key={line.id||i}><div className="shop-mini"><ShopCover src={line.photo} title={line.title} small/></div><div>
             <a href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{line.title||r.title||'Commande'}</a>
             <small>{[line.sku?'SKU '+line.sku:'SKU à identifier',line.size&&'Taille '+line.size,line.quantity>1&&'× '+line.quantity].filter(Boolean).join(' · ')}<CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>)}</td>
-          <td className="sale-account"><b>{r.account}</b><small>{r.estimated?'Vers le ':''}{calendar(r.date)}</small></td>
+          <td className="sale-account"><b>{r.account}</b><small>{displaySaleDate(r)}</small></td>
           <td className="sale-state"><span className={'shop-badge '+bucket}>{r.label||salesLabels[bucket]}</span>
             {bucket==='dispatch'&&<small>{r.deadline?'À envoyer avant le '+calendar(r.deadline):'Échéance inconnue'}</small>}
             {bucket==='dispatch'&&<small>{r.printed?'Bordereau déjà imprimé':r.hasLabel?'Bordereau disponible':'Bordereau indisponible'}</small>}</td>

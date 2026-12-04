@@ -37,7 +37,8 @@ test('dressing, sélection, fiches à imprimer et bordereaux sur demande',async(
   const mod=new Module(fileURLToPath(import.meta.url));mod.paths=Module._nodeModulePaths(rootDir);mod._compile(result.outputFiles[0].text,fileURLToPath(import.meta.url))
   const root=createRoot(document.getElementById('root')),reads=[]
   const board={drafts:[],emptyOrders:[],groups:[{sku:'TEST-4',key:'test-4',title:'Robe test',sales:[{account:'Exemple',stage:'pending',date:'2026-11-03',qty:1,title:'Robe test'}],listings:[{id:'19',account:'Exemple',status:'en ligne',title:'Robe test',photo:'https://example.org/test.jpg',price:32,views:0,favourites:2}]}],
-    sales:[{id:'c1',account:'Exemple',title:'Vente',date:'2026-10-12',state:'ready',status:'label_sent',hasLabel:true,lines:[{id:'v',sku:'TEST-4',title:'Robe test'}]},
+    sales:[{id:'c3',account:'Exemple',date:'2026-10-12T08:30:00Z',deadline:'2026-10-13',state:'ready',status:'label_sent',hasLabel:false,lines:[{id:'x',title:'Vente du matin'}]},
+      {id:'c1',account:'Exemple',title:'Vente',date:'2026-10-12T15:40:00Z',deadline:'2026-10-15',state:'ready',status:'label_sent',hasLabel:true,lines:[{id:'v',sku:'TEST-4',title:'Robe test'}]},
       {id:'c2',account:'Exemple',date:'2026-10-12',state:'cancelled',status:'cancelled',hasLabel:true,lines:[{id:'w',title:'Vente annulée'}]}]}
   globalThis.shopExample={query:async(view)=>{reads.push(view);if(view==='shop-board')return {...board};if(view==='shop-refresh')return {skipped:true};throw Error('indisponible')}}
   const copies=[]
@@ -117,7 +118,9 @@ test('dressing, sélection, fiches à imprimer et bordereaux sur demande',async(
     assert.match(document.querySelector('.shop-grid').textContent,/SKU-22/)
     assert.match(document.querySelector('.shop-sku-notice').textContent,/enregistré sur Scalency/)
     await act(async()=>root.render(React.createElement(mod.exports.SalesDesk,{params:{}})))
-    assert.equal(document.querySelectorAll('.shop-sales tbody tr').length,1)
+    assert.equal(document.querySelectorAll('.shop-sales tbody tr').length,2)
+    assert.equal(document.querySelector('.shop-filterbar label:last-child select').value,'recent')
+    assert.match(document.querySelector('.sale-account').textContent,/17:40/)
     assert.equal(document.querySelector('.sale-product a').getAttribute('href'),'#ventes?id=c1&account=Exemple')
     await click(document.querySelector('.sale-product .shop-copy'));assert.deepEqual(copies,Array(4).fill('TEST-4'))
     assert.ok(button('Imprimer les bordereaux').disabled)
@@ -132,6 +135,14 @@ test('dressing, sélection, fiches à imprimer et bordereaux sur demande',async(
     assert.match(document.querySelector('.shop-sales tbody').textContent,/Vente annulée/)
     assert.equal(document.querySelector('.sale-product .shop-copy'),null)
     assert.ok(button('Imprimer les bordereaux').disabled)
+    await click(button('À expédier'))
+    const saleTitles=()=>[...document.querySelectorAll('.sale-product a')].map(a=>a.textContent)
+    assert.deepEqual(saleTitles(),['Robe test','Vente du matin'])
+    const sort=document.querySelector('.shop-filterbar label:last-child select')
+    await act(async()=>Simulate.change(sort,{target:{value:'due'}}))
+    assert.deepEqual(saleTitles(),['Vente du matin','Robe test'])
+    await click(button('Annulées et incidents'));await click(button('À expédier'))
+    assert.deepEqual(saleTitles(),['Vente du matin','Robe test'])
     assert.ok(document.querySelector('a[href="#ventes/panier"]'))
     board.sales.push({id:'du-jour',account:'Exemple',date:new Date().toISOString(),status:'payment_received',state:'to_order',
       lines:[{id:'l1',sku:'sz-test',title:'Robe du jour',size:'XL',quantity:2}]})
