@@ -55,9 +55,9 @@ async function persist(entry){
   }
   changed(entry.owner)
 }
-export function queueIntake(owner,id,fields,files){
+export function queueIntake(owner,id,fields,files,testGemini=false){
   if(!owner)throw Error('Attends le chargement de ton compte.')
-  const entry={owner,id,fields,created:Date.now(),stage:'saving',photos:files.map(file=>({file}))}
+  const entry={owner,id,fields,testGemini,created:Date.now(),stage:'saving',photos:files.map(file=>({file}))}
   buffer(entry)
 }
 export function queuePreparation(owner,fields,photos,urls=[]){
@@ -129,7 +129,7 @@ async function processEntry(owner,id){
       entry.stage='generating'
       if(!memory)await put(entry)
       changed(owner,true)
-      try{await act('batch-generate',{id,version:saved.version})}
+      try{await act('batch-generate',{id,version:saved.version,...(entry.testGemini?{writer:'gemini-free-test'}:{})})}
       catch(error){
         // A lost response may still have produced a durable draft. Its server status wins.
         const current=await act('batch-create',{id,owner,fields:entry.fields,photos:entry.photos.map(p=>p.uploaded)})

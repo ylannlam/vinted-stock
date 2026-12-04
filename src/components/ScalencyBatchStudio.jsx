@@ -296,7 +296,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
       onClose={closeEditor} onGenerate={generate} onReviewed={savedEdit}
       onQueued={r=>{window.location.hash='publication'+(r?.job?.id?'?job='+r.job.id:'')}}/>}
     <div hidden={!!editor} className={'bs-layout'+(review?' bs-review-layout':'')}>
-      <div hidden={review}><BatchEntry active={!editor&&!review&&!discarding} blocked={!!blocked} account={login} owner={owner} onQueued={(sku,id)=>{setPage(0);setNotice({id,label:sku||'Brouillon'})}} onDetailed={()=>edit('new')}/></div>
+      <div hidden={review}><BatchEntry active={!editor&&!review&&!discarding} blocked={!!blocked} account={login} owner={owner} testGemini={testGemini} onQueued={(sku,id)=>{setPage(0);setNotice({id,label:sku||'Brouillon'})}} onDetailed={()=>edit('new')}/></div>
       <section className="bs-panel bs-list" ref={reviewPanel} tabIndex={-1}><div className="bs-panel-head"><div><h2>{review?'Récapitulatif du lot':'Annonces du compte'}</h2>
         <p className="bs-meta">{review?chosen.length+' sélectionnée(s) pour '+(login?.login||'ce compte'):login?login.login+' · '+(data?.total??'…')+' brouillon(s)':'Tous les brouillons · choisis un compte pour préparer un lot'}</p></div>
         {!review&&<button className="bs-link" onClick={()=>{reload();health.refresh();cadence.refresh()}}>Actualiser</button>}</div>
@@ -342,7 +342,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
             {(state==='review'||state==='error')&&<p className="bs-problem">{failure||issues||'Remplissage interrompu, tu peux le relancer.'}</p>}
             </div><div className="bs-row-tools"><button disabled={state==='running'} className="bs-link" onClick={()=>edit(row.id)}>Modifier</button>
             {state!=='running'&&f.account_id&&<button type="button" className="bs-link bs-danger" onClick={()=>setDiscarding([row])}>Supprimer</button>}
-            {state!=='running'&&(state!=='ready'||(testGemini&&!row.batch?.writing?.free_test))&&login?.brand&&f.account_id===account&&row.count>0&&Number(f.price)>0&&<button className="bs-link" disabled={!!blocked} onClick={()=>generate(row)}>{testGemini?'Remplir avec Gemini':row.batch?.catalog_pending?'Actualiser la catégorie':state==='error'?'Réessayer':'Remplir'}</button>}</div></article>
+            {state!=='running'&&(state!=='ready'||(testGemini&&!row.batch?.writing?.free_test))&&login?.brand&&f.account_id===account&&row.count>0&&Number(f.price)>0&&<button className="bs-link" disabled={!!blocked} onClick={()=>generate(row)}>Remplir</button>}</div></article>
         })}
         {data&&data.total>data.pageSize&&<div className="bs-actions"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Précédent</button><span>{page+1} / {Math.ceil(data.total/data.pageSize)}</span><button disabled={(page+1)*data.pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>}</>}
       </section>

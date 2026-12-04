@@ -17,11 +17,12 @@ test('une couverture en un appel, couleur et catégorie Vinted dans le brouillon
   let reads=0,calls=0
   const args={row,fields:row.fields,facts,key:'fixture',loadCover:async()=>{reads++;return 'data:image/webp;base64,ZmFjZQ=='},
     fetcher:async(url,request)=>{
-      calls++;assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');assert.ok(url.endsWith(':generateContent'))
-      const {parts}=JSON.parse(request.body).contents[0]
-      assert.deepEqual(parts.filter(p=>p.inlineData).map(p=>p.inlineData.data),['ZmFjZQ=='])
+      calls++;assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');assert.ok(url.endsWith('/openai/chat/completions'))
+      const payload=JSON.parse(request.body),parts=payload.messages[0].content
+      assert.equal(payload.model,'gemini-3.5-flash-lite')
+      assert.deepEqual(parts.filter(p=>p.type==='image_url').map(p=>p.image_url.url),['data:image/webp;base64,ZmFjZQ=='])
       assert.ok(parts[0].text.length<4000)
-      return Response.json({usageMetadata:{promptTokenCount:1100,totalTokenCount:1300},candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(body)}]}}]})
+      return Response.json({usage:{prompt_tokens:1100,completion_tokens:200},choices:[{finish_reason:'stop',message:{content:JSON.stringify(body)}}]})
     }}
   const generated=await writePrivateGemini(args)
   assert.equal(generated.title,body.title+' taille L');assert.match(generated.description,/92 cm/);assert.equal(generated.description.match(/#/g).length,16)
@@ -36,4 +37,19 @@ test('un quota gratuit épuisé arrête la rédaction dès le premier refus Goog
   let calls=0
   const args={row,fields:row.fields,facts,key:'fixture',loadCover:async()=>'data:image/webp;base64,QQ==',fetcher:async()=>{calls++;return new Response('',{status:429})}}
   await assert.rejects(writePrivateGemini(args),{status:429});assert.equal(calls,1)
+})
+
+test('un 503 temporaire est repris sans recharger la photo, avec un deuxième modèle gratuit si nécessaire',async()=>{
+  for(const failures of [1,2,3]){
+    const models=[],pauses=[];let reads=0
+    const args={row,fields:row.fields,facts,key:'fixture',loadCover:async()=>{reads++;return 'data:image/webp;base64,QQ=='},wait:async ms=>pauses.push(ms),fetcher:async(url,request)=>{
+      models.push(JSON.parse(request.body).model)
+      if(models.length<=failures)return new Response('',{status:503,headers:{'retry-after':'1'}})
+      return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(body)}}]})
+    }}
+    if(failures===3)await assert.rejects(writePrivateGemini(args),{status:503})
+    else{const result=await writePrivateGemini(args);assert.equal(result.ai_model,models.at(-1));assert.deepEqual(result.color_ids,[6])}
+    assert.deepEqual(models,['gemini-3.5-flash-lite','gemini-3.5-flash-lite','gemini-3.1-flash-lite'].slice(0,failures+1))
+    assert.equal(reads,1);assert.equal(pauses.length,models.length-1)
+  }
 })

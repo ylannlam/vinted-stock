@@ -15,7 +15,7 @@ function nextPreset(value,direction){
   return next===undefined?value:next.toFixed(2)
 }
 
-export default function BatchEntry({account,owner,blocked,active=true,onQueued,onDetailed}){
+export default function BatchEntry({account,owner,blocked,testGemini=false,active=true,onQueued,onDetailed}){
   const [sku,setSku]=useState(''),[price,setPrice]=useState('')
   const [sizeOverride,setSizeOverride]=useState(null)
   const size=sizeOverride&&sizeOverride.account===account?.id?sizeOverride.value:account?.default_size||'M'
@@ -163,7 +163,7 @@ export default function BatchEntry({account,owner,blocked,active=true,onQueued,o
     let draftId
     try{
       draftId=crypto.randomUUID()
-      queueIntake(owner,draftId,fields,photos.map(photo=>photo.file))
+      queueIntake(owner,draftId,fields,photos.map(photo=>photo.file),testGemini)
     }catch(error){setError(error.message);return}
     flushSync(()=>{
       setPhotos([]);setSku('');setPrice('');setSizeOverride(null);setError('')
@@ -191,7 +191,7 @@ export default function BatchEntry({account,owner,blocked,active=true,onQueued,o
       {importing&&<button type="button" className="bs-link" onClick={()=>intake.current?.cancel()}>Annuler l’import en cours</button>}
       <p className="bs-meta">{photos.length>1?'Glisse les photos pour changer leur ordre.':'La première photo sera la couverture.'} Colis petit.</p>
       {error&&<p className="sc-error" role="alert">{error}</p>}
-      <button className="sc-primary bs-submit" disabled={importing||!account?.brand||!(Number(price)>0)||!size.trim()||!photos.length}>{importing?'Ajout des photos…':'Remplir l’annonce'}</button>
+      <button className="sc-primary bs-submit" disabled={importing||!account?.brand||!(Number(price)>0)||!size.trim()||!photos.length}>{importing?'Ajout des photos…':'Remplir'}</button>
     </fieldset></form>
   </section>
 }

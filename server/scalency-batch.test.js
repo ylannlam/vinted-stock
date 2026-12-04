@@ -144,9 +144,9 @@ test('Remplir avec Gemini sauvegarde une robe violette et laisse les autres util
   t.mock.method(globalThis,'fetch',async(url,request)=>{
     if(new URL(url).pathname.endsWith('/accounts'))return Response.json({data:[{id:account,linked:true,agent:{publication_pause:null}}]})
     assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');requests++
-    const parts=JSON.parse(request.body).contents[0].parts
-    assert.deepEqual(parts.filter(p=>p.inlineData).map(p=>p.inlineData.mimeType),['image/webp'])
-    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({title:'Robe de bal violette',sentences:['Le bustier souligne la taille.','La jupe longue forme de larges plis.'],color:'Violet',catalog_id:1777})}]}}]})
+    const parts=JSON.parse(request.body).messages[0].content
+    assert.deepEqual(parts.filter(p=>p.type==='image_url').map(p=>p.image_url.url.split(';')[0]),['data:image/webp'])
+    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:'Robe de bal violette',sentences:['Le bustier souligne la taille.','La jupe longue forme de larges plis.'],color:'Violet',catalog_id:1777})}}]})
   })
   const run=()=>scalencyHandler({method:'POST',query:{},body:{action:'batch-generate',id:row.id,version:row.version,writer:'gemini-free-test'}},{json:r=>r},{db,user:{id:owner},role:'admin'})
   process.env.STOCK_VINTED_GEMINI_TESTER_ID='autre'
