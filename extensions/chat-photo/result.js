@@ -130,8 +130,18 @@
         [...last.querySelectorAll('[role="alert"]')].some(el=>visible(el) && /something went wrong|failed to generate|unable to generate|une erreur est survenue|impossible de générer/i.test(text(el))))
       if(failed)return {pause:'generation_error'}
 
-      const ownReply=!!(job.reference&&latest?.sku===job.sku&&marker&&nextUser<0)
-      const files=ownReply?stockGeneratedPhotos.collect(replies,latest.entry.root,job):[]
+      let ownReply=!!(job.reference&&latest?.sku===job.sku&&marker&&nextUser<0)
+      let files=ownReply?stockGeneratedPhotos.collect(replies,latest.entry.root,job):[]
+      // A folded prompt may omit its tags after a re-render. In its already
+      // verified conversation the complete set of uniquely named output links
+      // identifies this attempt independently. Never read past a later user turn.
+      if(!ownReply && job.reference && verified && sameThread && lastUser &&
+          (!latest || latest.entry.root===lastUser) &&
+          !/repère\s+de\s+génération\s*[:：]\s*[a-f\d]{8}-/iu.test(lastUser.textContent)){
+        const afterLastUser=list.slice(list.findLastIndex(entry=>entry.role==='user')+1)
+        files=stockGeneratedPhotos.namedDownloads(afterLastUser.filter(entry=>entry.role==='assistant').map(entry=>entry.root),job)
+        ownReply=files.length>0
+      }
       const assets=matched || (verified && sameThread) ? replies.flatMap(outputs) : []
       const finished=replies.some(root=>root.matches(done)||root.querySelector(done))
       const downloadReady=last && !!last.querySelector('button[aria-label*="download" i],button[aria-label*="télécharger" i],a[download]')
@@ -139,7 +149,7 @@
       const voiceReady=bound && sawGeneration && nextUser<0 && control.voice && !busy
       const completedGallery=ownReply && files.length>1 && files.every(a=>a.group?.editor && a.group===files[0].group) &&
         !control.generating && !active(files[0].group.box,pending)
-      const completeDownloads=ownReply && !control.generating && files.length>0 && files.every(file=>file.named)
+      const completeDownloads=ownReply && !busy && files.length>0 && files.every(file=>file.named||file.generated)
       const completedMedia=ownReply && job.minimum>0 && files.length>=job.minimum && files.every(a=>a.group || a.url || a.downloadLink || a.img?.complete) &&
         replies.some(root=>root.matches('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]')||
           root.querySelector('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]'))

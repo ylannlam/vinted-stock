@@ -8,6 +8,13 @@
       const u=new URL(value,location.href)
       if(u.protocol==='blob:'&&u.origin===location.origin||/^data:image\/(?:png|jpeg|webp);base64,/i.test(value))return u.href
       if(u.protocol!=='https:'||u.username||u.password)return ''
+      if(u.origin===location.origin){
+        const id=u.searchParams.get('file_id')
+        if(/^\/library\/?$/.test(u.pathname)&&/^libfile[-_][\w-]+$/.test(id||'')){
+          return u.origin+'/api/library/files/'+id+'/download'
+        }
+        if(/^\/api\/library\/files\/libfile[-_][\w-]+\/download\/?$/.test(u.pathname))return u.href
+      }
       if(u.hostname==='chatgpt.com'&&/^\/(?:backend-api\/(?:estuary\/content|files\/)|mnt\/data\/)/.test(u.pathname)||
         /(^|\.)oaiusercontent\.com$/.test(u.hostname))return u.href
     }catch{}
@@ -107,12 +114,64 @@
     return option.matches('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')||
       !!option.querySelector('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')
   }
+  // The image editor sometimes paints the thumbnail buttons in a separate
+  // wrapper or mask. Their position beside the large edited image identifies
+  // the rail even when none of the buttons exposes a readable thumbnail URL.
+  function sideGallery(regions,inputs,job){
+    if(!job?.minimum || job.minimum<2)return null
+    const found=new Map()
+    const editSelector='button,[role="button"],[aria-label],[title],span,div:not(:has(> *))'
+    for(const root of regions){
+      for(const edit of root.querySelectorAll(editSelector)){
+        const label=[edit.ariaLabel,edit.title,edit.childElementCount<=1?edit.textContent:'']
+        if(!label.some(v=>/^(?:modifier(?: l[’']image)?|edit(?: image)?)$/iu.test((v||'').trim()))||!rendered(edit))continue
+        for(let box=edit.parentElement;box&&root.contains(box);box=box.parentElement){
+          const hero=()=>{
+            const button=edit.getBoundingClientRect(),x=button.left+button.width/2,y=button.top+button.height/2
+            for(const el of box.querySelectorAll(mediaSelector)){
+              const rect=el.getBoundingClientRect()
+              if(rect.width<160||rect.height<160||x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)continue
+              const media=picture(el)
+              if(!media||inputs.has(key(media.src)))continue
+              const painted=media.element.getBoundingClientRect()
+              if(painted.width>=160&&painted.height>=160&&x>=painted.left&&x<=painted.right&&y>=painted.top&&y<=painted.bottom)return media
+            }
+          }
+          const main=hero()
+          if(!main)continue
+          const r=main.element.getBoundingClientRect()
+          const slots=[]
+          for(const el of box.querySelectorAll('button,[role="button"],[role="tab"],[role="radio"],[tabindex],img,canvas,[class],[style]')){
+            if(!rendered(el)||el.closest('form,aside,[data-turn="user"],[data-message-author-role="user"]'))continue
+            const rect=el.getBoundingClientRect(),cy=rect.top+rect.height/2
+            if(rect.width<24||rect.width>140||rect.height<24||rect.height>140||Math.abs(rect.width-rect.height)>rect.width*.4||
+              rect.left<r.right-2||rect.left>r.right+32||cy<r.top||cy>r.bottom)continue
+            const cx=rect.left+rect.width/2
+            const slot=slots.find(item=>Math.abs(item.x-cx)<6&&Math.abs(item.y-cy)<6)
+            // Nested decorations have the same centre as their clickable tile.
+            if(!slot)slots.push({x:cx,y:cy,el})
+            else if(el.matches(optionSelector)&&!slot.el.matches(optionSelector))slot.el=el
+          }
+          slots.sort((a,b)=>a.y-b.y)
+          if(slots.length!==job.minimum||slots.some(s=>Math.abs(s.x-slots[0].x)>8))continue
+          const options=slots.map(({el,x,y})=>{
+            if(el.matches(optionSelector))return el
+            const hit=el.ownerDocument.elementFromPoint(x,y)
+            return hit&&el.contains(hit)?hit:el
+          })
+          found.set(options[0],{box,strip:box,anchor:edit,options,previews:options.map((_,i)=>({src:'slot/'+i})),main:hero,editor:true})
+          break
+        }
+      }
+    }
+    return found.size===1?[...found.values()][0]:null
+  }
   async function galleryPhoto(asset,stillAssigned){
     let {group,index}=asset
     const refresh=()=>{
       const current=stillAssigned()
       if(!current)throw Error('La conversation a changé.')
-      if(!group.strip.isConnected || group.options.some(o=>!o.isConnected)){
+      if(!group.strip.isConnected || (group.anchor&&!group.anchor.isConnected) || group.options.some(o=>!o.isConnected)){
         const fresh=current.files?.find(a=>a.key===asset.key)?.group
         if(!fresh || fresh.previews.length!==group.previews.length ||
             fresh.previews.some((p,i)=>key(p.src)!==key(group.previews[i].src)))throw Error('La galerie a changé.')
@@ -205,7 +264,8 @@
       const links=root.matches?.('a[href]')?[root]:root.querySelectorAll('a[href]')
       for(const link of links){
         if(link.closest(ignored+',aside')||!link.getClientRects().length)continue
-        const href=link.getAttribute('href'),match=[href,link.download,link.textContent,link.ariaLabel].join(' ').match(name)
+        const href=link.getAttribute('href')
+        const match=[href,link.download,link.title,link.dataset.filename,link.textContent,link.ariaLabel].join(' ').match(name)
         const url=urlOf(href)
         if(!match||(!url&&!/^sandbox:\/mnt\/data\//i.test(href)))continue
         const index=Number(match[1]),id='file/'+job.reference+'/'+index
@@ -244,7 +304,7 @@
     }
     const regions=source?responseRegions(source):[]
     const embedded=embeddedResults(roots.filter(root=>!root.querySelector('[contenteditable="true"],form')))
-    const named=job?namedDownloads([...regions,...embedded],job):[]
+    const named=job?namedDownloads([...new Set([...roots,...regions,...embedded])],job):[]
     if(named.length)return named
     roots=[...new Set([...roots,...embedded.filter(root=>
       root.querySelector('[data-testid*="imagegen"],[data-turn="assistant"],[data-message-author-role="assistant"]')||
@@ -262,6 +322,10 @@
         }
       }
       if(matches.length===1)mountedGallery=matches[0]
+    }
+    if(mountedGallery?.options.length!==job?.minimum && ![...groupsByRoot.values()].some(groups=>groups.some(g=>g.options.length===job?.minimum))){
+      const side=sideGallery([...new Set([...roots,...regions])],inputs,job)
+      if(side)return side.options.map((_,index)=>({key:'side/'+job.reference+'/'+index,group:side,index}))
     }
     if(mountedGallery){
       const known=[...groupsByRoot.values()].flat().find(g=>g.strip===mountedGallery.strip)
@@ -284,7 +348,12 @@
         const link=node.tagName==='A'?node:node.closest('a[href]')
         const href=link?.getAttribute('href')||''
         const caption=link&&[href,link.download,link.textContent,link.title,link.ariaLabel,link.dataset.filename].join(' ')
-        const fileLink=link&&(imageName.test(caption)||!!img||(link.hasAttribute('download')&&!!urlOf(href)))
+        const stamped=caption&&caption.match(/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})-\d{2}\.(?:png|webp|jpe?g)\b/i)
+        if(stamped&&job?.reference&&stamped[1].toLowerCase()!==job.reference.toLowerCase())continue
+        const linkedFile=link&&urlOf(href)
+        const libraryImage=linkedFile?.startsWith(location.origin+'/api/library/files/') &&
+          /\b(?:photo|image|vue|face|dos|détail)\b/iu.test(caption)
+        const fileLink=link&&(imageName.test(caption)||libraryImage||!!img||(link.hasAttribute('download')&&!!linkedFile))
         const imageSrc=img?.currentSrc||img?.src||''
         if(img&&/avatar|profile picture|photo de profil/i.test(img.alt+' '+imageSrc))continue
         const marked=img&&(/generated image|image générée|image créée|image generated/i.test(img.alt)||img.closest('[data-testid*="imagegen"],[data-testid*="generated-image"]'))
@@ -299,6 +368,23 @@
         if(!assets.has(k)||img)assets.set(k,{key:k,url,img:displayed?img:null,
           downloadLink:!url&&/^sandbox:\/mnt\/data\//i.test(href)?link:null})
       }
+    }
+    // Separate image cards can be siblings of the assistant text. Accept only
+    // explicitly generated images after the verified prompt, with a complete series.
+    if(job?.minimum && assets.size<job.minimum){
+      const generated=new Map()
+      for(const region of regions){
+        const images=region.matches('img')?[region]:region.querySelectorAll('img')
+        for(const img of images){
+          if(!rendered(img)||img.closest(ignored+',aside,header,footer'))continue
+          if(!/generated image|image generated|image générée|image créée/i.test(img.alt||'') &&
+              !img.closest('[data-testid*="imagegen"],[data-testid*="generated-image"]'))continue
+          const url=urlOf(img.currentSrc||img.src),id=key(url)
+          if(url && !inputs.has(id) && img.complete && Math.min(img.naturalWidth,img.naturalHeight)>=256)
+            generated.set(id,{key:id,url,img,generated:true})
+        }
+      }
+      if(generated.size===job.minimum && [...assets.keys()].every(id=>generated.has(id)))return [...generated.values()]
     }
     const files=[...assets.values()]
     const galleriesFound=new Set(files.map(file=>file.group).filter(Boolean))
@@ -429,5 +515,5 @@
     const hash=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
     return {digest:[...new Uint8Array(hash)].map(n=>n.toString(16).padStart(2,'0')).join(''),mime:blob.type,base64:await asBase64(blob)}
   }
-  globalThis.stockGeneratedPhotos={collect,load}
+  globalThis.stockGeneratedPhotos={collect,load,namedDownloads}
 })()

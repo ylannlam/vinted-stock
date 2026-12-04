@@ -308,6 +308,8 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
     if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return send('image/png',image(url.pathname))
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
     if(url.origin===chat){
+      if(/^\/api\/library\/files\/libfile_test-[\d-]+\/download$/.test(url.pathname))
+        return send('image/png',image(url.pathname))
       if(url.pathname==='/backend-api/estuary/content')return send('image/png',image('/'+url.searchParams.get('id')+'.png'))
       if(url.pathname==='/c/restored-2')return send('text/html; charset=utf-8','<main><article data-turn="user">Référence de suivi : DRESS-2.</article><article data-turn="assistant"><img alt="Image générée" src="/opaque-preview.png"><button data-testid="copy-turn-action-button">Copier</button></article></main>')
       if(url.pathname.startsWith('/backend-api/files/')||['/account/avatar.png','/opaque-preview.png'].includes(url.pathname))return send('image/png',image(url.pathname))
@@ -1251,6 +1253,94 @@ test('deux galeries avec le bouton Modifier déposent automatiquement les origin
     }
     assert.equal(site.settings.files.size,6)
     assert.equal(await source.getByRole('button',{name:/Lancer [1-9]/}).count(),0)
+  }finally{await context.close()}
+})
+
+test('dépose les trois originaux de la galerie Modifier avec miniatures verticales peintes et prompt replié', {timeout:65000},async t=>{
+  const site=await localSite(t,false,false,1,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0],tab=await context.newPage()
+    await source.goto(stock+'/#alicia/preparations')
+    await tab.goto(chat+'/c/side-gallery')
+    await tab.evaluate(({reference})=>{
+      const wrapper=document.createElement('article')
+      wrapper.innerHTML='<section data-turn="user"><p></p><button>Afficher plus</button></section>'+
+        '<section><small>Worked for 2m 10s</small><div style="display:flex;gap:12px"><div style="position:relative">'+
+        '<img class="hero" width="400" height="500"><button style="position:absolute;bottom:10px;left:12px">Modifier</button></div>'+
+        '<div class="views" style="display:flex;flex-direction:column;gap:8px"></div></div></section>'
+      wrapper.querySelector('p').textContent='Génère les photos demandées ci-dessous. Repère de génération : '+reference+'. Référence de suivi : SHARED-SKU.'
+      const style=document.createElement('style');style.textContent='.view:before{content:"";display:block;width:100%;height:100%;background-image:var(--thumb)}'
+      document.head.append(style)
+      const hero=wrapper.querySelector('.hero')
+      hero.src='/backend-api/files/original-side-01.png'
+      for(const num of ['01','02','03']){
+        const outer=document.createElement('div'),b=document.createElement('button')
+        b.className='view';b.style.cssText='width:56px;height:56px;padding:0';b.style.setProperty('--thumb','url("/backend-api/files/thumb-'+num+'.png")')
+        b.onclick=()=>{hero.src='/backend-api/files/original-side-'+num+'.png'}
+        outer.append(b);wrapper.querySelector('.views').append(outer)
+      }
+      document.querySelector('main').prepend(wrapper)
+    },{reference:taskId(51)})
+    await source.evaluate(({id,token,reference})=>sessionStorage.setItem('stock-vinted:generated-photo-transfers',JSON.stringify({
+      [token]:{id,account:'shop-0',sku:'SHARED-SKU',size:'L',productId:'p-1',reference,created:Date.now(),minimum:3}
+    })),{id:taskId(1),token:taskId(71),reference:taskId(51)})
+    const closed=tab.waitForEvent('close',{timeout:45000})
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+    await worker.evaluate(async records=>chrome.storage.local.set(records),{
+      ['photo-send:'+taskId(1)]:{state:'sent',at:Date.now(),path:'/c/side-gallery',attemptId:taskId(91)}})
+    await closed
+    assert.deepEqual(site.settings.submissions.get(taskId(1)),['01','02','03'].map(i=>hex(site.image('/backend-api/files/original-side-'+i+'.png'))))
+  }finally{await context.close()}
+})
+
+test('reprend trois dépôts avec liens bibliothèque, prompt replié ou images en cartes séparées', {timeout:60000},async t=>{
+  const site=await localSite(t,false,false,3,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0],ids=[1,2,3]
+    await source.goto(stock+'/#alicia/preparations')
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+    const pages=await Promise.all(ids.map(async n=>{
+      const tab=await context.newPage()
+      await tab.goto(chat+'/c/library-result-'+n)
+      await tab.evaluate(({n,reference,wrong})=>{
+        const main=document.querySelector('main'),user=document.createElement('section'),reply=document.createElement('section')
+        user.dataset.turn='user'
+        user.textContent='Référence de suivi : SHARED-SKU. '+(n===2?'Afficher plus':'Repère de génération : '+reference+'.')
+        main.prepend(user,reply)
+        if(n===3){
+          for(const num of ['01','02','03']){
+            const card=document.createElement('figure'),img=new Image()
+            img.alt='Image générée';img.src='/backend-api/files/large-card-'+num+'.png'
+            img.width=200;card.append(img);reply.append(card)
+          }
+          return
+        }
+        reply.dataset.turn='assistant'
+        for(const [ref,num] of [[wrong,'01'],[reference,'03'],[reference,'01'],[reference,'02']]){
+          const a=document.createElement('a')
+          a.title=ref+'-'+num+'.png';a.textContent='Télécharger la photo'
+          a.href='/library?file_id=libfile_test-'+(ref===wrong?0:n)+'-'+num+'&account_id=personal';reply.append(a)
+        }
+      },{n,reference:taskId(50+n),wrong:taskId(59)})
+      return tab
+    }))
+    await source.evaluate(data=>sessionStorage.setItem('stock-vinted:generated-photo-transfers',JSON.stringify(data)),
+      Object.fromEntries(ids.map(n=>[taskId(70+n),{id:taskId(n),account:'shop-'+(n-1),sku:'SHARED-SKU',size:'L',productId:'p-'+n,reference:taskId(50+n),created:Date.now(),minimum:3}])) )
+    const closed=Promise.all(pages.map(page=>page.waitForEvent('close',{timeout:45000})))
+    await worker.evaluate(async records=>chrome.storage.local.set(records),Object.fromEntries(ids.map(n=>
+      ['photo-send:'+taskId(n),{state:'sent',at:Date.now(),path:'/c/library-result-'+n,attemptId:taskId(90+n)}])))
+    await closed
+    for(const n of ids){
+      const expected=['01','02','03'].map(num=>hex(site.image(n===3?'/backend-api/files/large-card-'+num+'.png':'/api/library/files/libfile_test-'+n+'-'+num+'/download')))
+      assert.deepEqual(site.settings.submissions.get(taskId(n)),expected)
+    }
+    assert.equal(site.settings.files.size,9)
   }finally{await context.close()}
 })
 
