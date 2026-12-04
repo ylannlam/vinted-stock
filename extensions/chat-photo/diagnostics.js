@@ -10,15 +10,15 @@ const stockPhotoDiagnostics = (() => {
   const reasons = new Set(('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft ' +
     'prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active ' +
     'price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed ' +
-    'chat_closed chat_stalled other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed prompt_identity_pending result_files_pending series_visible view_saved result_read_error source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable').split(' '))
+    'chat_closed chat_stalled other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed prompt_identity_pending result_files_pending result_verify_pending view_read view_upload commit_start deposit_confirmed series_visible view_saved result_read_error source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable').split(' '))
   const states = new Set(['running', 'prepared', 'error', 'blocked', 'check', 'sent', 'submitted', 'depositing', 'generated'])
   let cache
 
   function safeDetails(raw = {}) {
     const safe = {}
     if (!raw || typeof raw !== 'object') return safe
-    for (const name of ['present', 'enabled', 'covered', 'busy', 'match', 'ordered']) if (typeof raw[name] === 'boolean') safe[name] = raw[name]
-    for (const name of ['expected', 'observed']) if (Number.isInteger(raw[name]) && raw[name] >= 0 && raw[name] <= 200) safe[name] = raw[name]
+    for (const name of ['present','enabled','covered','busy','match','ordered','foreground','userSeen']) if (typeof raw[name] === 'boolean') safe[name] = raw[name]
+    for (const name of ['expected','observed','replyCount','candidates','view','imageNodes','canvasNodes','frameNodes']) if (Number.isInteger(raw[name]) && raw[name] >= 0 && raw[name] <= 200) safe[name] = raw[name]
     if (['extra', 'high'].includes(raw.requested)) safe.requested = raw.requested
     if (['extra', 'high', 'medium', 'low', 'other', 'unknown'].includes(raw.actual)) safe.actual = raw.actual
     if (['slider', 'choice', 'none'].includes(raw.control)) safe.control = raw.control
@@ -28,9 +28,12 @@ const stockPhotoDiagnostics = (() => {
   }
   function extend(record, step, outcome, details, state) {
     const prev = record.events.at(-1), at = Math.max(Date.now(), record.updatedAt)
-    if (prev?.step === step && prev.outcome === outcome && record.state === state &&
-        JSON.stringify(prev.details) === JSON.stringify(details)) return record
-    const events = record.events.concat({seq: (prev?.seq || 0) + 1, at, step, outcome, details})
+    const same=prev?.step===step && prev.outcome===outcome && record.state===state && JSON.stringify(prev.details)===JSON.stringify(details)
+    if(same && (step!=='generation'||outcome!=='start'||at-prev.at<30000))return record
+    // A repeated observation advances the sync revision without consuming the history of the attempt.
+    const event={seq:(prev?.seq||0)+1,at,step,outcome,details}
+    if(same)event.firstCheckAt=prev.firstCheckAt||prev.at
+    const events=(same?record.events.slice(0,-1):record.events).concat(event)
     return {...record, updatedAt: at, state, events: events.length > maxEvents ? [...events.slice(0, 4), ...events.slice(-(maxEvents - 4))] : events}
   }
   async function load(jobs) {

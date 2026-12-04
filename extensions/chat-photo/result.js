@@ -81,11 +81,12 @@
     let confirmedMessageId=job.messageId||'', recordedMessageId=confirmedMessageId
     const uploaded=new Map()
     let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
-    let lastObservation='',lastObserved=0,seriesSeen=false
+    let lastObservation='',lastObserved=0,lastSample=0,seriesSeen=false
     const observe=async(reason,details={})=>{
-      if(!job.reference||reason===lastObservation||Date.now()-lastObserved<4000)return
-      await ask('photo-observation',{id:job.id,attemptId:job.attemptId,reason,...details})
-      lastObservation=reason;lastObserved=Date.now()
+      const signature=JSON.stringify([reason,details]),now=Date.now()
+      if(!job.reference||now-lastObserved<(signature===lastObservation?30000:4000))return
+      lastObservation=signature;lastObserved=now
+      await ask('photo-observation',{id:job.id,attemptId:job.attemptId,reason,...details}).catch(()=>{})
     }
     let keepOpen = false, cancelled = false
     let pauseReason = '', pausedSince = 0, reportedPause = ''
@@ -173,6 +174,7 @@
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
       const completeSet=!!(job.minimum&&files.length===job.minimum&&!loading&&(completedGallery||completeDownloads))
       return {path:currentPath, matched, messageId:exact?lastMessageId:'', bound, empty, voiceReady, outputReady, files, ownReply, busy, completeSet,filesReady:!loading && (completeDownloads || completedGallery || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
+        userSeen:!!lastUser,replyCount:replies.length,candidates:new Set(assets).size,diagnosticSource:matched?source:null,
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
         mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}
@@ -217,9 +219,15 @@
           recordedGeneration=sawGeneration
           if(response?.path){path=response.path;verified=response.verified;recordedMessageId=response.messageId||recordedMessageId}
         }
-        if(job.reference && now-started>12000 && !obs.pause){
-          const reason=!obs.path?'route_pending':!obs.ownReply?'prompt_identity_pending':!obs.files.length?'result_files_pending':''
-          if(reason)await observe(reason,{present:!!obs.path,match:!!obs.ownReply,observed:obs.files.length})
+        if(job.reference && now-started>12000 && now-lastSample>=4000 && !obs.pause){
+          lastSample=now
+          const reason=!obs.path?'route_pending':!obs.ownReply?'prompt_identity_pending':obs.files.length<(job.minimum||1)?'result_files_pending':!obs.filesReady?'result_verify_pending':''
+          if(reason){
+            let elements
+            try{if(obs.diagnosticSource)elements=stockGeneratedPhotos.visibleResultElements(obs.diagnosticSource)}catch{/* An unavailable layout must not interrupt the transfer. */}
+            await observe(reason,{present:!!obs.path,match:!!obs.ownReply,userSeen:obs.userSeen,busy:obs.busy,foreground:!document.hidden,
+              replyCount:obs.ownReply?obs.replyCount:undefined,candidates:obs.ownReply?obs.candidates:undefined,observed:obs.files.length,expected:job.minimum||undefined,...elements})
+          }
         }
         if(!seriesSeen && verified && obs.ownReply && job.minimum>0 && obs.files.length===job.minimum){
           await ask('photo-observation',{id:job.id,attemptId:job.attemptId,reason:'series_visible',observed:obs.files.length,expected:job.minimum,busy:obs.busy})
@@ -236,20 +244,29 @@
         if(accepted && (returnedToVoice || finishedOutput || (job.reference&&filesReady))){
           if(job.reference){
             const send=(action,data={})=>ask(action,{id:job.id,reference:job.reference,attemptId:job.attemptId,path:obs.path,...data})
-            const notice=async (text,issue=false)=>{if(lastNotice!==text){await send('deposit-progress',{text,issue,observed:obs.files.length,expected:job.minimum||undefined});lastNotice=text}}
+            const notice=async(text,reason,view,issue=false)=>{
+              if(lastNotice===text)return
+              await send('deposit-progress',{text,reason,view,issue,observed:obs.files.length,expected:job.minimum||undefined}).catch(()=>{})
+              lastNotice=text
+            }
             if(!obs.path||!verified||!obs.ownReply||!filesReady)return
             if(now<retryAfter)return
+            let operation='view_read',view
             try{
               if(obs.files.length>20)throw Error('Plus de 20 images détectées. Vérifie la conversation.')
-              await notice('Série détectée · '+obs.files.length+' vues. Récupération des originaux…')
               const hashes=[],galleryDigests=new Set()
               for(const asset of obs.files){
+                view=hashes.length+1
                 if(!uploaded.has(asset.key)){
+                  operation='view_read'
+                  await notice('Lecture de la photo '+view+' dans ChatGPT.',operation,view)
                   const file=await stockGeneratedPhotos.load(asset,url=>send('deposit-cdn',{url}),()=>{
                     const current=inspect()
                     return !cancelled && current.ownReply && current.path===obs.path && current
                   })
                   if(asset.group && galleryDigests.has(file.digest))throw Error('Deux vues de la galerie affichent encore le même fichier.')
+                  operation='view_upload'
+                  await notice('Transfert de la photo '+view+' vers Stock Vinted.',operation,view)
                   await send('deposit-upload',file)
                   uploaded.set(asset.key,file.digest)
                 }
@@ -260,10 +277,12 @@
               const current=inspect()
               if(cancelled||current.path!==obs.path||!current.ownReply||!current.filesReady||
                   current.files.map(a=>a.key).join('\n')!==fileSignature)return
+              operation='commit_start';view=undefined
+              await notice('Confirmation du dépôt sur l’annonce en attente.',operation)
               await send('deposit-submit',{digests:[...new Set(hashes)]})
             }catch(error){
               retryAfter=Date.now()+15000
-              await notice('Dépôt en attente · '+(error.message||'Transfert interrompu.'),true)
+              await notice('Dépôt en attente · '+(error.message||'Transfert interrompu.'),operation,view,true)
               return
             }
           }

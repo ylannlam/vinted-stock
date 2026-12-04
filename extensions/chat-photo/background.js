@@ -289,12 +289,14 @@ async function resultRequest(req, sender, path) {
   if(req.action==='photo-observation'){
     if(req.id!==id||req.attemptId!==job.attemptId||!job.watching||!sameDoc||!job.deposit)return null
     const messages={route_pending:'En attente du lien de la conversation ChatGPT.',prompt_identity_pending:'Recherche du message de cette annonce dans ChatGPT.',
-      result_files_pending:'En attente des images dans la réponse de cette annonce.',series_visible:'Série de photos repérée dans ChatGPT.',result_read_error:'Lecture de la réponse interrompue. Reprise automatique en cours.'}
+      result_files_pending:'En attente des images dans la réponse de cette annonce.',result_verify_pending:'Images repérées. Vérification de la fin de génération.',series_visible:'Série de photos repérée dans ChatGPT.',result_read_error:'Lecture de la réponse interrompue. Reprise automatique en cours.'}
     if(!Object.hasOwn(messages,req.reason))return null
     if(job.text!==messages[req.reason]){
       await save(id,{...job,text:messages[req.reason]})
-      await trace(job,'generation','start',{reason:req.reason,present:req.present,match:req.match,observed:req.observed,expected:req.expected,busy:req.busy},job.state)
     }
+    await trace(job,'generation','start',{reason:req.reason,present:req.present,match:req.match,observed:req.observed,expected:req.expected,busy:req.busy,
+      replyCount:req.replyCount,candidates:req.candidates,userSeen:req.userSeen,foreground:req.foreground,
+      imageNodes:req.imageNodes,canvasNodes:req.canvasNodes,frameNodes:req.frameNodes},job.state)
     return true
   }
   if (req.action==='photo-clicked' && !sameDoc) throw Error('Ce document ne peut pas déclarer ce clic.')
@@ -399,7 +401,7 @@ async function depositRequest(req,sender,pathname){
       const current=get()
       if(current.text!==text){
         await save(req.id,{...current,state:'depositing',text})
-        await trace(current,'deposit',req.issue===true?'check':'start',{observed:req.observed,expected:req.expected},'depositing')
+        await trace(current,'deposit',req.issue===true?'check':'start',{reason:req.reason,view:req.view,observed:req.observed,expected:req.expected},'depositing')
       }
       return true
     })
@@ -443,7 +445,7 @@ async function depositRequest(req,sender,pathname){
   if(job.deposit.committed)return job.deposit.committed
   const ack=await send('submit',{photos:keys.map(k=>job.deposit.photos[k])})
   if(!ack?.deposited||ack.count!==keys.length)throw Error('Les photos sont en attente de confirmation sur Stock Vinted.')
-  return transaction(async()=>{const current=get();await save(req.id,{...current,deposit:{...current.deposit,committed:ack.count}});await trace(current,'deposit','ok',{observed:ack.count},'depositing');return ack.count})
+  return transaction(async()=>{const current=get();await save(req.id,{...current,deposit:{...current.deposit,committed:ack.count}});await trace(current,'deposit','ok',{reason:'deposit_confirmed',observed:ack.count},'depositing');return ack.count})
 }
 
 async function handle(req, sender) {

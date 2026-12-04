@@ -18,7 +18,10 @@ const reasons={series_visible:'Série de photos repérée dans ChatGPT',view_sav
   no_ack:'ChatGPT n’a pas confirmé la réception',user_message:'Message utilisateur détecté',generation_started:'Génération démarrée',
   tab_open_failed:'Ouverture de l’onglet impossible',source_closed:'Onglet Stock Vinted fermé',chat_closed:'Onglet ChatGPT fermé',chat_stalled:'Onglet ChatGPT sans réponse',
   source_reloaded:'Stock Vinted a été actualisé',chat_reloaded:'ChatGPT a été actualisé',browser_restart:'Navigateur redémarré'}
-const flags={present:'Présent',enabled:'Activé',covered:'Recouvert',busy:'Occupé',match:'Conforme',ordered:'Ordre correct'}
+Object.assign(reasons,{result_verify_pending:'Images repérées, fin de génération à confirmer',view_read:'Lecture de l’original dans ChatGPT',
+  view_upload:'Transfert vers Stock Vinted',commit_start:'Confirmation du dépôt sur l’annonce',deposit_confirmed:'Dépôt confirmé par Stock Vinted'})
+const flags={present:'Présent',enabled:'Activé',covered:'Recouvert',busy:'Occupé',match:'Conforme',ordered:'Ordre correct',userSeen:'Message utilisateur visible',foreground:'Onglet au premier plan'}
+const generationFlags={...flags,present:'Conversation ouverte',match:'Réponse rattachée à l’article',busy:'Signal de génération en cours'}
 const levels={extra:'Très élevé',high:'Élevé',medium:'Moyen',low:'Faible',other:'Autre',unknown:'Inconnu'}
 const controls={slider:'Curseur',choice:'Choix dans le menu',none:'Aucun contrôle visible'}
 const draftKinds={empty:'Champ vide',matching:'Prompt exact de cette robe',same_sku:'Texte différent pour le même SKU',
@@ -38,7 +41,7 @@ export function failedStep(attempt){
   return causes.find(e=>e.step!=='finish'&&e.details?.reason)||causes.find(e=>e.step!=='finish')||causes[0]||null
 }
 
-export function eventDetails({details={}}){
+export function eventDetails({step,details={}}){
   const parts=[]
   if(reasons[details.reason])parts.push(reasons[details.reason])
   if(levels[details.requested])parts.push('Demandé : '+levels[details.requested])
@@ -49,10 +52,45 @@ export function eventDetails({details={}}){
   if(count(details.observed)&&count(details.expected))parts.push(details.observed+' / '+details.expected)
   else if(count(details.expected))parts.push('Attendu : '+details.expected)
   else if(count(details.observed))parts.push('Détecté : '+details.observed)
-  for(const [key,label] of Object.entries(flags)){
+  if(count(details.view))parts.push('Photo n° '+details.view)
+  if(count(details.replyCount))parts.push('Réponses repérées : '+details.replyCount)
+  if(count(details.candidates))parts.push('Médias candidats : '+details.candidates)
+  if(count(details.imageNodes))parts.push('Images affichées après le message : '+details.imageNodes)
+  if(details.canvasNodes>0)parts.push('Surfaces de dessin : '+details.canvasNodes)
+  if(details.frameNodes>0)parts.push('Cadres intégrés : '+details.frameNodes)
+  for(const [key,label] of Object.entries(step==='generation'?generationFlags:flags)){
     if(typeof details[key]==='boolean')parts.push(label+' : '+(details[key]?'oui':'non'))
   }
   return parts.join(' · ')
+}
+
+export function progressLabel(attempt){
+  const last=attempt?.events?.at(-1)
+  if(!last)return 'En attente du premier événement'
+  const {reason,observed,expected,view}=last.details||{}
+  const count=Number.isInteger(expected)?observed+' / '+expected:String(observed)
+  if(reason==='prompt_identity_pending')return 'Repère de l’article recherché dans le chat'
+  if(reason==='result_files_pending')return 'Message reconnu · '+(Number.isInteger(observed)?'photos détectées : '+count:'recherche des photos')
+  if(reason==='series_visible')return 'Série repérée dans ChatGPT'+(observed?' · '+observed+' photos':'')
+  if(reason==='view_saved')return 'Photos enregistrées sur Stock Vinted · '+count
+  if(['view_read','view_upload','commit_start'].includes(reason))return [reasons[reason],view?'photo n° '+view:'',last.outcome==='check'?'nouvelle tentative en attente':''].filter(Boolean).join(' · ')
+  if(attempt.state==='generated'&&attempt.events.some(e=>e.details?.reason==='deposit_confirmed'))return 'Photos déposées sur l’annonce'
+  return reasons[reason]||attemptStates[attempt.state]||diagnosticStep(last)
+}
+
+export function diagnosticTiming(attempt){
+  const events=attempt.events||[]
+  const sent=events.find(e=>e.step==='send'&&e.outcome==='clicked')
+  const found=events.find(e=>e.details?.reason==='series_visible')
+  const saved=events.find(e=>e.details?.reason==='deposit_confirmed'||e.step==='deposit'&&e.outcome==='ok'&&!e.details?.reason&&e.details?.observed>0)
+  const interval=(from,to)=>{
+    if(!from||!to||to.at<from.at)return ''
+    const seconds=Math.floor((to.at-from.at)/1000)
+    if(!seconds)return 'moins de 1 s'
+    return seconds>=60?Math.floor(seconds/60)+' min '+seconds%60+' s':seconds+' s'
+  }
+  const detection=interval(sent,found),deposit=interval(found,saved)
+  return [detection&&'Envoi → série repérée : '+detection,deposit&&'Série repérée → dépôt confirmé : '+deposit].filter(Boolean).join(' · ')
 }
 
 export function diagnosticText(attempt,sku){
@@ -61,9 +99,13 @@ export function diagnosticText(attempt,sku){
     'Tentative '+(uuid.test(attempt.attemptId)?attempt.attemptId:'—'),
     'Extension '+(/^\d+(?:\.\d+){0,3}$/.test(attempt.version)?attempt.version:'—'),
     diagnosticDate(attempt.startedAt)+' · '+(attemptStates[attempt.state]||'État inconnu'),
+    progressLabel(attempt),
+    'Dernier événement · '+diagnosticDate(attempt.updatedAt),
   ]
+  const timing=diagnosticTiming(attempt)
+  if(timing)lines.push(timing)
   for(const event of attempt.events||[]){
-    lines.push([diagnosticDate(event.at),diagnosticStep(event),diagnosticOutcome(event),eventDetails(event)].filter(Boolean).join(' · '))
+    lines.push([diagnosticDate(event.at),diagnosticStep(event),diagnosticOutcome(event),eventDetails(event),event.firstCheckAt?'Même observation depuis '+diagnosticDate(event.firstCheckAt):''].filter(Boolean).join(' · '))
   }
   return lines.join('\n')
 }

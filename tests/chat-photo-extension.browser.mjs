@@ -299,7 +299,7 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
         if(action==='confirm-generated-photos'){settings.confirmed={id,sku};return send('application/json',JSON.stringify({generated:true}))}
         if(action==='photo-diagnostics'&&Array.isArray(attempts)){
           reports.push(...attempts)
-          for(const a of attempts)archive.set(a.attemptId,{...a,sku:'DRESS-'+Number(a.taskId.slice(-2))})
+          for(const a of attempts)archive.set(a.attemptId,{...a,sku:deposit?'SHARED-SKU':'DRESS-'+Number(a.taskId.slice(-2))})
           return send('application/json',JSON.stringify({saved:attempts.length}))
         }
       }
@@ -1159,7 +1159,44 @@ test('reprend cinq envois 1.4.1 sans URL enregistrée, avec des messages sans r�
   }finally{await context.close()}
 })
 
-test('un nouvel envoi reste lié à la robe après un changement d’adresse et un message replié, même si une autre galerie apparaît', {timeout:55000},async t=>{
+test('le journal distingue les images affichées des fichiers récupérables et du repère absent dans un même lot', {timeout:55000},async t=>{
+  const site=await localSite(t,false,false,2,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0]
+    await source.goto(stock+'/#alicia/preparations')
+    await source.evaluate(()=>{window.testPhotoCount=true})
+    await source.getByRole('button',{name:'Lancer 2 générations',exact:true}).click()
+    await source.getByText(/^2\s*\/\s*2 envoyés à ChatGPT/).waitFor()
+    const tabs=context.pages().filter(p=>p.url().startsWith(chat+'/'))
+    assert.equal(tabs.length,2)
+    for(const tab of tabs)await tab.evaluate(()=>{
+      const n=Number(window.actions.receipt.prompt.match(/Vue de face pour (\d+)/)[1])
+      history.replaceState({},'','/c/journal-'+n)
+      const prompt=document.querySelector('[data-message-author-role=user]')
+      if(n===2)prompt.textContent='Message replié'
+      const reply=document.createElement('article')
+      reply.dataset.turn='assistant'
+      reply.innerHTML='<img src="/opaque-preview.png" width="32" height="32"><canvas width="30" height="30"></canvas>'
+      prompt.after(reply)
+    })
+    await source.locator('summary').filter({hasText:'Journal de l’extension'}).click()
+    const overview=source.getByRole('region',{name:'Suivi des articles'})
+    await overview.getByText(/Message reconnu · photos détectées : 0 \/ 3/).waitFor()
+    await overview.getByText(/Repère de l’article recherché/).waitFor()
+    const [record]=await localDiagnostics(source,1)
+    const reading=record.events.findLast(e=>e.details.reason==='result_files_pending')
+    assert.equal(reading.details.imageNodes,1)
+    assert.equal(reading.details.canvasNodes,1)
+    assert.equal(reading.details.observed,0)
+    assert.equal(reading.details.replyCount,1)
+    assert.equal(site.settings.files.size,0)
+  }finally{await context.close()}
+})
+
+test('un nouvel envoi reste lié à la robe après un changement d’adresse et un message replié, même si une autre galerie apparaît', {timeout:85000},async t=>{
   const site=await localSite(t,false,false,1,true)
   const context=await chromium.launchPersistentContext('',{
     executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
@@ -1212,6 +1249,15 @@ test('un nouvel envoi reste lié à la robe après un changement d’adresse et 
       shell.append(reply)
     },taskId(312))
     await source.getByText('Recherche du message de cette annonce dans ChatGPT.',{exact:true}).first().waitFor({timeout:22000})
+    await source.locator('summary').filter({hasText:'Journal de l’extension'}).click()
+    const overview=source.getByRole('region',{name:'Suivi des articles'})
+    await overview.getByText(/Repère de l’article recherché/).waitFor()
+    await source.getByText(/Même observation depuis/).waitFor({timeout:45000})
+    const [waiting]=await localDiagnostics(source,1)
+    const observations=waiting.events.filter(e=>e.details.reason==='prompt_identity_pending')
+    assert.ok(observations.at(-1).firstCheckAt<observations.at(-1).at)
+    assert.equal(observations.at(-1).details.expected,3)
+    assert.equal(observations.at(-1).details.match,false)
     assert.equal(site.settings.files.size,0)
     await Promise.all([chatTab.waitForEvent('close',{timeout:15000}),chatTab.evaluate(id=>{
       document.querySelector('[data-message-author-role=user]').dataset.messageId=id
@@ -1221,6 +1267,17 @@ test('un nouvel envoi reste lié à la robe après un changement d’adresse et 
     assert.equal(record.state,'generated')
     assert.ok(record.events.some(e=>e.details.reason==='series_visible'&&e.details.observed===3))
     assert.deepEqual(record.events.filter(e=>e.details.reason==='view_saved').map(e=>e.details.observed),[1,2,3])
+    assert.deepEqual(record.events.filter(e=>e.details.reason==='view_upload').map(e=>e.details.view),[1,2,3])
+    assert.deepEqual(record.events.filter(e=>e.details.reason==='view_read').map(e=>e.details.view),[1,2,3])
+    assert.ok(record.events.some(e=>e.details.reason==='deposit_confirmed'))
+    await overview.getByText(/Photos déposées sur l’annonce/).waitFor()
+    await context.grantPermissions(['clipboard-write','clipboard-read'],{origin:stock})
+    await source.bringToFront()
+    await overview.getByRole('button',{name:'Copier le suivi des articles'}).click()
+    const copied=await source.evaluate(()=>navigator.clipboard.readText())
+    assert.match(copied,/SHARED-SKU/)
+    assert.match(copied,/Série repérée → dépôt confirmé/)
+    await assertPrivate(source,site,1,copied)
     assert.ok(record.events.some(e=>e.step==='deposit'&&e.outcome==='ok'&&e.details.observed===3))
     assert.equal(record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
   }finally{await context.close()}

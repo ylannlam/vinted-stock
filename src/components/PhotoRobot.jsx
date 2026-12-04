@@ -128,7 +128,8 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   const [status,setStatus]=useState({}),[local,setLocal]=useState({}),[checked,setChecked]=useState(null)
   const [mode,setMode]=useState('extra'),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState('')
   const lock=useRef(false),live=useRef(true),controller=useRef(null)
-  const [batchIds,setBatchIds]=useState([])
+  const [lastBatch,setLastBatch]=useState({ids:[],startedAt:0})
+  const batchIds=lastBatch.ids
   const api={getTask,getResources}
   const ids=JSON.stringify([...new Set([...rows.map(r=>r.id),...batchIds])])
   useEffect(()=>watchPhotoExtension(setExtension),[])
@@ -172,7 +173,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   }
   async function launch() {
     if(lock.current||preparing||needsUpdate||!ready||!picked.length) return
-    lock.current=true;setBatchIds(picked);setBusy(true)
+    lock.current=true;setLastBatch({ids:picked,startedAt:Date.now()});setBusy(true)
     controller.current=new AbortController()
     const signal=controller.current.signal
     const batch=rows.filter(r=>picked.includes(r.id))
@@ -229,7 +230,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
     } catch(e){setError(e.message)}
   }
   const statusLabel={depositing:'Dépôt des photos',running:'Préparation',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',check:'À confirmer',error:'Envoi interrompu',blocked:'Hors critères',prepared:'Brouillon prêt',cancelled:'Annulé'}
-  const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows}/>
+  const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows} batchIds={batchIds} batchStartedAt={lastBatch.startedAt}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
     <p>L’extension ouvre un chat par article et y envoie le fond, les photos et le prompt du compte.</p>

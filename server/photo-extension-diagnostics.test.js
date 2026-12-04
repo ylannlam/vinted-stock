@@ -8,6 +8,20 @@ const stock={role:'stock',user:{id:id(1)}},other={role:'stock',user:{id:id(2)}},
 const taskId=id(20),now=Date.now(),prefix='photo-extension-diagnostic:'
 const event=(seq,step='run',outcome='start',details={})=>({seq,at:now+seq,step,outcome,details})
 function sample(n=30){return {attemptId:id(n),taskId,version:'1.2.0',startedAt:now,updatedAt:now+1,state:'running',expected:3,mode:'extra',events:[event(1)]}}
+
+test('les contrôles identiques conservent le début de l’attente et le dernier passage, même en cas de synchronisation tardive',async()=>{
+  const {db,save}=fixture(),base={...sample(),state:'sent'}
+  const details={reason:'result_files_pending',observed:0,expected:3,match:true,userSeen:true,busy:false,foreground:false,replyCount:1,candidates:0}
+  const first=event(2,'generation','start',details)
+  const repeat={...event(3,'generation','start',details),at:first.at+30000,firstCheckAt:first.at}
+  const last={...repeat,seq:4,at:repeat.at+30000}
+  for(const sample of [first,last,repeat]){
+    await save(stock,{...base,updatedAt:sample.at,events:[...base.events,sample]})
+  }
+  const [record]=(await readPhotoDiagnostics(db,stock)).attempts
+  assert.deepEqual(record.events.map(e=>e.seq),[1,4])
+  assert.deepEqual(record.events.at(-1),last)
+})
 function fixture(){
   const records=new Map(),tasks=new Map([[taskId,{id:taskId,sku:'SZ123'}]]),logs=[]
   const writes=[]

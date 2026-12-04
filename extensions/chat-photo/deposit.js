@@ -548,5 +548,18 @@
     const hash=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
     return {digest:[...new Uint8Array(hash)].map(n=>n.toString(16).padStart(2,'0')).join(''),mime:blob.type,base64:await asBase64(blob)}
   }
-  globalThis.stockGeneratedPhotos={collect,load,namedDownloads}
+  function visibleResultElements(source){
+    const counts={imageNodes:0,canvasNodes:0,frameNodes:0}
+    for(const region of responseRegions(source)){
+      const selector='img,svg image,canvas,iframe'
+      const nodes=region.matches(selector)?[region]:region.querySelectorAll(selector)
+      for(const node of nodes){
+        if(!rendered(node)||node.closest('form,aside,nav,header,footer'))continue
+        const field=node.matches('iframe')?'frameNodes':node.matches('canvas')?'canvasNodes':'imageNodes'
+        counts[field]=Math.min(200,counts[field]+1)
+      }
+    }
+    return counts
+  }
+  globalThis.stockGeneratedPhotos={collect,load,namedDownloads,visibleResultElements}
 })()

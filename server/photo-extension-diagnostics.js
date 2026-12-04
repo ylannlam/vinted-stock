@@ -8,7 +8,7 @@ const allowed=words=>new Set(words.split(' '))
 const steps=allowed('run tab editor price level prompt attachments button reservation send ack generation deposit finish')
 const outcomes=allowed('start ok blocked timeout changed clicked error check closed')
 const states=allowed('running submitted sent depositing generated check blocked error prepared')
-const reasons=allowed('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed chat_closed chat_stalled prompt_identity_pending result_files_pending series_visible view_saved result_read_error source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable')
+const reasons=allowed('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed chat_closed chat_stalled prompt_identity_pending result_files_pending result_verify_pending view_read view_upload commit_start deposit_confirmed series_visible view_saved result_read_error source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable')
 const levels=allowed('extra high medium low other unknown')
 const modes=allowed('extra high')
 const terminalFailures=allowed('blocked timeout error check closed')
@@ -20,8 +20,8 @@ const time=(n,now)=>Number.isSafeInteger(n)&&n>0&&n<=now+86400000
 function eventDetails(value){
   const out={}
   if(!value||typeof value!=='object')return out
-  for(const key of ['present','enabled','covered','busy','match','ordered'])if(typeof value[key]==='boolean')out[key]=value[key]
-  for(const key of ['expected','observed'])if(integer(value[key],0,200))out[key]=value[key]
+  for(const key of ['present','enabled','covered','busy','match','ordered','foreground','userSeen'])if(typeof value[key]==='boolean')out[key]=value[key]
+  for(const key of ['expected','observed','replyCount','candidates','view','imageNodes','canvasNodes','frameNodes'])if(integer(value[key],0,200))out[key]=value[key]
   if(['slider','choice','none'].includes(value.control))out.control=value.control
   if(['empty','matching','same_sku','other_stock','custom'].includes(value.draftKind))out.draftKind=value.draftKind
   if(modes.has(value.requested))out.requested=value.requested
@@ -38,7 +38,8 @@ export function sanitizeAttempt(input,now=Date.now()){
   const events=input.events.map(e=>{
     if(!e||!integer(e.seq,previous+1,1000000)||!time(e.at,now)||!steps.has(e.step)||!outcomes.has(e.outcome))throw invalid()
     previous=e.seq
-    return {seq:e.seq,at:e.at,step:e.step,outcome:e.outcome,details:eventDetails(e.details)}
+    const firstCheckAt=e.step==='generation' && e.outcome==='start' && time(e.firstCheckAt,now) && e.firstCheckAt>=input.startedAt && e.firstCheckAt<=e.at?e.firstCheckAt:undefined
+    return {seq:e.seq,at:e.at,step:e.step,outcome:e.outcome,details:eventDetails(e.details),...(firstCheckAt?{firstCheckAt}:{})}
   })
   return {attemptId:input.attemptId.toLowerCase(),taskId:input.taskId.toLowerCase(),version:input.version,startedAt:input.startedAt,
     updatedAt:input.updatedAt,mode:input.mode,expected:input.expected,state:input.state,events}
@@ -59,7 +60,11 @@ function merge(existing,incoming){
   if(!existing)return incoming
   const events=new Map(existing.events.map(e=>[e.seq,e]))
   for(const event of incoming.events)if(!events.has(event.seq))events.set(event.seq,event)
-  const sorted=[...events.values()].sort((a,b)=>a.seq-b.seq)
+  const ordered=[...events.values()].sort((a,b)=>a.seq-b.seq)
+  const sorted=ordered.filter((e,i)=>{
+    const next=ordered[i+1]
+    return !(next?.firstCheckAt && next.firstCheckAt===(e.firstCheckAt||e.at) && next.step===e.step && next.outcome===e.outcome && next.details.reason===e.details.reason)
+  })
   const retained=sorted.length<=80?sorted:[...sorted.slice(0,4),...sorted.slice(-76)]
   const oldSeq=existing.events.at(-1).seq,newSeq=incoming.events.at(-1).seq
   const newer=newSeq>oldSeq||newSeq===oldSeq&&incoming.updatedAt>existing.updatedAt
@@ -76,8 +81,14 @@ function logChange(attempt,old,logger){
   if(old&&!terminal&&latest.seq<=oldSeq)return
   const failed=['check','blocked','error'].includes(attempt.state)
   const event=decisive&&(failed||attempt.state==='running'&&decisive.seq>oldSeq)?decisive:latest
-  logger({attemptId:attempt.attemptId,taskId:attempt.taskId,sku:attempt.sku,version:attempt.version,
-    state:attempt.state,seq:event.seq,step:event.step,outcome:event.outcome,details:event.details})
+  const emit=e=>logger({attemptId:attempt.attemptId,taskId:attempt.taskId,sku:attempt.sku,version:attempt.version,
+    state:attempt.state,seq:e.seq,at:e.at,firstCheckAt:e.firstCheckAt,step:e.step,outcome:e.outcome,details:e.details})
+  // Several photos may be transferred between two journal syncs. Log their observed
+  // times so that a later server receipt does not hide the start of the transfer.
+  for(const e of attempt.events){
+    if(e.seq>oldSeq && e.seq!==event.seq && (e.step==='deposit'||e.details.reason==='series_visible'))emit(e)
+  }
+  emit(event)
 }
 
 async function saveOne(db,actor,input,sku,initial,now,logger){
