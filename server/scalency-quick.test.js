@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {quickIssues} from '../src/lib/scalencyQuick.js'
 import {completeDraftOptions,needsCatalogRetry,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
 import {CatalogTemporarilyUnavailable,readCategoryOptions,workspaceCategoryOptions} from './scalency-catalogs.js'
+import {listingAiDb} from './test-support/listing-ai-db.js'
 import {reviewMetadata} from './scalency-batch.js'
 import {draftPayload} from './scalency-api.js'
 const options={catalog:{id:10},conditions:[{id:2}],size_groups:[{sizes:[{id:3,title:'S'}]}],package_sizes:[{id:1,title:'Petit'}]}
@@ -28,7 +29,9 @@ test('le texte et les photos du brouillon sont conservés puis la catégorie seu
     if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]
   }})
   const row={id:'brouillon',version:2,fields:{account_id:'vt-3',price:'39.90',sku:'article',size_text:'L'},photos:[{path:'photo'}],payload:{batch:{status:'running'}}}
+  const ai=listingAiDb({settings:[['listing-brand:vt-3',{name:'Marque du compte'}]]})
   const db={from(name){
+    if(['ai_prices','ai_usage','scalency_settings'].includes(name))return ai.from(name)
     let key,patch
     const q={select:()=>q,eq(k,v){if(k==='id')key=v;return q},in:async()=>({data:[]}),update(value){patch=value;return q},
       async maybeSingle(){

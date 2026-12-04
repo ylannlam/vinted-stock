@@ -127,7 +127,7 @@ function receipt(draft){
   if(!draft)return {saved:true,status:'absent',title:'',description:'',missing:[]}
   const batch=draft.payload?.batch||{}
   const status=draft.state!=='draft'?'transferred':batch.status==='running'&&!runningFresh(batch)?'interrupted':batch.status||'interrupted'
-  return {saved:true,status,title:draft.fields?.title||'',description:draft.fields?.description||'',missing:batch.missing||[],started:batch.started||null}
+  return {saved:true,status,title:draft.fields?.title||'',description:draft.fields?.description||'',missing:batch.missing||[],started:batch.started||null,...(batch.writing?{writing:batch.writing}:{})}
 }
 async function photoResources(db,account){
   const photo=await readPhotos(db,account)

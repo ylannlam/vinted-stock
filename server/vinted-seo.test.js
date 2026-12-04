@@ -8,7 +8,7 @@ import {quickIssues} from '../src/lib/scalencyQuick.js'
 import {listingFacts} from '../src/lib/library.js'
 
 const parts={title:'Robe bordeaux',sentences:['Robe longue bordeaux au bustier drapé.','Sa jupe ample convient pour une cérémonie.'],hashtags:['robelongue','bordeaux','robe','bustier','drapé','soirée','robehabillée','jupeample','tenuedesoiree','invitéemariage','mariage','gala','cérémonie','coupeévasée','décolleté']}
-test('la rédaction ne reçoit que les mesures de la taille choisie et conserve leurs valeurs et unités',async()=>{
+test('la rédaction omet les mesures et la bio locale conserve la taille, les valeurs et les unités',async()=>{
  const product={title:'Robe du catalogue',color:'Bordeaux',sizes:[
    {size:'36 (S)',measures:[{name:'Buste',value:'81 cm'},{name:'Longueur',value:'130 cm'}]},
    {size:'40/42 (L)',measures:[{name:'Buste',value:'94,5–97 cm'},{name:'Longueur',value:'—'}]}],
@@ -18,7 +18,7 @@ test('la rédaction ne reçoit que les mesures de la taille choisie et conserve 
      const fetcher=async(url,request)=>{
        const body=JSON.parse(request.body),blocks=body.messages.at(-1).content
        const input=JSON.parse(blocks.find(b=>b.type==='text').text).fiche_fournisseur
-       assert.deepEqual(input,{titre:product.title,coloris:'Bordeaux',taille:size,caracteristiques:[],mesures_produit:expected})
+       assert.deepEqual(input,{titre:product.title,coloris:'Bordeaux',caracteristiques:[]})
        const answer={...parts,is_dress:true,is_ball_gown:false,mesures_bio:['Tour du mannequin : 78 cm',...expected.slice(1).reverse()]}
        return Response.json(claude?{content:[{type:'tool_use',name:'vinted_listing',input:answer}]}:{choices:[{message:{content:JSON.stringify(answer)}}]})
      }
@@ -68,7 +68,7 @@ test('Le générateur Scalency construit le format à partir de données structu
  assert.equal(result.label_size,'L')
  assert.equal(result.catalog_id,1778)
  assert.deepEqual(result.color_ids,[23])
- assert.ok(contract.response_format.json_schema.schema.required.includes('hashtags'))
+ assert.ok(!contract.response_format.json_schema.schema.required.includes('hashtags'))
 })
 
 test('Scalency sélectionne le bal pour une robe volumineuse et conserve la catégorie des autres vêtements',async()=>{
@@ -97,12 +97,12 @@ test('Claude prépare une fiche à partir de photos privées, sans clé Gemini',
    const [photo,remote]=body.messages[0].content
    assert.deepEqual(photo.source,{type:'base64',media_type:'image/png',data:'cGhvdG8='})
    assert.deepEqual(remote.source,{type:'url',url:'https://example.test/image'})
-   assert.ok(body.tools[0].input_schema.required.includes('hashtags'))
+   assert.ok(!body.tools[0].input_schema.required.includes('hashtags'))
    return Response.json({model:body.model,content:[{type:'tool_use',name:'vinted_listing',input:{
      ...parts,is_dress:true,is_ball_gown:false,catalog_id:null,color_ids:[],label_size:'',review_notes:''}}]})
  }
- const result=await generateListingText({fields:{size_text:'XL'}},['data:image/png;base64,cGhvdG8=','https://example.test/image'],[],[],{quick:true,fetcher,oneProviderKey:'one-test',token:''})
- assert.match(result.usage.model,/^claude-/)
+ const result=await generateListingText({fields:{size_text:'XL'}},['data:image/png;base64,cGhvdG8=','https://example.test/image'],[],[],{quick:true,photoCount:2,fetcher,oneProviderKey:'one-test',token:''})
+ assert.match(result.ai_model,/^claude-/)
  assert.equal(result.catalog_id,1778)
  assert.equal(result.title,'Robe bordeaux taille XL')
  assert.equal(result.description.match(/#/g).length,16)

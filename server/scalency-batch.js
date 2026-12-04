@@ -6,23 +6,14 @@ import {listingCovers} from './listing-covers.js'
 import {makeThumbnail} from './resource-thumbnails.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
-export async function batchImages(db,userId,photos){
-  const compact=photos.reduce((sum,photo)=>sum+Number(photo.size||8000000),0)>12000000
+export async function batchImages(db,userId,photos,resize=makeThumbnail){
   if(photos.some(photo=>!ownedAsset(photo.path,userId)))throw new ScalencyError('Cette photo ne fait pas partie de ton envoi.',403)
-  async function read(photo){
-    const file=checked(await db.storage.from(ASSET_BUCKET).download(photo.path))
-    let bytes=Buffer.from(await file.arrayBuffer()),type=photo.type
-    const required=compact||bytes.length>5*1024*1024
-    if(required||bytes.length>512*1024){
-      try{
-        const preview=await makeThumbnail(bytes,1152)
-        if(required||preview.length<bytes.length){bytes=preview;type='image/webp'}
-      }catch(error){if(required)throw error}
-    }
-    return 'data:'+type+';base64,'+bytes.toString('base64')
-  }
   const images=[]
-  for(let i=0;i<photos.length;i+=2)images.push(...await Promise.all(photos.slice(i,i+2).map(read)))
+  for(const photo of photos.slice(0,3)){
+    const file=checked(await db.storage.from(ASSET_BUCKET).download(photo.path))
+    const preview=await resize(Buffer.from(await file.arrayBuffer()),896)
+    images.push('data:image/webp;base64,'+preview.toString('base64'))
+  }
   return images
 }
 export function reviewMetadata(options,missing,fields){

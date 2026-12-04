@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {createCanvas} from '@napi-rs/canvas'
 import {createClient} from '@supabase/supabase-js'
 import {taskAction,taskDetails} from './shein-preparations.js'
 
@@ -46,14 +47,15 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
     details:[{name:'Mesures du vêtement',value:'cm'},{name:'Taille (FR) · Taille · Longueur',value:'40/42 · L · 74 cm'}]}
   const task={id,owner_id:owner,account:'vt-3',sku:product.supplier_sku,size_label:'L',product_id:product.id}
   const path=owner+'/'+id+'.png',photo={path,type:'image/png',size:4}
+  const stored=new Map(),fixtureImage=await createCanvas(4,4).encode('png')
   let draft=null,staging=null,ai=0,submits=0,interrupt=aged
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     const endpoint=new URL(url).pathname
     if(endpoint.endsWith('/accounts'))return Response.json({data:[{id:task.account,login:'Bobby Alicia',linked:true,agent:{paused:false}}]})
     assert.match(endpoint,/\/messages$/);ai++
     const input=JSON.parse(JSON.parse(init.body).messages.at(-1).content.find(b=>b.type==='text').text).fiche_fournisseur
-    assert.deepEqual(input.mesures_produit,['Buste : 98 cm','Longueur : 74 cm']);assert.equal(input.coloris,'Noir');assert.equal(input.taille,'L')
-    return Response.json({model:'fixture',content:[{type:'tool_use',name:'vinted_listing',input:{title:'Body noir',sentences:['Body noir avec bretelles fines.','Le dos présente un détail brodé.'],
+    assert.equal(input.mesures_produit,undefined);assert.equal(input.coloris,'Noir');assert.equal(input.taille,undefined)
+    return Response.json({model:'fixture',usage:{input_tokens:512,output_tokens:95},content:[{type:'tool_use',name:'vinted_listing',input:{title:'Body noir',sentences:['Body noir avec bretelles fines.','Le dos présente un détail brodé.'],
       hashtags:['body','noir','brodé','lingerie','bretelles','dentelle','mode','élégant','femme','soirée','tenue','dos','chic','ajusté','haut'],catalog_id:1835,color_ids:[1],is_dress:false,is_ball_gown:false,mesures_bio:[]}}]})
   })
   const json=Response.json.bind(Response)
@@ -72,9 +74,18 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
     if(table==='catalog_settings'||table==='catalog_product_meta')return json(null)
     if(table==='shein_preparation_uploads')return json([{path}])
     if(table==='catalog_observations')return json([])
-    if(table==='listing_settings')return json([])
+    if(table==='listing_settings'||table==='ai_prices')return json([])
+    if(table==='ai_usage'){const event=JSON.parse(init.body);assert.equal(event.listing_id,task.id);assert.equal(event.input_tokens,512);return new Response(null,{status:201})}
     if(table==='scalency_settings'){
       const id=q.get('id')||''
+      const key=id.replace(/^eq\./,'')||((method==='POST')?JSON.parse(init.body).id:'')
+      if(key.startsWith('listing-ai:')){
+        if(method==='GET')return json(stored.has(key)?[{value:stored.get(key)}]:[])
+        const {value}=JSON.parse(init.body)
+        if(method==='PATCH')assert.equal(q.get('value->>revision'),'eq.'+stored.get(key).revision)
+        stored.set(key,value)
+        return json({id:key})
+      }
       if(method==='POST'&&JSON.parse(init.body).id?.startsWith('preparation-photos:')){staging??=JSON.parse(init.body);return new Response(null,{status:201})}
       if(id==='eq.preparation-photos:'+task.id)return json(staging)
       if(id==='like.supplier-catalog-entry:%')return json([{id:'supplier-catalog-entry:product:'+product.supplier_id}])
@@ -101,7 +112,7 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
     if(table==='scalency_records')return json([])
     throw Error('Unexpected collection '+table)
   }}})
-  const db={from:client.from.bind(client),rpc:client.rpc.bind(client),storage:{from:()=>({createSignedUrls:async paths=>({data:paths.map(path=>({path,signedUrl:'https://fixture.test/image.png'}))}),info:async()=>({data:{contentType:photo.type,size:photo.size}}),download:async()=>({data:new Blob(['demo'],{type:photo.type})})})}}
+  const db={from:client.from.bind(client),rpc:client.rpc.bind(client),storage:{from:()=>({createSignedUrls:async paths=>({data:paths.map(path=>({path,signedUrl:'https://fixture.test/image.png'}))}),info:async()=>({data:{contentType:photo.type,size:photo.size}}),download:async()=>({data:new Blob([fixtureImage],{type:photo.type})})})}}
   const submit=()=>taskAction(db,{headers:{}},{action:'task-submit',id,price:'42.90',photos:[photo],sku:'OTHER',size:'S',measures:[{name:'Fausse',value:'500 cm'}]})
   const expected={sku:task.sku,size:task.size_label,account:task.account,productId:task.product_id}
   const stage=()=>taskAction(db,{headers:{}},{action:'task-stage-photos',id,expected,photos:[photo]})
@@ -122,13 +133,14 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
   const result=await submit()
   assert.equal(result.status,'review',JSON.stringify(result));assert.ok(result.missing.includes('Marque du compte'))
   assert.match(result.description,/Buste 98 cm, Longueur 74 cm/);assert.doesNotMatch(result.description,/81 cm|500 cm/)
+  assert.equal(result.writing.input,512);assert.equal(result.writing.cached,false)
   assert.equal(result.description,draft.fields.description);assert.equal(draft.catalog_product_id,product.id);assert.equal(draft.fields.sku,task.sku)
   assert.deepEqual((await taskDetails(db,id,false,true)).draft.previews,[{photo,url:'https://fixture.test/image.png'}])
   const detail=await taskDetails(db,id,false);assert.deepEqual(detail.draft,result);assert.deepEqual(detail.measures.map(x=>x.value),['98 cm','74 cm'])
   assert.deepEqual(await submit(),result);assert.equal(ai,1);assert.equal(submits,aged?2:1)
   draft.payload.batch={status:'running',started:'2000-01-01T00:00:00Z'}
   assert.equal((await taskDetails(db,id,false)).draft.status,'interrupted')
-  assert.equal((await submit()).status,'review');assert.equal(ai,2);assert.equal(submits,aged?2:1)
+  const resumed=await submit();assert.equal(resumed.status,'review');assert.equal(resumed.writing.cached,true);assert.equal(ai,1);assert.equal(submits,aged?2:1)
 })
 
 test('un dépôt automatique ne peut pas cibler une autre annonce du même SKU',async()=>{

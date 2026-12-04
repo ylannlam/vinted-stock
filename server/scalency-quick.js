@@ -55,19 +55,18 @@ export async function verifyQuickFields(db,fields,options){
   const missing=quickIssues(fields,options)
   if(missing.length)throw new ScalencyError('À compléter : '+missing.join(', ')+'.',409)
 }
-async function generateQuickFields(db,req,row,photosFor,settings,assignedProduct){
+async function generateQuickFields(db,req,row,photosFor,settings,assignedProduct,userId){
   const {fields}=row
-  const photos=row.photos.length<=8?row.photos:[...row.photos.slice(0,6),...row.photos.slice(-2)]
-  const [catalogs,source,urls,defaultSize]=await Promise.all([
+  const [catalogs,source,defaultSize]=await Promise.all([
     listingCatalogs(db),
-    assignedProduct?{product:assignedProduct}:draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku),photosFor(db,photos,300),
+    assignedProduct?{product:assignedProduct}:draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku),
     fields.size_text?'':accountSize(db,fields.account_id)
   ])
   const product=source.product
   const size=fields.size_text||source.stock?.size||defaultSize
   const facts=listingFacts(product,size)
-  const result=await generateListingText({...row,fields:{...fields,size_text:size,seo_condition:bioCondition}},urls,catalogs,listingColors,
-    {token:listingAiToken(req),settings,quick:true,shein:facts})
+  const result=await generateListingText({...row,catalog_product_id:product?.id||row.catalog_product_id,fields:{...fields,size_text:size,seo_condition:bioCondition}},photos=>photosFor(db,photos,300),catalogs,listingColors,
+    {token:listingAiToken(req),settings,quick:true,shein:facts,db,user:userId,photoCount:req.body?.ai_photo_count})
   let stockSize=''
   if(!size&&!result.label_size&&product?.id){
     const units=checked(await db.from('scalency_physical_catalog').select('size').eq('product_id',product.id).eq('status','en_stock'))
@@ -79,7 +78,8 @@ async function generateQuickFields(db,req,row,photosFor,settings,assignedProduct
     composeVintedSeo(result.seoParts,{size:sizeText,condition:bioCondition,measures:listingFacts(product,sizeText)?.measures})
   return {fields:{...fields,title:result.title,description:result.description,...copy,seo_condition:bioCondition,
     catalog_id:result.catalog_id,status_id:null,size_id:null,package_size_id:null,size_text:sizeText,color_ids:result.color_ids,item_attributes:[]},
-    productId:product?.id||null,model:result.usage?.model||null}
+    productId:product?.id||null,model:result.ai_model||null,
+    writing:{cached:result.cached,model:result.ai_model,input:result.usage?.input_tokens??null,output:result.usage?.output_tokens??null}}
 }
 
 export function describeDraftCatalogIssues(fields,options,issues){
@@ -117,7 +117,7 @@ export async function prepareQuickDraft(db,user,req,row,photosFor,review,assigne
   const savedCategory=fields.catalog_id||garmentCategory(fields.title)
   const generated=review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description
     ?{fields:savedCategory===fields.catalog_id?fields:{...fields,catalog_id:savedCategory,size_id:null,item_attributes:[]},
-      productId:row.catalog_product_id,model:batch.ai_model}
+      productId:row.catalog_product_id,model:batch.ai_model,writing:batch.writing}
     :await generateQuickFields(db,req,row,photosFor,settings,assignedProduct)
   if(review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description&&(assignedProduct||row.catalog_product_id)){
     const product=assignedProduct||(await draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku)).product
@@ -137,7 +137,7 @@ export async function prepareQuickDraft(db,user,req,row,photosFor,review,assigne
   const catalogReview=describeDraftCatalogIssues(safe,options,quickIssues(safe,options))
   const {missing}=catalogReview
   if(!brand)missing.push('Marque du compte')
-  const metadata=review?{payload:{...row.payload,scalency_source:'stock-vinted',batch:{...review(options,missing,safe),...catalogReview,ai_model:generated.model}}}:{}
+  const metadata=review?{payload:{...row.payload,scalency_source:'stock-vinted',batch:{...review(options,missing,safe),...catalogReview,ai_model:generated.model,writing:generated.writing}}}:{}
   const saved=checked(await db.from('listing_drafts').update({...metadata,fields:safe,catalog_product_id:generated.productId,version:row.version+1,updated_at:new Date().toISOString()}).eq('id',row.id).eq('owner_id',user.id).eq('version',row.version).eq('state','draft').select('id,fields,version').maybeSingle())
   if(!saved)throw new ScalencyError('Le brouillon a été modifié. Rouvre-le.',409)
   return {...saved,missing}

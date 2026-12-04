@@ -7,6 +7,7 @@ import {validateListingPhoto} from '../src/lib/listingStudio.js'
 import {readTeamBoard,readBoardRows,markPublished,vintedItemId} from './team-board.js'
 import {readListingPicker} from './listing-picker.js'
 import {readPlanner,planListings} from './publication-planner.js'
+import {saveAiControls} from './listing-ai-store.js'
 import {readAiUsage,saveAiPrice} from './ai-usage.js'
 import {lookupListingSku,sheinListingFacts} from './library.js'
 import {readListingSettings,dotbAccounts,saveListingSettings,listingTitleExamples,reserveListingSlot} from './listing-settings.js'
@@ -123,12 +124,7 @@ export async function soldCatalogIds(db,now=Date.now()){
  try{const rows=check(await db.from('sales_lines').select('catalog_id:source->>catalog_id').not('source->>catalog_id','is',null).order('updated_at',{ascending:false}).limit(400))||[];ids=[...new Set(rows.map(r=>Number(r.catalog_id)).filter(n=>Number.isSafeInteger(n)&&n>0))]}catch{}
  soldCache={at:now,ids};return ids
 }
-// Dépenses IA : jetons de chaque rédaction. Un échec d'enregistrement ne bloque jamais l'annonce.
-export async function recordAiUsage(db,usage,{listing=null,account=null,user=null}={}){
- if(!usage?.model)return
- const tokens=v=>Math.min(10000000,Math.max(0,Math.round(Number(v)||0)))
- try{await db.from('ai_usage').insert({feature:'listing_text',model:String(usage.model).slice(0,100),input_tokens:tokens(usage.input_tokens),output_tokens:tokens(usage.output_tokens),listing_id:isId(listing)?listing:null,account_id:isId(account)?account:null,user_id:isId(user)?user:null})}catch{}
-}
+export {recordAiUsage} from './listing-ai-store.js'
 
 // Validation complète puis réservation du créneau : envoi immédiat (Annonces) ou heure choisie (Publication).
 async function queueListing(db,user,row,{mode,notBefore=null,read,settings,accounts=null,requireBridge=false}){
@@ -225,6 +221,7 @@ export async function handleListingStudio(req,{db,user},{read=dotbListingRequest
  }
  // Fiche Shein du SKU saisi : mesures et prix conseillé depuis la bibliothèque, sinon recherche par le PC.
  if(action==='shein')return lookupListingSku(db,user,{sku:body.sku,size:body.size,queue:body.queue===true?true:body.queue==='auto'?'auto':false})
+ if(action==='ai_controls')return saveAiControls(db,body)
  if(action==='ai_price')return {price:await saveAiPrice(db,body)}
  if(action==='plan'){
   if(!['dotb','ylavint',undefined].includes(body.provider))throw new AppError('Choisis Dotb ou YlaVint.')
@@ -303,12 +300,10 @@ export async function handleListingStudio(req,{db,user},{read=dotbListingRequest
   if(row.ai_updated_at&&Date.parse(row.ai_updated_at)>Date.now()-30000)throw new AppError('Patiente quelques secondes avant de refaire le texte.',429)
   row=await updateListing(db,row,{lease:randomUUID(),lease_until:new Date(Date.now()+60000).toISOString(),inflight:'generate',ai_count:row.ai_count+1,ai_updated_at:now()})
   try{
-   // Tout ce qui précède la rédaction est lu en même temps ; 3 photos suffisent à décrire l'article.
-   const [catalogs,colors,signed,presets,titles,sold,shein]=await Promise.all([listingMetadata('catalogs?country=FR&depth=6',read),listingMetadata('colors?country=FR',read),db.storage.from(ASSET_BUCKET).createSignedUrls(row.photos.slice(0,3).map(p=>p.path),180),settings(db,row.fields.account_id),examples(db,row.fields.account_id),soldCatalogs(db),row.fields.sku?sheinListingFacts(db,row.fields.sku,row.fields.size_text).catch(()=>null):null])
-   const urls=check(signed).map(x=>x.signedUrl);if(urls.some(u=>!u))throw new AppError('Une photo est indisponible. Ajoute-la à nouveau.')
+   const [catalogs,colors,presets,titles,sold,shein]=await Promise.all([listingMetadata('catalogs?country=FR&depth=6',read),listingMetadata('colors?country=FR',read),settings(db,row.fields.account_id),examples(db,row.fields.account_id),soldCatalogs(db),row.fields.sku?sheinListingFacts(db,row.fields.sku,row.fields.size_text).catch(()=>null):null])
+   const urls=async photos=>(await import('./scalency-batch.js')).batchImages(db,user.id,photos)
    const roots=catalogRoots(catalogs.data,[...sold,...(row.fields.catalog_id?[row.fields.catalog_id]:[])])
-   const result=await generate(row,urls,catalogs.data,colors.data,{token:listingAiToken(req),settings:presets.effective,examples:titles,roots,shein})
-   await recordAiUsage(db,result.usage,{listing:row.id,account:row.fields.account_id,user:user.id})
+   const result=await generate(row,urls,catalogs.data,colors.data,{token:listingAiToken(req),settings:presets.effective,examples:titles,roots,shein,db,user:user.id,photoCount:body.ai_photo_count})
    // Les réglages complètent la fiche (marque, état, colis, taille Vinted) ; un choix encore valide est gardé.
    const options=result.catalog_id?await listingMetadata(`catalogs/${result.catalog_id}/options?country=FR&locale=fr`,read).catch(()=>null):null
    const sameCatalog=result.catalog_id===row.fields.catalog_id

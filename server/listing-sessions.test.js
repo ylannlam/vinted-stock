@@ -99,11 +99,10 @@ test('titles follow Vinted limits and the team footer is kept whole',()=>{
 
 test('the writing rules carry the SEO prompt and follow the presets',()=>{
  const rules=listingInstructions(DEFAULT_LISTING_SETTINGS)
- assert.match(rules,/100 caractères maximum/);assert.match(rules,/termine par « taille »/)
- assert.match(rules,/Laissez vous envouter par l allure/);assert.match(rules,/exactement deux paragraphes/);assert.match(rules,/exactement 16 hashtags/)
- assert.match(rules,/Taille : X \| État : Très bon état \| Mesures : sur demande/)
- const plain=listingInstructions({...DEFAULT_LISTING_SETTINGS,size_in_title:false,condition:'Bon état',title_rules:'Toujours écrire femme après le type.'})
- assert.doesNotMatch(plain,/termine par « taille »/);assert.match(plain,/État : Bon état \|/);assert.match(plain,/Toujours écrire femme/)
+ assert.match(rules,/Laissez vous envouter par l allure/);assert.match(rules,/exactement deux paragraphes/)
+ assert.match(rules,/Aucun SKU/);assert.doesNotMatch(rules,/Très bon état|sur demande/)
+ const plain=listingInstructions({...DEFAULT_LISTING_SETTINGS,title_rules:'Toujours écrire femme après le type.'})
+ assert.match(plain,/Toujours écrire femme/)
 })
 
 test('the writer sends sold titles as data, uses the chosen model, never the SKU, and appends the footer',async()=>{
@@ -264,7 +263,7 @@ test('Dotb can create a Vinted draft instead of publishing, then the link is not
  assert.equal(retried.version,online.version);assert.equal(retried.published_at,online.published_at)
 })
 
-test('writing is faster: only the shop’s universes, a compact list and 3 photos are sent',async()=>{
+test('writing is faster: only the shop’s universes, a compact list and the cover are sent',async()=>{
  const catalogs=[{id:1,title:'Femmes'},{id:2,parent_id:1,title:'Vêtements'},{id:10,parent_id:2,title:'Robes'},{id:5,title:'Hommes'},{id:6,parent_id:5,title:'Pulls'},{id:7,title:'Maison'},{id:8,parent_id:7,title:'Bougies'}]
  assert.deepEqual([...catalogRoots(catalogs,[10,10,'6',999])].sort(),[1,5])
  let sent
@@ -273,7 +272,7 @@ test('writing is faster: only the shop’s universes, a compact list and 3 photo
  const value=await generateListingText(draft(),urls,catalogs,[],{fetcher,token:'test-only',roots:new Set([1])})
  const data=JSON.parse(sent.messages[1].content[0].text)
  assert.deepEqual(data.categories,['10 Femmes › Vêtements › Robes'],'only the Femmes branch, one short line per category')
- assert.equal(sent.messages[1].content.filter(p=>p.type==='image_url').length,3)
+ assert.equal(sent.messages[1].content.filter(p=>p.type==='image_url').length,1)
  assert.equal(value.catalog_id,null,'a category outside the list is refused')
  await generateListingText(draft(),urls,catalogs,[],{fetcher,token:'test-only',roots:new Set([42])})
  assert.equal(JSON.parse(sent.messages[1].content[0].text).categories.length,3,'unknown universes fall back to the full list')
@@ -285,7 +284,7 @@ test('the AI needs only the photos and the size; sold categories are read in par
  const generate=async(_row,urls,_c,_col,args)=>{received={urls,...args};return {title:'Body noir effet cuir décolleté taille M',description:'Body noir.',catalog_id:10,color_ids:[1],review_notes:''}}
  const {draft:result}=await handle(db,{method:'POST',body:{action:'generate',id:row.id,version:1}},{generate,soldCatalogs:async()=>[10]})
  assert.equal(result.fields.title,'Body noir effet cuir décolleté taille M','written without SKU or price')
- assert.deepEqual([...received.roots],[1]);assert.equal(received.urls.length,1)
+ assert.deepEqual([...received.roots],[1]);assert.equal(typeof received.urls,'function')
  const empty=database({drafts:[draft({fields:fields({size_text:''})})]})
  await assert.rejects(handle(empty,{method:'POST',body:{action:'generate',id:empty.tables.listing_drafts[0].id,version:1}},{generate}),/la taille/)
  let reads=0

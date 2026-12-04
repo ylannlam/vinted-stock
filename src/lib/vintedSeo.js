@@ -13,7 +13,7 @@ const sizeValue=value=>{
 }
 const sizeTag=size=>'#taille'+size.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'').toUpperCase()
 
-function sizedTitle(base,size){
+export function sizedTitle(base,size){
   const suffix=' taille '+size
   const title=tidyListingTitle(base).replace(/\s+taille\s+\S+(?:\s*\/\s*\S+)*$/i,'').trim()
   const room=100-suffix.length
@@ -85,4 +85,18 @@ export function syncDraftMeasures(fields,facts){
   const adjusted=updateSeoDetails({...fields,description:previous},{size:facts.size,measures:facts.measures})
   if(adjusted.description)return adjusted
   return {description:withMeasures(previous,facts).replace(/\s*\|\s*Mesures\s*:\s*voir ci-dessous/gi,'').trim()}
+}
+
+const tagWords=[
+  'robe','body','jupe','pantalon','short','chemise','chemisier','veste','manteau','pull','combinaison','bustier','corset','top','blouse','gilet','jean','ensemble','midi','mini','maxi','longue','courte','moulante','cintrée','évasée','ajustée','fluide','plissée','drapée','asymétrique','sirène','princesse','fendue','bretelles','bustier','décolleté','dentelle','satin','tulle','jacquard','velours','maille','côtelée','broderie','fleurie','sequins','paillettes','dos nu','col montant','col rond','col en v','manches longues','manches courtes','sans manches','bleu marine','bleu ciel','bordeaux','beige','noir','noire','bleu','bleue','blanc','blanche','vert','verte','rouge','rose','violet','violette','orange','marron','doré','dorée','argenté','argentée','écru','écrue','multicolore','soirée','cérémonie','bal','gala','casual','chic','bohème','y2k','vintage'
+]
+const fold=text=>String(text||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+export function listingHashtags(title,prose,colors=[]){
+  const words=' '+fold([title,prose,...colors].join(' ')).replace(/[^a-z0-9]+/g,' ')+' '
+  const found=tagWords.filter(word=>words.includes(' '+fold(word)+' ')).map(word=>fold(word).replace(/ /g,''))
+  const kind=found[0]||'vetement'
+  const occasion=words.includes(' mariage ')?[words.includes(' robe de mariee ')?'robedemariee':'inviteemariage']:[]
+  const descriptors=found.slice(1).filter(w=>w!==kind)
+  return [...new Set([kind,...occasion,...descriptors,...descriptors.map(w=>kind+w),
+    'tenue','ideetenue','mode','style','look','dressing','vetement','habillement','garderobe','inspirationmode','inspirationlook','lookdujour','tenuedujour','modefrance','dressingmode','ideelook'])].slice(0,15)
 }

@@ -6,7 +6,8 @@ import {batchImages,reviewMetadata} from './scalency-batch.js'
 test('la génération transmet les octets des photos privées de leur propriétaire',async()=>{
   const owner='79eafe37-47f9-42eb-835b-de39800f5288',path=owner+'/d130e154-92e7-4bd9-92e4-2f38db67d3a7.png'
   const db={storage:{from:()=>({download:async p=>{assert.equal(p,path);return {data:new Blob(['photo'])}}})}}
-  assert.deepEqual(await batchImages(db,owner,[{path,type:'image/png',size:5}]),['data:image/png;base64,cGhvdG8='])
+  const preview=async(bytes,side)=>{assert.equal(side,896);assert.equal(bytes.toString(),'photo');return Buffer.from('preview')}
+  assert.deepEqual(await batchImages(db,owner,[{path,type:'image/png',size:5}],preview),['data:image/webp;base64,cHJldmlldw=='])
   await assert.rejects(batchImages(db,'8bfada63-c207-4c9d-bf8b-b66c11d70391',[{path}]),/photo/)
 })
 

@@ -26,6 +26,7 @@ function DraftCopy({draft,onRetry,onNext,busy,row}){
       <ol className="sh-film">{draft.previews.filter(item=>item.url).map(({photo,url},i)=><li key={photo.path}>
         <a href={url} target="_blank" rel="noreferrer"><img src={url} loading="lazy" alt={'Photo '+(i+1)+' de '+row.sku}/></a>
         <span className="sh-photo-index">{i===0?'Couverture':i+1}</span></li>)}</ol></div>}
+    {draft.writing&&<p className="text-xs text-slate-500">{draft.writing.cached?'Description réutilisée · 0 jeton supplémentaire':draft.writing.model+(draft.writing.input!=null?' · '+draft.writing.input+' jetons envoyés · '+draft.writing.output+' reçus':' · consommation non communiquée')}</p>}
     {draft.title&&<><h4>Titre enregistré</h4><p className="sh-copy-title">{draft.title}</p></>}
     {draft.description&&<><h4>Bio enregistrée</h4><p className="sh-bio">{draft.description}</p></>}
     {!!draft.missing?.length&&<p className="sh-warning">À compléter · {draft.missing.join(' · ')}</p>}
@@ -77,6 +78,7 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
     const timer=setTimeout(()=>setRevision(n=>n+1),6000)
     return ()=>clearTimeout(timer)
   },[receipt?.status,revision])
+  const [aiPhotos,setAiPhotos]=useState(tray.aiPhotos||'')
   function enqueue(entries,urls=[]){
     if(locked.current || importing)throw Error('Un dépôt est déjà en cours.')
     if(retained||!info||info.rule_reason||info.rule_warning)throw Error(info?.rule_warning||'Cette attribution a changé.')
@@ -85,7 +87,7 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
       throw Error('Renseigne un prix de vente valide avant de déposer les photos.')
     }
     if(!entries.length&&!urls.length)throw Error('Ajoute au moins une photo.')
-    try{onQueue(row,String(price).replace(',','.'),entries,urls)}
+    try{onQueue(row,String(price).replace(',','.'),entries,urls,aiPhotos)}
     catch(error){change(entries);throw error}
     locked.current=true
   }
@@ -108,7 +110,7 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
     locked.current=true;setBusy(true);onLock(true);setError('')
     try{
       setPhase('Rédaction de la bio…')
-      const result=await post('task-submit',{id:row.id,price,photos:[]})
+      const result=await post('task-submit',{id:row.id,price,photos:[],ai_photo_count:aiPhotos||undefined})
       if(live.current){setReceipt(result);change([]);onSaved(row,result)}
     }catch(e){if(live.current)setError(e.message)}finally{locked.current=false;onLock(false);if(live.current){setBusy(false);setPhase('')}}
   }
@@ -126,6 +128,7 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
       {info.measure_conflicts.map(m=><p key={m.name}>{m.name} · {m.values.join(' / ')}</p>)}</details>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form ref={form} className="sh-editor" onSubmit={finish}>
+      <label className="text-sm">Photos pour rédiger la bio <select value={aiPhotos} disabled={busy||importing} onChange={e=>{tray.aiPhotos=e.target.value;setAiPhotos(e.target.value)}}><option value="">Réglage de l’atelier</option><option value="1">Couverture seule</option><option value="2">Deux premières photos</option><option value="3">Trois premières photos</option></select></label>
       <PreparationPhotos items={items} change={change} disabled={busy||importing} onBatchDrop={enqueue} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
       <div className="sh-save"><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} disabled={busy}
         onChange={e=>{tray.price=e.target.value;setPrice(e.target.value)}}/></label>
@@ -255,11 +258,11 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     }catch(e){setClearError(e.message||'La suppression a été interrompue.')}
     finally{if(!account)setAccount(active);setClearing(false);setList(null);setRevision(n=>n+1)}
   }
-  function enqueue(r,price,entries,urls){
+  function enqueue(r,price,entries,urls,aiPhotos){
     if(clearing)throw Error('Suppression des articles en cours.')
     if(!queueReady)throw Error('Chargement des dépôts en cours. Réessaie dans un instant.')
     if(reserved.current.has(r.id)||transfers.some(t=>t.fields.task===r.id))throw Error('Cette robe est déjà en cours de dépôt.')
-    const fields={task:r.id,account:r.account,page,sku:r.sku,size:r.size_label,title:r.product?.title||r.sku,price}
+    const fields={task:r.id,account:r.account,page,sku:r.sku,size:r.size_label,title:r.product?.title||r.sku,price,ai_photo_count:aiPhotos||undefined}
     const transferId=queuePreparation(queueOwner,fields,entries.map(item=>({file:item.file,uploaded:item.upload})),urls)
     const index=rows.findIndex(item=>item.id===r.id)
     const next=rows[index+1]||rows.find(item=>item.id!==r.id)
@@ -272,7 +275,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     try{
       const entry=await recoverPreparation(queueOwner,transfer.id)
       const {task,sku,size,price}=entry.fields
-      trays.current.set(trayKey({id:task,sku,size_label:size}),{price,files:entry.photos.map(p=>({id:crypto.randomUUID(),file:p.file,upload:p.uploaded}))})
+      trays.current.set(trayKey({id:task,sku,size_label:size}),{price,aiPhotos:entry.fields.ai_photo_count,files:entry.photos.map(p=>({id:crypto.randomUUID(),file:p.file,upload:p.uploaded}))})
       reserved.current.delete(task)
       setTransfers(old=>old.filter(t=>t.id!==transfer.id))
       focus.current=null;setId(task);setPage(entry.fields.page||0);setStage('pending');setNotice('Dépôt à reprendre pour '+sku+'.');setRevision(n=>n+1)

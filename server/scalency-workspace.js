@@ -9,7 +9,7 @@ import {verifiedPhotos,listingFields,listingAiToken,generateListingText} from '.
 import {ASSET_BUCKET} from './resources.js'
 import {readListingSettings} from './listing-settings.js'
 import {completeDraftOptions,describeDraftCatalogIssues,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
-import {bioCondition,conditionForCatalog,withBioCondition} from '../src/lib/scalencyQuick.js'
+import {listingColors,bioCondition,conditionForCatalog,withBioCondition} from '../src/lib/scalencyQuick.js'
 import {listingFacts} from '../src/lib/library.js'
 import {catalogChoices,matchingSize} from '../src/lib/listingStudio.js'
 import {CatalogTemporarilyUnavailable,listingCatalogs,workspaceCategoryOptions} from './scalency-catalogs.js'
@@ -405,6 +405,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       const review=await reviewEditedDraft(db,fields,photos,options)
       const batch={...review,...describeDraftCatalogIssues(fields,options,review.missing)}
       if(previous?.payload?.batch?.ai_model)batch.ai_model=previous.payload.batch.ai_model
+      if(previous?.payload?.batch?.writing)batch.writing=previous.payload.batch.writing
       row.payload={...previous?.payload,scalency_source:'stock-vinted',batch}
     }
     let result=b.version==null?await db.from('listing_drafts').insert({payload:{scalency_source:'stock-vinted'},...row,id,owner_id:user.id}).select(draftCols).single():
@@ -430,19 +431,19 @@ export async function scalencyHandler(req,res,{db,user,role}){
       }
     }
     if(action==='batch-submit')checkBatchSubmission(row,b.account)
-    if(action==='autofill')return res.json(await prepareQuickDraft(db,user,req,row,photosFor))
+    const aiPhotos=(client,photos)=>batchImages(client,user.id,photos)
+    if(action==='autofill')return res.json(await prepareQuickDraft(db,user,req,row,aiPhotos))
     if(action==='autopost'){
-      const prepared=await prepareQuickDraft(db,user,req,row,photosFor)
+      const prepared=await prepareQuickDraft(db,user,req,row,aiPhotos)
       if(prepared.missing.length)return res.json(prepared)
       row={...row,...prepared}
     }
     if(action==='generate'){
-      const urls=await photosFor(db,row.photos.slice(0,3),300)
-      if(!urls.length)fail('Ajoute une photo du vêtement.')
+      if(!row.photos.length)fail('Ajoute une photo du vêtement.')
       const presets=await readListingSettings(db,row.fields.account_id||null)
       const source=await draftSource(db,null,row.catalog_product_id,row.fields.sku)
       const facts=listingFacts(source.product,row.fields.size_text||'')
-      const result=await generateListingText({...row,fields:{...row.fields,seo_condition:bioCondition}},urls,[],[],{token:listingAiToken(req),settings:presets.effective,quick:true,shein:facts})
+      const result=await generateListingText({...row,fields:{...row.fields,seo_condition:bioCondition}},photos=>aiPhotos(db,photos),await listingCatalogs(db),listingColors,{token:listingAiToken(req),settings:presets.effective,quick:true,shein:facts,db,user:user.id,photoCount:b.ai_photo_count})
       return res.json({title:result.title,description:result.description})
     }
     const {payload,preview,at}=await prepareScalencyPublication(db,row,{quick:['quick-publish','autopost','batch-submit'].includes(action),schedule:b.schedule})
