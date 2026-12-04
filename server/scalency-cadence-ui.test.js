@@ -157,7 +157,7 @@ test('le plafond reste unique et les modifications suivent le compte et le rythm
     await refresh()
     const draft=sku=>Array.from(document.querySelectorAll('.bs-draft-row')).find(el=>el.querySelector('h3')?.textContent===sku)
     const notice=()=>document.querySelector('.bs-preparation-note')
-    const retry=sku=>React.act(async()=>Simulate.click(Array.from(draft(sku).querySelectorAll('button')).find(b=>b.textContent==='Actualiser la catégorie')))
+    const retry=sku=>React.act(async()=>Simulate.click(Array.from(draft(sku).querySelectorAll('button')).find(b=>b.textContent==='Remplir')))
     assert.equal(draft('A').querySelector('.bs-badge').textContent,'Catégorie Vinted en attente')
     assert.match(draft('A').textContent,/La taille L attend la confirmation/)
     assert.match(draft('A').textContent,/Champs à vérifier · Couleur/)
