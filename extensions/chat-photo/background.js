@@ -265,6 +265,7 @@ function assignedTo(tab) {
 
 const conversation = stockPhotoThread.path
 const pauseMessages = {
+  wrong_finish_marker:'Le FINI affiché correspond à une autre tentative. Dépôt suspendu.',
   other_sku:'Une autre référence est affichée. Le suivi reprend si cette robe réapparaît.',
   other_thread:'Une autre conversation est affichée. Le suivi reste ouvert pour cette robe.',
   route_pending:'En attente de la conversation de cette robe.',
@@ -289,7 +290,7 @@ async function resultRequest(req, sender, path) {
   if(req.action==='photo-observation'){
     if(req.id!==id||req.attemptId!==job.attemptId||!job.watching||!sameDoc||!job.deposit)return null
     const messages={route_pending:'En attente du lien de la conversation ChatGPT.',prompt_identity_pending:'Recherche du message de cette annonce dans ChatGPT.',
-      result_files_pending:'En attente des images dans la réponse de cette annonce.',result_verify_pending:'Images repérées. Vérification de la fin de génération.',series_visible:'Série de photos repérée dans ChatGPT.',result_read_error:'Lecture de la réponse interrompue. Reprise automatique en cours.'}
+      result_files_pending:'En attente des images dans la réponse de cette annonce.',result_verify_pending:'Images repérées. Vérification de la fin de génération.',completion_marker:'FINI reconnu pour cette annonce.',series_visible:'Série de photos repérée dans ChatGPT.',result_read_error:'Lecture de la réponse interrompue. Reprise automatique en cours.'}
     if(!Object.hasOwn(messages,req.reason))return null
     if(job.text!==messages[req.reason]){
       await save(id,{...job,text:messages[req.reason]})

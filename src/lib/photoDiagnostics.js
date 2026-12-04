@@ -5,8 +5,8 @@ const steps={run:'Démarrage',tab:'Ouverture de l’onglet',editor:'Zone de mess
   reservation:'Protection contre le double envoi',send:'Envoi du message',ack:'Confirmation par ChatGPT',generation:'Résultat des images',deposit:'Dépôt sur l’annonce',finish:'Fin du passage'}
 const outcomes={start:'En cours',ok:'Validé',blocked:'Bloqué',timeout:'Délai dépassé',changed:'Modifié',
   clicked:'Clic effectué',error:'Erreur',check:'À vérifier',closed:'Fermé'}
-const reasons={series_visible:'Série de photos repérée dans ChatGPT',view_saved:'Vue enregistrée sur Stock Vinted',prompt_identity_pending:'Message de cette annonce recherché',result_files_pending:'Fichiers de la réponse attendus',result_read_error:'Lecture du résultat à reprendre',other_sku:'Une autre référence est affichée',other_thread:'Une autre conversation est affichée',
-  route_pending:'Adresse de la conversation en attente',operator_stopped:'Arrêt demandé dans ChatGPT',
+const reasons={completion_marker:'FINI reconnu pour cette annonce',series_visible:'Série de photos repérée dans ChatGPT',view_saved:'Vue enregistrée sur Stock Vinted',prompt_identity_pending:'Message de cette annonce recherché',result_files_pending:'Fichiers de la réponse attendus',result_read_error:'Lecture du résultat à reprendre',other_sku:'Une autre référence est affichée',other_thread:'Une autre conversation est affichée',
+  wrong_finish_marker:'FINI d’une autre tentative détecté',route_pending:'Adresse de la conversation en attente',operator_stopped:'Arrêt demandé dans ChatGPT',
   generation_error:'Erreur de génération affichée',voice_returned:'Retour du bouton vocal',image_ready:'Image terminée dans la réponse',
   operator_confirmed:'Images confirmées sur Stock Vinted',control_missing:'Réglage introuvable',menu_missing:'Menu introuvable',choice_missing:'Option introuvable',
   value_unchanged:'Le réglage n’a pas changé',level_unknown:'Niveau non reconnu',editor_missing:'Zone de message introuvable',
@@ -69,6 +69,7 @@ export function progressLabel(attempt){
   if(!last)return 'En attente du premier événement'
   const {reason,observed,expected,view}=last.details||{}
   const count=Number.isInteger(expected)?observed+' / '+expected:String(observed)
+  if(reason==='completion_marker')return reasons[reason]+(Number.isInteger(observed)&&Number.isInteger(expected)?' · '+count+' photos détectées':'')
   if(reason==='prompt_identity_pending')return 'Repère de l’article recherché dans le chat'
   if(reason==='result_files_pending')return 'Message reconnu · '+(Number.isInteger(observed)?'photos détectées : '+count:'recherche des photos')
   if(reason==='series_visible')return 'Série repérée dans ChatGPT'+(observed?' · '+observed+' photos':'')
@@ -82,6 +83,7 @@ export function diagnosticTiming(attempt){
   const events=attempt.events||[]
   const sent=events.find(e=>e.step==='send'&&e.outcome==='clicked')
   const found=events.find(e=>e.details?.reason==='series_visible')
+  const marker=events.find(e=>e.details?.reason==='completion_marker')
   const saved=events.find(e=>e.details?.reason==='deposit_confirmed'||e.step==='deposit'&&e.outcome==='ok'&&!e.details?.reason&&e.details?.observed>0)
   const interval=(from,to)=>{
     if(!from||!to||to.at<from.at)return ''
@@ -89,8 +91,9 @@ export function diagnosticTiming(attempt){
     if(!seconds)return 'moins de 1 s'
     return seconds>=60?Math.floor(seconds/60)+' min '+seconds%60+' s':seconds+' s'
   }
-  const detection=interval(sent,found),deposit=interval(found,saved)
-  return [detection&&'Envoi → série repérée : '+detection,deposit&&'Série repérée → dépôt confirmé : '+deposit].filter(Boolean).join(' · ')
+  const detection=interval(sent,found),deposit=interval(found,saved),afterMarker=interval(marker,saved)
+  return [detection&&'Envoi → série repérée : '+detection,deposit&&'Série repérée → dépôt confirmé : '+deposit,
+    afterMarker&&'FINI → dépôt confirmé : '+afterMarker].filter(Boolean).join(' · ')
 }
 
 export function diagnosticText(attempt,sku){

@@ -123,6 +123,43 @@
     }
     return found
   }
+  // The native gallery labels the large picture and each view selector with its number.
+  function numberedGallery(roots,inputs,job){
+    if(!job?.minimum||job.minimum<2)return null
+    const show=/^(?:afficher l[’']image générée|show (?:the )?generated image)\s+(\d+)$/iu
+    const image=/^(?:image générée|generated image)\s+(\d+)$/iu
+    const groups=[]
+    for(const root of roots){
+      const options=new Map()
+      for(const button of root.querySelectorAll('button[aria-label],[role="button"][aria-label],[role="tab"][aria-label]')){
+        const index=Number((button.ariaLabel||'').trim().match(show)?.[1])
+        if(!index||!rendered(button))continue
+        if(options.has(index))return null
+        options.set(index,button)
+      }
+      if(!options.size)continue
+      if(options.size<job.minimum)return []
+      if(options.size>20)return null
+      const ordered=Array.from({length:options.size},(_,i)=>options.get(i+1))
+      if(ordered.some(button=>!button))return []
+      const main=()=>{
+        let current=null
+        for(const img of root.querySelectorAll('img')){
+          if(!rendered(img)||ordered.some(button=>button.contains(img)))continue
+          const label=(img.alt||'').trim().match(image)||img.closest('[aria-label]')?.ariaLabel?.trim().match(image)
+          if(!label)continue
+          const src=img.currentSrc||img.src
+          if(!src||inputs.has(key(src))||current)return null
+          current={element:img,img,src,ordinal:Number(label[1])}
+        }
+        return current
+      }
+      if(!main())return null
+      groups.push({box:root,strip:root,options:ordered,previews:ordered.map((_,i)=>({src:'view/'+i})),main,editor:true})
+    }
+    if(groups.length!==1)return groups.length?[]:null
+    return groups[0].options.map((_,index)=>({key:'numbered/'+job.reference+'/'+index,group:groups[0],index}))
+  }
   function selected(option){
     return option.matches('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')||
       !!option.querySelector('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')
@@ -210,6 +247,7 @@
           refresh()
           const main=group.main()
           if(main?.src&&(!main.img||main.img.complete&&main.img.naturalWidth)&&
+             (main.ordinal===undefined||main.ordinal===index+1)&&
              (key(main.src)===key(group.previews[index].src)||before&&main.src!==before))finish(main)
         }catch(error){finish(null,error)}
       }
@@ -221,14 +259,15 @@
     })
     if(!stillAssigned())throw Error('La conversation a changé.')
     const before=group.main()
-    const trustedBefore=before&&(selected(group.options[index])||key(before.src)===key(group.previews[index].src))
+    const trustedBefore=before&&(before.ordinal!==undefined?before.ordinal===index+1:
+      selected(group.options[index])||key(before.src)===key(group.previews[index].src))
     let full
     if(trustedBefore&&(!before.img||before.img.complete&&before.img.naturalWidth))full=before
     else{
       // Image galleries normally show the first slide. Clicking an unmarked
       // active first slide cannot produce a load event. Prove its identity by
       // switching away and back instead of exhausting the first timeout.
-      if(index===0&&before&&!group.options.some(selected)){
+      if(index===0&&before&&before.ordinal===undefined&&!group.options.some(selected)){
         click(group.options[1])
         const other=await waitFor(1,before.src)
         refresh();click(group.options[0])
@@ -339,6 +378,8 @@
     const embedded=embeddedResults(roots.filter(root=>!root.querySelector('[contenteditable="true"],form')))
     const named=job?namedDownloads([...new Set([...roots,...regions,...embedded])],job):[]
     if(named.length)return named
+    const numbered=numberedGallery(roots,inputs,job)
+    if(numbered!==null)return numbered
     roots=[...new Set([...roots,...embedded.filter(root=>
       root.querySelector('[data-testid*="imagegen"],[data-turn="assistant"],[data-message-author-role="assistant"]')||
       [...root.querySelectorAll('button,[role="button"]')].some(b=>/^(?:modifier|edit)(?: image)?$/i.test((b.ariaLabel||b.textContent||'').trim()))

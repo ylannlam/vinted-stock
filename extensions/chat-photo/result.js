@@ -36,6 +36,19 @@
   const visible = el => el.getClientRects().length && !el.closest('[hidden],[aria-hidden="true"]') && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0'
   const active = (root, selector) => [...root.querySelectorAll(selector)].some(visible)
   const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/gu, ' ').trim()
+  function finishReference(reply){
+    if(!reply||!reply.textContent.includes('FINI'))return ''
+    const walker=document.createTreeWalker(reply,NodeFilter.SHOW_TEXT)
+    let node,last
+    while(node=walker.nextNode()){
+      const el=node.parentElement
+      if(node.textContent.trim()&&el&&!el.closest(ignored+',button,[role="button"],[role="toolbar"],[data-message-author-role="user"],[data-turn="user"]')&&visible(el))last=el
+    }
+    if(!last||last.closest('pre,code,blockquote'))return false
+    const block=last.closest('p,li,div,section,article')
+    const tail=(block&&reply.contains(block)?block:reply).innerText?.trimEnd().split(/\r?\n/).at(-1)?.trim()
+    return tail?.match(/^FINI\s+([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu)?.[1].toLowerCase()||''
+  }
   function userMessageId(root){
     const node=root?.closest('[data-message-id]')||root?.querySelector('[data-message-id]')
     const id=node?.getAttribute('data-message-id')||root?.closest('[data-turn-id]')?.getAttribute('data-turn-id')
@@ -81,7 +94,7 @@
     let confirmedMessageId=job.messageId||'', recordedMessageId=confirmedMessageId
     const uploaded=new Map()
     let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
-    let lastObservation='',lastObserved=0,lastSample=0,seriesSeen=false
+    let lastObservation='',lastObserved=0,lastSample=0,seriesSeen=false,finishSeen=false
     const observe=async(reason,details={})=>{
       const signature=JSON.stringify([reason,details]),now=Date.now()
       if(!job.reference||now-lastObserved<(signature===lastObservation?30000:4000))return
@@ -149,7 +162,19 @@
       if(failed)return {pause:'generation_error'}
 
       let ownReply=!!(job.reference&&matched&&nextUser<0)
+      const finalReply=list.at(-1)?.role==='assistant'?list.at(-1).root:null
+      const conflictingUser=lastUser&&!exact&&(
+        (confirmedMessageId&&lastMessageId&&lastMessageId!==confirmedMessageId)||
+        /repère\s+de\s+génération\s*[:：]\s*[a-f\d]{8}-/iu.test(lastUser.textContent))
+      const readMarker=job.reference&&!conflictingUser&&(ownReply||(verified&&sameThread&&(!latest||latest.entry.root===lastUser)))
+      const endReference=readMarker?finishReference(finalReply):''
+      if(endReference&&endReference!==job.reference.toLowerCase())return {pause:'wrong_finish_marker'}
+      const finishLine=!!endReference
       let files=ownReply?stockGeneratedPhotos.collect(replies,source,job):[]
+      if(!ownReply&&finishLine){
+        files=stockGeneratedPhotos.collect([finalReply],null,job)
+        ownReply=true
+      }
       // A folded prompt may omit its tags after a re-render. In its already
       // verified conversation the complete set of uniquely named output links
       // identifies this attempt independently. Never read past a later user turn.
@@ -166,14 +191,15 @@
       const loading=files.some(asset=>asset.img && !asset.img.complete)
       const voiceReady=bound && sawGeneration && nextUser<0 && control.voice && !busy
       const completedGallery=ownReply && files.length>1 && files.every(a=>a.group?.editor && a.group===files[0].group) &&
-        !control.generating && !active(files[0].group.box,pending)
+        !busy && !active(files[0].group.box,pending)
       const completeDownloads=ownReply && !busy && files.length>0 && files.every(file=>file.named||file.generated)
       const completedMedia=ownReply && job.minimum>0 && files.length>=job.minimum && files.every(a=>a.group || a.url || a.downloadLink || a.img?.complete) &&
         replies.some(root=>root.matches('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]')||
           root.querySelector('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]'))
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
-      const completeSet=!!(job.minimum&&files.length===job.minimum&&!loading&&(completedGallery||completeDownloads))
-      return {path:currentPath, matched, messageId:exact?lastMessageId:'', bound, empty, voiceReady, outputReady, files, ownReply, busy, completeSet,filesReady:!loading && (completeDownloads || completedGallery || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
+      const markedSeries=finishLine&&!busy&&job.minimum>0&&files.length===job.minimum
+      const completeSet=!!(job.minimum&&files.length===job.minimum&&!loading&&(completedGallery||completeDownloads||markedSeries))
+      return {path:currentPath, matched, messageId:exact?lastMessageId:'', bound, empty, voiceReady, outputReady, files, ownReply, busy, finishLine,completeSet,filesReady:!loading && (completeDownloads || completedGallery || markedSeries || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
         userSeen:!!lastUser,replyCount:replies.length,candidates:new Set(assets).size,diagnosticSource:matched?source:null,
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
@@ -228,6 +254,10 @@
             await observe(reason,{present:!!obs.path,match:!!obs.ownReply,userSeen:obs.userSeen,busy:obs.busy,foreground:!document.hidden,
               replyCount:obs.ownReply?obs.replyCount:undefined,candidates:obs.ownReply?obs.candidates:undefined,observed:obs.files.length,expected:job.minimum||undefined,...elements})
           }
+        }
+        if(!finishSeen&&verified&&obs.finishLine){
+          await ask('photo-observation',{id:job.id,attemptId:job.attemptId,reason:'completion_marker',observed:obs.files.length,expected:job.minimum||undefined,busy:obs.busy}).catch(()=>{})
+          finishSeen=true
         }
         if(!seriesSeen && verified && obs.ownReply && job.minimum>0 && obs.files.length===job.minimum){
           await ask('photo-observation',{id:job.id,attemptId:job.attemptId,reason:'series_visible',observed:obs.files.length,expected:job.minimum,busy:obs.busy})

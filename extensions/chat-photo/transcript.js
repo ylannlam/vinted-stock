@@ -4,7 +4,14 @@ globalThis.stockPhotoTranscript=(()=>{
   const user='[data-message-author-role="user"],[data-turn="user"],[data-testid="user-message"],[data-author="user"],.user-message,[class*="user-message-bubble"]'
   const assistant='[data-message-author-role="assistant"],[data-turn="assistant"],[data-message-author-role="tool"],[data-testid="assistant-message"],[data-author="assistant"],.agent-turn'
   const shell='[data-testid^="conversation-turn-"],[data-turn-id],[data-turn],article,[role="listitem"],[data-message-id]'
-  const ignored='nav,aside,[contenteditable="true"],textarea,[role="textbox"],[data-testid="composer"],[hidden],[aria-hidden="true"]'
+  const ignored='nav,aside,[contenteditable="true"],textarea,[role="textbox"],[data-testid="composer"],[hidden],[inert],[aria-hidden="true"]'
+  const headings='h1,h2,h3,h4,h5,h6,[role="heading"],.sr-only'
+  function headingRole(el){
+    const label=simplify(el.textContent).replace(/\s*[:：]\s*$/u,'')
+    if(/^(?:you said|vous avez dit|tu as dit)$/iu.test(label))return 'user'
+    if(/^(?:chatgpt|l[’']assistant) (?:said|a dit)$/iu.test(label))return 'assistant'
+    return null
+  }
   const done='[data-testid="copy-turn-action-button"],[data-testid="good-response-turn-action-button"],[data-testid="bad-response-turn-action-button"],[data-testid="imagegen-complete"],[data-generation-status="completed"]'
   const simplify=s=>String(s||'').normalize('NFC').replace(/[\u200b-\u200f\u2060\ufeff]/g,'').replace(/\s+/gu,' ').trim()
   const values=el=>[simplify(el?.innerText),simplify(el?.textContent)]
@@ -23,7 +30,10 @@ globalThis.stockPhotoTranscript=(()=>{
   const expandControls='button,[role="button"],summary,a,[tabindex],.cursor-pointer'
   function isExpander(el){return [...values(el),el.ariaLabel||''].some(s=>expandLabel.test(s))}
   function turns(job){
-    const area=document.querySelector('main,[role="main"]')||document.body
+    const mains=[...document.querySelectorAll('main,[role="main"]')]
+    const visible=mains.filter(el=>!el.closest(ignored)&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden')
+    const area=visible.length>1 ? visible.findLast(el=>job?.reference&&el.textContent.includes(job.reference))||visible.at(-1) :
+      visible[0] || (!mains.length?document.body:null)
     if(!area)return []
     const result=[]
     const bubble='.whitespace-pre-wrap,[class*="user-message-bubble"],[data-testid="user-message-text"],.user-message,[data-author="user"]'
@@ -37,13 +47,27 @@ globalThis.stockPhotoTranscript=(()=>{
       const isUser=el.matches(user)||!!el.querySelector(user)
       const isAssistant=el.matches(assistant)||!!el.querySelector(assistant)
       if(isUser&&isAssistant)continue
-      const heading=simplify(el.querySelector('h5,h6,.sr-only')?.textContent).toLowerCase()
+      const roles=isUser||isAssistant?[]:[...new Set([...el.querySelectorAll(headings)].map(headingRole).filter(Boolean))]
+      if(roles.length>1)continue
+      const authorHeading=roles[0]
       const suppliedPrompt=!isAssistant&&el.matches(bubble)&&values(el).some(s=>s.startsWith('Génère les photos demandées ci-dessous'))
-      const role=isUser||suppliedPrompt||/^(you said|vous avez dit|tu as dit)/.test(heading)?'user':
-        isAssistant||/^(chatgpt|l.assistant) (said|a dit)/.test(heading)||el.querySelector(done)?'assistant':null
+      const role=isUser||suppliedPrompt?'user':isAssistant?'assistant':authorHeading||(el.querySelector(done)?'assistant':null)
       if(!role||result.some(entry=>entry.root.contains(el)))continue
       result.push({root:el,role})
     }
+    // Some conversation layouts expose the author only via a heading in a plain section.
+    const authors=[...area.querySelectorAll(headings)].filter(el=>!el.closest(ignored)&&headingRole(el))
+    for(const heading of authors){
+      if(result.some(entry=>entry.root.contains(heading)))continue
+      for(let box=heading.parentElement;box&&box!==area;box=box.parentElement){
+        if(authors.some(other=>other!==heading&&!heading.contains(other)&&!other.contains(heading)&&box.contains(other))||
+           result.some(entry=>box.contains(entry.root))||box.querySelector('form,[contenteditable="true"]'))break
+        if(simplify(box.textContent)===simplify(heading.textContent)&&!box.querySelector('img,canvas,button[aria-label]'))continue
+        result.push({root:box,role:headingRole(heading)})
+        break
+      }
+    }
+    result.sort((a,b)=>a.root.compareDocumentPosition(b.root)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1)
     // Some views render ordinary message bubbles without role or turn attributes.
     // Anchor on the two explicit tags in the actual prompt, never on a page-wide text match.
     if(job?.reference&&!result.some(t=>t.role==='user'&&identity(t.root,job))){

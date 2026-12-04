@@ -75,6 +75,9 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
       prompt+='\nAjoute à ta réponse un lien de téléchargement par photo finale en pleine résolution. Nomme les fichiers dans l’ordre '+reference+'-01.png, puis -02.png et ainsi de suite. Utilise uniquement les fichiers réellement générés.'
     }
     prompt+='\nRepère de génération : '+reference+'. Ne pas inscrire ce repère sur les images.'
+    if(extension.localeCompare('1.4.8','en',{numeric:true})>=0){
+      prompt+='\nAprès la dernière photo, écris sur une ligne à part « FINI '+reference+' » dans la conversation uniquement.'
+    }
   }
   async function confirm(){
     const current=await api.getTask(row.id)
