@@ -131,7 +131,7 @@
       if(failed)return {pause:'generation_error'}
 
       const ownReply=!!(job.reference&&latest?.sku===job.sku&&marker&&nextUser<0)
-      const files=ownReply?stockGeneratedPhotos.collect(replies,latest.entry.root):[]
+      const files=ownReply?stockGeneratedPhotos.collect(replies,latest.entry.root,job):[]
       const assets=matched || (verified && sameThread) ? replies.flatMap(outputs) : []
       const finished=replies.some(root=>root.matches(done)||root.querySelector(done))
       const downloadReady=last && !!last.querySelector('button[aria-label*="download" i],button[aria-label*="télécharger" i],a[download]')
@@ -139,11 +139,12 @@
       const voiceReady=bound && sawGeneration && nextUser<0 && control.voice && !busy
       const completedGallery=ownReply && files.length>1 && files.every(a=>a.group?.editor && a.group===files[0].group) &&
         !control.generating && !active(files[0].group.box,pending)
+      const completeDownloads=ownReply && !control.generating && files.length>0 && files.every(file=>file.named)
       const completedMedia=ownReply && job.minimum>0 && files.length>=job.minimum && files.every(a=>a.group || a.url || a.downloadLink || a.img?.complete) &&
         replies.some(root=>root.matches('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]')||
           root.querySelector('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]'))
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
-      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:!loading && (completedGallery || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
+      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:!loading && (completeDownloads || completedGallery || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
         mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}

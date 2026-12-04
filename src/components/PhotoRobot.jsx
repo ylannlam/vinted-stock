@@ -69,6 +69,9 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
       if(first>=0)prompt=prompt.slice(0,first)+'\nRepère de génération : '+reference+'. Référence de suivi : '+row.sku+'.'+prompt.slice(first)
     }
     prompt+='\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'
+    if(extension.localeCompare('1.4.4','en',{numeric:true})>=0){
+      prompt+='\nAjoute à ta réponse un lien de téléchargement par photo finale en pleine résolution. Nomme les fichiers dans l’ordre '+reference+'-01.png, puis -02.png et ainsi de suite. Utilise uniquement les fichiers réellement générés.'
+    }
     prompt+='\nRepère de génération : '+reference+'. Ne pas inscrire ce repère sur les images.'
   }
   async function confirm(){

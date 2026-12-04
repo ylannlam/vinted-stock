@@ -21,12 +21,27 @@
   }
   // Accessibility-hidden images can still be the painted contents of a labelled button.
   const excludedMedia=ignored.replace(',[aria-hidden="true"]','').replace(',nav','')
-  const mediaSelector='img,svg image,[role="img"],[class~="bg-cover"],[style*="background"],[style*="url("]'
+  const mediaSelector='img,canvas,svg image,[role="img"],[class~="bg-cover"],[style*="background"],[style*="url("]'
   const optionSelector='button,[role="button"],[role="tab"],[role="radio"]'
   function rendered(el){
     const rect=el.getBoundingClientRect()
     return rect.width>0 && rect.height>0 && !el.closest(excludedMedia) &&
       (el.checkVisibility?el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}):getComputedStyle(el).visibility!=='hidden')
+  }
+  // A canvas has no src. Sample its painted pixels to notice a slide change,
+  // then encode the full-size canvas only when transferring the selected view.
+  const sampleCanvas=document.createElement('canvas')
+  sampleCanvas.width=sampleCanvas.height=12
+  const sampler=sampleCanvas.getContext('2d',{willReadFrequently:true})
+  function canvasKey(canvas){
+    if(!canvas.width||!canvas.height)return ''
+    try{
+      sampler.clearRect(0,0,12,12)
+      sampler.drawImage(canvas,0,0,12,12)
+      const pixels=new Uint32Array(sampler.getImageData(0,0,12,12).data.buffer)
+      if(!pixels.some(pixel=>pixel!==pixels[0]))return ''
+      return 'canvas/'+Array.from(pixels,p=>p.toString(36)).join('.')
+    }catch{sampleCanvas.width=12;return ''}
   }
   function picture(node){
     const elements=[node,...node.querySelectorAll(mediaSelector)]
@@ -35,6 +50,10 @@
       if(element.matches('img') && (element.currentSrc||element.getAttribute('src'))){
         const src=element.currentSrc||element.src
         if(!/^data:image\/svg/i.test(src))return {element,src,img:element}
+      }
+      if(element.matches('canvas')){
+        const src=canvasKey(element)
+        if(src)return {element,src,img:null,canvas:element}
       }
       if(element.matches('svg image') && element.href?.baseVal){
         return {element,src:new URL(element.href.baseVal,location.href).href,img:null}
@@ -49,7 +68,7 @@
     const samples=root.querySelectorAll(mediaSelector+','+optionSelector)
     for(const sample of samples){
       if(!rendered(sample))continue
-      for(let node=sample;node && node!==root;node=node.parentElement){
+      for(let node=sample;node?.parentElement && node!==root;node=node.parentElement){
         const strip=node.parentElement
         if(seen.has(strip)||strip.children.length<2)continue
         seen.add(strip)
@@ -136,12 +155,12 @@
       }
     }
     if(!full||!stillAssigned())throw Error('La vue '+(index+1)+' de la galerie n’est pas encore lisible en grand.')
-    return {url:urlOf(full.src),img:full.img}
+    return {url:urlOf(full.src),img:full.img,canvas:full.canvas}
   }
   // ChatGPT can render the image editor alongside the labelled assistant text.
   // Search only after the verified user message for a single rendered editor gallery.
   function editorGallery(source,inputs){
-    const area=source.closest('main,[role="main"]')
+    const area=source.closest('main,[role="main"]')||document.body
     if(!area)return null
     const editors=new Map()
     const captions=area.querySelectorAll('button,[role="button"],[aria-label],[title],span,div:not(:has(> *))')
@@ -163,14 +182,87 @@
     }
     return editors.size===1?[...editors.values()][0]:null
   }
-  function collect(roots,source){
+  // Search rendered results only after the verified prompt. Keep normal page
+  // navigation, other user messages and editors outside the transfer.
+  function responseRegions(source){
+    const area=source.closest('main,[role="main"]')||document.body
+    const blocked='nav,aside,form,header,footer,[role="dialog"],[contenteditable="true"],[data-turn="user"],[data-message-author-role="user"],[data-testid="composer"]'
+    const regions=[]
+    const userTurn=source.closest('[data-turn="user"]')||source.closest('[data-message-author-role="user"],[data-author="user"],[data-testid="user-message"]')||source
+    for(let node=userTurn;node&&node!==area;node=node.parentElement){
+      for(let sibling=node.nextElementSibling;sibling;sibling=sibling.nextElementSibling){
+        if(sibling.matches('[data-turn="user"],[data-message-author-role="user"]')||sibling.querySelector('[data-turn="user"],[data-message-author-role="user"]'))return []
+        if(!sibling.matches(blocked)&&!sibling.closest(blocked))regions.push(sibling)
+      }
+    }
+    return regions
+  }
+  function namedDownloads(regions,job){
+    if(!job.minimum||!job.reference)return []
+    const name=new RegExp('(?:^|[^a-z0-9-])'+job.reference+'-(\\d{2})\\.(?:png|webp|jpe?g)(?=$|[^a-z0-9])','i')
+    const files=new Map()
+    for(const root of regions){
+      const links=root.matches?.('a[href]')?[root]:root.querySelectorAll('a[href]')
+      for(const link of links){
+        if(link.closest(ignored+',aside')||!link.getClientRects().length)continue
+        const href=link.getAttribute('href'),match=[href,link.download,link.textContent,link.ariaLabel].join(' ').match(name)
+        const url=urlOf(href)
+        if(!match||(!url&&!/^sandbox:\/mnt\/data\//i.test(href)))continue
+        const index=Number(match[1]),id='file/'+job.reference+'/'+index
+        if(index<1||index>job.minimum)return []
+        const previous=files.get(index)
+        if(previous && (previous.url||previous.downloadLink.href)!==(url||link.href))return []
+        files.set(index,{key:id,url,downloadLink:url?null:link,named:true})
+      }
+    }
+    return files.size===job.minimum?Array.from({length:job.minimum},(_,i)=>files.get(i+1)):[]
+  }
+  function embeddedResults(regions){
+    const result=[]
+    const visit=root=>{
+      const scan=element=>{
+        if(element.matches('iframe')){
+          const doc=element.contentDocument
+          if(doc?.body && !doc.querySelector('[data-message-author-role="user"],[data-turn="user"],[contenteditable="true"]')){
+            result.push(doc.body)
+            visit(doc.body)
+          }
+        }
+        if(element.shadowRoot){result.push(element.shadowRoot);visit(element.shadowRoot)}
+      }
+      if(root.nodeType===1)scan(root)
+      for(const element of root.querySelectorAll('*'))scan(element)
+    }
+    for(const region of regions)visit(region)
+    return result
+  }
+  function collect(roots,source,job){
     const assets=new Map(),inputs=new Set()
     for(const node of source?.querySelectorAll('img,a[href]')||[]){
       const url=urlOf(node.currentSrc||node.src||node.getAttribute('href')||'')
       if(url)inputs.add(key(url))
     }
+    const regions=source?responseRegions(source):[]
+    const embedded=embeddedResults(roots.filter(root=>!root.querySelector('[contenteditable="true"],form')))
+    const named=job?namedDownloads([...regions,...embedded],job):[]
+    if(named.length)return named
+    roots=[...new Set([...roots,...embedded.filter(root=>
+      root.querySelector('[data-testid*="imagegen"],[data-turn="assistant"],[data-message-author-role="assistant"]')||
+      [...root.querySelectorAll('button,[role="button"]')].some(b=>/^(?:modifier|edit)(?: image)?$/i.test((b.ariaLabel||b.textContent||'').trim()))
+    )])]
     const groupsByRoot=new Map(roots.map(root=>[root,galleries(root,inputs)]))
-    const mountedGallery=source?editorGallery(source,inputs):null
+    for(const root of embedded){for(const group of groupsByRoot.get(root)||[])group.editor=true}
+    let mountedGallery=source?editorGallery(source,inputs):null
+    if(!mountedGallery && job?.minimum>=2 && source?.closest('[data-turn="user"],[data-message-author-role="user"],[data-author="user"],[data-testid="user-message"]') && ![...groupsByRoot.values()].some(groups=>groups.length)){
+      const matches=[]
+      for(const region of regions){
+        if(!region.matches('section,article,div') || region.querySelector('form,[contenteditable="true"],nav a[href],aside'))continue
+        for(const group of galleries(region,inputs)){
+          if(group.options.length===job.minimum)matches.push(group)
+        }
+      }
+      if(matches.length===1)mountedGallery=matches[0]
+    }
     if(mountedGallery){
       const known=[...groupsByRoot.values()].flat().find(g=>g.strip===mountedGallery.strip)
       if(known)known.editor=true
@@ -208,7 +300,12 @@
           downloadLink:!url&&/^sandbox:\/mnt\/data\//i.test(href)?link:null})
       }
     }
-    return [...assets.values()]
+    const files=[...assets.values()]
+    const galleriesFound=new Set(files.map(file=>file.group).filter(Boolean))
+    if(galleriesFound.size===1 && job?.minimum && [...galleriesFound][0].options.length===job.minimum){
+      return files.filter(file=>file.group)
+    }
+    return files
   }
   function asBase64(blob){
     return new Promise((resolve,reject)=>{
@@ -288,27 +385,32 @@
     }
     let blob
     try{
-      if(!asset.url)throw Error('ChatGPT ne fournit pas encore de fichier image téléchargeable.')
-      const u=new URL(asset.url)
-      if(u.protocol==='https:'&&u.origin!==location.origin){
-        const {base64,mime}=await remote(u.href)
-        const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0))
-        blob=new Blob([bytes],{type:mime})
+      if(asset.canvas){
+        if(!stillAssigned())throw Error('La conversation a changé.')
+        blob=await encodeCanvas(asset.canvas)
       }else{
-        const res=await fetch(asset.url,{credentials:'same-origin',signal:AbortSignal.timeout(30000)})
-        if(!res.ok)throw Error('Lecture impossible.')
-        if((res.headers.get('content-type')||'').includes('application/json')){
-          const info=await res.json(),link=urlOf(info.download_url||info.downloadUrl||'')
-          if(!link||link===asset.url)throw Error('Le fichier image n’est pas encore prêt.')
-          if(new URL(link).origin===location.origin){
-            const image=await fetch(link,{credentials:'same-origin',signal:AbortSignal.timeout(30000)})
-            if(!image.ok)throw Error('Fichier indisponible.')
-            blob=await image.blob()
-          }else{
-            const result=await remote(link)
-            blob=new Blob([Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0))],{type:result.mime})
-          }
-        }else blob=await res.blob()
+        if(!asset.url)throw Error('ChatGPT ne fournit pas encore de fichier image téléchargeable.')
+        const u=new URL(asset.url)
+        if(u.protocol==='https:'&&u.origin!==location.origin){
+          const {base64,mime}=await remote(u.href)
+          const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0))
+          blob=new Blob([bytes],{type:mime})
+        }else{
+          const res=await fetch(asset.url,{credentials:'same-origin',signal:AbortSignal.timeout(30000)})
+          if(!res.ok)throw Error('Lecture impossible.')
+          if((res.headers.get('content-type')||'').includes('application/json')){
+            const info=await res.json(),link=urlOf(info.download_url||info.downloadUrl||'')
+            if(!link||link===asset.url)throw Error('Le fichier image n’est pas encore prêt.')
+            if(new URL(link).origin===location.origin){
+              const image=await fetch(link,{credentials:'same-origin',signal:AbortSignal.timeout(30000)})
+              if(!image.ok)throw Error('Fichier indisponible.')
+              blob=await image.blob()
+            }else{
+              const result=await remote(link)
+              blob=new Blob([Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0))],{type:result.mime})
+            }
+          }else blob=await res.blob()
+        }
       }
       if(!blob.size||blob.size>32000000)throw Error('Taille de fichier incorrecte.')
       const sig=new Uint8Array(await blob.slice(0,12).arrayBuffer())

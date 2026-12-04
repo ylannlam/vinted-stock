@@ -53,7 +53,7 @@ async function assertPrivate(page,site,n,value){
   }
 }
 
-async function siteBundle(modern=false,nine=false,total,deposit=false){
+async function siteBundle(modern=false,nine=false,total,deposit=false,withStorage=false){
   const views=nine?['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet']:modern?['face','dos','profil','tissu','fermeture']:['face','dos']
   const {outputFiles}=await build({
     stdin:{resolveDir:root,loader:'jsx',contents:`
@@ -81,6 +81,15 @@ async function siteBundle(modern=false,nine=false,total,deposit=false){
     `},
     bundle:true,write:false,jsx:'automatic',define:{'import.meta.env':'{}'},
     plugins:[{name:'fixture-api',setup(b){
+      if(withStorage){
+        b.onResolve({filter:/^\.\/supabase$/},()=>({path:'storage-client',namespace:'storage-fixture'}))
+        b.onLoad({filter:/.*/,namespace:'storage-fixture'},()=>({resolveDir:root,contents:`
+          import {createClient} from '@supabase/supabase-js'
+          export const supabase=createClient(location.origin,'fixture-key',{auth:{persistSession:false,autoRefreshToken:false}})
+          supabase.auth.getSession=async()=>({data:{session:{access_token:'${authToken}'}}})
+        `}))
+        return
+      }
       b.onResolve({filter:/^(\.\.\/lib|\.)\/api$/},()=>({path:'test-api',namespace:'fixture'}))
       b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
         export async function authenticatedFetch(url,opts={}){
@@ -224,12 +233,18 @@ function modernComposer(savedText,silent,fixedLevel,foreignPreview){
 
 // Chrome can start an extension-created tab before Playwright attaches its request handler.
 // Route at DNS level so even its first navigation can only reach the local HTTPS fixture.
-async function localSite(t,modern=false,nine=false,total,deposit=false){
-  const bundle=await siteBundle(modern,nine,total,deposit),images=new Map()
+async function localSite(t,modern=false,nine=false,total,deposit=false,withStorage=false){
+  const bundle=await siteBundle(modern,nine,total,deposit,withStorage),images=new Map()
   function image(name){
     if(!images.has(name)){
-      const canvas=createCanvas(8,12),g=canvas.getContext('2d')
-      g.fillStyle='#'+hex(name).slice(0,6);g.fillRect(0,0,8,12)
+      const large=name.includes('/large-'),canvas=createCanvas(large?1024:8,large?1536:12),g=canvas.getContext('2d')
+      g.fillStyle='#'+hex(name).slice(0,6);g.fillRect(0,0,canvas.width,canvas.height)
+      if(large){
+        const pixels=g.getImageData(0,0,canvas.width,canvas.height)
+        createHash('shake256',{outputLength:pixels.data.length}).update(name).digest().copy(Buffer.from(pixels.data.buffer))
+        for(let i=3;i<pixels.data.length;i+=4)pixels.data[i]=255
+        g.putImageData(pixels,0,0)
+      }
       images.set(name,canvas.toBuffer('image/png'))
     }
     return images.get(name)
@@ -242,6 +257,17 @@ async function localSite(t,modern=false,nine=false,total,deposit=false){
     const url=new URL(req.url,'https://'+req.headers.host)
     const send=(contentType,body)=>{res.writeHead(200,{'content-type':contentType,'cache-control':'no-store','access-control-allow-origin':'*'});res.end(body)}
     if(url.origin===stock&&url.pathname==='/bundle.js')return send('application/javascript',bundle)
+    const signedPath='/storage/v1/object/upload/sign/creative-assets/'
+    if(withStorage&&url.origin===stock&&url.pathname.startsWith(signedPath)){
+      assert.equal(req.method,'PUT')
+      assert.equal(url.searchParams.get('token'),'test-ticket')
+      const chunks=[];for await(const chunk of req)chunks.push(chunk)
+      const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData()
+      const photo=[...form.values()].find(value=>typeof value.arrayBuffer==='function')
+      assert.equal(photo.type,'image/webp')
+      files.set(decodeURIComponent(url.pathname.slice(signedPath.length)),hex(Buffer.from(await photo.arrayBuffer())))
+      return send('application/json','{}')
+    }
     if(deposit&&url.origin===stock&&url.pathname.startsWith('/test-upload/')){
       const bytes=[];for await(const chunk of req)bytes.push(chunk)
       files.set(url.pathname.slice(13),hex(Buffer.concat(bytes)))
@@ -262,7 +288,7 @@ async function localSite(t,modern=false,nine=false,total,deposit=false){
         if(deposit&&['task-upload','task-submit','task-stage-photos'].includes(action)){
           const n=Number(id.slice(-2))
           assert.deepEqual(expected,{sku:'SHARED-SKU',account:'shop-'+(n-1),size:'L',productId:'p-'+n})
-          if(action==='task-upload')return send('application/json',JSON.stringify({path:id+'/'+crypto.randomUUID()}))
+          if(action==='task-upload')return send('application/json',JSON.stringify({path:id+'/'+crypto.randomUUID(),token:'test-ticket'}))
           assert.equal(action,n===2?'task-stage-photos':'task-submit')
           const hashes=photos.map(p=>{assert.ok(p.path.startsWith(id+'/'));return files.get(p.path)})
           if(submissions.has(id))assert.deepEqual(submissions.get(id),hashes)
@@ -1225,5 +1251,73 @@ test('deux galeries avec le bouton Modifier déposent automatiquement les origin
     }
     assert.equal(site.settings.files.size,6)
     assert.equal(await source.getByRole('button',{name:/Lancer [1-9]/}).count(),0)
+  }finally{await context.close()}
+})
+
+test('récupère les résultats sans bouton Modifier et les fichiers numérotés de la bonne tentative', {timeout:65000},async t=>{
+  const site=await localSite(t,false,false,2,true,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0],ids=[1,2]
+    await source.goto(stock+'/#alicia/preparations')
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+    const pages=await Promise.all(ids.map(async n=>{
+      const tab=await context.newPage()
+      await tab.goto(chat+'/c/existing-result-'+n)
+      await tab.evaluate(async({n,reference,wrong})=>{
+        const main=document.querySelector('main'),prompt=document.createElement('section'),reply=document.createElement('div')
+        prompt.dataset.turn='user'
+        prompt.textContent='Référence de suivi : SHARED-SKU. Repère de génération : '+reference+'.'
+        main.prepend(prompt,reply)
+        if(n===1){
+          reply.innerHTML='<div style="display:flex"><canvas width="1024" height="1536" style="width:400px;height:500px"></canvas><div class="rail"></div></div>'
+          const hero=reply.querySelector('canvas'),originals={}
+          for(const num of ['01','02','03']){
+            originals[num]=await createImageBitmap(await (await fetch('/backend-api/files/large-1-'+num+'.png')).blob())
+          }
+          const show=num=>hero.getContext('2d').drawImage(originals[num],0,0)
+          show('01')
+          for(const num of ['01','02','03']){
+            const button=document.createElement('button'),img=document.createElement('img')
+            img.width=56;img.height=56;img.src='/backend-api/files/thumbnail-'+num+'.png'
+            button.setAttribute('aria-pressed',String(num==='01'));button.append(img)
+            button.onclick=()=>show(num)
+            reply.querySelector('.rail').append(button)
+          }
+        }else{
+          for(const [ref,num] of [[wrong,'01'],[reference,'03'],[reference,'01'],[reference,'02']]){
+            const a=document.createElement('a');a.textContent=ref+'-'+num+'.png'
+            a.href='/backend-api/files/'+(ref===wrong?'wrong':'large-2')+'-'+num+'.png'
+            reply.append(a)
+          }
+        }
+      },{n,reference:taskId(50+n),wrong:taskId(59)})
+      return tab
+    }))
+    await source.evaluate(data=>sessionStorage.setItem('stock-vinted:generated-photo-transfers',JSON.stringify(data)),
+      Object.fromEntries(ids.map(n=>[taskId(70+n),{id:taskId(n),account:'shop-'+(n-1),sku:'SHARED-SKU',size:'L',productId:'p-'+n,reference:taskId(50+n),created:Date.now(),minimum:3}])))
+    const closed=Promise.all(pages.map(page=>page.waitForEvent('close',{timeout:45000})))
+    await worker.evaluate(async records=>chrome.storage.local.set(records),Object.fromEntries(ids.map(n=>
+      ['photo-send:'+taskId(n),{state:'sent',at:Date.now(),path:'/c/existing-result-'+n,attemptId:taskId(90+n)}])))
+    await closed
+    for(const n of ids){
+      const expected=[]
+      for(const i of ['01','02','03']){
+        const original=site.image('/backend-api/files/large-'+n+'-'+i+'.png')
+        assert.ok(original.length>4000000)
+        expected.push(await source.evaluate(async base64=>{
+          const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+base64)).blob())
+          const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height
+          canvas.getContext('2d').drawImage(image,0,0);image.close()
+          const webp=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.94))
+          const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',await webp.arrayBuffer()))
+          return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')
+        },original.toString('base64')))
+      }
+      assert.deepEqual(site.settings.submissions.get(taskId(n)),expected)
+    }
+    assert.equal(site.settings.files.size,6)
   }finally{await context.close()}
 })
