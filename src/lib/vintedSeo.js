@@ -13,9 +13,37 @@ const sizeValue=value=>{
 }
 const sizeTag=size=>'#taille'+size.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,'').toUpperCase()
 
+export const listingTitleVersion=1
+export const needsSearchTitle=writing=>Boolean(writing?.free_test&&writing.title_version!==listingTitleVersion)
+
+// Keep complete phrases in priority order, reserving room for the label size.
+export function searchTitleWords(groups,size){
+  if(!Array.isArray(groups)||!groups.length||groups.length>5)throw Error('Titre incomplet.')
+  const room=100-(' taille '+size).length
+  const sizePattern=String(size).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+  const repeatedSize=new RegExp('\\btaille\\s+'+sizePattern+'(?=$|[\\s,;/])','gi')
+  const fold=value=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\d]+/gu,' ').trim()
+  let title=''
+  for(const [index,group] of groups.entries()){
+    if(typeof group!=='string')throw Error('Groupe de titre invalide.')
+    const part=tidyListingTitle(group.replace(repeatedSize,' ').replace(/#[\p{L}\d_]+/gu,' ')
+      .replace(/\b(?:shein|magnifique|splendide|sublime|superbe|tendance|must.have)\b/gi,' '))
+      .replace(/^[\s,;:/–—-]+|[\s,;:/.!–—-]+$/g,'').trim()
+    if(!index&&(!part||/^(?:article|produit|vêtement)(?:\s|$)/i.test(part)))throw Error('Type de pièce manquant.')
+    if(!part||(' '+fold(title)+' ').includes(' '+fold(part)+' '))continue
+    const next=title?title+' '+part:part
+    if(next.length>room&&title)break
+    title=next
+  }
+  if(!title)throw Error('Titre incomplet.')
+  return title[0].toLocaleUpperCase('fr')+title.slice(1)
+}
+
 export function sizedTitle(base,size){
   const suffix=' taille '+size
-  const title=tidyListingTitle(base).replace(/\s+taille\s+\S+(?:\s*\/\s*\S+)*$/i,'').trim()
+  let title=tidyListingTitle(base)
+  if(title.toLocaleLowerCase('fr').endsWith(suffix.toLocaleLowerCase('fr')))title=title.slice(0,-suffix.length).trimEnd()
+  else title=title.replace(/\s+taille\s+(?:(?:[2-9]?x{0,4}[sl]|m|\d{1,3})(?:\s*\/\s*(?:[2-9]?x{0,4}[sl]|m|\d{1,3}))*|unique)$/i,'').trimEnd()
   const room=100-suffix.length
   let head=title
   if(head.length>room){

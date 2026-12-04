@@ -139,14 +139,19 @@ test('Remplir avec Gemini sauvegarde une robe violette et laisse les autres util
     scalency_settings:[{id:'listing-brand:'+account,value:{name:'Maison'}},{id:'category-options-fr:1777',value:{options,at:new Date().toISOString()}}]})
   const {createCanvas}=await import('@napi-rs/canvas')
   const png=await createCanvas(8,8).encode('png')
-  let reads=0,requests=0
+  let reads=0,requests=0,quota=false
   db.storage.from=()=>({download:async path=>{reads++;assert.equal(path,cover);return {data:new Blob([png])}}})
   t.mock.method(globalThis,'fetch',async(url,request)=>{
     if(new URL(url).pathname.endsWith('/accounts'))return Response.json({data:[{id:account,linked:true,agent:{publication_pause:null}}]})
     assert.equal(new URL(url).hostname,'generativelanguage.googleapis.com');requests++
     const parts=JSON.parse(request.body).messages[0].content
+    if(typeof parts==='string'){
+      assert.match(parts,/larges plis/);assert.match(parts,/Violet/);assert.doesNotMatch(parts,/base64|#robe/)
+      if(quota)return new Response('',{status:429})
+      return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:['Robe de bal longue','violette','à bustier','et jupe à larges plis']})}}]})
+    }
     assert.deepEqual(parts.filter(p=>p.type==='image_url').map(p=>p.image_url.url.split(';')[0]),['data:image/webp'])
-    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:'Robe de bal violette',sentences:['Le bustier souligne la taille.','La jupe longue forme de larges plis.'],color:'Violet',catalog_id:1777})}}]})
+    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:['Robe de bal','violette'],sentences:['Le bustier souligne la taille.','La jupe longue forme de larges plis.'],color:'Violet',catalog_id:1777})}}]})
   })
   const run=()=>scalencyHandler({method:'POST',query:{},body:{action:'batch-generate',id:row.id,version:row.version,writer:'gemini-free-test'}},{json:r=>r},{db,user:{id:owner},role:'admin'})
   process.env.STOCK_VINTED_GEMINI_TESTER_ID='autre'
@@ -157,4 +162,18 @@ test('Remplir avec Gemini sauvegarde une robe violette et laisse les autres util
   assert.equal(row.fields.catalog_id,1777);assert.deepEqual(row.fields.color_ids,[6])
   assert.equal(row.payload.batch.status,'ready');assert.equal(row.payload.batch.writing.cached,true)
   assert.equal(row.photos.length,2);assert.equal(reads,1);assert.equal(requests,1)
+  delete row.payload.batch.writing.title_version
+  row.fields.description+='\n\nPrécision ajoutée à la main.'
+  row.fields.item_attributes=[{id:42,value:'personnalisé'}]
+  const before=structuredClone(row.fields)
+  quota=true
+  await assert.rejects(run(),{status:429})
+  assert.equal(row.payload.batch.status,'ready');assert.deepEqual(row.fields,before)
+  quota=false
+  await run()
+  assert.equal(row.payload.batch.status,'ready')
+  assert.equal(row.payload.batch.title_error,undefined)
+  assert.deepEqual(row.fields,{...before,title:'Robe de bal longue violette à bustier et jupe à larges plis taille L'})
+  assert.equal(reads,1);assert.equal(requests,3)
+
 })

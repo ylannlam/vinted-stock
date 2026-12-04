@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {searchTitleWords,sizedTitle} from '../src/lib/vintedSeo.js'
 import {privateGeminiAvailable,writePrivateGemini} from './listing-gemini-free.js'
 
 const row={photos:[{path:'owner/face'},{path:'owner/dos'}],fields:{title:'Article taille L',color_ids:[],catalog_id:999,size_text:'L',seo_condition:'Neuf'}}
 const facts={title:'Robe de cérémonie',size:'L',measures:[{name:'Buste',value:'92 cm'}]}
-const body={title:'Robe de bal violette à jupe ample',sentences:['La robe violette présente un bustier ajusté.','La jupe longue forme de larges plis.'],color:'Violet',catalog_id:1777}
+const body={title:['Robe de bal longue','violette','à bustier ajusté','et jupe plissée'],sentences:['La robe violette présente un bustier ajusté.','La jupe longue forme de larges plis.'],color:'Violet',catalog_id:1777}
 
 test('la rédaction gratuite est réservée au compte configuré et à sa clé existante',()=>{
   const env={STOCK_VINTED_GEMINI_TESTER_ID:'owner',gemini_vinted:'fixture'}
@@ -22,10 +23,12 @@ test('une couverture en un appel, couleur et catégorie Vinted dans le brouillon
       assert.equal(payload.model,'gemini-3.5-flash-lite')
       assert.deepEqual(parts.filter(p=>p.type==='image_url').map(p=>p.image_url.url),['data:image/webp;base64,ZmFjZQ=='])
       assert.ok(parts[0].text.length<4000)
+      assert.match(parts[0].text,/91 caractères disponibles/)
+      assert.equal(payload.response_format.json_schema.schema.properties.title.type,'array')
       return Response.json({usage:{prompt_tokens:1100,completion_tokens:200},choices:[{finish_reason:'stop',message:{content:JSON.stringify(body)}}]})
     }}
   const generated=await writePrivateGemini(args)
-  assert.equal(generated.title,body.title+' taille L');assert.match(generated.description,/92 cm/);assert.equal(generated.description.match(/#/g).length,16)
+  assert.equal(generated.title,'Robe de bal longue violette à bustier ajusté et jupe plissée taille L');assert.match(generated.description,/92 cm/);assert.equal(generated.description.match(/#/g).length,16)
   assert.equal(generated.catalog_id,1777);assert.deepEqual(generated.color_ids,[6])
   const edited={...row.fields,...generated,description:generated.description+'\nCorrection manuelle.'}
   const cached=await writePrivateGemini({...args,fields:edited,row:{...row,payload:{batch:{writing:generated.writing}}}})
@@ -52,4 +55,17 @@ test('un 503 temporaire est repris sans recharger la photo, avec un deuxième mo
     assert.deepEqual(models,['gemini-3.5-flash-lite','gemini-3.5-flash-lite','gemini-3.1-flash-lite'].slice(0,failures+1))
     assert.equal(reads,1);assert.equal(pauses.length,models.length-1)
   }
+})
+
+test('un titre précis peut occuper exactement 100 caractères, taille et espaces compris',()=>{
+  const parts=['Robe de soirée midi','bleu marine','à décolleté en V','et fines bretelles','avec fente sur le côté']
+  const render=(pieces,size)=>sizedTitle(searchTitleWords(pieces,size),size)
+  const title=render(parts,'XL')
+  assert.equal(title,'Robe de soirée midi bleu marine à décolleté en V et fines bretelles avec fente sur le côté taille XL')
+  assert.equal(title.length,100)
+  assert.equal(render(parts,'XXXL'),'Robe de soirée midi bleu marine à décolleté en V et fines bretelles taille XXXL')
+  assert.equal(render(['Body','noir','NOIR','à manches longues taille XL'],'XL'),'Body noir à manches longues taille XL')
+  assert.equal(render(['Jupe','noire','taille haute'],'S'),'Jupe noire taille haute taille S')
+  assert.equal(render(['Blouse'],'M'),'Blouse taille M')
+  assert.throws(()=>render(['Article','violet'],'L'))
 })

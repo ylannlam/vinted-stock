@@ -1,4 +1,4 @@
-import {privateGeminiAvailable,writePrivateGemini} from './listing-gemini-free.js'
+import {privateGeminiAvailable,refreshPrivateGeminiTitle,writePrivateGemini} from './listing-gemini-free.js'
 import {saveOrderPage} from './scalency-order-store.js'
 import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
@@ -14,7 +14,7 @@ import {listingColors,bioCondition,conditionForCatalog,withBioCondition} from '.
 import {listingFacts} from '../src/lib/library.js'
 import {catalogChoices,matchingSize} from '../src/lib/listingStudio.js'
 import {CatalogTemporarilyUnavailable,listingCatalogs,workspaceCategoryOptions} from './scalency-catalogs.js'
-import {updateSeoDetails,syncDraftMeasures} from '../src/lib/vintedSeo.js'
+import {updateSeoDetails,syncDraftMeasures,needsSearchTitle} from '../src/lib/vintedSeo.js'
 import {nextHistoryPage} from './scalency-history.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {reschedulePublications} from './scalency-reschedule.js'
@@ -422,11 +422,28 @@ export async function scalencyHandler(req,res,{db,user,role}){
       const useGemini=b.writer==='gemini-free-test'
       if(useGemini&&!privateGeminiAvailable(user))fail('Essai Gemini réservé au propriétaire.',403)
       const writer=useGemini?args=>writePrivateGemini({...args,loadCover:async()=>(await batchImages(db,user.id,args.row.photos.slice(0,1)))[0]}):null
+      const batch=row.payload?.batch
+      const titleOnly=useGemini&&needsSearchTitle(batch?.writing)&&(batch.status==='ready'||batch.title_refresh===true)
       const started=now(),version=row.version+1
-      const payload={...row.payload,scalency_source:'stock-vinted',batch:{...row.payload?.batch,status:'running',started}}
+      const payload={...row.payload,scalency_source:'stock-vinted',batch:{...batch,status:'running',started,...(titleOnly?{title_refresh:true}:{})}}
       if(row.payload?.batch?.status==='running'&&Date.now()-Date.parse(row.payload.batch.started)<600000)fail('Cette annonce est déjà en cours de remplissage.',409)
       const locked=checked(await db.from('listing_drafts').update({payload,version,updated_at:started}).eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',row.version).select('id').maybeSingle())
       if(!locked)fail('Le brouillon a changé. Actualise la liste.',409)
+      if(titleOnly){
+        const {started:_started,title_refresh:_refresh,title_error:_error,...previous}=batch
+        const ready={...previous,status:'ready'}
+        const finish=patch=>db.from('listing_drafts').update({...patch,version:version+1,updated_at:now()})
+          .eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',version).select('id,fields,version').maybeSingle()
+        let result
+        try{result=await refreshPrivateGeminiTitle({row})}
+        catch(error){
+          checked(await finish({payload:{...row.payload,batch:{...ready,title_error:error.message}}}))
+          throw error
+        }
+        const saved=checked(await finish({fields:{...row.fields,title:result.title},payload:{...row.payload,batch:{...ready,writing:result.writing}}}))
+        if(!saved)fail('Le brouillon a changé. Actualise la liste.',409)
+        return res.json({...saved,missing:ready.missing||[]})
+      }
       try{return res.json(await prepareQuickDraft(db,user,req,{...row,payload,version},null,reviewMetadata,null,writer))}
       catch(error){
         const batch={...payload.batch,status:'error',missing:[error.message||'Le remplissage a été interrompu.']}

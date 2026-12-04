@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import {useCachedState} from '../lib/useCachedState'
 import {readViewCache,viewCacheEpoch,writeViewCache} from '../lib/viewCache'
 import {act,query,formatMoney} from '../lib/scalency'
+import {needsSearchTitle} from '../lib/vintedSeo'
 import {retryIntake,watchIntake} from '../lib/batchIntake'
 import {accountBrandIssue,listingColors} from '../lib/scalencyQuick'
 import {PhotoAccountPanel} from './AccountPhotos'
@@ -338,11 +339,12 @@ export default function ScalencyBatchStudio({params,focused=false}){
               {row.batch?.category&&<p className="bs-meta">Catégorie Vinted · {row.batch.category}</p>}
             <span className={'bs-badge '+state}>{state==='running'&&row.batch?.catalog_pending?'Vérification de la catégorie…':labels[state]}</span>
             {state==='catalog'&&<p className="bs-meta">{row.batch.catalog_issue||'Le titre et la description sont enregistrés.'}</p>}
+            {state==='ready'&&row.batch?.title_error&&<p className="bs-problem">{row.batch.title_error}</p>}
             {state==='catalog'&&issues&&<p className="bs-problem">Champs à vérifier · {issues}</p>}
             {(state==='review'||state==='error')&&<p className="bs-problem">{failure||issues||'Remplissage interrompu, tu peux le relancer.'}</p>}
             </div><div className="bs-row-tools"><button disabled={state==='running'} className="bs-link" onClick={()=>edit(row.id)}>Modifier</button>
             {state!=='running'&&f.account_id&&<button type="button" className="bs-link bs-danger" onClick={()=>setDiscarding([row])}>Supprimer</button>}
-            {state!=='running'&&(state!=='ready'||(testGemini&&!row.batch?.writing?.free_test))&&login?.brand&&f.account_id===account&&row.count>0&&Number(f.price)>0&&<button className="bs-link" disabled={!!blocked} onClick={()=>generate(row)}>Remplir</button>}</div></article>
+            {state!=='running'&&(state!=='ready'||(testGemini&&(!row.batch?.writing?.free_test||needsSearchTitle(row.batch.writing))))&&login?.brand&&f.account_id===account&&row.count>0&&Number(f.price)>0&&<button className="bs-link" disabled={!!blocked} onClick={()=>generate(row)}>Remplir</button>}</div></article>
         })}
         {data&&data.total>data.pageSize&&<div className="bs-actions"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Précédent</button><span>{page+1} / {Math.ceil(data.total/data.pageSize)}</span><button disabled={(page+1)*data.pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>}</>}
       </section>
