@@ -5,7 +5,7 @@ const steps={run:'Démarrage',tab:'Ouverture de l’onglet',editor:'Zone de mess
   reservation:'Protection contre le double envoi',send:'Envoi du message',ack:'Confirmation par ChatGPT',generation:'Résultat des images',deposit:'Dépôt sur l’annonce',finish:'Fin du passage'}
 const outcomes={start:'En cours',ok:'Validé',blocked:'Bloqué',timeout:'Délai dépassé',changed:'Modifié',
   clicked:'Clic effectué',error:'Erreur',check:'À vérifier',closed:'Fermé'}
-const reasons={prompt_identity_pending:'Message de cette annonce recherché',result_files_pending:'Fichiers de la réponse attendus',result_read_error:'Lecture du résultat à reprendre',other_sku:'Une autre référence est affichée',other_thread:'Une autre conversation est affichée',
+const reasons={series_visible:'Série de photos repérée dans ChatGPT',view_saved:'Vue enregistrée sur Stock Vinted',prompt_identity_pending:'Message de cette annonce recherché',result_files_pending:'Fichiers de la réponse attendus',result_read_error:'Lecture du résultat à reprendre',other_sku:'Une autre référence est affichée',other_thread:'Une autre conversation est affichée',
   route_pending:'Adresse de la conversation en attente',operator_stopped:'Arrêt demandé dans ChatGPT',
   generation_error:'Erreur de génération affichée',voice_returned:'Retour du bouton vocal',image_ready:'Image terminée dans la réponse',
   operator_confirmed:'Images confirmées sur Stock Vinted',control_missing:'Réglage introuvable',menu_missing:'Menu introuvable',choice_missing:'Option introuvable',

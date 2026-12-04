@@ -36,6 +36,11 @@
   const visible = el => el.getClientRects().length && !el.closest('[hidden],[aria-hidden="true"]') && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0'
   const active = (root, selector) => [...root.querySelectorAll(selector)].some(visible)
   const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/gu, ' ').trim()
+  function userMessageId(root){
+    const node=root?.closest('[data-message-id]')||root?.querySelector('[data-message-id]')
+    const id=node?.getAttribute('data-message-id')||root?.closest('[data-turn-id]')?.getAttribute('data-turn-id')
+    return /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id||'')?id:''
+  }
   function outputs(root) {
     const results = new Set()
     for (const img of root.querySelectorAll('img')) {
@@ -73,9 +78,10 @@
     let path = job.path || '', verified = !!job.verified, accepted = job.state==='sent'
     let sawGeneration = !!job.generationActive, recordedGeneration = sawGeneration
     let needsIdentity = job.state==='check', uncertain = job.state==='check'
+    let confirmedMessageId=job.messageId||'', recordedMessageId=confirmedMessageId
     const uploaded=new Map()
     let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
-    let lastObservation='',lastObserved=0
+    let lastObservation='',lastObserved=0,seriesSeen=false
     const observe=async(reason,details={})=>{
       if(!job.reference||reason===lastObservation||Date.now()-lastObserved<4000)return
       await ask('photo-observation',{id:job.id,attemptId:job.attemptId,reason,...details})
@@ -112,9 +118,20 @@
       const transcriptMatch=!users.length && [...document.querySelectorAll('main p,main .whitespace-pre-wrap')].some(el=>
         !el.closest(ignored+','+assistant) && skuOf(text(el))===job.sku)
       const marker=latest && matchesRun(latest.entry.root)
-      const matched=job.reference ? !!(latest?.sku===job.sku && marker) : latest?.sku===job.sku || transcriptMatch
+      const lastMessageId=userMessageId(lastUser)
+      const exact=!!(job.reference&&latest?.entry.root===lastUser&&marker)
+      if(exact&&lastMessageId)confirmedMessageId=lastMessageId
+      // ChatGPT can collapse or remount the already verified prompt once images arrive.
+      // Only a previously authenticated message ID in the same pinned chat
+      // survives that change. Reject a conflicting SKU or generation tag.
+      const retained=!!(job.reference&&!exact&&verified&&sameThread&&lastUser&&
+        (!latest||latest.entry.root===lastUser)&&
+        confirmedMessageId&&confirmedMessageId===lastMessageId&&
+        !/repère\s+de\s+génération\s*[:：]\s*[a-f\d]{8}-/iu.test(lastUser.textContent))
+      const matched=job.reference ? exact||retained : latest?.sku===job.sku || transcriptMatch
       if(matched)needsIdentity=false
-      const following=latest?list.slice(list.indexOf(latest.entry)+1):list
+      const source=retained?lastUser:latest?.entry.root
+      const following=source?list.slice(list.findIndex(entry=>entry.root===source)+1):list
       const nextUser=latest ? following.findIndex(entry=>entry.role==='user') : -1
       const replies=(nextUser<0?following:following.slice(0,nextUser)).filter(entry=>entry.role==='assistant').map(entry=>entry.root)
       const last=replies.at(-1)
@@ -130,8 +147,8 @@
         [...last.querySelectorAll('[role="alert"]')].some(el=>visible(el) && /something went wrong|failed to generate|unable to generate|une erreur est survenue|impossible de générer/i.test(text(el))))
       if(failed)return {pause:'generation_error'}
 
-      let ownReply=!!(job.reference&&latest?.sku===job.sku&&marker&&nextUser<0)
-      let files=ownReply?stockGeneratedPhotos.collect(replies,latest.entry.root,job):[]
+      let ownReply=!!(job.reference&&matched&&nextUser<0)
+      let files=ownReply?stockGeneratedPhotos.collect(replies,source,job):[]
       // A folded prompt may omit its tags after a re-render. In its already
       // verified conversation the complete set of uniquely named output links
       // identifies this attempt independently. Never read past a later user turn.
@@ -154,7 +171,8 @@
         replies.some(root=>root.matches('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]')||
           root.querySelector('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]'))
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
-      return {path:currentPath, matched, bound, empty, voiceReady, outputReady, files, ownReply, filesReady:!loading && (completeDownloads || completedGallery || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
+      const completeSet=!!(job.minimum&&files.length===job.minimum&&!loading&&(completedGallery||completeDownloads))
+      return {path:currentPath, matched, messageId:exact?lastMessageId:'', bound, empty, voiceReady, outputReady, files, ownReply, busy, completeSet,filesReady:!loading && (completeDownloads || completedGallery || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
         mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}
@@ -164,6 +182,8 @@
       stopped=true;clearTimeout(timer);observer.disconnect()
       document.removeEventListener('beforeinput',userInput,true)
       document.removeEventListener('click',manualStop,true)
+      document.removeEventListener('load',mediaLoaded,true)
+      document.removeEventListener('visibilitychange',wake)
     }
     function wake(){
       if(stopped)return
@@ -191,15 +211,19 @@
           return
         }
         pauseReason=''
-        if(obs.accepted && (!accepted || (obs.pin && (!verified || !path)) || (sawGeneration && !recordedGeneration))){
-          const response=await report('sent',{path:obs.pin?obs.path:path,matched:obs.matched,generationActive:sawGeneration})
+        if(obs.accepted && (!accepted || (obs.pin && (!verified || !path || (obs.messageId&&obs.messageId!==recordedMessageId))) || (sawGeneration && !recordedGeneration))){
+          const response=await report('sent',{path:obs.pin?obs.path:path,matched:obs.matched,messageId:obs.messageId,generationActive:sawGeneration})
           accepted=true;uncertain=false;reportedPause=''
           recordedGeneration=sawGeneration
-          if(response?.path){path=response.path;verified=response.verified}
+          if(response?.path){path=response.path;verified=response.verified;recordedMessageId=response.messageId||recordedMessageId}
         }
         if(job.reference && now-started>12000 && !obs.pause){
           const reason=!obs.path?'route_pending':!obs.ownReply?'prompt_identity_pending':!obs.files.length?'result_files_pending':''
           if(reason)await observe(reason,{present:!!obs.path,match:!!obs.ownReply,observed:obs.files.length})
+        }
+        if(!seriesSeen && verified && obs.ownReply && job.minimum>0 && obs.files.length===job.minimum){
+          await ask('photo-observation',{id:job.id,attemptId:job.attemptId,reason:'series_visible',observed:obs.files.length,expected:job.minimum,busy:obs.busy})
+          seriesSeen=true
         }
         if(obs.signature!==stable){stable=obs.signature;since=now}
         voiceSince=obs.voiceReady ? voiceSince || now : 0
@@ -208,22 +232,16 @@
         const finishedOutput=obs.path && stable && obs.outputReady && now-since>=2500
         const fileSignature=obs.files.map(a=>a.key).join('\n')
         if(fileSignature!==depositSignature){depositSignature=fileSignature;depositSince=now}
-        const filesReady=obs.filesReady&&obs.files.length>=(job.minimum||1)&&now-depositSince>=(job.minimum?2500:5000)
+        const filesReady=obs.filesReady&&obs.files.length>=(job.minimum||1)&&(obs.completeSet||now-depositSince>=(job.minimum?2500:5000))
         if(accepted && (returnedToVoice || finishedOutput || (job.reference&&filesReady))){
           if(job.reference){
             const send=(action,data={})=>ask(action,{id:job.id,reference:job.reference,attemptId:job.attemptId,path:obs.path,...data})
             const notice=async (text,issue=false)=>{if(lastNotice!==text){await send('deposit-progress',{text,issue,observed:obs.files.length,expected:job.minimum||undefined});lastNotice=text}}
-            if(!obs.path||!verified||!obs.ownReply||!filesReady){
-              if(obs.path&&verified&&now>=retryAfter){
-                retryAfter=now+8000
-                await notice(!obs.ownReply?'En attente du repère de cette annonce dans le message ChatGPT.':job.minimum?'En attente des images de cette annonce · '+obs.files.length+' / '+job.minimum:'Génération terminée. En attente des fichiers de cette annonce dans ChatGPT.')
-              }
-              return
-            }
+            if(!obs.path||!verified||!obs.ownReply||!filesReady)return
             if(now<retryAfter)return
             try{
               if(obs.files.length>20)throw Error('Plus de 20 images détectées. Vérifie la conversation.')
-              await notice('Dépôt des photos sur Stock Vinted en cours…')
+              await notice('Série détectée · '+obs.files.length+' vues. Récupération des originaux…')
               const hashes=[],galleryDigests=new Set()
               for(const asset of obs.files){
                 if(!uploaded.has(asset.key)){
@@ -274,7 +292,10 @@
       }
     }
     const observer=new MutationObserver(wake)
+    const mediaLoaded=event=>{if(event.target?.matches?.('img,image,iframe'))wake()}
     observer.observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true})
+    document.addEventListener('load',mediaLoaded,true)
+    document.addEventListener('visibilitychange',wake)
     document.addEventListener('beforeinput',userInput,true)
     document.addEventListener('click',manualStop,true)
     probe=attemptId=>{if(attemptId===job.attemptId)wake()}

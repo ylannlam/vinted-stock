@@ -50,7 +50,7 @@
       return 'canvas/'+Array.from(pixels,p=>p.toString(36)).join('.')
     }catch{sampleCanvas.width=12;return ''}
   }
-  function picture(node){
+  function picture(node,thumbnail=false){
     const elements=[node,...node.querySelectorAll(mediaSelector)]
     for(const element of elements){
       if(!rendered(element))continue
@@ -68,6 +68,19 @@
       const match=getComputedStyle(element).backgroundImage.match(/url\(["']?(.*?)["']?\)/)
       if(match)return {element,src:match[1],img:null}
     }
+    if(thumbnail){
+      const box=node.getBoundingClientRect()
+      if(box.width>=16&&box.width<=180&&box.height>=16&&box.height<=180){
+        for(const element of [node,...node.querySelectorAll('button,[role="button"],span,div')]){
+          if(!rendered(element))continue
+          for(const pseudo of ['::before','::after']){
+            const css=getComputedStyle(element,pseudo).backgroundImage
+            const url=css.match(/url\(\s*["']?([^"')]+)["']?\s*\)/i)?.[1]
+            if(url)return {element,src:new URL(url,element.baseURI).href,img:null}
+          }
+        }
+      }
+    }
     return null
   }
   function galleries(root,inputs){
@@ -82,7 +95,7 @@
         const options=[],previews=[]
         for(const option of strip.children){
           if(!rendered(option))continue
-          const preview=picture(option)
+          const preview=picture(option,true)
           if(!preview?.src)continue
           const rect=preview.element.getBoundingClientRect()
           if(rect.width<20||rect.height<20||rect.width>160||rect.height>160)continue
@@ -124,7 +137,7 @@
     for(const root of regions){
       for(const edit of root.querySelectorAll(editSelector)){
         const label=[edit.ariaLabel,edit.title,edit.childElementCount<=1?edit.textContent:'']
-        if(!label.some(v=>/^(?:modifier(?: l[’']image)?|edit(?: image)?)$/iu.test((v||'').trim()))||!rendered(edit))continue
+        if(!label.some(v=>/^(?:modifier(?: l[’']image)?|edit(?: image)?)$/iu.test((v||'').trim()))||!edit.getClientRects().length)continue
         for(let box=edit.parentElement;box&&root.contains(box);box=box.parentElement){
           const hero=()=>{
             const button=edit.getBoundingClientRect(),x=button.left+button.width/2,y=button.top+button.height/2
@@ -145,7 +158,7 @@
             if(!rendered(el)||el.closest('form,aside,[data-turn="user"],[data-message-author-role="user"]'))continue
             const rect=el.getBoundingClientRect(),cy=rect.top+rect.height/2
             if(rect.width<24||rect.width>140||rect.height<24||rect.height>140||Math.abs(rect.width-rect.height)>rect.width*.4||
-              rect.left<r.right-2||rect.left>r.right+32||cy<r.top||cy>r.bottom)continue
+              rect.left<r.right-2||rect.left>r.right+Math.max(2*rect.width,r.width/2)||cy<r.top||cy>r.bottom)continue
             const cx=rect.left+rect.width/2
             const slot=slots.find(item=>Math.abs(item.x-cx)<6&&Math.abs(item.y-cy)<6)
             // Nested decorations have the same centre as their clickable tile.
@@ -185,25 +198,45 @@
     if(original && stillAssigned() && (link.hasAttribute('download')||imageName.test(original)))return {url:original,img:null}
     const click=option=>(option.matches('button,[role="button"],[role="tab"],[role="radio"]')?option:
       option.querySelector('button,[role="button"],[role="tab"],[role="radio"]')||option).click()
-    const waitFor=async(index,before)=>{
-      const stop=Date.now()+6500
-      while(Date.now()<stop){
-        refresh()
-        const main=group.main()
-        if(main?.src&&(!main.img||main.img.complete&&main.img.naturalWidth)&&
-            (key(main.src)===key(group.previews[index].src)||before&&main.src!==before))return main
-        await new Promise(resolve=>setTimeout(resolve,100))
+    const waitFor=(index,before)=>new Promise((resolve,reject)=>{
+      const doc=group.box.ownerDocument
+      const finish=(value,error)=>{
+        observer.disconnect();doc.removeEventListener('load',check,true)
+        clearInterval(canvasPoll);clearTimeout(deadline)
+        if(error)reject(error);else resolve(value)
       }
-      return null
-    }
+      function check(){
+        try{
+          refresh()
+          const main=group.main()
+          if(main?.src&&(!main.img||main.img.complete&&main.img.naturalWidth)&&
+             (key(main.src)===key(group.previews[index].src)||before&&main.src!==before))finish(main)
+        }catch(error){finish(null,error)}
+      }
+      const observer=new MutationObserver(check)
+      observer.observe(group.box.parentElement||group.box,{subtree:true,attributes:true,childList:true})
+      doc.addEventListener('load',check,true)
+      const canvasPoll=setInterval(check,250),deadline=setTimeout(()=>finish(null),6500)
+      check()
+    })
     if(!stillAssigned())throw Error('La conversation a changé.')
     const before=group.main()
     const trustedBefore=before&&(selected(group.options[index])||key(before.src)===key(group.previews[index].src))
     let full
     if(trustedBefore&&(!before.img||before.img.complete&&before.img.naturalWidth))full=before
     else{
-      click(group.options[index])
-      full=await waitFor(index,before?.src)
+      // Image galleries normally show the first slide. Clicking an unmarked
+      // active first slide cannot produce a load event. Prove its identity by
+      // switching away and back instead of exhausting the first timeout.
+      if(index===0&&before&&!group.options.some(selected)){
+        click(group.options[1])
+        const other=await waitFor(1,before.src)
+        refresh();click(group.options[0])
+        full=await waitFor(0,other?.src||before.src)
+      }else{
+        click(group.options[index])
+        full=await waitFor(index,before?.src)
+      }
       // Some galleries use only a border for the active thumbnail, with different
       // URLs for preview and original. A round trip identifies that first slide.
       if(!full){

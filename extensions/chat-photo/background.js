@@ -271,7 +271,7 @@ const pauseMessages = {
   generation_error:'ChatGPT signale une erreur. Le suivi reste ouvert si les images apparaissent.',
 }
 function tracking(id, job) {
-  return {id, attemptId:job.attemptId,...(job.deposit?{reference:job.deposit.reference,minimum:job.deposit.minimum}:{}), sku:job.sku || job.prompt?.match(/Référence de suivi\s*:\s*([\w-]+)\./i)?.[1], state:job.state, path:job.path || '', verified:!!job.verified, generationActive:!!job.generationActive}
+  return {id, attemptId:job.attemptId,messageId:job.messageId,...(job.deposit?{reference:job.deposit.reference,minimum:job.deposit.minimum}:{}), sku:job.sku || job.prompt?.match(/Référence de suivi\s*:\s*([\w-]+)\./i)?.[1], state:job.state, path:job.path || '', verified:!!job.verified, generationActive:!!job.generationActive}
 }
 async function resultRequest(req, sender, path) {
   const match=Object.entries(jobs).find(([,j])=>j.tab===sender.tab.id && (j.watching || (j.state==='running' && j.authorized)))
@@ -289,11 +289,11 @@ async function resultRequest(req, sender, path) {
   if(req.action==='photo-observation'){
     if(req.id!==id||req.attemptId!==job.attemptId||!job.watching||!sameDoc||!job.deposit)return null
     const messages={route_pending:'En attente du lien de la conversation ChatGPT.',prompt_identity_pending:'Recherche du message de cette annonce dans ChatGPT.',
-      result_files_pending:'En attente des images dans la réponse de cette annonce.',result_read_error:'Lecture de la réponse interrompue. Reprise automatique en cours.'}
+      result_files_pending:'En attente des images dans la réponse de cette annonce.',series_visible:'Série de photos repérée dans ChatGPT.',result_read_error:'Lecture de la réponse interrompue. Reprise automatique en cours.'}
     if(!Object.hasOwn(messages,req.reason))return null
     if(job.text!==messages[req.reason]){
       await save(id,{...job,text:messages[req.reason]})
-      await trace(job,'generation','start',{reason:req.reason,present:req.present,match:req.match,observed:req.observed},job.state)
+      await trace(job,'generation','start',{reason:req.reason,present:req.present,match:req.match,observed:req.observed,expected:req.expected,busy:req.busy},job.state)
     }
     return true
   }
@@ -310,7 +310,7 @@ async function resultRequest(req, sender, path) {
     await trace(job,'generation','check',{reason},'check')
     const next={state:'check',text,attemptId:job.attemptId,path:job.path}
     if(!stopped)Object.assign(next,{...(job.deposit?{deposit:job.deposit}:{}),watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
-      sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,sku:info.sku,verified:job.verified,generationActive:job.generationActive})
+      sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,sku:info.sku,verified:job.verified,messageId:job.messageId,generationActive:job.generationActive})
     await save(id,next)
     if(!job.watching)release(job)
     if(stopped||!job.watching)await advanceQueues()
@@ -320,6 +320,7 @@ async function resultRequest(req, sender, path) {
   const stage=req.action==='photo-clicked'?'submitted':req.stage
   if ((stage==='submitted' && job.watching) || (stage==='check' && job.state==='sent')) return info
   const next={...(job.candidatePath?{candidatePath:job.candidatePath}:{}),...(job.deposit?{deposit:job.deposit}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
+    messageId:req.matched&&path&&uuid(req.messageId)?req.messageId:job.messageId,
     sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:(stage==='submitted'?'':path)||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
     verified:!!job.verified || (stage!=='submitted' && !!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
   const final=stage==='generated'
@@ -428,7 +429,13 @@ async function depositRequest(req,sender,pathname){
         typeof req.base64!=='string'||!req.base64.length||req.base64.length>4*Math.ceil(8000000/3))throw Error('Fichier photo incorrect.')
     const photo=await send('upload',{mime:req.mime,base64:req.base64})
     if(!photo?.path||!photo.size)throw Error('Enregistrement de la photo non confirmé.')
-    return transaction(async()=>{const current=get();await save(req.id,{...current,deposit:{...current.deposit,photos:{...current.deposit.photos,[req.digest]:photo}}});return true})
+    return transaction(async()=>{
+      const current=get(),photos={...current.deposit.photos,[req.digest]:photo}
+      const count=Object.keys(photos).length
+      await save(req.id,{...current,text:'Photos enregistrées sur Stock Vinted · '+count+(current.deposit.minimum?' / '+current.deposit.minimum:''),deposit:{...current.deposit,photos}})
+      await trace(current,'deposit','ok',{reason:'view_saved',observed:count,expected:current.deposit.minimum||undefined},'depositing')
+      return true
+    })
   }
   const keys=req.digests
   if(!Array.isArray(keys)||!keys.length||keys.length<(job.deposit.minimum||1)||keys.length>20||new Set(keys).size!==keys.length||

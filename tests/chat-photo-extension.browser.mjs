@@ -1159,7 +1159,7 @@ test('reprend cinq envois 1.4.1 sans URL enregistrée, avec des messages sans r�
   }finally{await context.close()}
 })
 
-test('un nouvel envoi reste lié à la robe après un changement tardif d’adresse et une galerie dans un article englobant', {timeout:55000},async t=>{
+test('un nouvel envoi reste lié à la robe après un changement d’adresse et un message replié, même si une autre galerie apparaît', {timeout:55000},async t=>{
   const site=await localSite(t,false,false,1,true)
   const context=await chromium.launchPersistentContext('',{
     executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
@@ -1171,14 +1171,30 @@ test('un nouvel envoi reste lié à la robe après un changement tardif d’adre
     await source.getByRole('button',{name:'Lancer 1 génération',exact:true}).click()
     await source.getByText(/^1\s*\/\s*1 envoyés à ChatGPT/).waitFor()
     const chatTab=context.pages().find(p=>p.url().startsWith(chat))
-    const path='/c/late-result'
-    await chatTab.evaluate(path=>{
+    const path='/c/late-result',messageId=taskId(311)
+    await chatTab.evaluate(({path,messageId})=>{
+      document.querySelector('[data-message-author-role=user]').dataset.messageId=messageId
+      history.replaceState({},'',path)
+    },{path,messageId})
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+    await worker.evaluate(async ({id,messageId})=>{
+      for(let tries=0;tries<100;tries++){
+        const {stockVintedPhotoJobs:jobs}=await chrome.storage.session.get('stockVintedPhotoJobs')
+        if(jobs[id]?.verified&&jobs[id]?.messageId===messageId)return
+        await new Promise(resolve=>setTimeout(resolve,100))
+      }
+      throw Error('Le message envoyé doit être reconnu avant que ChatGPT ne le replie.')
+    },{id:taskId(1),messageId})
+    await chatTab.evaluate(wrongId=>{
       const prompt=document.querySelector('[data-message-author-role=user]')
       const main=document.querySelector('main'),shell=document.createElement('article')
       main.prepend(shell)
-      const input=document.createElement('img');input.src='/backend-api/files/supplier.png';prompt.append(input)
-      const user=document.createElement('section');user.dataset.testid='conversation-turn-1';user.append(prompt);shell.append(user)
-      history.replaceState({},'',path)
+      const folded=prompt.cloneNode(false)
+      folded.dataset.messageId=wrongId
+      folded.textContent='Génère les photos demandées ci-dessous…'
+      prompt.remove()
+      const input=document.createElement('img');input.src='/backend-api/files/supplier.png';folded.append(input)
+      const user=document.createElement('section');user.dataset.testid='conversation-turn-1';user.append(folded);shell.append(user)
       document.querySelector('[data-testid=stop-button]').remove()
       const reply=document.createElement('section');reply.dataset.turn='assistant'
       reply.innerHTML='<div style="display:flex"><img class="main-image" width="360" height="450"><div class="strip"></div></div>'
@@ -1194,11 +1210,17 @@ test('un nouvel envoi reste lié à la robe après un changement tardif d’adre
       }
       const more=document.createElement('button');more.textContent='Suivant';strip.append(more)
       shell.append(reply)
-    },path)
-    await chatTab.waitForEvent('close',{timeout:35000})
+    },taskId(312))
+    await source.getByText('Recherche du message de cette annonce dans ChatGPT.',{exact:true}).first().waitFor({timeout:22000})
+    assert.equal(site.settings.files.size,0)
+    await Promise.all([chatTab.waitForEvent('close',{timeout:15000}),chatTab.evaluate(id=>{
+      document.querySelector('[data-message-author-role=user]').dataset.messageId=id
+    },messageId)])
     assert.deepEqual(site.settings.submissions.get(taskId(1)),['face','dos','detail'].map(v=>hex(site.image('/backend-api/files/original-'+v+'.png'))))
     const [record]=await localDiagnostics(source,1)
     assert.equal(record.state,'generated')
+    assert.ok(record.events.some(e=>e.details.reason==='series_visible'&&e.details.observed===3))
+    assert.deepEqual(record.events.filter(e=>e.details.reason==='view_saved').map(e=>e.details.observed),[1,2,3])
     assert.ok(record.events.some(e=>e.step==='deposit'&&e.outcome==='ok'&&e.details.observed===3))
     assert.equal(record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
   }finally{await context.close()}
@@ -1265,7 +1287,7 @@ test('dépose les trois originaux de la galerie Modifier avec miniatures vertica
     const source=context.pages()[0],tab=await context.newPage()
     await source.goto(stock+'/#alicia/preparations')
     await tab.goto(chat+'/c/side-gallery')
-    await tab.evaluate(({reference})=>{
+    const shownAt=await tab.evaluate(({reference})=>{
       const wrapper=document.createElement('article')
       wrapper.innerHTML='<section data-turn="user"><p></p><button>Afficher plus</button></section>'+
         '<section><small>Worked for 2m 10s</small><div style="display:flex;gap:12px"><div style="position:relative">'+
@@ -1283,6 +1305,7 @@ test('dépose les trois originaux de la galerie Modifier avec miniatures vertica
         outer.append(b);wrapper.querySelector('.views').append(outer)
       }
       document.querySelector('main').prepend(wrapper)
+      return Date.now()
     },{reference:taskId(51)})
     await source.evaluate(({id,token,reference})=>sessionStorage.setItem('stock-vinted:generated-photo-transfers',JSON.stringify({
       [token]:{id,account:'shop-0',sku:'SHARED-SKU',size:'L',productId:'p-1',reference,created:Date.now(),minimum:3}
@@ -1293,6 +1316,7 @@ test('dépose les trois originaux de la galerie Modifier avec miniatures vertica
       ['photo-send:'+taskId(1)]:{state:'sent',at:Date.now(),path:'/c/side-gallery',attemptId:taskId(91)}})
     await closed
     assert.deepEqual(site.settings.submissions.get(taskId(1)),['01','02','03'].map(i=>hex(site.image('/backend-api/files/original-side-'+i+'.png'))))
+    t.diagnostic('Galerie affichée → trois originaux déposés et onglet fermé : '+(Date.now()-shownAt)+' ms')
   }finally{await context.close()}
 })
 
