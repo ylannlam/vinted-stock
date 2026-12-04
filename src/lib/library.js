@@ -246,7 +246,7 @@ export function listingFacts(product,size) {
   const details=(Array.isArray(product.details)?product.details:[]).filter(d=>d?.name&&d?.value&&!d.name.includes(' · ')&&!NOT_FOR_LISTING.test(d.name.trim())&&
     !/\d\s*(?:cm|mm|in(?:ch(?:es)?)?|pouces?)\b/i.test(d.value))
     .map(d=>({name:String(d.name).slice(0,100),value:String(d.value).slice(0,300)}))
-  return {title:String(product.title||'').slice(0,300),color:String(product.color||'').trim(),details,measures:measuresForSize(product,size),size:String(size||'').trim()}
+  return {...(product.category?{category:product.category}:{}),title:String(product.title||'').slice(0,300),color:String(product.color||'').trim(),details,measures:measuresForSize(product,size),size:String(size||'').trim()}
 }
 export function measuresBlock(facts) {
   if(!facts?.measures?.length)return ''

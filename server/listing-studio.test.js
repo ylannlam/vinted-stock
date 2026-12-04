@@ -123,12 +123,11 @@ test('orphaned Vinted drafts and failed schedules are not labelled as published'
  }
  assert.equal(scheduleResult({item_id:remoteId,vinted_account_id:account,publish:false,status:'done',vinted_id:123},base({dotb_item_id:remoteId})),null)
 })
-test('AI output cannot inject unsupported category/color IDs; image request excludes secrets and private SKU',async()=>{
- let sent
- const fetcher=async(url,request)=>{assert.equal(url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');sent=JSON.parse(request.body);return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({title:'Robe noire courte',description:'Robe noire à manches courtes.',catalog_id:999,color_ids:[99,1,1],review_notes:'Vérifier la longueur.'})}}]})}}
- const value=await generateListingText(base(),['https://example.test/photo'],[{id:10,title:'Robes'}],[{id:1,title:'Noir'}],{fetcher,token:'test-only',model:'gemini-3.5-flash-lite'})
- assert.equal(value.catalog_id,null);assert.deepEqual(value.color_ids,[1]);assert.equal(sent.response_format.json_schema.strict,true);assert.equal(sent.messages[1].content[1].image_url.url,'https://example.test/photo')
- assert.equal(JSON.stringify(sent).includes('sku-test'),false)
+test('les choix locaux utilisent les identifiants du catalogue et excluent le SKU du texte',()=>{
+ const value=generateListingText(base(),[],[{id:10,title:'Robes'}],[{id:1,title:'Noir'}])
+ assert.equal(value.catalog_id,10);assert.deepEqual(value.color_ids,[1])
+ assert.equal((value.title+value.description).includes('sku-test'),false)
+ assert.deepEqual(value.writing,{local:true,input:0,output:0})
 })
 test('Gemini uses only the server credential, never request headers or old gateway tokens',()=>{
  const req={headers:{'x-vercel-oidc-token':'caller-token'}}

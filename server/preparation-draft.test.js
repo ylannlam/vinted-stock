@@ -36,7 +36,7 @@ test('la tâche utilise les données déjà enregistrées et réserve la relectu
 })
 
 for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesures de L avec un relevé '+(aged?'ancien':'récent'),async t=>{
-  const vars=['ONEPROVIDER_API_KEY','SCALENCY_API_KEY','DOTB_API_TOKEN']
+  const vars=['SCALENCY_API_KEY','DOTB_API_TOKEN']
   const old=vars.map(k=>process.env[k]);vars.forEach(k=>{process.env[k]='fixture'})
   t.after(()=>vars.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i]}))
   const id='22222222-2222-4222-8222-222222222222',owner='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'
@@ -52,11 +52,7 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     const endpoint=new URL(url).pathname
     if(endpoint.endsWith('/accounts'))return Response.json({data:[{id:task.account,login:'Bobby Alicia',linked:true,agent:{paused:false}}]})
-    assert.match(endpoint,/\/messages$/);ai++
-    const input=JSON.parse(JSON.parse(init.body).messages.at(-1).content.find(b=>b.type==='text').text).fiche_fournisseur
-    assert.equal(input.mesures_produit,undefined);assert.equal(input.coloris,'Noir');assert.equal(input.taille,undefined)
-    return Response.json({model:'fixture',usage:{input_tokens:512,output_tokens:95},content:[{type:'tool_use',name:'vinted_listing',input:{title:'Body noir',sentences:['Body noir avec bretelles fines.','Le dos présente un détail brodé.'],
-      hashtags:['body','noir','brodé','lingerie','bretelles','dentelle','mode','élégant','femme','soirée','tenue','dos','chic','ajusté','haut'],catalog_id:1835,color_ids:[1],is_dress:false,is_ball_gown:false,mesures_bio:[]}}]})
+    ai++;throw Error('Appel de rédaction externe inattendu : '+endpoint)
   })
   const json=Response.json.bind(Response)
   const client=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
@@ -133,14 +129,14 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
   const result=await submit()
   assert.equal(result.status,'review',JSON.stringify(result));assert.ok(result.missing.includes('Marque du compte'))
   assert.match(result.description,/Buste 98 cm, Longueur 74 cm/);assert.doesNotMatch(result.description,/81 cm|500 cm/)
-  assert.equal(result.writing.input,512);assert.equal(result.writing.cached,false)
+  assert.deepEqual(result.writing,{local:true,input:0,output:0})
   assert.equal(result.description,draft.fields.description);assert.equal(draft.catalog_product_id,product.id);assert.equal(draft.fields.sku,task.sku)
   assert.deepEqual((await taskDetails(db,id,false,true)).draft.previews,[{photo,url:'https://fixture.test/image.png'}])
   const detail=await taskDetails(db,id,false);assert.deepEqual(detail.draft,result);assert.deepEqual(detail.measures.map(x=>x.value),['98 cm','74 cm'])
-  assert.deepEqual(await submit(),result);assert.equal(ai,1);assert.equal(submits,aged?2:1)
+  assert.deepEqual(await submit(),result);assert.equal(ai,0);assert.equal(submits,aged?2:1)
   draft.payload.batch={status:'running',started:'2000-01-01T00:00:00Z'}
   assert.equal((await taskDetails(db,id,false)).draft.status,'interrupted')
-  const resumed=await submit();assert.equal(resumed.status,'review');assert.equal(resumed.writing.cached,true);assert.equal(ai,1);assert.equal(submits,aged?2:1)
+  const resumed=await submit();assert.equal(resumed.status,'review');assert.equal(resumed.writing.local,true);assert.equal(ai,0);assert.equal(submits,aged?2:1)
 })
 
 test('un dépôt automatique ne peut pas cibler une autre annonce du même SKU',async()=>{

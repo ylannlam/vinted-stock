@@ -4,7 +4,7 @@ import {activePreparationRows,pages,replacementId,rememberReplacedPreparations} 
 import {AppError,isId} from './dotb.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {prepareQuickDraft} from './scalency-quick.js'
-import {batchImages,reviewMetadata} from './scalency-batch.js'
+import {reviewMetadata} from './scalency-batch.js'
 import {listingFields,verifiedPhotos} from './listing-studio-core.js'
 import {ASSET_BUCKET,uploadTarget} from './resources.js'
 import {readPhotos} from './account-photos.js'
@@ -243,7 +243,7 @@ export async function taskAction(db,req,body){
     const product=await taskProduct(db,task)
     const fields=listingFields({...row.fields,account_id:task.account,sku:task.sku,size_text:task.size_label},{scalency:true})
     await prepareQuickDraft(db,{id:task.owner_id},req,{...row,fields,version,payload},
-      (client,photos)=>batchImages(client,task.owner_id,photos),reviewMetadata,product)
+      null,reviewMetadata,product)
   }catch(error){
     const missing=[String(error.message||'La rédaction a été interrompue.').slice(0,250)]
     check(await db.from('listing_drafts').update({version:version+1,payload:{...payload,batch:{...payload.batch,status:'error',missing}}}).eq('id',task.id).eq('version',version).eq('state','draft'))

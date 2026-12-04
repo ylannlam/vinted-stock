@@ -33,7 +33,7 @@ export function cardStage(card,options){
 // Les étapes, dans l'ordre où un article les traverse. « loading » se range avec la vérification.
 export const STEPS=[
  {key:'inputs',label:'À compléter',hint:'Photos, SKU, taille et prix',dot:'bg-[#b8b2a8]'},
- {key:'prepare',label:'À rédiger',hint:'Titre et description par l’IA',dot:'bg-sky-500'},
+ {key:'prepare',label:'À rédiger',hint:'Titre et description automatique',dot:'bg-sky-500'},
  {key:'review',label:'À vérifier',hint:'Un choix manque',dot:'bg-amber-500'},
  {key:'ready',label:'Prêtes',hint:'À mettre en ligne',dot:'bg-[#087f5b]'},
  {key:'dotb',label:'Suivi d’envoi',hint:'Envoi ou brouillon',dot:'bg-blue-500'},
@@ -65,7 +65,7 @@ export default function ListingSession({request,upload,account,meta,initialSku='
  const [dropped,setDropped]=useState(null),[showSettings,setShowSettings]=useState(false)
  const [selected,setSelected]=useState(null),[filter,setFilter]=useState('all'),[dragging,setDragging]=useState(false),[zone,setZone]=useState(null),[photoIndex,setPhotoIndex]=useState(0)
  const categories=useMemo(()=>categoryIndex(meta.catalogs),[meta.catalogs])
- // Rédaction automatique : dès qu'un article a ses photos et sa taille, l'IA l'écrit (3 à la fois au plus).
+ // Rédaction automatique : dès qu'un article a ses photos et sa taille, le site le prépare (3 à la fois au plus).
  const aiSlots=useRef(0),aiWaiters=useRef([]),aiPaused=useRef(false),[autoWrite,setAutoWrite]=useState(()=>{try{return localStorage.getItem('listing-auto-write')!=='off'}catch{return true}})
  const render=()=>{if(alive.current)setTick(n=>n+1)}
  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
@@ -183,7 +183,7 @@ export default function ListingSession({request,upload,account,meta,initialSku='
    if(g===0&&skuToUse.current){edit(card,{sku:skuToUse.current});skuToUse.current=''}
    await uploadInto(card,groups[g],(i,n)=>setBusy(`${label} : photo ${i} sur ${n}…`))
   }
-  setNotice(groups.length>1?`${groups.length} articles ajoutés. Indique le SKU, la taille et le prix de chacun, puis lance la rédaction par l’IA.`:'Article ajouté. Indique son SKU, sa taille et son prix.')
+  setNotice(groups.length>1?`${groups.length} articles ajoutés. Indique le SKU, la taille et le prix de chacun, puis lance la rédaction automatique.`:'Article ajouté. Indique son SKU, sa taille et son prix.')
  }
  function uploadInto(card,files,progress=()=>{}){
   if(card.photos.length+files.length>MAX_LISTING_PHOTOS)return Promise.reject(Error(`Un article peut avoir ${MAX_LISTING_PHOTOS} photos au maximum.`))
@@ -213,7 +213,7 @@ export default function ListingSession({request,upload,account,meta,initialSku='
   return act(card,'Rédaction…',async()=>{
    if(aiSlots.current>=3)await new Promise(resolve=>aiWaiters.current.push(resolve));else aiSlots.current++
    try{
-    if(aiPaused.current)throw Error('Rédaction en pause : quota IA atteint. Réessaie plus tard.')
+    if(aiPaused.current)throw Error('Rédaction en pause : réessaie dans un instant.')
     if(!alive.current)return
     return await prepare(card)
    }catch(e){if(/quota/i.test(e.message)){aiPaused.current=true;setError(e.message)}throw e}
@@ -446,8 +446,8 @@ export default function ListingSession({request,upload,account,meta,initialSku='
   return <div className="sticky bottom-0 z-10 -mx-1 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e8e4dd] bg-[#fffefa]/95 px-3 py-2.5 shadow-[0_-6px_20px_#4c3d260f] backdrop-blur">
    <div className="flex items-center gap-1"><button type="button" className={ghost+' !px-2.5'} disabled={!prev} onClick={()=>select(prev)} aria-label="Article précédent">←</button><span className="px-1.5 text-xs tabular-nums text-[#79756f]">{position+1} sur {nav.length}</span><button type="button" className={ghost+' !px-2.5'} disabled={!next} onClick={()=>select(next)} aria-label="Article suivant">→</button></div>
    <div className="flex flex-wrap items-center justify-end gap-2">
-    {stage==='inputs'&&<><span className="text-xs text-[#79756f]">Ajoute {needs.map(i=>i.label).join(', ')}</span><button className={solid} disabled>Rédiger avec l’IA</button></>}
-    {stage==='prepare'&&<button className={solid} disabled={locked||!!busy} onClick={()=>prepareOne(card)}>{card.busy||'Rédiger avec l’IA'}</button>}
+    {stage==='inputs'&&<><span className="text-xs text-[#79756f]">Ajoute {needs.map(i=>i.label).join(', ')}</span><button className={solid} disabled>Rédiger localement</button></>}
+    {stage==='prepare'&&<button className={solid} disabled={locked||!!busy} onClick={()=>prepareOne(card)}>{card.busy||'Rédiger localement'}</button>}
     {stage==='loading'&&<span className="text-xs text-[#79756f]">Chargement des options…</span>}
     {stage==='review'&&<><span className="text-xs text-amber-900">{issues.length} choix à faire : {issues.map(i=>i.label).join(', ')}</span><button className={solid} disabled>Publier</button></>}
     {stage==='ready'&&<button className={solid} disabled={locked||!!busy||!(provider==='ylavint'?ylavint:dotb)} onClick={()=>provider==='ylavint'?sendYlavint(card,mode):sendOne(card,mode)}>{provider==='ylavint'?(desktopSubmit?'Publier avec l’assistant':'Préparer sur Vinted'):`${mode==='draft'?'Brouillon':'Publier'} avec Dotb`}</button>}
@@ -468,10 +468,10 @@ export default function ListingSession({request,upload,account,meta,initialSku='
       {essentials(card,stage)}
       {stage==='dotb'&&dotbStatus(card)}
       {stage==='published'&&<p className="rounded-xl border border-[#cfe6da] bg-[#f1f8f4] px-4 py-3 text-sm text-[#08664c]">En ligne{card.row.published_at?` depuis ${hour(card.row.published_at)}`:''}. {card.row.url&&<a className="font-medium underline underline-offset-4" href={card.row.url} target="_blank" rel="noopener noreferrer">Voir l’annonce sur Vinted</a>}</p>}
-      {editable&&!card.fields.title?.trim()?<div className="rounded-2xl border border-dashed border-[#c9dccf] bg-[#f6faf7] p-5"><p className="font-medium text-[#323630]">{card.busy==='Rédaction…'?'L’IA rédige cet article…':autoWrite&&stage==='prepare'?'La rédaction va démarrer.':'L’IA rédige le titre, la description, la catégorie et les couleurs à partir des photos.'}</p><p className="mt-1 text-sm text-[#5d615a]">Tes réglages complètent ensuite l’état ({settings?.effective?.condition?.toLocaleLowerCase('fr')||'—'}), le colis et la marque. Tu pourras tout modifier.</p>
+      {editable&&!card.fields.title?.trim()?<div className="rounded-2xl border border-dashed border-[#c9dccf] bg-[#f6faf7] p-5"><p className="font-medium text-[#323630]">{card.busy==='Rédaction…'?'Rédaction de cet article…':autoWrite&&stage==='prepare'?'La rédaction va démarrer.':'Le titre et la description sont préparés à partir des informations de l’article.'}</p><p className="mt-1 text-sm text-[#5d615a]">Tes réglages complètent ensuite l’état ({settings?.effective?.condition?.toLocaleLowerCase('fr')||'—'}), le colis et la marque. Tu pourras tout modifier.</p>
        <label className="mt-4 block text-sm font-medium text-[#323630]">Détails à mentionner <span className="font-normal text-[#79756f]">(facultatif)</span><textarea className={field+' mt-1.5 min-h-16'} maxLength={1500} disabled={!!card.busy} value={card.fields.notes} placeholder="Défauts, matière vérifiée, mesures…" onChange={e=>edit(card,{notes:e.target.value})}/></label></div>
       :editable?fiche(card,options,stage):<div className="space-y-2 rounded-2xl border border-[#e8e4dd] bg-white p-4 sm:p-5"><p className="text-[17px] font-semibold leading-snug">{card.fields.title}</p><p className="whitespace-pre-line text-sm leading-relaxed text-[#5d615a]">{card.fields.description}</p></div>}
-      {editable&&<div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#eee9e1] pt-4">{card.fields.title&&<button type="button" className={quiet} disabled={!!card.busy||!!busy} onClick={()=>prepareOne(card)}>Refaire le texte avec l’IA</button>}<button type="button" className={quiet} onClick={()=>openFull(card)}>Ouvrir la fiche complète</button><span className="flex-1"/>
+      {editable&&<div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#eee9e1] pt-4">{card.fields.title&&<button type="button" className={quiet} disabled={!!card.busy||!!busy} onClick={()=>prepareOne(card)}>Refaire le texte localement</button>}<button type="button" className={quiet} onClick={()=>openFull(card)}>Ouvrir la fiche complète</button><span className="flex-1"/>
        {!card.row.dotb_item_id&&(card.confirm?<span className="flex items-center gap-2 text-sm">Retirer cet article ?<button type="button" className={ghost+' !text-rose-700'} onClick={()=>discard(card)}>Oui, retirer</button><button type="button" className={ghost} onClick={()=>{card.confirm=false;render()}}>Non</button></span>:<button type="button" className="text-sm text-rose-700 underline underline-offset-4" onClick={()=>{card.confirm=true;render()}}>Retirer de la session</button>)}</div>}
      </>
     </div>
@@ -492,7 +492,7 @@ export default function ListingSession({request,upload,account,meta,initialSku='
    <div className="min-w-0"><button className={quiet} disabled={working} onClick={()=>withBusy('Enregistrement…',async()=>{await saveAll();onBack()})}>← Changer de compte</button>
     <h1 className="mt-2 flex flex-wrap items-baseline gap-x-3 text-[28px] font-semibold leading-tight tracking-[-0.02em] text-[#323630]"><span className="tabular-nums text-[#087f5b]">#{account.profile_number||'—'}</span><span className="break-all">{account.login}</span></h1>
     <p className="mt-1.5 text-sm text-[#79756f]">{provider==='ylavint'?(desktopSubmit?'Ton assistant remplit et vérifie chaque annonce dans Vinted, puis la publie sur ce compte.':'Préparation du formulaire dans le profil choisi, puis validation par toi sur Vinted.'):`Envoi avec Dotb, ${mode==='draft'?'en brouillon Vinted':'en ligne'}${presets?.spacing_minutes?`, avec un écart de ${presets.spacing_minutes} min`:''}.`}{presets&&<> Réglages {presets.custom?'propres à ce compte':'communs'} : {[presets.no_brand&&'sans marque',presets.condition.toLocaleLowerCase('fr'),`colis ${presets.package.toLocaleLowerCase('fr')}`].filter(Boolean).join(', ')}.</>}</p></div>
-   <div className="flex flex-wrap items-center gap-2"><label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#e3ded6] bg-white px-3 py-2 text-sm" title="L’IA écrit chaque article dès qu’il a ses photos et sa taille"><input type="checkbox" checked={autoWrite} onChange={e=>{setAutoWrite(e.target.checked);try{localStorage.setItem('listing-auto-write',e.target.checked?'on':'off')}catch{}}}/>Rédaction automatique</label><button className={ghost} aria-expanded={showSettings} disabled={!settings} onClick={()=>setShowSettings(true)}>Réglages</button><button className={ghost} disabled={working||loading} onClick={()=>withBusy('Actualisation…',load)}>Actualiser</button></div>
+   <div className="flex flex-wrap items-center gap-2"><label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[#e3ded6] bg-white px-3 py-2 text-sm" title="Rédiger chaque article dès que ses photos et sa taille sont enregistrées"><input type="checkbox" checked={autoWrite} onChange={e=>{setAutoWrite(e.target.checked);try{localStorage.setItem('listing-auto-write',e.target.checked?'on':'off')}catch{}}}/>Rédaction automatique</label><button className={ghost} aria-expanded={showSettings} disabled={!settings} onClick={()=>setShowSettings(true)}>Réglages</button><button className={ghost} disabled={working||loading} onClick={()=>withBusy('Actualisation…',load)}>Actualiser</button></div>
   </header>
 
   <nav aria-label="Étapes des articles" className="relative flex gap-1 overflow-x-auto rounded-2xl border border-[#e8e4dd] bg-[#fffefa] p-1 shadow-[0_3px_10px_#4c3d2610]">
@@ -521,7 +521,7 @@ export default function ListingSession({request,upload,account,meta,initialSku='
     {desktop&&<ListingAgentControls account={account} action={publicationAction} disabled={working} onChange={action=>setPublicationIntent({key:intentKey,action})}/>}
     {desktopSubmit&&ylavint&&counts.ready>1&&<button className={solid+' w-full'} disabled={working} onClick={()=>withBusy('Transmission à l’assistant…',sendAllToAssistant)}>Confier les {counts.ready} annonces à l’assistant</button>}
     {(toPrepare>0||((provider==='ylavint'?ylavint:dotb)&&counts.ready>0))&&<div className="grid gap-1.5">
-     {toPrepare>0&&<button className={solid} disabled={!!busy} onClick={()=>withBusy('Rédaction…',prepareAll)}>Rédiger les {toPrepare} article{toPrepare>1?'s':''} avec l’IA</button>}
+     {toPrepare>0&&<button className={solid} disabled={!!busy} onClick={()=>withBusy('Rédaction…',prepareAll)}>Rédiger les {toPrepare} article{toPrepare>1?'s':''} localement</button>}
      {provider==='dotb'&&dotb&&counts.ready>0&&<button className={ghost} disabled={!!busy} onClick={()=>withBusy('Envoi des annonces…',()=>sendAll(mode))}>{mode==='draft'?'Tout en brouillon':'Tout publier'} avec {provider==='ylavint'?'YlaVint':'Dotb'} ({counts.ready})</button>}
     </div>}
     {loading?<p role="status" className="px-2 py-6 text-sm text-[#79756f]">Chargement de la session…</p>:<ul className="max-h-[22rem] space-y-1 overflow-y-auto pr-1 lg:max-h-[calc(100vh-22rem)]">{visible.map(([c,s])=>queueItem(c,s))}{!visible.length&&<li className="px-2 py-6 text-sm text-[#79756f]">{filter==='all'?'Aucune annonce à traiter.':rows.length?'Aucun article à cette étape.':'Aucun article pour l’instant.'}</li>}</ul>}

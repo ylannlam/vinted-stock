@@ -10,9 +10,9 @@ import {readPlanner,planListings} from './publication-planner.js'
 import {saveAiControls} from './listing-ai-store.js'
 import {readAiUsage,saveAiPrice} from './ai-usage.js'
 import {lookupListingSku,sheinListingFacts} from './library.js'
-import {readListingSettings,dotbAccounts,saveListingSettings,listingTitleExamples,reserveListingSlot} from './listing-settings.js'
-import {applyListingPresets,LISTING_AI_MODELS} from '../src/lib/listingSettings.js'
-import {catalogRoots,check,listingFields,verifiedPhotos,dotbListingRequest,listingMetadata,listingAccounts,listingPayload,validateRemoteItem,scheduleResult,generateListingText,listingAiToken} from './listing-studio-core.js'
+import {readListingSettings,dotbAccounts,saveListingSettings,reserveListingSlot} from './listing-settings.js'
+import {applyListingPresets} from '../src/lib/listingSettings.js'
+import {catalogRoots,check,listingFields,verifiedPhotos,dotbListingRequest,listingMetadata,listingAccounts,listingPayload,validateRemoteItem,scheduleResult,generateListingText} from './listing-studio-core.js'
 
 const TABLE='listing_drafts',now=()=>new Date().toISOString()
 export const manualPublishingMessage='L’envoi par Dotb est temporairement désactivé. Recharge l’atelier et utilise la publication manuelle après la fin du blocage Vinted.'
@@ -152,7 +152,7 @@ async function unscheduleListing(db,row,read){
  return updateListing(db,row,{state:'draft',planned_at:null,scheduled_at:null,inflight:null,lease:null,lease_until:null,last_error:null,message:'Programmation annulée. La fiche reste prête : tu peux la reprogrammer.'})
 }
 
-export async function handleListingStudio(req,{db,user},{read=dotbListingRequest,generate=generateListingText,allowDotb=dotbPublishingEnabled(),settings=readListingSettings,examples=listingTitleExamples,soldCatalogs=soldCatalogIds}={}){
+export async function handleListingStudio(req,{db,user},{read=dotbListingRequest,generate=generateListingText,allowDotb=dotbPublishingEnabled(),settings=readListingSettings,soldCatalogs=soldCatalogIds}={}){
  const action=req.query?.action||req.body?.action||'list',body=req.body||{}
  // Dotb publie seulement si le serveur l'autorise ET si l'interrupteur du compte est allumé.
  const dotbFor=async accountId=>allowDotb&&(await settings(db,accountId)).effective.dotb===true
@@ -171,7 +171,7 @@ export async function handleListingStudio(req,{db,user},{read=dotbListingRequest
    if(!Array.isArray(catalogs.data)||!Array.isArray(colors.data))throw new AppError('Les catégories Vinted sont indisponibles.',502)
    const [selected,dotb]=await Promise.all([selectedListingAccounts(db,user.id,listingAccounts(accounts)),allowDotb?dotbAccounts(db):new Set()])
    const publishers=await publicationStatuses(db,selected.accounts.map(a=>a.id))
-   return {accounts:selected.accounts.map(a=>({...a,dotb:dotb.has(a.id),ylavint:publishers.get(a.id)})),selected_profiles:selected.selection?.profiles||[],selection_configured:!!selected.selection,catalogs:catalogs.data,colors:colors.data,ai_ready:!!listingAiToken(req),ai_models:LISTING_AI_MODELS,dotb_publish_enabled:allowDotb}
+   return {accounts:selected.accounts.map(a=>({...a,dotb:dotb.has(a.id),ylavint:publishers.get(a.id)})),selected_profiles:selected.selection?.profiles||[],selection_configured:!!selected.selection,catalogs:catalogs.data,colors:colors.data,ai_ready:true,ai_models:[],dotb_publish_enabled:allowDotb}
   }
   if(action==='options'){
    const id=Number(req.query.catalog_id);if(!Number.isSafeInteger(id)||id<1)throw new AppError('Catégorie invalide.')
@@ -300,10 +300,9 @@ export async function handleListingStudio(req,{db,user},{read=dotbListingRequest
   if(row.ai_updated_at&&Date.parse(row.ai_updated_at)>Date.now()-30000)throw new AppError('Patiente quelques secondes avant de refaire le texte.',429)
   row=await updateListing(db,row,{lease:randomUUID(),lease_until:new Date(Date.now()+60000).toISOString(),inflight:'generate',ai_count:row.ai_count+1,ai_updated_at:now()})
   try{
-   const [catalogs,colors,presets,titles,sold,shein]=await Promise.all([listingMetadata('catalogs?country=FR&depth=6',read),listingMetadata('colors?country=FR',read),settings(db,row.fields.account_id),examples(db,row.fields.account_id),soldCatalogs(db),row.fields.sku?sheinListingFacts(db,row.fields.sku,row.fields.size_text).catch(()=>null):null])
-   const urls=async photos=>(await import('./scalency-batch.js')).batchImages(db,user.id,photos)
+   const [catalogs,colors,presets,sold,shein]=await Promise.all([listingMetadata('catalogs?country=FR&depth=6',read),listingMetadata('colors?country=FR',read),settings(db,row.fields.account_id),soldCatalogs(db),row.fields.sku?sheinListingFacts(db,row.fields.sku,row.fields.size_text).catch(()=>null):null])
    const roots=catalogRoots(catalogs.data,[...sold,...(row.fields.catalog_id?[row.fields.catalog_id]:[])])
-   const result=await generate(row,urls,catalogs.data,colors.data,{token:listingAiToken(req),settings:presets.effective,examples:titles,roots,shein,db,user:user.id,photoCount:body.ai_photo_count})
+   const result=await generate(row,[],catalogs.data,colors.data,{settings:presets.effective,roots,shein})
    // Les réglages complètent la fiche (marque, état, colis, taille Vinted) ; un choix encore valide est gardé.
    const options=result.catalog_id?await listingMetadata(`catalogs/${result.catalog_id}/options?country=FR&locale=fr`,read).catch(()=>null):null
    const sameCatalog=result.catalog_id===row.fields.catalog_id

@@ -1,5 +1,5 @@
 import {useRef,useState} from 'react'
-import {DEFAULT_LISTING_SETTINGS,LISTING_AI_MODELS,LISTING_CONDITIONS,LISTING_PACKAGES,LISTING_PUBLISHERS,LISTING_MODES,MAX_SPACING_MINUTES} from '../lib/listingSettings'
+import {DEFAULT_LISTING_SETTINGS,LISTING_CONDITIONS,LISTING_PACKAGES,LISTING_PUBLISHERS,LISTING_MODES,MAX_SPACING_MINUTES} from '../lib/listingSettings'
 
 const input='w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm focus:outline-teal-600 disabled:bg-slate-50'
 const button='rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium hover:bg-slate-50 disabled:opacity-40'
@@ -14,11 +14,11 @@ function Check({label,hint,checked,onChange,disabled}){
 
 // Réglages appliqués à chaque article préparé. Ils se règlent une fois pour tous les comptes,
 // ou pour un seul compte, et chaque fiche reste modifiable ensuite.
-export default function ListingSettingsPanel({settings,account,request,serverDotb,aiModels=LISTING_AI_MODELS,onSaved,onClose}){
+export default function ListingSettingsPanel({settings,account,request,serverDotb,onSaved,onClose}){
  const own=settings?.account?.settings||{},global=settings?.global?.settings||null
  const [scope,setScope]=useState(own.custom?'account':'default')
  const [form,setForm]=useState(()=>pick({...DEFAULT_LISTING_SETTINGS,...(settings?.effective||{})},SHARED))
- const [model,setModel]=useState(settings?.effective?.ai_model||DEFAULT_LISTING_SETTINGS.ai_model)
+ const model=settings?.effective?.ai_model||DEFAULT_LISTING_SETTINGS.ai_model
  const [publisher,setPublisher]=useState(settings?.effective?.publisher||DEFAULT_LISTING_SETTINGS.publisher),[mode,setMode]=useState(settings?.effective?.publish_mode||DEFAULT_LISTING_SETTINGS.publish_mode)
  const [dotb,setDotb]=useState(own.dotb===true),[spacing,setSpacing]=useState(String(own.spacing_minutes??30))
  const [busy,setBusy]=useState(false),[error,setError]=useState('')
@@ -62,13 +62,11 @@ export default function ListingSettingsPanel({settings,account,request,serverDot
     <Check label="Mettre « Sans marque » automatiquement" checked={form.no_brand} onChange={v=>change({no_brand:v})}/>
     <Check label="Terminer le titre par « taille … »" hint="Comme tes titres qui vendent : « … princesse cérémonie taille S »." checked={form.size_in_title} onChange={v=>change({size_in_title:v})}/>
    </div>
-   <label className="text-sm font-medium sm:col-span-2">Consignes en plus pour le titre · facultatif<textarea className={input+' mt-1.5 min-h-16'} maxLength={600} value={form.title_rules} placeholder="Ex. toujours écrire « femme » juste après le type d’article" onChange={e=>change({title_rules:e.target.value})}/></label>
-   <label className="text-sm font-medium sm:col-span-2">Texte ajouté à la fin de chaque description · facultatif<textarea className={input+' mt-1.5 min-h-20'} maxLength={600} value={form.description_footer} placeholder="Ex. Envoi soigné sous 48 h. N’hésite pas à regarder mes autres articles !" onChange={e=>change({description_footer:e.target.value})}/><span className="block text-xs font-normal text-slate-500 mt-1">Ajouté tel quel, sans modification par l’IA.</span></label>
+   <label className="text-sm font-medium sm:col-span-2">Texte ajouté à la fin de chaque description · facultatif<textarea className={input+' mt-1.5 min-h-20'} maxLength={600} value={form.description_footer} placeholder="Ex. Envoi soigné sous 48 h. N’hésite pas à regarder mes autres articles !" onChange={e=>change({description_footer:e.target.value})}/><span className="block text-xs font-normal text-slate-500 mt-1">Ajouté à la fin de la bio.</span></label>
   </fieldset>
   <fieldset className="rounded-xl bg-slate-50 p-4 space-y-2" disabled={busy}>
    <legend className="text-sm font-semibold">Rédaction automatique · tous les comptes</legend>
-   <select aria-label="Modèle de rédaction" className={input} value={model} onChange={e=>setModel(e.target.value)}>{aiModels.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select>
-   <p className="text-xs text-slate-500">Le modèle « Plus précis » demande des crédits sur ta clé Google AI Studio.</p>
+   <p className="text-sm">Rédaction locale à partir des informations de l’article · 0 $ par annonce.</p>
   </fieldset>
   <fieldset className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-3" disabled={busy}>
    <legend className="text-sm font-semibold">Publication · {account.login}</legend>

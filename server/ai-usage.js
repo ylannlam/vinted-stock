@@ -1,8 +1,6 @@
 // Onglet « Dépenses IA » de l'atelier : coût des rédactions d'annonces, calculé avec les tarifs enregistrés.
 import {AppError} from './dotb.js'
 import {readBoardRows} from './team-board.js'
-import {readAiControls} from './listing-ai-store.js'
-import {CLAUDE_LISTING_MODEL} from './listing-studio-core.js'
 import {aiCost,summarizeAiUsage} from '../src/lib/aiUsage.js'
 const check=r=>{if(r.error)throw r.error;return r.data}
 const missing=e=>['42P01','PGRST205'].includes(e?.code)
@@ -21,7 +19,6 @@ export async function readAiUsage(db,query){
  }catch(e){if(missing(e))return {ready:false,...summarizeAiUsage([],[],{days})};throw e}
  const ids=[...new Set(rows.map(r=>r.account_id).filter(Boolean))]
  const accounts=ids.length?check(await db.from('publication_accounts').select('id,login').in('id',ids)):[]
- const controls=await readAiControls(db)
  const priceMap=new Map(prices.map(p=>[p.model,p]))
  const grouped=new Map()
  for(const row of rows){
@@ -40,7 +37,7 @@ export async function readAiUsage(db,query){
  const drafts=visible.length?check(await db.from('listing_drafts').select('id,fields').in('id',visible.map(r=>r.id))):[]
  const byId=new Map(drafts.map(d=>[d.id,d.fields]))
  const listings=visible.map(r=>({...r,models:[...r.models],title:byId.get(r.id)?.title||'',sku:byId.get(r.id)?.sku||'',account:byId.get(r.id)?.account_id||''}))
- return {ready:true,controls,available_models:[CLAUDE_LISTING_MODEL],listings,page,pages,...summarizeAiUsage(rows,prices,{days,logins:new Map(accounts.map(a=>[a.id,a.login]))})}
+ return {ready:true,listings,page,pages,...summarizeAiUsage(rows,prices,{days,logins:new Map(accounts.map(a=>[a.id,a.login]))})}
 }
 
 export async function saveAiPrice(db,body){

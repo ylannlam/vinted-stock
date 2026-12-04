@@ -28,5 +28,5 @@ export async function sendPreparation(entry,checkpoint){
   if(failure)throw failure.reason
   entry.stage='generating'
   await checkpoint()
-  return post('task-submit',{price,ai_photo_count:entry.fields.ai_photo_count,photos:entry.photos.map(photo=>photo.uploaded)})
+  return post('task-submit',{price,photos:entry.photos.map(photo=>photo.uploaded)})
 }

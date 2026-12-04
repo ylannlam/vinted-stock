@@ -39,7 +39,7 @@ const tokens=v=>new Intl.NumberFormat('fr-FR',{notation:v>=1e6?'compact':'standa
 export function AiSpending({request}){
  const [days,setDays]=useState(30),[data,setData]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('')
  const [edits,setEdits]=useState({}),[saving,setSaving]=useState('')
- const [page,setPage]=useState(0),[limits,setLimits]=useState(null)
+ const [page,setPage]=useState(0)
  async function load(period=days){
   setLoading(true);setError('')
   try{setData(await request('GET',undefined,`action=ai_usage&days=${period}&page=${page}`))}catch(e){setError(e.message||'Dépenses indisponibles.')}finally{setLoading(false)}
@@ -50,27 +50,15 @@ export function AiSpending({request}){
   try{await request('POST',{action:'ai_price',model,input_per_million:e.input,output_per_million:e.output});setEdits(x=>{const n={...x};delete n[model];return n});setNotice('Tarif enregistré : les montants sont recalculés.');await load()}
   catch(err){setError(err.message||'Tarif non enregistré.')}finally{setSaving('')}
  }
- async function saveLimits(e){
-  e.preventDefault();setSaving('controls');setError('');setNotice('')
-  try{await request('POST',{action:'ai_controls',...limits});setLimits(null);setNotice('Réglages de rédaction enregistrés.');await load()}
-  catch(err){setError(err.message)}finally{setSaving('')}
- }
- const current=limits||data?.controls
  const max=Math.max(...(data?.series||[]).map(d=>d.cost),0.000001)
  const models=[...new Set([...(data?.prices||[]).map(p=>p.model),...(data?.unknown_models||[]),...(data?.available_models||[])])]
  return <section className="space-y-5" aria-label="Dépenses IA">
-  <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Dépenses IA</h2><p className="text-sm text-gray-500 mt-1">Coût des rédactions d’annonces (titre, description, catégorie). Chaque rédaction s’enregistre toute seule.</p></div>
+  <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Dépenses IA</h2><p className="text-sm text-gray-500 mt-1">La rédaction des annonces est locale et coûte 0 $. Les montants ci-dessous concernent les anciens appels IA.</p></div>
    <div className="flex gap-2"><select className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white" aria-label="Période" value={days} onChange={e=>{setPage(0);setDays(Number(e.target.value))}}>{[7,30,90].map(d=><option key={d} value={d}>{d} derniers jours</option>)}</select><button className="border rounded-lg px-3 py-2 text-sm bg-white hover:bg-gray-50 disabled:opacity-40" disabled={loading} onClick={()=>load()}>Actualiser</button></div></div>
   {error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
   {notice&&<p role="status" className="text-sm text-teal-800">{notice}</p>}
   {loading&&!data?<p role="status" className="py-10 text-center text-gray-500">Calcul des dépenses…</p>:data&&<>
    {!data.ready&&<p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Le suivi des dépenses sera actif après la mise à jour de la base.</p>}
-   {current&&<form onSubmit={saveLimits} className="flex flex-wrap items-end gap-4 rounded-xl border bg-white p-4">
-    <label className="text-sm">Plafond quotidien estimé ($, heure de Paris)<input type="number" step="0.01" min="0" max="10000" placeholder="Sans plafond" value={current.daily_usd??''} onChange={e=>setLimits({...current,daily_usd:e.target.value})} className="block rounded border p-2"/></label>
-    <label className="text-sm">Photos envoyées à l’IA<select className="block rounded border p-2" value={current.photo_count} onChange={e=>setLimits({...current,photo_count:Number(e.target.value)})}><option value="1">Couverture seule</option><option value="2">Deux premières photos</option><option value="3">Trois premières photos</option></select></label>
-    <button disabled={!limits||!!saving} className={button}>Enregistrer les réglages</button>
-    <p className="w-full text-xs text-gray-500">Le plafond utilise les tarifs ci-dessous. Avec 0 $, seules les descriptions déjà en mémoire peuvent être reprises.</p>
-   </form>}
    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[[data.total.unpriced?'Tarif manquant':usd(data.total.cost),'coût estimé'],[data.total.generations,'rédaction(s)'],[data.total.generations&&!data.total.unpriced?usd(data.total.cost/data.total.generations):'—','par annonce en moyenne'],[`${tokens(data.total.input_tokens)} / ${tokens(data.total.output_tokens)}`,'jetons envoyés / reçus']].map(([v,l])=><div key={l} className="rounded-2xl border bg-white px-4 py-3"><p className="text-xl font-bold text-slate-800">{v}</p><p className="text-xs text-slate-500">{l}</p></div>)}</div>
    {!!data.listings?.length&&<div className="rounded-xl border bg-white p-4 overflow-x-auto"><h3 className="font-semibold">Consommation par annonce</h3>
     <table className="w-full text-left text-sm"><thead><tr>{['Annonce','Modèle','Appels','Entrée','Sortie','Coût estimé'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>
@@ -79,7 +67,7 @@ export function AiSpending({request}){
    {data.total.generations?<div className="rounded-2xl border bg-white p-4"><p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Par jour</p>
     <div className="flex h-32 items-end gap-[2px]" role="img" aria-label="Coût par jour">{data.series.map(d=><div key={d.key} className="flex-1 rounded-t bg-teal-600/80 hover:bg-teal-700" style={{height:`${Math.max(d.cost?4:0,d.cost/max*100)}%`}} title={`${new Date(d.key+'T12:00:00Z').toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'})} · ${d.generations} rédaction(s) · ${usd(d.cost)}`}/>)}</div>
     <div className="mt-1 flex justify-between text-[10px] text-slate-400"><span>{new Date(data.series[0].key+'T12:00:00Z').toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'})}</span><span>aujourd’hui</span></div></div>
-   :<p className="rounded-2xl border border-dashed bg-white p-10 text-center text-sm text-gray-500">Aucune dépense sur la période. Elles s’enregistrent toutes seules à chaque rédaction d’annonce.</p>}
+   :<p className="rounded-2xl border border-dashed bg-white p-10 text-center text-sm text-gray-500">Aucune dépense de rédaction sur cette période.</p>}
    <div className="grid lg:grid-cols-2 gap-4">
     <div className="rounded-2xl border bg-white p-4 space-y-3"><p className="text-xs font-semibold uppercase tracking-widest text-slate-500">Tarifs par modèle · $ par million de jetons</p>
      {models.map(model=>{const p=data.prices.find(x=>x.model===model),e=edits[model],used=data.models.find(m=>m.key===model)

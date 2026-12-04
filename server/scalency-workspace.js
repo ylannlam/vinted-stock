@@ -5,7 +5,7 @@ import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-heal
 import {isId} from './dotb.js'
 import {createHash} from 'node:crypto'
 import {collections,remote,remoteId,ScalencyError,snapshot,shippable,draftPayload} from './scalency-api.js'
-import {verifiedPhotos,listingFields,listingAiToken,generateListingText} from './listing-studio-core.js'
+import {verifiedPhotos,listingFields,generateListingText} from './listing-studio-core.js'
 import {ASSET_BUCKET} from './resources.js'
 import {readListingSettings} from './listing-settings.js'
 import {completeDraftOptions,describeDraftCatalogIssues,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
@@ -19,7 +19,7 @@ import {managePublication} from './scalency-publication-actions.js'
 import {reschedulePublications} from './scalency-reschedule.js'
 import {activePublicationCounts,publicationTracking} from './scalency-publications.js'
 import {guardSupplierSend} from './shein-publication-guard.js'
-import {batchDrafts,batchImages,checkBatchSubmission,reviewEditedDraft,reviewMetadata} from './scalency-batch.js'
+import {batchDrafts,checkBatchSubmission,reviewEditedDraft,reviewMetadata} from './scalency-batch.js'
 import {acceptPublicationLot,publicationLots,retryLotEntry,reviewDuplicates,transmitPublicationLot} from './scalency-lots.js'
 import {catalogProduct,connectedRecords,draftSource} from './scalency-relations.js'
 import {skuFeed,skuReferences,linkSku} from './scalency-sku.js'
@@ -423,7 +423,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       if(row.payload?.batch?.status==='running'&&Date.now()-Date.parse(row.payload.batch.started)<600000)fail('Cette annonce est déjà en cours de remplissage.',409)
       const locked=checked(await db.from('listing_drafts').update({payload,version,updated_at:started}).eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',row.version).select('id').maybeSingle())
       if(!locked)fail('Le brouillon a changé. Actualise la liste.',409)
-      try{return res.json(await prepareQuickDraft(db,user,req,{...row,payload,version},(db,photos)=>batchImages(db,user.id,photos),reviewMetadata))}
+      try{return res.json(await prepareQuickDraft(db,user,req,{...row,payload,version},null,reviewMetadata))}
       catch(error){
         const batch={...payload.batch,status:'error',missing:[error.message||'Le remplissage a été interrompu.']}
         checked(await db.from('listing_drafts').update({payload:{...payload,batch},version:version+1,updated_at:now()}).eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',version))
@@ -431,10 +431,9 @@ export async function scalencyHandler(req,res,{db,user,role}){
       }
     }
     if(action==='batch-submit')checkBatchSubmission(row,b.account)
-    const aiPhotos=(client,photos)=>batchImages(client,user.id,photos)
-    if(action==='autofill')return res.json(await prepareQuickDraft(db,user,req,row,aiPhotos))
+    if(action==='autofill')return res.json(await prepareQuickDraft(db,user,req,row,null))
     if(action==='autopost'){
-      const prepared=await prepareQuickDraft(db,user,req,row,aiPhotos)
+      const prepared=await prepareQuickDraft(db,user,req,row,null)
       if(prepared.missing.length)return res.json(prepared)
       row={...row,...prepared}
     }
@@ -443,7 +442,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       const presets=await readListingSettings(db,row.fields.account_id||null)
       const source=await draftSource(db,null,row.catalog_product_id,row.fields.sku)
       const facts=listingFacts(source.product,row.fields.size_text||'')
-      const result=await generateListingText({...row,fields:{...row.fields,seo_condition:bioCondition}},photos=>aiPhotos(db,photos),await listingCatalogs(db),listingColors,{token:listingAiToken(req),settings:presets.effective,quick:true,shein:facts,db,user:user.id,photoCount:b.ai_photo_count})
+      const result=await generateListingText({...row,fields:{...row.fields,seo_condition:bioCondition}},[],await listingCatalogs(db),listingColors,{settings:presets.effective,quick:true,shein:facts})
       return res.json({title:result.title,description:result.description})
     }
     const {payload,preview,at}=await prepareScalencyPublication(db,row,{quick:['quick-publish','autopost','batch-submit'].includes(action),schedule:b.schedule})

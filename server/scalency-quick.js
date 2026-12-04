@@ -1,11 +1,11 @@
 import {ScalencyError,remoteId} from './scalency-api.js'
 import {CatalogTemporarilyUnavailable,listingCatalogs,workspaceCategoryOptions} from './scalency-catalogs.js'
 import {draftSource} from './scalency-relations.js'
-import {garmentCategory,generateListingText,listingAiToken,listingFields} from './listing-studio-core.js'
+import {garmentCategory,generateListingText,listingFields} from './listing-studio-core.js'
 import {readListingSettings} from './listing-settings.js'
 import {applyListingPresets} from '../src/lib/listingSettings.js'
 import {accountBrandIssue,listingColors,quickIssues,vintedCondition,bioCondition,conditionForCatalog} from '../src/lib/scalencyQuick.js'
-import {composeVintedSeo,syncDraftMeasures} from '../src/lib/vintedSeo.js'
+import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 import {listingFacts} from '../src/lib/library.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -55,7 +55,7 @@ export async function verifyQuickFields(db,fields,options){
   const missing=quickIssues(fields,options)
   if(missing.length)throw new ScalencyError('À compléter : '+missing.join(', ')+'.',409)
 }
-async function generateQuickFields(db,req,row,photosFor,settings,assignedProduct,userId){
+async function generateQuickFields(db,row,settings,assignedProduct){
   const {fields}=row
   const [catalogs,source,defaultSize]=await Promise.all([
     listingCatalogs(db),
@@ -63,23 +63,18 @@ async function generateQuickFields(db,req,row,photosFor,settings,assignedProduct
     fields.size_text?'':accountSize(db,fields.account_id)
   ])
   const product=source.product
-  const size=fields.size_text||source.stock?.size||defaultSize
-  const facts=listingFacts(product,size)
-  const result=await generateListingText({...row,catalog_product_id:product?.id||row.catalog_product_id,fields:{...fields,size_text:size,seo_condition:bioCondition}},photos=>photosFor(db,photos,300),catalogs,listingColors,
-    {token:listingAiToken(req),settings,quick:true,shein:facts,db,user:userId,photoCount:req.body?.ai_photo_count})
-  let stockSize=''
-  if(!size&&!result.label_size&&product?.id){
+  let sizeText=fields.size_text||source.stock?.size||defaultSize||''
+  if(!sizeText&&product?.id){
     const units=checked(await db.from('scalency_physical_catalog').select('size').eq('product_id',product.id).eq('status','en_stock'))
-    const labels=new Set(units.map(u=>String(u.size||'').trim().toUpperCase()))
-    if(labels.size===1)stockSize=[...labels][0]
+    const labels=new Set(units.map(u=>String(u.size||'').trim().toUpperCase()).filter(Boolean))
+    if(labels.size===1)sizeText=[...labels][0]
   }
-  const sizeText=size||result.label_size||stockSize
-  const copy=sizeText===size?{title:result.title,description:result.description}:
-    composeVintedSeo(result.seoParts,{size:sizeText,condition:bioCondition,measures:listingFacts(product,sizeText)?.measures})
-  return {fields:{...fields,title:result.title,description:result.description,...copy,seo_condition:bioCondition,
+  const facts=listingFacts(product,sizeText)
+  const result=generateListingText({...row,fields:{...fields,size_text:sizeText,seo_condition:bioCondition}},[],catalogs,listingColors,{settings,quick:true,shein:facts})
+  return {fields:{...fields,title:result.title,description:result.description,seo_condition:bioCondition,
     catalog_id:result.catalog_id,status_id:null,size_id:null,package_size_id:null,size_text:sizeText,color_ids:result.color_ids,item_attributes:[]},
     productId:product?.id||null,model:result.ai_model||null,
-    writing:{cached:result.cached,model:result.ai_model,input:result.usage?.input_tokens??null,output:result.usage?.output_tokens??null}}
+    writing:result.writing}
 }
 
 export function describeDraftCatalogIssues(fields,options,issues){
@@ -118,7 +113,7 @@ export async function prepareQuickDraft(db,user,req,row,photosFor,review,assigne
   const generated=review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description
     ?{fields:savedCategory===fields.catalog_id?fields:{...fields,catalog_id:savedCategory,size_id:null,item_attributes:[]},
       productId:row.catalog_product_id,model:batch.ai_model,writing:batch.writing}
-    :await generateQuickFields(db,req,row,photosFor,settings,assignedProduct)
+    :await generateQuickFields(db,row,settings,assignedProduct)
   if(review&&needsCatalogRetry(batch)&&savedCategory&&fields.title&&fields.description&&(assignedProduct||row.catalog_product_id)){
     const product=assignedProduct||(await draftSource(db,row.stock_item_id,row.catalog_product_id,fields.sku)).product
     const facts=listingFacts(product,fields.size_text)

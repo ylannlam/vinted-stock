@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {handleListingStudio,soldCatalogIds,accountManualMessage,manualRestoredMessage,listingStep} from './listing-studio.js'
-import {catalogRoots,scheduleResult,generateListingText,listingInstructions,listingFields,dressCatalogId} from './listing-studio-core.js'
+import {catalogRoots,scheduleResult,generateListingText,listingFields,dressCatalogId} from './listing-studio-core.js'
 import {readListingSettings,saveListingSettings,reserveListingSlot,listingTitleExamples} from './listing-settings.js'
 import {cleanListingSettings,effectiveListingSettings,applyListingPresets,tidyListingTitle,composeListingDescription,DEFAULT_LISTING_SETTINGS} from '../src/lib/listingSettings.js'
 import {listingIssues} from '../src/lib/listingStudio.js'
@@ -97,34 +97,20 @@ test('titles follow Vinted limits and the team footer is kept whole',()=>{
  assert.equal(composeListingDescription(' Robe noire. ',''),'Robe noire.')
 })
 
-test('the writing rules carry the SEO prompt and follow the presets',()=>{
- const rules=listingInstructions(DEFAULT_LISTING_SETTINGS)
- assert.match(rules,/Laissez vous envouter par l allure/);assert.match(rules,/exactement deux paragraphes/)
- assert.match(rules,/Aucun SKU/);assert.doesNotMatch(rules,/Très bon état|sur demande/)
- const plain=listingInstructions({...DEFAULT_LISTING_SETTINGS,title_rules:'Toujours écrire femme après le type.'})
- assert.match(plain,/Toujours écrire femme/)
+test('le texte local applique la taille, les deux paragraphes et le pied de page',()=>{
+ const row=draft({fields:fields({title:'Body noir'})})
+ const value=generateListingText(row,null,[],[],{settings:{...DEFAULT_LISTING_SETTINGS,description_footer:'Merci pour ta visite'}})
+ assert.equal(value.title,'Body noir taille M');assert.ok(value.description.endsWith('Merci pour ta visite'))
+ assert.equal(value.description.match(/#/g).length,16)
+ assert.equal(generateListingText(row,null,[],[],{settings:{size_in_title:false}}).title,'Body noir')
 })
 
-test('the writer sends sold titles as data, uses the chosen model, never the SKU, and appends the footer',async()=>{
- let sent
- const fetcher=async(_url,request)=>{sent=JSON.parse(request.body);return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({title:'Body noir effet cuir décolleté V laçage côtés Y2K taille M 🖤',description:'Body noir effet cuir.\n– Décolleté V',catalog_id:10,color_ids:[1],review_notes:''})}}]})}}
- const row=draft()
- const value=await generateListingText(row,['https://example.test/a'],[{id:1,title:'Femmes'},{id:10,parent_id:1,title:'Bodies'}],[{id:1,title:'Noir'}],{fetcher,token:'test-only',settings:{...DEFAULT_LISTING_SETTINGS,ai_model:'gemini-3.5-flash',description_footer:'Merci pour ta visite'},examples:{own:['Robe midi bordeaux bustier taille S'],others:[]}})
- assert.equal(sent.model,'gemini-3.5-flash');assert.equal(sent.reasoning_effort,'low')
- assert.match(sent.messages[1].content[0].text,/Robe midi bordeaux bustier taille S/)
- assert.equal(JSON.stringify(sent).includes('sku-test'),false)
- assert.equal(value.title,'Body noir effet cuir décolleté V laçage côtés Y2K taille M')
- assert.ok(value.description.endsWith('\n\nMerci pour ta visite'))
- await generateListingText(row,[],[],[],{fetcher,token:'test-only',settings:{...DEFAULT_LISTING_SETTINGS,ai_model:'non-autorise'}})
- assert.equal(sent.model,'gemini-3.5-flash-lite');assert.equal(sent.reasoning_effort,'minimal')
-})
-
-test('preparing an article applies the presets and the account’s sold titles',async()=>{
+test('preparing an article applies the presets without sending the sales history',async()=>{
  const row=draft(),db=database({drafts:[row],titles:{own:['Combinaison noire effet cuir moulante taille S'],others:[]}})
  let received
  const generate=async(_row,_urls,_c,_col,args)=>{received=args;return {title:'Body noir effet cuir décolleté taille M',description:'Body noir.',catalog_id:10,color_ids:[1],review_notes:'Matière à vérifier.'}}
  const {draft:result}=await handle(db,{method:'POST',body:{action:'generate',id:row.id,version:1}},{generate})
- assert.deepEqual(received.examples.own,['Combinaison noire effet cuir moulante taille S'])
+ assert.equal(received.examples,undefined)
  assert.equal(received.settings.condition,'Très bon état')
  assert.deepEqual([result.fields.status_id,result.fields.package_size_id,result.fields.size_id,result.fields.brand_id],[2,1,4,1])
  assert.equal(result.message,'Matière à vérifier.')
@@ -263,19 +249,11 @@ test('Dotb can create a Vinted draft instead of publishing, then the link is not
  assert.equal(retried.version,online.version);assert.equal(retried.published_at,online.published_at)
 })
 
-test('writing is faster: only the shop’s universes, a compact list and the cover are sent',async()=>{
+test('la catégorie locale respecte les univers de la boutique',async()=>{
  const catalogs=[{id:1,title:'Femmes'},{id:2,parent_id:1,title:'Vêtements'},{id:10,parent_id:2,title:'Robes'},{id:5,title:'Hommes'},{id:6,parent_id:5,title:'Pulls'},{id:7,title:'Maison'},{id:8,parent_id:7,title:'Bougies'}]
  assert.deepEqual([...catalogRoots(catalogs,[10,10,'6',999])].sort(),[1,5])
- let sent
- const fetcher=async(_url,request)=>{sent=JSON.parse(request.body);return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({title:'Robe longue noire tulle taille M',description:'Robe longue noire.',catalog_id:8,color_ids:[],review_notes:''})}}]})}}
- const urls=['https://example.test/1','https://example.test/2','https://example.test/3','https://example.test/4']
- const value=await generateListingText(draft(),urls,catalogs,[],{fetcher,token:'test-only',roots:new Set([1])})
- const data=JSON.parse(sent.messages[1].content[0].text)
- assert.deepEqual(data.categories,['10 Femmes › Vêtements › Robes'],'only the Femmes branch, one short line per category')
- assert.equal(sent.messages[1].content.filter(p=>p.type==='image_url').length,1)
- assert.equal(value.catalog_id,null,'a category outside the list is refused')
- await generateListingText(draft(),urls,catalogs,[],{fetcher,token:'test-only',roots:new Set([42])})
- assert.equal(JSON.parse(sent.messages[1].content[0].text).categories.length,3,'unknown universes fall back to the full list')
+ const value=generateListingText(draft({fields:fields({title:'Pull vert'})}),[],catalogs,[],{roots:new Set([5])})
+ assert.equal(value.catalog_id,6)
 })
 
 test('the AI needs only the photos and the size; sold categories are read in parallel and cached',async()=>{
@@ -284,7 +262,7 @@ test('the AI needs only the photos and the size; sold categories are read in par
  const generate=async(_row,urls,_c,_col,args)=>{received={urls,...args};return {title:'Body noir effet cuir décolleté taille M',description:'Body noir.',catalog_id:10,color_ids:[1],review_notes:''}}
  const {draft:result}=await handle(db,{method:'POST',body:{action:'generate',id:row.id,version:1}},{generate,soldCatalogs:async()=>[10]})
  assert.equal(result.fields.title,'Body noir effet cuir décolleté taille M','written without SKU or price')
- assert.deepEqual([...received.roots],[1]);assert.equal(typeof received.urls,'function')
+ assert.deepEqual([...received.roots],[1]);assert.deepEqual(received.urls,[])
  const empty=database({drafts:[draft({fields:fields({size_text:''})})]})
  await assert.rejects(handle(empty,{method:'POST',body:{action:'generate',id:empty.tables.listing_drafts[0].id,version:1}},{generate}),/la taille/)
  let reads=0
@@ -322,11 +300,7 @@ test('every dress is filed under « Robes de bal » when voluminous and « Robes
  assert.equal(dressCatalogId(catalogs,{ball:false,roots:new Set([50])}),51,'the universe of the shop is respected')
  assert.equal(dressCatalogId(catalogs.filter(c=>c.id!==32),{ball:true,hint:30}),31,'without a ball category, evening dresses')
  assert.equal(dressCatalogId(catalogs.filter(c=>![31,32,51].includes(c.id)),{ball:true,hint:30}),null,'nothing to choose: the AI choice is kept')
- const answer=extra=>async()=>({ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({title:'Robe longue noire tulle bustier taille M',description:'Laissez vous envouter par l allure de cette robe.',catalog_id:30,color_ids:[],review_notes:'',...extra})}}]})})
- const run=extra=>generateListingText(draft(),['https://example.test/a'],catalogs,[],{fetcher:answer(extra),token:'test-only',roots:new Set([1])})
- assert.equal((await run({is_dress:true,is_ball_gown:true})).catalog_id,32)
- assert.equal((await run({is_dress:true,is_ball_gown:false})).catalog_id,31)
- assert.equal((await run({is_dress:false,is_ball_gown:true})).catalog_id,30,'not a dress: the AI choice stays')
- assert.equal((await run({})).catalog_id,30,'an answer without the new fields keeps the AI choice')
- assert.match(listingInstructions(DEFAULT_LISTING_SETTINGS),/Robes de bal[\s\S]*Robes de soirée/)
+ const run=title=>generateListingText(draft({fields:fields({title})}),[],catalogs,[],{roots:new Set([1])})
+ assert.equal(run('Robe de bal noire').catalog_id,32)
+ assert.equal(run('Robe longue noire').catalog_id,31)
 })

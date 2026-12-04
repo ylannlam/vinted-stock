@@ -24,11 +24,11 @@ test('un référentiel en chargement utilise uniquement le secours de la même c
 
 test('le texte et les photos du brouillon sont conservés puis la catégorie seule est reprise',async t=>{
   const previous={...process.env}
-  Object.assign(process.env,{ONEPROVIDER_API_KEY:'test',SCALENCY_API_KEY:'test',DOTB_API_TOKEN:'test'})
-  t.after(()=>{for(const k of ['ONEPROVIDER_API_KEY','SCALENCY_API_KEY','DOTB_API_TOKEN']){
+  Object.assign(process.env,{SCALENCY_API_KEY:'test',DOTB_API_TOKEN:'test'})
+  t.after(()=>{for(const k of ['SCALENCY_API_KEY','DOTB_API_TOKEN']){
     if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]
   }})
-  const row={id:'brouillon',version:2,fields:{account_id:'vt-3',price:'39.90',sku:'article',size_text:'L'},photos:[{path:'photo'}],payload:{batch:{status:'running'}}}
+  const row={id:'brouillon',version:2,fields:{account_id:'vt-3',price:'39.90',title:'Body noir',sku:'article',size_text:'L'},photos:[{path:'photo'}],payload:{batch:{status:'running'}}}
   const ai=listingAiDb({settings:[['listing-brand:vt-3',{name:'Marque du compte'}]]})
   const db={from(name){
     if(['ai_prices','ai_usage','scalency_settings'].includes(name))return ai.from(name)
@@ -45,13 +45,7 @@ test('le texte et les photos du brouillon sont conservés puis la catégorie seu
   let aiCalls=0,down=true
   t.mock.method(globalThis,'fetch',async url=>{
     const path=new URL(url).pathname
-    if(path.endsWith('/messages')){
-      aiCalls++
-      return Response.json({model:'test',content:[{type:'tool_use',name:'vinted_listing',input:{title:'Body noir',
-        sentences:['Body noir avec bretelles fines.','Le dos présente un détail brodé.'],
-        hashtags:['body','noir','brodé','lingerie','bretelles','dentelle','mode','élégant','femme','soirée','tenue','dos','chic','ajusté','haut'],
-        catalog_id:1835,color_ids:[1],is_dress:false,is_ball_gown:false}}]})
-    }
+    if(path.endsWith('/messages')||path.endsWith('/chat/completions')){aiCalls++;throw Error('Appel de rédaction inattendu.')}
     if(path.endsWith('/catalogs/1835/options'))return Response.json({}, {status:503})
     assert.ok(path.endsWith('/catalogs/1835'))
     if(down)return Response.json({error:{message:'Le référentiel Vinted se charge'}},{status:429})
@@ -66,7 +60,7 @@ test('le texte et les photos du brouillon sont conservés puis la catégorie seu
   assert.match(title,/Body noir taille L/)
   down=false
   await run()
-  assert.equal(aiCalls,1)
+  assert.equal(aiCalls,0)
   assert.equal(row.payload.batch.status,'ready')
   assert.equal(row.fields.title,title)
   assert.equal(row.fields.description,description)

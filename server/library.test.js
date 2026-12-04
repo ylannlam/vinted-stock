@@ -168,16 +168,11 @@ test('measures go right after the size line of the SEO bio, before the hashtags'
   assert.match(withMeasures(noLine,facts),/– Tour de poitrine : 88 cm\n\n#a #b/)
 })
 
-test('the AI receives the Shein characteristics and the size measurements are appended to its text',async()=>{
+test('la rédaction locale conserve la composition et les mesures de la taille choisie',async()=>{
   const {generateListingText}=await import('./listing-studio-core.js')
-  let sent
-  const fetcher=async(url,options)=>{sent=JSON.parse(options.body);return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({title:'Robe longue rose fleurie taille S',description:'Jolie robe longue.\n– Coupe trapèze\nTaille : S\nMots-clés : robe longue, robe fleurie',catalog_id:null,color_ids:[],review_notes:''})}}]})}}
   const shein=listingFacts({...chartProduct,details:chartProduct.details.slice(0,6)},'S')
-  const result=await generateListingText({fields:{size_text:'S',notes:''}},['https://img/1.jpg'],[],[],{fetcher,token:'t',shein})
-  const payload=JSON.parse(sent.messages[1].content[0].text)
-  assert.deepEqual(payload.fiche_fournisseur,{titre:shein.title,caracteristiques:[{name:'Composition',value:'100% Polyester'}]})
-  assert.doesNotMatch(JSON.stringify(sent),/88 cm|145 cm/)
-  assert.match(result.description,/Taille : S \| État : Très bon état \| Mesures : voir ci-dessous\nMesures \(taille S\) :\n– Tour de poitrine : 88 cm/)
-  await generateListingText({fields:{size_text:'S',notes:''}},['https://img/1.jpg'],[],[],{fetcher,token:'t'})
-  assert.equal(JSON.parse(sent.messages[1].content[0].text).fiche_fournisseur,undefined,'no sheet: nothing added')
+  const result=generateListingText({fields:{size_text:'S'}},[],[],[],{shein})
+  assert.match(result.description,/100% Polyester/)
+  assert.match(result.description,/Mesures \(taille S\) :\n– Tour de poitrine : 88 cm/)
+  assert.deepEqual(result.writing,{local:true,input:0,output:0})
 })
