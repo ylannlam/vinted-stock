@@ -1,6 +1,6 @@
 import Logo from './Logo'
 
-export default function Header({ onLogout, profile, canSwitchSpace = false }) {
+export default function Header({ onLogout, profile }) {
   const roleConfig = {
     admin:   { label: 'Admin',   color: 'text-teal-600 bg-teal-50' },
     stock:   { label: 'Stock',   color: 'text-orange-600 bg-orange-50' },
@@ -17,12 +17,7 @@ export default function Header({ onLogout, profile, canSwitchSpace = false }) {
       </div>
 
       <div className="workspace-header-account flex items-center gap-3">
-        {canSwitchSpace ? (
-          <a href="#espaces" className="workspace-profile-link text-sm font-semibold text-teal-800"
-            title="Changer d’espace" aria-label={profile?.pseudo ? `${profile.pseudo} · Changer d’espace` : 'Changer d’espace'}>
-            {profile?.pseudo || 'Changer d’espace'}
-          </a>
-        ) : profile?.pseudo && (
+        {profile?.pseudo && (
           <span className="workspace-profile-name text-sm font-medium text-gray-700">{profile.pseudo}</span>
         )}
         {roleCfg && (

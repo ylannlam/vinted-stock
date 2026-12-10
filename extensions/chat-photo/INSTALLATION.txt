@@ -5,7 +5,7 @@ Installation sur le PC d’Alicia
 1. Extrais tout le ZIP dans un dossier que tu peux garder sur le PC.
 2. Dans ton navigateur habituel, ouvre chrome://extensions (Chrome) ou edge://extensions (Edge).
 3. Active le mode développeur. Clique sur « Charger l’extension non empaquetée » et sélectionne le dossier qui contient manifest.json.
-4. Actualise Stock Vinted puis ouvre Espace Alicia > Articles à préparer. Connecte-toi à ChatGPT dans ce même profil de navigateur.
+4. Actualise Stock Vinted puis ouvre l’onglet Préparation > Articles à préparer. Connecte-toi à ChatGPT dans ce même profil de navigateur.
 
 Lancer les générations
 

@@ -339,14 +339,14 @@ test('the central navigation exposes each permitted section directly',async()=>{
   const buttons=()=>[...document.querySelectorAll('nav[aria-label="Navigation principale"] button')]
   try{
     await render(TAB_COMPTES_VINTED)
-    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Stock physique','Ventes','Annonces','Publication','Comptes','Catalogue fournisseur','Budget'])
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Stock physique','Ventes','Préparation','Annonces','Publication','Comptes','Catalogue fournisseur','Budget'])
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Comptes')
     await act(async()=>buttons().find(b=>b.textContent==='Budget').click())
     assert.deepEqual(changes,[TAB_BUDGET])
     await render(TAB_BUDGET)
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Budget')
     await render(TAB_PARCELS,'stock')
-    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Stock physique','Ventes','Catalogue fournisseur'])
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Stock physique','Ventes','Préparation','Catalogue fournisseur'])
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Stock physique')
     assert.equal(document.querySelector('nav[aria-label="Étapes du stock physique"] [aria-current="page"]').textContent,'Colis et retours')
     await render(TAB_PARCELS,'employe')

@@ -1,7 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import {lazy, Suspense, useState} from 'react'
-import SpaceChooser from './components/SpaceChooser'
+import {lazy, Suspense} from 'react'
 import {PageBoundary} from './components/WorkspaceUI'
 import './index.css'
 import './workspace.css'
@@ -12,10 +11,9 @@ connectPhotoBridge()
 const App=lazy(()=>import('./App'))
 
 function Entry() {
-  const [initialSpace,setInitialSpace]=useState(null)
   return <PageBoundary>
-    <Suspense fallback={<SpaceChooser onChoose={setInitialSpace}/>}>
-      <App initialSpace={initialSpace}/>
+    <Suspense fallback={<p role="status" className="p-8 text-center text-gray-500">Chargement de Stock Vinted…</p>}>
+      <App/>
     </Suspense>
   </PageBoundary>
 }

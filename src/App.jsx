@@ -1,7 +1,6 @@
 const AliciaSpace=lazy(()=>import('./components/AliciaSpace'))
-import SpaceChooser from './components/SpaceChooser'
 const ParcelLogistics=lazy(()=>import('./components/ParcelLogistics'))
-import {TAB_PARCELS,TAB_SPACES,TAB_ALICIA} from './constants'
+import {TAB_PARCELS,TAB_ALICIA} from './constants'
 const AccountPhotos=lazy(()=>import('./components/AccountPhotos'))
 const VintedAccountsTab=lazy(()=>import('./components/VintedAccountsTab'))
 const ScalencyWorkspace=lazy(()=>import('./components/ScalencyWorkspace'))
@@ -41,14 +40,14 @@ import CommandeCard from './components/CommandeCard'
 const CommandeDetailView = lazy(() => import('./components/CommandeDetailView'))
 const ReceptionModal = lazy(() => import('./components/ReceptionModal'))
 
-export default function App({initialSpace}={}) {
+export default function App() {
   const [user, setUser] = useState(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [profile, setProfile] = useState(null)
   const profileFetchedForRef = useRef(null) // évite les double-fetches
   const stockLoadedFor=useRef(null)
   const [profileLoading, setProfileLoading] = useState(false)
-  const [activeTab,setActiveTab,navigationFilters,chooseSpace]=useNavigation(captureDraft,initialSpace)
+  const [activeTab,setActiveTab,navigationFilters]=useNavigation(captureDraft)
   const [stockError,setStockError]=useState(''),[commandeError,setCommandeError]=useState(''),[profileError,setProfileError]=useState(''),[stockNotice,setStockNotice]=useState(''),[photoArticle,setPhotoArticle]=useState(null)
   const [items, setItems] = useState([])
   const [itemsLoading, setItemsLoading] = useState(false)
@@ -90,7 +89,7 @@ export default function App({initialSpace}={}) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
         clearViewCache()
-        setActiveTab(TAB_SPACES)
+        setActiveTab(TAB_HOME)
         setUser(null)
       } else if (session?.user) {
         // Journalise chaque connexion : login explicite (SIGNED_IN) ET ouverture
@@ -139,7 +138,7 @@ export default function App({initialSpace}={}) {
       fetchItems()
       fetchCommandes()
     }
-    if (role === 'employe' && activeTab!==TAB_SPACES) {
+    if (role === 'employe' && activeTab!==TAB_WORKSPACE) {
       setActiveTab(TAB_WORKSPACE)
     }
   }, [profile,activeTab,user?.id])
@@ -407,10 +406,6 @@ export default function App({initialSpace}={}) {
     setProfile(null)
   }
 
-  if(activeTab===TAB_SPACES){
-    return <SpaceChooser onChoose={chooseSpace}/>
-  }
-
   // --- Loading state ---
   // N'affiche le chargement que si on n'a pas encore de profil (premier chargement uniquement)
   // Si le profil existe déjà, on reste sur l'interface même pendant un re-fetch silencieux
@@ -428,7 +423,7 @@ export default function App({initialSpace}={}) {
     )
   }
 
-  if (!user) return <Login space={activeTab===TAB_ALICIA?'Alicia':'Ylann'} />
+  if (!user) return <Login />
 
   // Profile not found
   if (!profile) {
@@ -452,17 +447,8 @@ export default function App({initialSpace}={}) {
   const accountSection = ['registre','creation','fonds'].includes(navigationFilters.section) ? navigationFilters.section : 'scalency'
   const isAdmin = userRole === 'admin'
   const isEmploye = userRole === 'employe'
-  const header = <Header profile={profile} onLogout={handleLogout} canSwitchSpace={isAdmin || userRole === 'stock'} />
+  const header = <Header profile={profile} onLogout={handleLogout} />
 
-  if (activeTab===TAB_ALICIA && !isAdmin && userRole!=='stock'){
-    return <main className="min-h-screen grid place-items-center"><div><p>Ce compte n’a pas accès à l’atelier de publication.</p><a href="#espaces">Changer d’espace</a></div></main>
-  }
-  if (activeTab===TAB_ALICIA) {
-    return <div className="min-h-screen workspace-shell">{header}
-      <Suspense fallback={<p className="p-6">Chargement de l’espace Alicia…</p>}><PageBoundary>
-        <AliciaSpace owner={user.id} params={navigationFilters} logisticsOnly={!isAdmin}/>
-      </PageBoundary></Suspense></div>
-  }
 
   // Employe: show workspace only
   if (isEmploye) {
@@ -536,6 +522,7 @@ export default function App({initialSpace}={}) {
       {stockNotice&&<div role="status" className="max-w-screen-2xl mx-auto p-3 bg-teal-50 text-sm text-teal-800 flex justify-between gap-3">{stockNotice}<button onClick={()=>setStockNotice('')}>Fermer</button></div>}
       <Suspense fallback={<p role="status" className="p-8 text-center text-gray-500">Chargement de l’écran…</p>}><PageBoundary key={activeTab}>
       {activeTab===TAB_PARCELS && <ParcelLogistics canSync={isAdmin}/>}
+      {activeTab===TAB_ALICIA && (isAdmin||userRole==='stock') && <AliciaSpace owner={user.id} params={navigationFilters} logisticsOnly={!isAdmin}/>}
       {activeTab===TAB_COMPTES_VINTED && isAdmin && <>
         <nav aria-label="Gestion des comptes" className="max-w-screen-2xl mx-auto flex flex-wrap gap-1 px-3 py-2 border-b">
           {[['registre','Fiches des comptes'],['creation','Suivi de création'],['scalency','Comptes Scalency'],['fonds','Fonds et prompts']].map(([id,label])=>

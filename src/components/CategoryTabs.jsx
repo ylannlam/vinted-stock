@@ -1,6 +1,6 @@
 import {
   TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED,
-  TAB_CATALOG, TAB_BUDGET, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS,
+  TAB_CATALOG, TAB_BUDGET, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS, TAB_ALICIA,
 } from '../constants'
 
 const stockTabs = [TAB_TOUT, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS]
@@ -8,6 +8,7 @@ const sections = [
   [TAB_HOME, 'Accueil'],
   [TAB_TOUT, 'Stock physique'],
   [TAB_SALES, 'Ventes'],
+  [TAB_ALICIA, 'Préparation', 'admin|stock'],
   [TAB_LISTINGS, 'Annonces', 'admin'],
   [TAB_PUBLICATION, 'Publication', 'admin'],
   [TAB_COMPTES_VINTED, 'Comptes', 'admin'],
@@ -36,7 +37,7 @@ export default function CategoryTabs({ active, onChange, items = [], commandes =
 
   return <div className="workspace-navigation sticky top-14 z-20">
     <nav aria-label="Navigation principale" className="workspace-nav-row">
-      {sections.filter(([, , role]) => !role || role === userRole).map(([id, label]) => {
+      {sections.filter(([, , role]) => !role || role.split('|').includes(userRole)).map(([id, label]) => {
         const selected = id === active || (id === TAB_TOUT && inStock)
         return <button key={id} type="button" aria-current={selected ? 'page' : undefined}
           className={`workspace-nav-link text-sm font-medium transition ${selected ? 'is-active' : 'text-slate-500 hover:bg-slate-50'}`}
