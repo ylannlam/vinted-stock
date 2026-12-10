@@ -51,15 +51,17 @@ test('relecture Codex : âge null, robes sans interaction, SKU en double',async(
   assert.equal(flat.get('A').tier,2)
   const {attachPerformance,clearPerformanceCache}=await import('./allocation-performance.js')
   clearPerformanceCache()
-  const listings=[{sku:'DUP',views:'50',sold:'true',age:'2'},{sku:'ALIAS-1',views:'80',sold:'true',age:'2'},{sku:'SOLO',views:'1',age:'9'}]
+  const listings=[{sku:'DUP',views:'50',sold:'true',age:'2'},{sku:'ALIAS-1',product_id:'p3',views:'80',sold:'true',age:'2'},{sku:'SOLO',product_id:'p4',views:'1',age:'9'},
+    {sku:null,product_id:'p3',views:'40',sold:'true',age:'4'}] // posted without SKU, linked by its draft
   const keys=[{sku:'alias-1',product_id:'p3'},{sku:'solo',product_id:'p4'}] // « dup » names two dresses: absent from the keys
   const query=table=>{const q={select:()=>q,eq:()=>q,order:()=>q,in:(_,list)=>Promise.resolve({data:keys.filter(k=>list.includes(k.sku)),error:null}),
-    range:(from)=>Promise.resolve({data:table==='scalency_records'&&from===0?listings:[],error:null})};return q}
+    range:(from)=>Promise.resolve({data:table==='scalency_catalog_inventory'&&from===0?listings:[],error:null})};return q}
   // Only one of the two « DUP » dresses selected: it still gets nothing, and the ranking is that of the whole dressing.
   const products=[{id:'p1',supplier_sku:'DUP'},{id:'p3',supplier_sku:'X'}]
   await attachPerformance({from:query},products,now)
   assert.equal(products[0].performance,null)
-  assert.equal(products[1].performance.sales,1)
+  assert.equal(products[1].performance.sales,2)
+  assert.equal(products[1].performance.listings,2)
   assert.equal(products[1].performance.tier,0)
   clearPerformanceCache()
 })

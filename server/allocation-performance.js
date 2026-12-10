@@ -3,7 +3,6 @@
 // Dresses that work come first, then dresses never posted (they still get their chance), then the weak ones.
 import {pages} from './preparation-eligibility.js'
 
-const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
 const DAY=86400000
 // A favourite weighs like several views: it is often a sale to come.
@@ -54,19 +53,18 @@ export function performanceByProduct(rows,skuToProduct,now=Date.now()){
 
 // Scores are computed once for the whole dressing, then kept a few minutes: they never depend on the
 // articles selected or loaded, so the preview and the click rank the same way.
-// Each listing goes to its dress through scalency_product_keys, which only keeps SKUs naming one dress.
+// Each listing goes to the dress resolved by scalency_catalog_inventory (unique SKU, supplier link, draft or order).
 const CACHE_MS=5*60000
 let cache=null
 async function dressingStats(db,now){
   if(cache&&cache.db===db&&now-cache.at<CACHE_MS)return cache.stats
-  const rows=await pages(()=>db.from('scalency_records')
-    .select('remote_id,sku:payload->>sku,views:payload->>views,favourites:payload->>favourites,sold:payload->>sold,age:payload->>age_days,published:payload->>published_at')
-    .eq('kind','items').order('remote_id'))
-  const skus=[...new Set(rows.map(r=>normalize(r.sku)).filter(Boolean))],skuToProduct=new Map()
-  for(let i=0;i<skus.length;i+=200){
-    const keys=check(await db.from('scalency_product_keys').select('product_id,sku').in('sku',skus.slice(i,i+200)))
-    for(const k of keys)if(k.product_id)skuToProduct.set(normalize(k.sku),k.product_id)
-  }
+  // The inventory view also links listings posted without SKU, through their draft or their order.
+  const raw=await pages(()=>db.from('scalency_catalog_inventory')
+    .select('remote_id,account,product_id,sku:resolved_sku,views:payload->>views,favourites:payload->>favourites,sold:payload->>sold,age:payload->>age_days,published:payload->>published_at')
+    .order('account').order('remote_id'))
+  // The view already resolves the dress (unique SKU, supplier link, draft) and leaves it empty when they disagree:
+  // such a listing counts for no dress.
+  const rows=raw.filter(r=>r.product_id).map(r=>({...r,sku:r.product_id})),skuToProduct=new Map(rows.map(r=>[normalize(r.product_id),r.product_id]))
   // Only a complete reading is kept: a failed one is retried at the next click.
   const stats=performanceByProduct(rows,skuToProduct,now)
   cache={db,at:now,stats}
