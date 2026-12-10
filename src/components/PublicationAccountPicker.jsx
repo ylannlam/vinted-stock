@@ -1,4 +1,4 @@
-import {preparationBlock} from './ScalencyAccountHealth'
+import {preparationBlock,WorksButton} from './ScalencyAccountHealth'
 
 function dailyStatus(row,block,loading){
   if(block)return {order:4,tone:'blocked',label:block}
@@ -32,6 +32,12 @@ export default function PublicationAccountPicker({profiles,account,onSelect,heal
         {row&&<span className="bs-account-counts">{row.posted} {row.posted>1?'publiées':'publiée'} · {row.queued==null?'File indisponible':row.queued+' en file'}</span>}
       </button>
     })}</div>
+    {(()=>{
+      // A block seen by the robot (ban, restriction, end of delay to check): restarted here once checked in Vinted.
+      const observed=profiles.map(p=>health.report?.accounts.find(a=>a.id===String(p.id))).filter(a=>a?.block?.observed)
+      return observed.length>0&&<div className="sc-account-warning" role="status">{observed.map(a=><p key={a.id}><strong>{a.login}</strong> · {a.block.label}
+        {a.block.detail&&' — '+a.block.detail}<WorksButton account={a} health={health}/></p>)}</div>
+    })()}
     {!cards.length&&<p role="status">{health.error?'Liste des comptes indisponible.':loadingProfiles||!health.report?'Chargement des comptes…':'Aucun compte de publication disponible.'}</p>}
     {cadence.error&&<p role="alert">Suivi des publications indisponible. <button className="bs-link" type="button" onClick={cadence.refresh}>Réessayer</button></p>}
   </section>

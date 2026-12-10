@@ -45,7 +45,7 @@ export function preparationBlock(health,id){
   return current?'':'Compte introuvable dans Scalency'
 }
 // Only what the robot observed can be cleared here; a status of the Comptes tab is changed in the Comptes tab.
-function WorksButton({account,health}){
+export function WorksButton({account,health}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   if(!account?.block?.observed)return null
   async function confirm(){
