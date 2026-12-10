@@ -1,0 +1,2 @@
+# Les scripts shell tournent dans WSL : toujours en fins de ligne Linux.
+*.sh text eol=lf
