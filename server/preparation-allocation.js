@@ -36,6 +36,26 @@ export async function priorWork(db,account){
 }
 
 export const allocationOrders=['oldest','newest','sold']
+// A category fixed on an account ("only dresses") is kept from one day to the next and wins over the category of the run.
+export const accountCategoryKey=account=>'listing-category:'+account
+export async function accountCategory(db,account){
+  return check(await db.from('scalency_settings').select('value').eq('id',accountCategoryKey(account)).maybeSingle())?.value?.category||null
+}
+export async function saveAccountCategory(db,body){
+  const {account,category}=body||{}
+  if(typeof account!=='string'||!account.trim()||account.length>150)throw new AppError('Compte invalide.')
+  // Clearing the restriction must be explicit (null or ""): a missing field never removes it.
+  if(category===undefined)throw new AppError('Choisis une catégorie, ou « Toutes ».')
+  if(category!=null&&category!==''&&!CATEGORIES.some(([id])=>id===category))throw new AppError('Catégorie inconnue.')
+  await requireWorkspaceAccount(db,account)
+  if(category)check(await db.from('scalency_settings').upsert({id:accountCategoryKey(account),value:{category}},{onConflict:'id'}))
+  else check(await db.from('scalency_settings').delete().eq('id',accountCategoryKey(account)))
+  return {account,category:category||null}
+}
+export function accountScope(scope,category){
+  if(!category)return scope
+  return {...(scope||{}),category,order:scope?.order||'oldest'}
+}
 export function allocationScope(raw){
   if(raw==null)return null
   if(typeof raw!=='object'||Array.isArray(raw))throw new AppError('Sélection de répartition invalide.')
@@ -182,6 +202,7 @@ function dayRows(body){
   if(day!==todayInParis())throw new AppError('Le jour a changé. Actualise le planning.',409)
   if(!Array.isArray(accounts)||!accounts.length||accounts.length>150||accounts.some(a=>typeof a?.account!=='string'||!a.account||a.account.length>150||!isId(a.request_id)
     ||a.quantity!=null&&(!Number.isInteger(a.quantity)||a.quantity<1||a.quantity>250)
+    ||a.resume!=null&&typeof a.resume!=='boolean'
     ||a.cap!=null&&(!Number.isInteger(a.cap)||a.cap<1||a.cap>250)
     ||a.plan!=null&&(!Array.isArray(a.plan)||a.plan.length>250||!a.plan.every(isId)||new Set(a.plan).size!==a.plan.length))
     ||new Set(accounts.map(a=>a.account)).size!==accounts.length||new Set(accounts.map(a=>a.request_id)).size!==accounts.length)throw new AppError('Sélection de comptes invalide.')
@@ -191,7 +212,9 @@ const sizeOf=(plan,row)=>String(row.size||'').trim()||plan.size
 const badSize=size=>!size||size.length>80||/[\x00-\x1f]/.test(size)
 // Two tabs on the same planning step with different choices must not pass for a retried click.
 // Normalised: JSONB does not keep key order. The plan is not part of it: an interrupted order resumes with its own plan.
-export const allocationIntent=v=>JSON.stringify([v.size,v.scope?.category||null,v.scope?.order||null,v.scope?.product_ids||null,v.requested??null])
+// Compared on what was asked (asked), not on the effective scope that adds the account's fixed category:
+// changing that setting must not turn a retried click into a conflict.
+export const allocationIntent=v=>{const s=v.asked!==undefined?v.asked:v.scope;return JSON.stringify([v.size,s?.category||null,s?.order||null,s?.product_ids||null,v.requested??null])}
 const otherIntent={error:'Une autre répartition vient d’être lancée pour ce compte (autre onglet ?). Actualise le planning puis refais l’aperçu.'}
 
 // Same choice as the real run, without writing anything. The real run re-reads the catalogue and can differ if it changed meanwhile.
@@ -205,10 +228,23 @@ export async function previewToday(db,body){
     if(!allowed.has(account)){report.push({account,error:'Ce compte est suspendu ou indisponible.'});continue}
     const plan=await accountDay(db,inputs,account),size=sizeOf(plan,row)
     if(badSize(size)){report.push({account,error:'Renseigne la taille de ce compte.'});continue}
+    // An interrupted order of this planning step is resumed as recorded: the preview shows that, not a new choice.
+    const interrupted=inputs.orders.find(o=>o.id===prefix+row.request_id&&o.value.account===account&&o.value.status==='allocating')?.value
+    if(interrupted){
+      const source=JSON.stringify(interrupted.scope?.product_ids||null)===JSON.stringify(scope?.product_ids||null)?catalog:await allocationCatalog(db,interrupted.scope||null)
+      const previous=await priorWork(db,account),owned=new Set(previous.map(r=>r.id))
+      const free=Array.from({length:interrupted.quantity},(_,i)=>allocationSlot(prefix+row.request_id,i)).filter(id=>!owned.has(id)).length
+      const left=Math.min(250,plan.needed,free)
+      const {pool,skipped,reasons}=allocationPool(source.products,previous,interrupted.size,source.filters,{scope:interrupted.scope||null,plan:interrupted.plan||null,policy:source.policy,taken})
+      const items=pool.slice(0,left).map(({product,size})=>{taken.set(product.id,(taken.get(product.id)||0)+1);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
+      report.push({account,size:interrupted.size,quantity:left,category:interrupted.scope?.category||null,resume:true,items,missing:left-items.length,skipped,reasons})
+      continue
+    }
     const quantity=Math.min(250,plan.needed,row.quantity??250)
-    const {pool,skipped,reasons}=allocationPool(catalog.products,await priorWork(db,account),size,catalog.filters,{scope,policy:catalog.policy,taken})
+    const own=accountScope(scope,plan.category)
+    const {pool,skipped,reasons}=allocationPool(catalog.products,await priorWork(db,account),size,catalog.filters,{scope:own,policy:catalog.policy,taken})
     const items=pool.slice(0,quantity).map(({product,size})=>{taken.set(product.id,(taken.get(product.id)||0)+1);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
-    report.push({account,size,quantity,items,missing:quantity-items.length,skipped,reasons})
+    report.push({account,size,quantity,category:own?.category||null,items,missing:quantity-items.length,skipped,reasons})
   }
   return report
 }
@@ -225,11 +261,17 @@ export async function distributeToday(db,user,body){
       const existing=known.get(id)
       const plan=await accountDay(db,inputs,account)
       const size=sizeOf(plan,row)
-      const wanted={size,...(scope?{scope}:{}),...(row.plan?{plan:row.plan}:{}),...(row.quantity!=null?{requested:row.quantity}:{})}
+      const own=accountScope(scope,plan.category)
+      const wanted={size,asked:scope||null,...(own?{scope:own}:{}),...(row.plan?{plan:row.plan}:{}),...(row.quantity!=null?{requested:row.quantity}:{})}
       if(existing){
         if(existing.value.account!==account||existing.value.day!==day)return {account,error:'Le planning a changé. Actualise les quantités.'}
-        // An interrupted order is resumed as it was recorded (its size, quantity, selection and plan).
-        if(existing.value.status==='allocating')return {entry:existing,wanted:existing.value}
+        // An interrupted order is resumed as it was recorded, when the preview announced that resume, or for the very same click.
+        // Otherwise (another tab launched it after this preview) a new preview is required.
+        if(existing.value.status==='allocating'){
+          const same=allocationIntent(existing.value)===allocationIntent(wanted)&&JSON.stringify(existing.value.plan||null)===JSON.stringify(wanted.plan||null)
+          if(!row.resume&&!same)return {account,...otherIntent}
+          return {entry:existing,wanted:existing.value}
+        }
         // A finished one is only a retry if it is the same request, previewed articles included.
         if(allocationIntent(existing.value)!==allocationIntent(wanted)||JSON.stringify(existing.value.plan||null)!==JSON.stringify(wanted.plan||null))return {account,...otherIntent}
         return {entry:existing,wanted:existing.value}
@@ -257,7 +299,8 @@ export async function distributeToday(db,user,body){
     for(const {entry:command,wanted} of commands){
       const entry=byId.get(command.id),account=command.value.account,lot=command.id.slice(prefix.length)
       if(!entry||entry.value.day!==day||entry.value.account!==account){results.set(account,{account,error:'Le planning a changé. Actualise les quantités.'});continue}
-      if(allocationIntent(entry.value)!==allocationIntent(wanted)){results.set(account,{account,...otherIntent});continue}
+      // Two tabs validating at the same time: only one order is written. The other must have previewed the same articles.
+      if(allocationIntent(entry.value)!==allocationIntent(wanted)||JSON.stringify(entry.value.plan||null)!==JSON.stringify(wanted.plan||null)){results.set(account,{account,...otherIntent});continue}
       if(!catalog&&entry.value.status==='allocating')catalog={...await allocationCatalog(db),taken:new Map()}
       try{results.set(account,{...await runOrder(db,entry,catalog),account,lot})}
       catch(e){results.set(account,{account,error:e instanceof AppError?e.message:'La répartition a été interrompue. Clique sur Répartir pour la reprendre.'})}
@@ -270,8 +313,9 @@ export async function distribute(db,user,body,{beforeRun=null}={}){
   const {account,request_id,size,quantity}=body
   if(!isId(request_id)||typeof account!=='string'||!account||typeof size!=='string'||!size.trim()||size.length>80||/[\x00-\x1f]/.test(size)||!Number.isInteger(quantity)||quantity<1||quantity>250)throw new AppError('Choisis un compte, une taille et entre 1 et 250 articles.')
   await requireWorkspaceAccount(db,account)
-  const scope=allocationScope(body.scope)
-  const id=prefix+request_id,command={mode:'catalog',account,owner:user.id,size:size.trim(),quantity,...(scope?{scope}:{}),status:'allocating',attempt:new Date().toISOString()}
+  const asked=allocationScope(body.scope)
+  const scope=accountScope(asked,await accountCategory(db,account))
+  const id=prefix+request_id,command={mode:'catalog',account,owner:user.id,size:size.trim(),quantity,asked:asked||null,...(scope?{scope}:{}),status:'allocating',attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').upsert({id,value:command},{onConflict:'id',ignoreDuplicates:true}))
   const existing=check(await db.from('scalency_settings').select('id,value').eq('id',id).single())
   if(['account','owner','size','quantity'].some(k=>command[k]!==existing.value[k])||allocationIntent(command)!==allocationIntent(existing.value))throw new AppError('Cette répartition correspond à une autre demande.',409)

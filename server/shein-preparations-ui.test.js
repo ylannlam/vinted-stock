@@ -14,7 +14,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  const row={id:'robe-b',sku:'SKU-B',account:'b',size_label:'L',product}
  const clearIds=Array.from({length:25},(_,i)=>'article-'+i)
  let clearingFixture=false,cleared=false
- let saved=false,blocked=false,retrying=false
+ let saved=false,blocked=false,retrying=false,categorySaved=false
  const pendingId='22222222-2222-4222-8222-222222222222'
  const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
  const draft={status:'review',title:'Robe bleue taille L',description:bio,missing:['Catégorie Vinted']}
@@ -33,6 +33,10 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
      }
      assert.deepEqual(body.accounts,[{account:'b',request_id:'11111111-1111-4111-8111-111111111111',size:'L',cap:14,plan:Array.from({length:14},(_,i)=>'p'+i)}])
      return [{account:'b',assigned:14,quantity:14,missing:0,lot:body.accounts[0].request_id}]
+   }
+   if(body?.action==='account-category'){
+     assert.deepEqual(body,{action:'account-category',account:'b',category:'robe'})
+     categorySaved=true;return {account:'b',category:'robe'}
    }
    if(body?.action==='clear-preparations'){
      assert.equal(body.account,'b');assert.equal(body.lot,null);assert.deepEqual(body.ids,clearIds)
@@ -129,6 +133,11 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    // An empty result is still recorded, so the shortage stays visible after the preview is closed.
    await act(async()=>button('Enregistrer le bilan').click())
    assert.match(document.body.textContent,/5 places non pourvues/)
+   // A category fixed on the account is saved at once and stays selected.
+   const fixed=document.querySelector('select[aria-label="Catégorie fixe pour Beta"]')
+   await act(async()=>props(fixed).onChange({target:{value:'robe'}}))
+   assert.equal(categorySaved,true)
+   assert.equal(document.querySelector('select[aria-label="Catégorie fixe pour Beta"]').value,'robe')
    await act(async()=>root.render(createElement(mod.exports.default,{owner:'fixture-user',initialAccount:'b'})))
    assert.doesNotMatch(document.body.textContent,/Répartitions en attente/)
    clearingFixture=true

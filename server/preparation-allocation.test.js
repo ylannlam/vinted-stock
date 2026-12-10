@@ -286,3 +286,24 @@ test('le plafond d’une robe porte sur le prix de la taille, comme à la public
  const checked=allocationPool([p],[],'M',noPriceFilters,{policy:{rules:{},exclusions:[]}})
  assert.deepEqual([checked.pool.length,checked.skipped],[1,{}])
 })
+
+test('une catégorie fixée sur un compte est gardée et l’emporte sur celle de la répartition',async()=>{
+ const {accountScope,saveAccountCategory}=await import('./preparation-allocation.js')
+ assert.equal(accountScope(null,null),null)
+ assert.deepEqual(accountScope(null,'robe'),{category:'robe',order:'oldest'})
+ assert.deepEqual(accountScope({category:'top',order:'newest',product_ids:['x']},'robe'),{category:'robe',order:'newest',product_ids:['x']})
+ const products=Array.from({length:4},(_,i)=>({...makeProduct(i+1),category:i<2?'robe':'top'}))
+ const ids=p=>p.pool.map(x=>x.product.supplier_sku)
+ assert.deepEqual(ids(allocationPool(products,[],'L',noPriceFilters,{scope:accountScope({category:'top'},'robe')})),['SZ1','SZ2'])
+ await assert.rejects(saveAccountCategory({},{account:'a',category:'chaussure'}),/Catégorie inconnue/)
+})
+
+test('changer la catégorie fixe ne transforme pas un clic rejoué en autre demande',async()=>{
+ const {allocationIntent}=await import('./preparation-allocation.js')
+ const before={size:'L',asked:null,scope:{category:'robe',order:'oldest'}},after={size:'L',asked:null,scope:{category:'top',order:'oldest'}}
+ assert.equal(allocationIntent(before),allocationIntent(after))
+ // Older orders without "asked" are still compared on their scope.
+ assert.notEqual(allocationIntent({size:'L',scope:{category:'robe'}}),allocationIntent({size:'L',scope:{category:'top'}}))
+ const {saveAccountCategory}=await import('./preparation-allocation.js')
+ await assert.rejects(saveAccountCategory({},{account:'a'}),/Choisis une catégorie/)
+})

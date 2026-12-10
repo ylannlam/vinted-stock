@@ -8,12 +8,12 @@ import {reviewMetadata} from './scalency-batch.js'
 import {listingFields,verifiedPhotos} from './listing-studio-core.js'
 import {ASSET_BUCKET,uploadTarget} from './resources.js'
 import {readPhotos} from './account-photos.js'
-import {salePriceOf,measurementAssessment,reconcileCatalogMeasures} from '../src/lib/library.js'
+import {salePriceOf,measurementAssessment,reconcileCatalogMeasures,CATEGORIES} from '../src/lib/library.js'
 import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
-import {allocationDetail,allocationPool,allocationSlot,distribute,priorWork,rememberRejected,forgetRejected} from './preparation-allocation.js'
+import {allocationDetail,allocationPool,allocationSlot,distribute,priorWork,rememberRejected,forgetRejected,accountCategory} from './preparation-allocation.js'
 import {allocationCatalog} from './catalog-allocation-filters.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
@@ -161,7 +161,8 @@ export async function replacePreparation(db,user,{account,id,lot=null}){
   if(!isId(id))throw new AppError('Article invalide.')
   const request_id=allocationSlot('replace:'+id,0),key='shein-allocation:'+request_id
   const existing=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value
-  let size=existing?.size,scope=existing?.scope||null,task=null
+  // A retry repeats what was asked (asked, null included), never the effective scope that adds the account's category.
+  let size=existing?.size,scope=existing?(existing.asked!==undefined?existing.asked:existing.scope)||null:null,task=null
   if(existing){
     if(existing.account!==account)throw new AppError('Cet article n’est plus à préparer sur ce compte. Actualise la file.',409)
     task=check(await db.from('shein_preparations').select('*').eq('id',id).maybeSingle())
@@ -198,8 +199,12 @@ export async function movePreparation(db,{account,id,to,size}){
   const saved=check(await db.from('scalency_settings').select('value').eq('id','listing-size:'+to).maybeSingle())?.value?.size
   const target=String(size||'').trim()||saved||task.size_label
   const catalog=await allocationCatalog(db,{product_ids:[task.product_id]})
-  const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy})
+  // The destination's fixed category applies: a top never lands on a dresses-only account.
+  if(!catalog.products.length)throw new AppError('Déplacement impossible : la fiche de cet article est introuvable dans le catalogue.',409)
+  const fixed=await accountCategory(db,to)
+  const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy,...(fixed?{scope:{category:fixed}}:{})})
   if(!pool.length){
+    if(fixed&&!Object.keys(skipped).length)throw new AppError('Déplacement impossible : ce compte ne reçoit que la catégorie « '+(CATEGORIES.find(([id])=>id===fixed)?.[1]||fixed)+' ».',409)
     const reason=Object.keys(skipped)[0]
     throw new AppError('Déplacement impossible : '+(reasonText[reason]||'la fiche est introuvable dans le catalogue')+' (taille '+target+').',409)
   }

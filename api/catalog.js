@@ -16,7 +16,7 @@ import {allocatePreparations,clearPreparations,distribute,preparationGoals,prepa
 
 import {readAllocationFilters,saveAllocationFilters} from '../server/catalog-allocation-filters.js'
 import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
-import {dailyGoals,distributeToday,previewToday} from '../server/preparation-allocation.js'
+import {dailyGoals,distributeToday,previewToday,saveAccountCategory} from '../server/preparation-allocation.js'
 
 export const config = { maxDuration: 180 }
 const check = error => { if (error) throw error }
@@ -101,6 +101,7 @@ export default async function handler(req, res) {
     if(req.method==='POST'&&body?.action==='supplier-exclusion')return res.json(await saveExclusion(db,body))
     if(req.method==='POST'&&body?.action==='distribute-today')return res.json(await distributeToday(db,user,body))
     if(req.method==='POST'&&body?.action==='distribute-preview')return res.json(await previewToday(db,body))
+    if(req.method==='POST'&&body?.action==='account-category')return res.json(await saveAccountCategory(db,body))
     if(req.method==='POST'&&body?.action==='replace-preparation')return res.json(await replacePreparation(db,user,body))
     if(req.method==='POST'&&body?.action==='move-preparation')return res.json(await movePreparation(db,body))
     if(req.method==='POST'&&body?.action==='distribute')return res.json(await distribute(db,user,body))
