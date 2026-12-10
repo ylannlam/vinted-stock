@@ -75,7 +75,7 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   const accounts=health.accounts.filter(a=>a.linked&&!a.block).map(a=>({remote_id:a.id,login:a.login}))
   const waitingCount=id=>queue.ready.filter(r=>r.account===id&&!flagged.staged.has(r.id)).length
   const groups=accounts.map(a=>({...a,count:waitingCount(a.remote_id),fix:flagged.fix.get(a.remote_id)||0,blocked:queue.paused.get(a.remote_id)||0})).sort((a,b)=>
-    Number(b.count>0)-Number(a.count>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
+    Number(b.count>0||b.fix>0)-Number(a.count>0||a.fix>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
   const found=groups.find(a=>a.remote_id===account)?.remote_id
   // An old link to a suspended or unlinked account: say so instead of silently opening another account.
   const unavailable=account&&!found?account:null

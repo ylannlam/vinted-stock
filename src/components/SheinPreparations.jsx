@@ -358,6 +358,9 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}{a.fix?' · '+a.fix+' à corriger':''}</option>)}</select></label>
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted],...(list.fix||stage==='fix'?[['fix','À corriger',list.fix||0]]:[])].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
+    {loaded&&list.groups.some(a=>a.fix)&&<section className="sh-warning" role="status" aria-label="Robes à corriger"><strong>À corriger</strong> · ChatGPT n’a pas livré le bon nombre d’images ou l’annonce n’a pas pu être rédigée :
+      {list.groups.filter(a=>a.fix).map(a=><button key={a.remote_id} type="button" disabled={busy} style={{marginLeft:'.5rem',textDecoration:'underline',fontWeight:600}}
+        onClick={()=>{chooseAccount(a.remote_id);setStage('fix')}}>{a.login||a.remote_id} ({a.fix})</button>)}</section>}
     {accountTransfers.length>0&&<section className="sh-notice" aria-label="Dépôts en arrière-plan"><strong>Dépôts en arrière-plan</strong>
       {accountTransfers.map(t=><div key={t.id}><span>{t.fields.sku} · {t.stage==='error'?t.error:t.stage==='generating'?'Rédaction de la bio…':'Envoi des photos…'}</span>
         {t.stage==='error'&&<> <button type="button" onClick={()=>retryIntake(queueOwner,t.id).catch(e=>setError(e.message))}>Réessayer</button> <button type="button" onClick={()=>reopen(t)}>Reprendre la fiche</button></>}</div>)}</section>}
