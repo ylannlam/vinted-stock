@@ -50,7 +50,43 @@ function AccountResources({id}){
     {resources.front&&<><h4>Vue de face</h4><p>{resources.front}</p></>}{resources.back&&<><h4>Vue de dos</h4><p>{resources.back}</p></>}
     {!resources.front&&!resources.back&&!resources.background&&<p>Aucun fond ou prompt enregistré pour ce compte.</p>}</>}</details>
 }
-function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusDrop,retained}){
+// One wrong article: remove it, replace it or move it, without touching the rest of the queue.
+function TaskActions({row,actions,disabled,hasPhotos=false}){
+  const [to,setTo]=useState(''),[size,setSize]=useState(''),[running,setRunning]=useState(''),[message,setMessage]=useState('')
+  const others=actions.accounts.filter(a=>a.remote_id!==row.account)
+  async function run(kind,fn){
+    if(running)return
+    setRunning(kind);setMessage('')
+    try{await fn()}catch(e){setMessage(e.message)}finally{setRunning('')}
+  }
+  return <div className="sh-task-actions" style={{display:'flex',flexWrap:'wrap',gap:'.4rem .8rem',alignItems:'center',fontSize:'.82rem',margin:'.4rem 0 .6rem'}}>
+    <button type="button" className="sh-secondary" disabled={disabled||!!running} onClick={()=>{if(window.confirm('Retirer cet article de la file ? Il ne sera plus proposé à ce compte.'))run('remove',()=>actions.remove(row))}}>{running==='remove'?'Retrait…':'Retirer de la file'}</button>
+    {actions.canAllocate&&<button type="button" className="sh-secondary" disabled={disabled||!!running||hasPhotos} title={hasPhotos?'Cette fiche a déjà des photos : retire-les avant de la remplacer.':undefined} onClick={()=>run('replace',()=>actions.replace(row))}>{running==='replace'?'Remplacement…':'Remplacer par un autre article'}</button>}
+    {actions.canAllocate&&others.length>0&&<details><summary style={{cursor:'pointer'}}>Déplacer vers un autre compte</summary>
+      <div style={{display:'flex',flexWrap:'wrap',gap:'.4rem',alignItems:'end',marginTop:'.35rem'}}>
+        <label>Compte <select value={to} onChange={e=>setTo(e.target.value)}><option value="">Choisir…</option>{others.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}</option>)}</select></label>
+        <label>Taille <input value={size} maxLength={80} placeholder="Taille du compte" onChange={e=>setSize(e.target.value)} style={{maxWidth:'8rem'}}/></label>
+        <button type="button" className="sh-secondary" disabled={disabled||!!running||!to||hasPhotos} onClick={()=>run('move',()=>actions.move(row,to,size.trim()||null))}>{running==='move'?'Déplacement…':'Déplacer'}</button></div>
+      <small>{hasPhotos?'Cette fiche a déjà des photos : retire-les d’abord, ou retire l’article de la file puis répartis-le sur l’autre compte.':'Seul un article sans photo peut être déplacé. Sans taille saisie, la taille enregistrée du compte est utilisée.'}</small></details>}
+    {message&&<small role="alert">{message}</small>}
+  </div>
+}
+
+function ExcludedActions({item,actions,disabled}){
+  const [running,setRunning]=useState(false),[message,setMessage]=useState('')
+  const row={id:item.id,sku:item.sku,size_label:item.size}
+  async function run(fn){
+    if(running)return
+    setRunning(true);setMessage('')
+    try{await fn(row)}catch(e){setMessage(e.message)}finally{setRunning(false)}
+  }
+  return <span style={{display:'inline-flex',gap:'.5rem',alignItems:'center'}}>
+    <button type="button" style={{textDecoration:'underline'}} disabled={disabled||running} onClick={()=>run(actions.remove)}>Retirer</button>
+    {actions.canAllocate&&<button type="button" style={{textDecoration:'underline'}} disabled={disabled||running} onClick={()=>run(actions.replace)}>Remplacer</button>}
+    {message&&<small role="alert">{message}</small>}</span>
+}
+
+function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusDrop,retained,actions}){
   const [info,setInfo]=useState(null),[loadError,setLoadError]=useState(''),[revision,setRevision]=useState(0),[receipt,setReceipt]=useState(null)
   const [price,setPrice]=useState(tray.price??''),[busy,setBusy]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState('')
   const [importing,setImporting]=useState(false)
@@ -119,6 +155,7 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
   return <article className="sh-focus">
     <header className="sh-product">{cover&&<a href={cover} target="_blank" rel="noreferrer"><img src={cover} alt="" referrerPolicy="no-referrer"/></a>}
       <div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
+    {actions&&!row.submitted_at&&!receipt&&!retained&&<TaskActions row={row} actions={actions} disabled={busy||importing} hasPhotos={!!tray?.files?.length}/>}
     {loadError&&<p role="alert">{loadError}</p>}
     {retained&&<p className="sh-warning" role="status">Cette robe est sortie de la file. Tes photos restent dans cette fiche ouverte.</p>}
     {Number.isFinite(info.recorded_purchase_price)&&<p className="text-sm">Prix d’achat retenu pour {row.size_label} · {info.recorded_purchase_price.toLocaleString('fr-FR',{style:'currency',currency:'EUR'})}</p>}
@@ -127,10 +164,10 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
       {info.measure_conflicts.map(m=><p key={m.name}>{m.name} · {m.values.join(' / ')}</p>)}</details>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form ref={form} className="sh-editor" onSubmit={finish}>
-      <PreparationPhotos items={items} change={change} disabled={busy||importing} onBatchDrop={enqueue} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
+      <PreparationPhotos showSend={false} items={items} change={change} disabled={busy||importing} onBatchDrop={enqueue} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
       <div className="sh-save"><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} disabled={busy}
         onChange={e=>{tray.price=e.target.value;setPrice(e.target.value)}}/></label>
-        <button className="sh-primary" disabled={busy||importing||retained||!!info.rule_reason||!!info.rule_warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et rédiger l’annonce'}</button></div>
+        <button className="sh-primary" disabled={busy||importing||retained||!!info.rule_reason||!!info.rule_warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et passer au suivant'}</button></div>
     </form>}
     {error&&<p role="alert">{error}</p>}
     <details className="sh-source"><summary>Photos SHEIN <span>{refs.length}</span></summary>
@@ -144,7 +181,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   const [stored,setStored]=usePersistedState('shein-preparation-account','')
   const [account,setAccount]=useState(initialAccount||stored),[order,setOrder]=useState(initialOrder),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
   const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[taskBusy,setBusy]=useState(false)
-  const [clearing,setClearing]=useState(false),[clearError,setClearError]=useState('')
+  const [clearing,setClearing]=useState(false),[clearError,setClearError]=useState(''),[gone,setGone]=useState(null)
   const busy=taskBusy||clearing
   const [mobileList,setMobileList]=useState(false),[notice,setNotice]=useState('')
   const focus=useRef(null),advanceFocus=useRef(false)
@@ -207,6 +244,8 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     get('tasks',{account,page:String(page),stage,...(order?{lot:order}:{})}).then(r=>{
       if(!live)return
       if(account&&r.account&&r.account!==account){
+        // An old link to a suspended or unlinked account: say it, instead of silently showing another account.
+        if(r.unavailable)setGone({account:r.unavailable,lot:order||''})
         if(order)window.location.hash=preparationLink(r.account)
         setOrder('');setAccount(r.account);setPage(0);setId('');return
       }
@@ -240,7 +279,23 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       return {...current,rows:current.rows.map(r=>ids.includes(r.id)?{...r,images_generated:true}:r)}
     })
   }
-  function chooseAccount(value){setClearError('');advanceFocus.current=false;if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
+  function afterChange(r,message){
+    const index=rows.findIndex(item=>item.id===r.id),next=rows[index+1]||rows.find(item=>item.id!==r.id)
+    trays.current.delete(trayKey(r));focus.current=null;advanceFocus.current=false
+    setId(next?.id||'');setMobileList(false);setNotice(message);setRevision(n=>n+1)
+  }
+  const taskActions=loaded&&{canAllocate:!!list.can_allocate,accounts:list.groups||[],
+    remove:async r=>{await post('remove-preparation',{account:active,id:r.id,lot:order||null});afterChange(r,(r.sku||'L’article')+' retiré de la file de '+login+'. Il ne lui sera plus proposé.')},
+    replace:async r=>{
+      const {replacement}=await post('replace-preparation',{account:active,id:r.id,lot:order||null})
+      afterChange(r,replacement?.assigned?(r.sku+' remplacé par un autre article sur '+login+'.'):(r.sku+' retiré, mais aucun article de remplacement n’a été trouvé dans le catalogue.'))
+    },
+    move:async(r,to,size)=>{
+      const moved=await post('move-preparation',{account:active,id:r.id,to,size})
+      const target=list.groups.find(a=>a.remote_id===to)?.login||to
+      afterChange(r,r.sku+' déplacé vers '+target+' · taille '+moved.size+'.')
+    }}
+  function chooseAccount(value){setGone(null);setClearError('');advanceFocus.current=false;if(order)window.location.hash=preparationLink(value);setOrder('');setAccount(value);setStage('pending');setId('');setPage(0);setNotice('');setMobileList(false)}
   function chooseStage(value){setClearError('');advanceFocus.current=false;setStage(value);setPage(0);setId('');setNotice('');setMobileList(false)}
   async function clearPending(){
     if(busy||!clearIds.length)return
@@ -284,6 +339,8 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     <div className="sh-heading-buttons"><button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
       {stage==='pending'&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
     {(error||clearError)&&<p role="alert">{error||clearError}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
+    {gone&&<p className="sh-warning" role="alert">Le compte {gone.account} demandé par ce lien n’est plus disponible (suspendu ou délié){gone.lot&&', ses articles de répartition ne peuvent pas s’afficher'}. La file affichée est celle de {login||'un autre compte'} : vérifie le compte avant de déposer des photos.
+      <button type="button" style={{marginLeft:'.5rem',textDecoration:'underline'}} onClick={()=>setGone(null)}>Compris</button></p>}
     {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={active} onChange={e=>chooseAccount(e.target.value)}>
       {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}</option>)}</select></label>
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
@@ -291,7 +348,9 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     {accountTransfers.length>0&&<section className="sh-notice" aria-label="Dépôts en arrière-plan"><strong>Dépôts en arrière-plan</strong>
       {accountTransfers.map(t=><div key={t.id}><span>{t.fields.sku} · {t.stage==='error'?t.error:t.stage==='generating'?'Rédaction de la bio…':'Envoi des photos…'}</span>
         {t.stage==='error'&&<> <button type="button" onClick={()=>retryIntake(queueOwner,t.id).catch(e=>setError(e.message))}>Réessayer</button> <button type="button" onClick={()=>reopen(t)}>Reprendre la fiche</button></>}</div>)}</section>}
-    {order&&<div className="sh-lot"><span><strong>Articles de cette répartition</strong>{loaded&&list.order&&' · '+list.order.assigned+' sur '+list.order.requested+' attribués'}</span><a href={preparationLink(account)} onClick={()=>chooseAccount(account)}>Voir toute la file</a></div>}
+    {order&&<div className="sh-lot"><span><strong>Articles de cette répartition</strong>{loaded&&list.order&&' · '+(list.order.found??list.order.assigned)+' trouvé'+((list.order.found??list.order.assigned)>1?'s':'')+' sur '+list.order.requested+' demandé'+(list.order.requested>1?'s':'')
+        +(list.order.missing>0?' · '+list.order.missing+' place'+(list.order.missing>1?'s':'')+' non pourvue'+(list.order.missing>1?'s':''):'')
+        +' · '+list.order.pending+' à préparer'}</span><a href={preparationLink(account)} onClick={()=>chooseAccount(account)}>Voir toute la file</a></div>}
     {loaded&&stage==='pending'&&list.waitingLots?.length>0&&<section aria-label="Répartitions en attente">
       <h2>Répartitions en attente</h2>
       {list.waitingLots.map(lot=><Shortage key={lot.lot} order={lot}>
@@ -301,8 +360,10 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='pending'&&list.blocked>0&&<details className="sh-notice"><summary>{list.blocked} {list.blocked>1?'articles écartés':'article écarté'} par les filtres de répartition</summary>
-      {(list.excluded||[]).map(item=><p key={item.sku}>{item.title||item.sku} · {item.size} · {item.detail}</p>)}
-      {list.blocked>24&&<small>Les 24 premiers articles écartés sont affichés.</small>}</details>}
+      <ul style={{maxHeight:'22rem',overflow:'auto'}}>{(list.excluded||[]).map(item=><li key={item.id||item.sku} style={{display:'flex',flexWrap:'wrap',gap:'.3rem .7rem',alignItems:'center',padding:'.3rem 0',borderTop:'1px solid #e6ece6'}}>
+        <span>{item.title||item.sku} · <code>{item.sku}</code> · {item.size} · {item.detail}</span>
+        {item.id&&taskActions&&<ExcludedActions item={item} actions={taskActions} disabled={busy}/>}</li>)}</ul>
+      {list.blocked>(list.excluded?.length||0)&&<small>Les {list.excluded?.length||0} premiers articles écartés sont affichés.</small>}</details>}
     {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(accountTransfers.some(t=>t.stage==='error')?'Un dépôt est à reprendre sur ce compte.':accountTransfers.length?'Les dépôts de ce compte sont en cours.':list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'Aucun autre article attribué dans cette répartition.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
     {row&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
@@ -314,6 +375,6 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
         <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{!r.submitted_at&&r.images_generated&&<em>Images générées</em>}{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
     </aside><Task key={trayKey(row)} row={row} login={login} priceRevision={revision} focusDrop={advanceFocus.current&&stage==='pending'}
-      tray={trays.current.get(trayKey(row))} retained={retained} onQueue={enqueue} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
+      tray={trays.current.get(trayKey(row))} retained={retained} actions={stage==='pending'?taskActions:null} onQueue={enqueue} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
   </main>
 }

@@ -6,6 +6,7 @@
 #   sudo sh /mnt/c/Users/utilisateur/vinted-stock/tools/mise-en-ligne-2026-12-10.sh verifier
 #   sudo sh /mnt/c/Users/utilisateur/vinted-stock/tools/mise-en-ligne-2026-12-10.sh sauvegarder
 #   sudo sh /mnt/c/Users/utilisateur/vinted-stock/tools/mise-en-ligne-2026-12-10.sh reception
+#   sudo sh /mnt/c/Users/utilisateur/vinted-stock/tools/mise-en-ligne-2026-12-10.sh retours
 #   (publier le site)
 #   sudo sh /mnt/c/Users/utilisateur/vinted-stock/tools/mise-en-ligne-2026-12-10.sh bordereaux
 #   sudo sh /mnt/c/Users/utilisateur/vinted-stock/tools/mise-en-ligne-2026-12-10.sh verifier
@@ -48,7 +49,7 @@ select count(*) as avec_bordereau,
   from c;
 \echo '-- Fonctions'
 select f as fonction, exists(select 1 from pg_proc where proname=f) as presente
-  from unnest(array['get_my_role','receive_stock_order','receive_stock_item','shein_record_return_terms','claim_manual_catalog_collection']) f;
+  from unnest(array['get_my_role','receive_stock_order','receive_stock_item','shein_record_return_terms','claim_manual_catalog_collection','shein_cancel_return_request']) f;
 SQL
 }
 
@@ -81,5 +82,6 @@ case "${1:-}" in
   sauvegarder) sauvegarder ;;
   reception) appliquer "$MIG/20261210140000_receive_stock_item.sql" postgres ;;
   bordereaux) appliquer "$MIG/20261210140100_private_bordereaux.sql" supabase_admin ;;
-  *) echo "Étape attendue : verifier | sauvegarder | reception | bordereaux" >&2; exit 1 ;;
+  retours) appliquer "$MIG/20261210150000_cancel_shein_return_request.sql" postgres ;;
+  *) echo "Étape attendue : verifier | sauvegarder | reception | retours | bordereaux" >&2; exit 1 ;;
 esac

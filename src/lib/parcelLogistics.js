@@ -9,6 +9,12 @@ export function sameVariant(a,b){
     (!a.size||!b.size||purchaseSize(a.size)===purchaseSize(b.size))&&
     (!a.color||!b.color||norm(a.color)===norm(b.color))
 }
+// Pièce physique face à une ligne à acheter : 'sure' si taille et couleur sont connues des deux côtés et concordent,
+// 'unsure' si l’une manque (correspondance à confirmer), null si incompatible.
+export function stockMatch(piece,wanted){
+  if(!sameVariant(piece,wanted))return null
+  return String(piece.size||'').trim()&&String(wanted.size||'').trim()&&String(piece.color||'').trim()&&String(wanted.color||'').trim()?'sure':'unsure'
+}
 export function saleChoices(article,sales){
   return sales.filter(s=>saleBucket(s)==='dispatch').flatMap(s=>s.lines
     .filter(l=>l.id!=null&&sameVariant(article,l)&&!closedLine(l)&&l.state!=='shipped')

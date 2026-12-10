@@ -78,6 +78,6 @@ export default function SalesDesk({params}){
     {board?.salesCheckedAt&&<p className="text-xs text-slate-600">Dernière vérification des ventes et annulations sur Scalency · {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</p>}
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {!board&&!error&&<p role="status" className="shop-empty">Chargement des ventes…</p>}
-    {board&&(cart?<ScalencyPurchaseCart sales={board.sales}/>:<SalesGrid board={board} params={params}/>)}
+    {board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params}/>:<SalesGrid board={board} params={params}/>)}
   </main>
 }

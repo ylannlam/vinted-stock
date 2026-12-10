@@ -1,6 +1,6 @@
 import {addGenerationStatus} from './photo-extension-diagnostics.js'
 import {preparationTerms,priceEligibleTasks} from './catalog-allocation-filters.js'
-import {activePreparationRows,pages,replacementId,rememberReplacedPreparations} from './preparation-eligibility.js'
+import {activePreparationRows,pages,replacementId,rememberReplacedPreparations,replaceablePreparations} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {prepareQuickDraft} from './scalency-quick.js'
@@ -13,7 +13,8 @@ import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
-import {allocationDetail} from './preparation-allocation.js'
+import {allocationDetail,allocationPool,allocationSlot,distribute,priorWork,rememberRejected,forgetRejected} from './preparation-allocation.js'
+import {allocationCatalog} from './catalog-allocation-filters.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
 async function pendingQueue(db,account){
@@ -56,8 +57,11 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   const accounts=health.accounts.filter(a=>a.linked&&!a.block).map(a=>({remote_id:a.id,login:a.login}))
   const groups=accounts.map(a=>({...a,count:queue.counts.get(a.remote_id)||0,blocked:queue.paused.get(a.remote_id)||0})).sort((a,b)=>
     Number(b.count>0)-Number(a.count>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
-  const selected=groups.find(a=>a.remote_id===account)?.remote_id||groups[0]?.remote_id
-  if(!selected)return {groups,rows:[],total:0,submitted:0,blocked:0,account:null}
+  const found=groups.find(a=>a.remote_id===account)?.remote_id
+  // An old link to a suspended or unlinked account: say so instead of silently opening another account.
+  const unavailable=account&&!found?account:null
+  const selected=found||groups[0]?.remote_id
+  if(!selected)return {groups,rows:[],total:0,submitted:0,blocked:0,account:null,unavailable}
   const lot=orderId&&selected===account?await allocationDetail(db,selected,orderId):null
   const ids=lot?.ids
   const waitingLots=[]
@@ -82,7 +86,9 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     check(result);historyCount=result.count
   }
   const total=submitted?historyCount:pending.length
-  const order=ids?{id:orderId,requested:ids.length,assigned:pending.length+historyCount,pending:pending.length,blocked}:null
+  // "requested" is what was asked, not what was found: 10 asked and 3 found must not read "3 of 3".
+  const asked=lot?.entry.value,attributed=asked?.result?.assigned??ids?.length
+  const order=ids?{id:orderId,requested:asked?.quantity??ids.length,found:attributed,missing:Math.max(0,(asked?.quantity??ids.length)-attributed),assigned:pending.length+historyCount,pending:pending.length,blocked}:null
   let rows=historyRows
   if(!submitted){
     const pageIds=pending.slice(page*24,page*24+24).map(t=>t.id)
@@ -99,15 +105,16 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
       row.can_open_draft=!!editorId&&draft?.state==='draft'&&draft.owner_id===editorId
     }
   }
-  return {groups,rows,total,pendingIds:submitted?[]:pending.map(r=>r.id),submitted:historyCount,blocked,account:selected,order,waitingLots,excluded:excluded.slice(0,24).map(({sku,title,size_label,detail})=>({sku,title,size:size_label,detail}))}
+  return {groups,rows,total,pendingIds:submitted?[]:pending.map(r=>r.id),submitted:historyCount,blocked,account:selected,unavailable,can_allocate:!!editorId,order,waitingLots,
+    excluded:excluded.slice(0,500).map(({id,sku,title,size_label,detail,reason})=>({id,sku,title,size:size_label,detail,reason}))}
 }
-export async function clearPreparations(db,{account,lot,ids}){
+export async function clearPreparations(db,{account,lot,ids},{includeBlocked=false}={}){
   if(typeof account!=='string'||!account.trim()||account.length>150||!Array.isArray(ids)||!ids.length||!ids.every(isId))
     throw new AppError('Sélection de préparations invalide.')
   await requireWorkspaceAccount(db,account)
   const [queue,order]=await Promise.all([pendingQueue(db,account),lot?allocationDetail(db,account,lot):null])
   const requested=new Set(ids),inLot=order&&new Set(order.ids)
-  const selected=queue.ready.filter(r=>requested.has(r.id)&&(!inLot||inLot.has(r.id))).map(r=>r.id)
+  const selected=(includeBlocked?[...queue.ready,...queue.blocked]:queue.ready).filter(r=>requested.has(r.id)&&(!inLot||inLot.has(r.id))).map(r=>r.id)
   // Older allocations kept their superseded rows. Removing the successor must
   // not bring the previous assignment back into this account's queue.
   const clearing=new Set(selected)
@@ -119,6 +126,101 @@ export async function clearPreparations(db,{account,lot,ids}){
     removed+=deleted.length
   }
   return {removed}
+}
+
+const reasonText={already:'cet article est déjà utilisé sur ce compte',size:'la taille n’est pas disponible',identity:'le SKU de la fiche est à confirmer',excluded:'il est exclu de la répartition',ceiling:'il dépasse le plafond d’achat',spread:'l’écart de prix entre tailles dépasse 5 €',unverified:'la fiche SHEIN est à revérifier',max_price:'il dépasse le prix maximum',max_rise:'sa hausse dépasse la limite',missing_price:'son prix d’achat manque',missing_history:'son premier prix manque'}
+async function pendingTask(db,account,id){
+  if(typeof account!=='string'||!account.trim()||account.length>150||!isId(id))throw new AppError('Article invalide.')
+  await requireWorkspaceAccount(db,account)
+  const task=check(await db.from('shein_preparations').select('*').eq('id',id).maybeSingle())
+  if(!task||task.account!==account||task.submitted_at)throw new AppError('Cet article n’est plus à préparer sur ce compte. Actualise la file.',409)
+  return task
+}
+// The refusal is written before the deletion: if the deletion does not happen (deposit in another tab), it is withdrawn.
+// A refusal can therefore never be missing once the article has left the queue.
+async function withdrawTask(db,account,task,lot){
+  await rememberRejected(db,account,task)
+  const {removed}=await clearPreparations(db,{account,lot,ids:[task.id]},{includeBlocked:true})
+  if(!removed){
+    // Withdrawn only if the article is still there (deposited meanwhile). If it is gone, another tab removed it:
+    // its refusal is the same one and must stay.
+    const still=check(await db.from('shein_preparations').select('id').eq('id',task.id).maybeSingle())
+    if(still)await forgetRejected(db,account,task)
+    throw new AppError('Cet article ne peut pas être retiré : il vient d’être déposé ou modifié dans un autre onglet. Actualise la file.',409)
+  }
+  return removed
+}
+// One article, not the whole queue. The article is remembered as refused for this account.
+export async function removePreparation(db,{account,id,lot=null}){
+  const task=await pendingTask(db,account,id)
+  return {removed:await withdrawTask(db,account,task,lot)}
+}
+// The replacement order is recorded first, then the original leaves, then the order runs within the lot's perimeter.
+// A retried click finds the order through its deterministic id and finishes whatever step was interrupted.
+export async function replacePreparation(db,user,{account,id,lot=null}){
+  if(!isId(id))throw new AppError('Article invalide.')
+  const request_id=allocationSlot('replace:'+id,0),key='shein-allocation:'+request_id
+  const existing=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value
+  let size=existing?.size,scope=existing?.scope||null,task=null
+  if(existing){
+    if(existing.account!==account)throw new AppError('Cet article n’est plus à préparer sur ce compte. Actualise la file.',409)
+    task=check(await db.from('shein_preparations').select('*').eq('id',id).maybeSingle())
+    // The original was deposited or moved before it could be withdrawn: no replacement on top of it.
+    if(task&&(task.account!==account||task.submitted_at)){
+      if(existing.status==='allocating')throw new AppError('Cet article vient d’être déposé ou déplacé : il n’est plus remplacé. Actualise la file.',409)
+      task=null
+    }
+  }else{
+    task=await pendingTask(db,account,id)
+    size=task.size_label
+    if(lot&&isId(lot))scope=check(await db.from('scalency_settings').select('value').eq('id','shein-allocation:'+lot).maybeSingle())?.value?.scope||null
+    if(scope?.product_ids){
+      const rest=scope.product_ids.filter(p=>p!==task.product_id)
+      // A selection stays a selection: never widen it to the whole catalogue.
+      if(!rest.length)throw new AppError('Aucun autre article dans la sélection de ce lot. Utilise « Retirer » ou répartis une nouvelle sélection.',409)
+      scope={...scope,product_ids:rest}
+    }
+  }
+  let removed=0
+  const replacement=await distribute(db,user,{account,request_id,size,quantity:1,...(scope?{scope}:{})},{
+    beforeRun:async()=>{if(task)removed=await withdrawTask(db,account,task,lot)}
+  })
+  return {removed,replacement:{...replacement,lot:request_id}}
+}
+// Photos deposited for a task are authorised for that task only: an article that already has photos is not moved.
+export async function movePreparation(db,{account,id,to,size}){
+  if(typeof to!=='string'||!to.trim()||to.length>150||to===account)throw new AppError('Choisis un autre compte.')
+  if(size!=null&&(typeof size!=='string'||size.length>80||/[\x00-\x1f]/.test(size)))throw new AppError('Taille invalide.')
+  const task=await pendingTask(db,account,id)
+  await requireWorkspaceAccount(db,to)
+  const [free,staged]=await Promise.all([replaceablePreparations(db,[task]),db.from('scalency_settings').select('id').eq('id',stagingKey(id)).maybeSingle().then(check)])
+  if(!free.has(task.id)||staged)throw new AppError('Déplacement impossible : des photos sont déjà déposées pour cet article. Retire-le de cette file puis répartis-le sur l’autre compte.',409)
+  const saved=check(await db.from('scalency_settings').select('value').eq('id','listing-size:'+to).maybeSingle())?.value?.size
+  const target=String(size||'').trim()||saved||task.size_label
+  const catalog=await allocationCatalog(db,{product_ids:[task.product_id]})
+  const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy})
+  if(!pool.length){
+    const reason=Object.keys(skipped)[0]
+    throw new AppError('Déplacement impossible : '+(reasonText[reason]||'la fiche est introuvable dans le catalogue')+' (taille '+target+').',409)
+  }
+  // An older successor row: its predecessor must not come back into the source queue.
+  const queued=await pages(()=>db.from('shein_preparations').select('id').eq('account',account).is('submitted_at',null).order('id'))
+  await rememberReplacedPreparations(db,queued.filter(r=>replacementId(r.id)===id))
+  // The source leaves first, conditionally: of two tabs moving the same article, only one gets the row.
+  const gone=check(await db.from('shein_preparations').delete().eq('id',id).eq('account',account).is('submitted_at',null).select('id'))
+  if(!gone.length)throw new AppError('Cet article vient d’être déplacé, retiré ou déposé dans un autre onglet. Actualise la file.',409)
+  const newId=allocationSlot('move:'+id+':'+to,0)
+  const inserted=await db.from('shein_preparations').insert({id:newId,account:to,owner_id:task.owner_id,product_id:task.product_id,sku:task.sku,size_label:pool[0].size})
+  // 23505 is fine only if it is our own row (retry); otherwise the destination took this SKU meanwhile.
+  const landed=!inserted.error||inserted.error.code==='23505'&&check(await db.from('shein_preparations').select('account').eq('id',newId).maybeSingle())?.account===to
+  if(!landed){
+    // Put the article back where it was rather than lose it.
+    const back=await db.from('shein_preparations').insert({id:task.id,account,owner_id:task.owner_id,product_id:task.product_id,sku:task.sku,size_label:task.size_label})
+    if(back.error)console.error('preparation_move_restore_failed',{id,code:back.error.code})
+    if(inserted.error.code==='23505')throw new AppError('Déplacement impossible : cet article vient d’être attribué au compte de destination. Il reste sur ce compte.',409)
+    throw inserted.error
+  }
+  return {moved:true,id:newId,account:to,size:pool[0].size}
 }
 const taskProduct=(db,task)=>db.from('catalog_product_summary').select('*').eq('id',task.product_id).single().then(check)
 const draftByTask=(db,task)=>db.from('listing_drafts').select('*').eq('id',task.id).eq('owner_id',task.owner_id).maybeSingle().then(check)

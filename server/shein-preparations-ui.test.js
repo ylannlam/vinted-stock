@@ -19,13 +19,19 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
  const draft={status:'review',title:'Robe bleue taille L',description:bio,missing:['Catégorie Vinted']}
  globalThis.preparationRequest=async(method,body,query)=>{
+   if(body?.action==='distribute-preview'){
+     assert.equal(body.day,parisDay());assert.equal(body.scope,undefined)
+     if(retrying)return [{account:'b',size:'L',quantity:5,items:[],missing:5,skipped:{max_price:20},reasons:{}}]
+     assert.deepEqual(body.accounts,[{account:'b',request_id:'11111111-1111-4111-8111-111111111111'}])
+     return [{account:'b',size:'L',quantity:14,missing:0,skipped:{},reasons:{},items:Array.from({length:14},(_,i)=>({product_id:'p'+i,sku:'SKU-'+i,title:'Robe '+i,size:'L',photo:null,shared:false}))}]
+   }
    if(body?.action==='distribute-today'){
      assert.equal(body.day,parisDay())
      if(retrying){
-       assert.deepEqual(body.accounts,[{account:'b',request_id:pendingId}])
+       assert.deepEqual(body.accounts,[{account:'b',request_id:pendingId,size:'L',cap:5,plan:[]}])
        return [{account:'b',assigned:0,missing:5,lot:pendingId,skipped:{max_price:20}}]
      }
-     assert.deepEqual(body.accounts,[{account:'b',request_id:'11111111-1111-4111-8111-111111111111'}])
+     assert.deepEqual(body.accounts,[{account:'b',request_id:'11111111-1111-4111-8111-111111111111',size:'L',cap:14,plan:Array.from({length:14},(_,i)=>'p'+i)}])
      return [{account:'b',assigned:14,quantity:14,missing:0,lot:body.accounts[0].request_id}]
    }
    if(body?.action==='clear-preparations'){
@@ -76,17 +82,17 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    assert.equal(document.querySelectorAll('.sh-film li').length,2)
    await act(async()=>document.querySelector('[aria-label="Avancer la photo 2"]').click())
    assert.equal(document.querySelector('.sh-film img').getAttribute('alt'),'dos.jpg')
-   assert.equal(button('Enregistrer et rédiger').disabled,false)
+   assert.equal(button('Enregistrer et passer au suivant').disabled,false)
    blocked=true
    await act(async()=>{window.dispatchEvent(new window.Event('focus'));await new Promise(r=>setTimeout(r,150))})
    assert.equal(saved,false)
-   assert.equal(button('Enregistrer et rédiger').disabled,true)
+   assert.equal(button('Enregistrer et passer au suivant').disabled,true)
    assert.equal(document.querySelectorAll('.sh-queue-item').length,0)
    assert.match(document.querySelector('.sh-focus').textContent,/sortie de la file/)
    assert.equal(document.querySelectorAll('.sh-film li').length,2)
    blocked=false
    await act(async()=>{window.dispatchEvent(new window.Event('focus'));await new Promise(r=>setTimeout(r,150))})
-   assert.equal(button('Enregistrer et rédiger').disabled,false)
+   assert.equal(button('Enregistrer et passer au suivant').disabled,false)
    assert.equal(document.querySelectorAll('.sh-queue-item').length,1)
    assert.equal(document.querySelector('.sh-film img').getAttribute('alt'),'dos.jpg')
    await act(async()=>props(document.querySelector('form')).onSubmit({preventDefault(){}}))
@@ -103,17 +109,26 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>button('Photos déposées').click())
    assert.match(document.body.textContent,/SKU-B/)
    await act(async()=>root.render(createElement(mod.exports.PreparationGoals)))
-   assert.equal(document.querySelector('input[type=number]'),null)
-   assert.match(button('Répartir pour tous').textContent,/14/)
-   await act(async()=>button('Répartir pour tous').click())
-   assert.match(document.body.textContent,/14 articles attribués/)
+   // Only the account that still needs articles gets a quantity, prefilled with the need of the day.
+   assert.equal(document.querySelectorAll('input[type=number]').length,1)
+   assert.equal(document.querySelector('input[type=number]').value,'14')
+   assert.match(document.body.textContent,/1 compte prêt · 1 compte complet/)
+   assert.match(button('Aperçu pour tous').textContent,/14/)
+   await act(async()=>button('Aperçu pour tous').click())
+   assert.match(document.body.textContent,/Aperçu · 14 articles/)
+   assert.match(document.body.textContent,/Rien n’est encore attribué/)
+   await act(async()=>button('Valider la répartition').click())
+   assert.match(document.body.textContent,/14 articles attribués sur 14/)
    assert.match([...document.querySelectorAll('a')].find(a=>a.textContent==='Ouvrir le lot →').getAttribute('href'),/^#alicia\/preparations\?account=b&lot=[a-f0-9-]{36}$/)
    retrying=true
    await act(async()=>button('Actualiser').click())
-   assert.equal(button('Répartir pour tous').disabled,false)
-   await act(async()=>button('Répartir pour tous').click())
+   assert.equal(button('Aperçu pour tous').disabled,false)
+   await act(async()=>button('Aperçu pour tous').click())
    assert.match(document.body.textContent,/5 places non pourvues/)
    assert.match(document.body.textContent,/Prix maximum dépassé/)
+   // An empty result is still recorded, so the shortage stays visible after the preview is closed.
+   await act(async()=>button('Enregistrer le bilan').click())
+   assert.match(document.body.textContent,/5 places non pourvues/)
    await act(async()=>root.render(createElement(mod.exports.default,{owner:'fixture-user',initialAccount:'b'})))
    assert.doesNotMatch(document.body.textContent,/Répartitions en attente/)
    clearingFixture=true

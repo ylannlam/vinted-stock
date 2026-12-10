@@ -4,6 +4,7 @@ import {quickIssues,vintedCondition,withBioCondition} from '../src/lib/scalencyQ
 import {ASSET_BUCKET,ownedAsset} from './resources.js'
 import {listingCovers} from './listing-covers.js'
 import {makeThumbnail} from './resource-thumbnails.js'
+import {isId} from './dotb.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 export async function batchImages(db,userId,photos,resize=makeThumbnail){
@@ -37,6 +38,8 @@ export async function batchDrafts(db,user,q){
   const page=Math.max(0,parseInt(q.page,10)||0),readyOnly=q.ready==='1'&&!!q.account,pageSize=readyOnly?100:36
   let read=db.from('listing_drafts').select('id,version,fields,photos,batch:payload->batch,updated_at',{count:'exact'}).eq('owner_id',user.id).eq('state','draft')
   if(q.account)read=read.eq('fields->>account_id',remoteId(q.account))
+  // Reprogrammation depuis le suivi des lots : une seule fiche, avec les mêmes contrôles « prête ».
+  if(q.draft!=null){if(!readyOnly||!isId(q.draft))throw new ScalencyError('Brouillon invalide.');read=read.eq('id',q.draft)}
   if(readyOnly)read=read.eq('payload->batch->>status','ready').is('payload->>scalency_job_id',null).is('published_at',null)
     .is('vinted_id',null).is('publication_task_id',null).is('inflight',null).is('dotb_item_id',null)
   const [result,counts]=await Promise.all([

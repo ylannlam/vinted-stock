@@ -25,6 +25,7 @@ function Lot({lot,open,onRetry,onResume,busy,focused}){
       {e.scheduled_for&&<p>Mise en ligne prévue · {publicationDate(e.job?.not_before||e.scheduled_for)} (Paris)</p>}
       <div className="lot-links">{e.editable&&<a href={(focused?'#alicia/annonces':'#annonces')+'?draft='+e.draft_id}>Corriger la fiche</a>}
         {e.retryable&&<button disabled={busy} onClick={()=>onRetry(e.id)}>Relancer cette annonce</button>}
+        {e.reschedulable&&<a href={(focused?'#alicia/annonces?':'#annonces?')+new URLSearchParams({account:lot.account,reprogrammer:e.draft_id})}>Reprogrammer cette annonce</a>}
         {!focused&&['pending','working','dispatched'].includes(e.status)&&<a href={'#publication?tab=queue&account='+encodeURIComponent(lot.account)+'&draft='+encodeURIComponent(e.draft_id)}>Gérer la mise en ligne</a>}
         {!focused&&e.job_id&&<a href={'#publication?job='+e.job_id}>Gérer la publication</a>}
         {e.job?.status==='done'&&/^\d+$/.test(String(e.job.new_item_id))&&<a href={'https://www.vinted.fr/items/'+e.job.new_item_id} target="_blank" rel="noreferrer">Voir sur Vinted</a>}</div>

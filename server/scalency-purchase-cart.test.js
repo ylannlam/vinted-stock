@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
+import {scalencyPurchaseCart,cartStock} from '../src/lib/scalencyPurchaseCart.js'
 import {shopBoard} from './shop-board.js'
 
 const day='2026-11-26'
@@ -34,4 +34,31 @@ test('les références et liens SHEIN des ventes alimentent le panier même sans
   assert.equal(cart.groups[1].product,product)
   assert.equal(cart.groups[2].size,'')
   assert.ok(!cart.groups[2].product&&!cart.groups[2].search)
+})
+
+test('les ventes des jours précédents encore à commander restent au panier, marquées en retard',()=>{
+  const sales=[sale('today'),sale('old',[{...line,id:'o'}],{date:'2026-11-23T10:00:00Z'}),sale('next',[line],{date:'2026-11-27T10:00:00Z'}),
+    sale('bought',[{...line,state:'ordered'}],{date:'2026-11-20T10:00:00Z'}),sale('empty',[],{date:'2026-11-22T10:00:00Z'})]
+  const cart=scalencyPurchaseCart(sales,day)
+  assert.equal(cart.orders,2);assert.equal(cart.late,1);assert.equal(cart.units,2)
+  assert.deepEqual(cart.groups.map(g=>[g.quantity,g.since,g.late]),[[2,'2026-11-23',true]])
+  assert.deepEqual(cart.groups[0].entries.map(e=>[e.sale.id,e.line,e.day]),[['today','line','2026-11-26'],['old','o','2026-11-23']])
+  assert.deepEqual(cart.incomplete.map(s=>s.id),['empty'])
+  const only=scalencyPurchaseCart(sales,day,{only:true})
+  assert.equal(only.units,1);assert.equal(only.late,0);assert.equal(only.groups[0].late,false);assert.deepEqual(only.incomplete,[])
+})
+
+test('une pièce en stock couvre un exemplaire, le solde reste à acheter et une variante incomplète est à confirmer',()=>{
+  const piece=(id,article)=>({stock_id:id,physical:{emplacement:id},article:{sku:'SZ123',size:'XL',color:'noir',...article}})
+  const groups=[{key:'a',sku:'sz123',size:'XL',color:'noir',quantity:3},{key:'b',sku:'sz123',size:'XL',color:'',quantity:1},{key:'c',sku:'autre',size:'XL',color:'noir',quantity:1}]
+  const plan=cartStock(groups,[piece('p1'),piece('p2',{color:''}),piece('p3',{size:'S'}),piece('p4')])
+  assert.deepEqual(plan.get('a').pieces.map(x=>[x.piece.stock_id,x.sure]),[['p1',true],['p4',true],['p2',false]])
+  assert.deepEqual(plan.get('a').pieces[2].missing,['couleur'])
+  assert.deepEqual([plan.get('a').buy,plan.get('a').unsure],[1,1])
+  assert.deepEqual(plan.get('b'),{pieces:[],buy:1,unsure:0})
+  assert.deepEqual(plan.get('c'),{pieces:[],buy:1,unsure:0})
+  const single=cartStock([groups[0]],[piece('p1')]).get('a')
+  assert.equal(single.pieces.length,1);assert.equal(single.buy,2)
+  const unsure=cartStock([groups[1]],[piece('p1')]).get('b')
+  assert.deepEqual([unsure.pieces[0].sure,unsure.pieces[0].missing,unsure.buy,unsure.unsure],[false,['couleur'],1,1])
 })

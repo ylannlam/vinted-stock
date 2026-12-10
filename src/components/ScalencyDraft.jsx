@@ -8,7 +8,10 @@ import {listingColors,vintedCondition,withBioCondition,conditionForCatalog} from
 import ScalencyRelations from './ScalencyRelations'
 import {act,query} from '../lib/scalency'
 import {uploadListingGroups} from '../lib/listingPhotoUpload'
-import {uploadListingPhoto} from '../lib/api'
+import {listingStudioRequest,uploadListingPhoto} from '../lib/api'
+import {draftPrice,priceOriginLabel} from '../lib/library'
+import {movePhoto} from '../lib/photoOrder'
+import PhotoOrderControls from './PhotoOrderControls'
 import {emptyListing,validateListingPhoto,listingSizes,matchingSize} from '../lib/listingStudio'
 import {applyListingPresets} from '../lib/listingSettings'
 
@@ -27,7 +30,10 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
   const [date,setDate]=useState(''),[approved,setApproved]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[ready,setReady]=useState(!id)
   const [quick,setQuick]=useState(!id&&!detailed),[prepared,setPrepared]=useState(false),[review,setReview]=useState(false),[profiles,setProfiles]=useState([]),[owner,setOwner]=useState('')
   const [choosing,setChoosing]=useState(false)
-  const [source,setSource]=useState({piece:piece||null,product:product||null,label:''}),[savedState,setSavedState]=useState('draft')
+  const [source,setSource]=useState({piece:piece||null,product:product||null,label:'',manual:null}),[savedState,setSavedState]=useState('draft')
+  const [priceOrigin,setPriceOrigin]=useState(''),priceEdited=useRef(!!id)
+  // Vrai pendant la lecture du prix de grille de la taille choisie : on n'enregistre pas le prix de l'ancienne taille.
+  const [pricePending,setPricePending]=useState(false)
  const uid=useRef(id||crypto.randomUUID()),gate=useRef(false),localUrls=useRef([])
   const sizeOrigin=useRef('default'),accountChosen=useRef(false)
   const ownHealth=useAccountHealth(!sharedHealth)
@@ -54,7 +60,7 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;localUrls.current.forEach(URL.revokeObjectURL)}},[])
   useEffect(()=>{let live=true
     const apply=(row)=>{if(!live)return;setFields({...emptyListing(),...row.fields});setVersion(row.version);setPhotos(row.photos.map((p,i)=>({...p,url:row.urls[i]})));setReady(true);setSavedState(row.state);setSource({piece:row.stock_item_id,product:row.catalog_product_id,label:''})}
-    if(!id&&(piece||product||sku)){setReady(false);query('draft-source',{...(piece?{piece}:{}),...(product?{product}:{}),...(sku?{sku}:{})}).then(r=>{if(!live)return;setSource({piece:r.stock?.id||null,product:r.product?.id||null,label:[r.product?.title,r.stock?.emplacement].filter(Boolean).join(' · ')});if(r.stock?.size&&sizeOrigin.current!=='manual')sizeOrigin.current='stock';setFields(f=>({...f,sku:sku||r.product?.supplier_sku||'',size_text:sizeOrigin.current==='stock'&&r.stock?.size?r.stock.size:f.size_text,price:r.product?.sale_price==null?'':String(r.product.sale_price)}));setReady(true)}).catch(e=>{if(live)setError(e.message)})}
+    if(!id&&(piece||product||sku)){setReady(false);query('draft-source',{...(piece?{piece}:{}),...(product?{product}:{}),...(sku?{sku}:{})}).then(r=>{if(!live)return;setSource({piece:r.stock?.id||null,product:r.product?.id||null,label:[r.product?.title,r.stock?.emplacement].filter(Boolean).join(' · '),manual:r.product?.sale_price??null});if(r.stock?.size&&sizeOrigin.current!=='manual')sizeOrigin.current='stock';setFields(f=>({...f,sku:sku||r.product?.supplier_sku||'',size_text:sizeOrigin.current==='stock'&&r.stock?.size?r.stock.size:f.size_text}));setReady(true)}).catch(e=>{if(live)setError(e.message)})}
     if(id)query('draft',{id}).then(apply).catch(e=>live&&setError(e.message))
     query('quick-profiles').then(r=>{
       if(!live)return
@@ -78,6 +84,19 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
     }).catch(e=>live&&setError(e.message))
     return()=>{live=false}
   },[fields.catalog_id,savedState])
+  // Nouvelle annonce : prix manuel de la fiche, sinon prix de grille de la taille choisie, jamais par-dessus une saisie.
+  useEffect(()=>{
+    if(id||!ready||priceEdited.current||!source.product){setPricePending(false);return}
+    const apply=next=>{setPricePending(false);if(!next||priceEdited.current)return;setPriceOrigin(next.origin);setFields(f=>f.price===next.price?f:{...f,price:next.price})}
+    if(source.manual!=null){apply(draftPrice({manual:source.manual}));return}
+    if(!fields.sku){apply(draftPrice({}));return}
+    let live=true
+    setPricePending(true)
+    const timer=setTimeout(()=>listingStudioRequest('POST',{action:'shein',sku:fields.sku,...(fields.size_text?{size:fields.size_text}:{})})
+      .then(r=>{if(live)apply(draftPrice({grid:r?.status==='found'&&r.product?.id===source.product?r.sale_price:null}))})
+      .catch(()=>{if(live)apply(draftPrice({}))}),300)
+    return()=>{live=false;clearTimeout(timer)}
+  },[id,ready,source.product,source.manual,fields.sku,fields.size_text])
   const edit=(key,value)=>{
     if(key==='size_text')sizeOrigin.current='manual'
     setFields(f=>{
@@ -89,6 +108,8 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
   }
   async function run(fn){if(gate.current)return;gate.current=true;setBusy(true);setError('');try{await fn()}catch(e){setError(e.message)}finally{gate.current=false;setBusy(false)}}
   async function save(reviewForBatch=false){
+    // Every action that saves goes through here: never the price of the previous size.
+    if(pricePending&&!priceEdited.current)throw Error('Le prix de la taille choisie est en cours de lecture. Réessaie dans un instant.')
     const values=quick&&selectedBrand?{...fields,brand_title:selectedBrand,brand_id:null}:fields
     const r=await act(reviewForBatch?'save-review':'save',{id:uid.current,version,fields:values,piece:source.piece,product:source.product,photos:photos.map(({url,...p})=>p)})
     setVersion(r.version);if(reviewForBatch)onReviewed?.(r);return r.version
@@ -108,6 +129,7 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
       setPhotos(old=>[...old,...next])
     },()=>mounted.current)
   }
+  function reorder(next){setPhotos(next);setApproved(false);setPrepared(false)}
   function selectAccount(account){
     accountChosen.current=true
     setFields(f=>({...f,account_id:account,...(quick?{brand_id:null,brand_title:''}:{})}));setPrepared(false);setApproved(false);setMessage('')
@@ -135,7 +157,9 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
     {!focused&&!quick&&savedState==='draft'&&<div className="sc-tools"><button onClick={()=>setChoosing(v=>!v)}>{choosing?'Fermer la sélection':source.piece?'Changer de pièce':'Choisir une pièce du stock'}</button>{source.piece&&<button onClick={()=>{setSource(s=>({...s,piece:null,label:''}));setApproved(false)}}>Détacher la pièce</button>}</div>}
     {choosing&&<ChoosePiece busy={busy} onChoose={pieceId=>run(async()=>{
       const r=await query('draft-source',{piece:pieceId})
-      setSource({piece:r.stock.id,product:r.product?.id||null,label:[r.product?.title,r.stock.emplacement,r.stock.size].filter(Boolean).join(' · ')})
+      setSource({piece:r.stock.id,product:r.product?.id||null,label:[r.product?.title,r.stock.emplacement,r.stock.size].filter(Boolean).join(' · '),manual:r.product?.sale_price??null})
+      // An automatic price belonged to the previous piece; a price typed by hand is kept.
+      if(!priceEdited.current){setPriceOrigin('');setFields(f=>({...f,price:''}))}
       sizeOrigin.current=r.stock.size?'stock':'default'
       const size=r.stock.size||defaultSize
       setFields(f=>({...f,sku:r.product?.supplier_sku||'',size_text:size,size_id:matchingSize(size,options)||null,price:f.price||String(r.product?.sale_price??'')}))
@@ -143,12 +167,13 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
     })}/>}<div className="sc-fields">
 
       <Field label="SKU (facultatif)"><input value={fields.sku} onChange={e=>{setPrepared(false);edit('sku',e.target.value)}}/></Field>
-      <Field label="Prix (€)"><input type="number" min=".01" step=".01" value={fields.price} onChange={e=>edit('price',e.target.value)}/></Field>
+      <Field label="Prix (€)"><input type="number" min=".01" step=".01" value={fields.price} onChange={e=>{priceEdited.current=true;setPriceOrigin('');edit('price',e.target.value)}}/>{pricePending&&!priceEdited.current?<small className="sc-muted">Prix de la taille choisie en cours de lecture…</small>:priceOrigin&&<small className="sc-muted">{priceOriginLabel(priceOrigin)}</small>}</Field>
       {<Field label="Taille sur l’étiquette"><input value={fields.size_text} onChange={e=>{edit('size_text',e.target.value);const m=matchingSize(e.target.value,options);edit('size_id',m||null)}}/></Field>}
     </div><Field label="Photos, dans l’ordre de publication"><input type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={e=>{const files=[...e.target.files];e.target.value='';setPrepared(false);run(()=>upload(files))}}/></Field>
-    <div className="sc-photos">{photos.map((p,i)=><div key={p.path}><img src={p.url} alt={'Photo '+(i+1)}/><button onClick={()=>{setPhotos(photos.filter(x=>x.path!==p.path));setApproved(false);setPrepared(false)}}>Retirer</button></div>)}</div>
+    <div className="sc-photos">{photos.map((p,i)=><div key={p.path}><img src={p.url} alt={'Photo '+(i+1)}/>{i===0&&<small className="sc-muted">Couverture</small>}
+      <PhotoOrderControls className="sc-photo-actions" index={i} count={photos.length} onMove={to=>reorder(movePhoto(photos,i,to))} onRemove={()=>reorder(photos.filter(x=>x.path!==p.path))}/></div>)}</div>
     {quickEditable&&<div className="sc-quick-submit"><p>Petit colis · {fields.account_id&&selectedBrand?'Publication sur '+(profiles.find(a=>a.id===fields.account_id)?.login||'ce compte'):'Choisis le compte et sa marque'}</p>
-      <button className="sc-primary" disabled={!selectedBrand||!(Number(fields.price)>0)||!photos.length} onClick={()=>run(async()=>{try{await quickSend()}catch(e){setMessage('Le brouillon est conservé.');setReview(true);throw e}})}>{busy?'Préparation en cours…':'Remplir'}</button>
+      <button className="sc-primary" disabled={!selectedBrand||!(Number(fields.price)>0)||!photos.length||(pricePending&&!priceEdited.current)} onClick={()=>run(async()=>{try{await quickSend()}catch(e){setMessage('Le brouillon est conservé.');setReview(true);throw e}})}>{busy?'Préparation en cours…':'Remplir'}</button>
       <button onClick={()=>setReview(v=>!v)}>{review?'Masquer les détails':'Afficher les détails'}</button></div>}
     {(!quick||review)&&<><div className="sc-tools">{!quick&&<button onClick={()=>run(async()=>{const v=await save();const r=await act('generate',{id:uid.current,version:v});edit('title',r.title);edit('description',r.description);setMessage('Texte préparé. Tu peux le relire et le modifier.')})}>Rédiger le titre et la bio</button>}</div>
     <Field label="Titre"><input maxLength={100} value={fields.title} onChange={e=>edit('title',e.target.value)}/></Field>

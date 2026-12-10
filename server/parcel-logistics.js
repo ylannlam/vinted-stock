@@ -15,6 +15,7 @@ function checked({data,error}){
   if(messages[error.message])throw new AppError(messages[error.message],409)
   if(['P0002','P0003','23505','40P01','40001'].includes(error.code))throw new AppError('La commande ou la pièce a changé. Actualise la liste.',409)
   if(['22007','22008','22P02','23514'].includes(error.code))throw new AppError('Vérifie les valeurs saisies.')
+  if(error.code==='PGRST202')throw new AppError('Cette action attend la mise à jour de la base de données. Réessaie après son application.',503)
   throw error
 }
 const fields='stock_id,supplier_line,unit_no,tracking,delivered_on,eligible,return_by,return_stage,account,sale,sale_line,revision,physical:items!inner(id,status,size,emplacement,deleted_at),article:shein_order_items!inner(id,order_ref,sku,title,size,color,photo,quantity,status_text,return_observation)'
@@ -62,7 +63,13 @@ export async function parcelLogistics(req,res,{db,user}){
     return res.json({pieces,orders,associated,choices:Object.fromEntries(choices),linked:Object.fromEntries(linked),today:purchaseDay()})
   }
   const {op,...params}=req.body||{}
-  if(req.method!=='POST'||!['receive','assign','send','terms','requested','deposited','refunded'].includes(op))throw new AppError('Action inconnue.')
+  if(req.method!=='POST'||!['receive','assign','send','terms','requested','deposited','refunded','cancel_return'].includes(op))throw new AppError('Action inconnue.')
+  // Demande de retour cliquée par erreur : la base remet la pièce en stock seulement si elle est encore « demandée » à cette révision.
+  if(op==='cancel_return'){
+    const revision=Number(params.revision)
+    if(typeof params.id!=='string'||!/^[0-9a-f-]{36}$/i.test(params.id)||!Number.isSafeInteger(revision))throw new AppError('La pièce a changé. Actualise la liste.',409)
+    return res.json({id:checked(await db.rpc('shein_cancel_return_request',{p_id:params.id,p_revision:revision}))})
+  }
   if(op==='receive'){
     const orders=await lookup(db,params.tracking)
     const order=orders.find(o=>o.articles.some(i=>i.id===params.supplier_line))

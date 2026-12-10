@@ -40,22 +40,26 @@ function SalePrice({product,pricing,isAdmin,busy,onMeta}) {
 }
 
 export function CategorySelect({product,isAdmin,busy,onMeta}) {
-  const current=productCategory(product)
+  const current=productCategory(product),detected=productCategory({...product,category:null})
   if(!isAdmin)return <span className="library-category">{categoryLabel(current)}</span>
-  return <select aria-label="Catégorie" className="library-category" disabled={busy} value={current}
-    onChange={e=>onMeta({product_id:product.id,category:e.target.value,sale_price:product.sale_price??null})}>
-    {CATEGORIES.map(([k,label])=><option key={k} value={k}>{label}{!product.category&&k===current?' (auto)':''}</option>)}
+  // "Automatique" gives the choice back to detection. A dress follows the dress price rules in the allocation.
+  return <select aria-label="Catégorie" className="library-category" disabled={busy} value={product.category?current:''}
+    title="La catégorie Robe applique le plafond d’achat des robes à la répartition et à la publication."
+    onChange={e=>onMeta({product_id:product.id,category:e.target.value||null,sale_price:product.sale_price??null})}>
+    <option value="">{categoryLabel(detected)} (automatique)</option>
+    {CATEGORIES.map(([k,label])=><option key={k} value={k}>{label}</option>)}
   </select>
 }
 
 // Carte d'un produit Shein (vendu ou ajouté).
-export function LibraryCard({product,sales=0,skus=[],pricing,isAdmin,busy,onDetails,onMeta,onCreateListing}) {
+export function LibraryCard({product,sales=0,skus=[],pricing,isAdmin,busy,onDetails,onMeta,onCreateListing,selected,onSelect}) {
   const delta=observationChange(product),photos=Array.isArray(product.photos)?product.photos:[]
   const sku=product.supplier_sku||skus[0]||''
   const pending=['queued','running'].includes(product.collection_status)
-  return <article className="catalog-card">
+  return <article className="catalog-card" style={selected?{outline:'2px solid #0f766e',outlineOffset:'-2px'}:undefined}>
     <ArticlePhotos photos={[product.photo_url,...photos]} title={product.title} onOpen={()=>onDetails(product)} badge={pending?'Récupération…':['blocked','failed'].includes(product.collection_status)?'À vérifier':undefined}/>
     <div className="catalog-card-body">
+      {onSelect&&<label className="text-xs font-semibold text-teal-800 flex items-center gap-2"><input type="checkbox" checked={!!selected} onChange={e=>onSelect(product.id,e.target.checked)}/> Sélectionner pour la répartition</label>}
       <div className="catalog-card-meta"><CategorySelect product={product} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/><span>{sales?`${sales} vente${sales>1?'s':''}`:product.sold?'Vendu':'Jamais vendu'}</span></div>
       <button className="article-title-button" onClick={()=>onDetails(product)}><h2 className="article-title">{product.title||'Article Shein'}</h2></button>
       <div className="catalog-price-row library-prices">

@@ -14,6 +14,7 @@ import ScalencyQuickAccount from './ScalencyQuickAccount'
 import PublicationAccountPicker from './PublicationAccountPicker'
 import LotWindowPlanner from './LotWindowPlanner'
 import {scalencyQueueUrl} from '../lib/lotTransfer'
+import {accountReadySummary,lotAcceptedMessage,lotBeforeSendMessage,pageReadyLabel} from '../lib/batchSelection'
 import './ScalencyBatchStudio.css'
 
 const labels={draft:'Brouillon',running:'Remplissage…',catalog:'Catégorie Vinted en attente',ready:'Prête à relire',review:'À compléter',error:'À reprendre'}
@@ -96,13 +97,18 @@ export default function ScalencyBatchStudio({params,focused=false}){
   const [discarding,setDiscarding]=useState(null)
   const [scheduled,setScheduled]=useState(false)
   const [quickEdit,setQuickEdit]=useState(''),[duplicates,setDuplicates]=useState({}),[duplicateCheck,setDuplicateCheck]=useState('')
-  const [transfers,setTransfers]=useState([])
+  const [transfers,setTransfers]=useState([]),[allReady,setAllReady]=useState(null)
   const [editor,setEditor]=useState(params.draft||(params.piece||params.product||params.sku?'new':''))
   const lock=useRef(false),active=useRef(true),userPicked=useRef(false),pending=useRef(new Set())
   const returnToReview=useRef(false),openedPlanning=useRef(false)
   const health=useAccountHealth()
   const excluded=excludedPublicationAccount(health,requestedAccount)
   const account=health.report&&!health.error&&!excluded?requestedAccount:''
+  // A late answer for a previous account is ignored.
+  const accountNow=useRef(account);accountNow.current=account
+  // Each read gets a number; a change of account invalidates every read in flight (A → B → A included).
+  const readyRead=useRef(0),seenAccount=useRef(account)
+  if(seenAccount.current!==account){seenAccount.current=account;readyRead.current++}
   const [snapshot,setData]=useCachedState(query,JSON.stringify(['studio-drafts',account,page]),null)
   const data=health.report||health.error?snapshot:null
   const availableProfiles=publicationProfiles(profiles,health)
@@ -147,18 +153,21 @@ export default function ScalencyBatchStudio({params,focused=false}){
     return()=>{live=false}
   },[account,page,revision,!!requestedAccount||loadedProfiles!==null||!!profileError,!!health.report,!!health.error])
   useEffect(()=>{
-    if(params.programmer!=='1'||openedPlanning.current||!account||account!==params.account||!login||blocked)return
+    // Planning : toutes les prêtes du compte. Suivi des lots : une annonce à reprogrammer (reprogrammer=id du brouillon).
+    const again=params.reprogrammer
+    if(params.programmer!=='1'&&!again||openedPlanning.current||!account||account!==params.account||!login||blocked)return
     let live=true
-    query('batch-drafts',{account,ready:'1',page:0}).then(result=>{
+    query('batch-drafts',{account,ready:'1',page:0,...(again?{draft:again}:{})}).then(result=>{
       if(!live)return
       openedPlanning.current=true
-      if(!result.rows.length){setNotice('Aucun brouillon prêt à programmer sur ce compte.');return}
+      if(!result.rows.length){setNotice(again?'Cette annonce n’est plus prête à programmer. Ouvre sa fiche pour la vérifier.':'Aucun brouillon prêt à programmer sur ce compte.');return}
       setSelected(Object.fromEntries(result.rows.map(row=>[row.id,row])))
       setScheduled(true);setReview(true)
-      if(result.total>result.rows.length)setNotice('Les 100 premiers brouillons prêts sont sélectionnés pour ce lot.')
+      if(again)setNotice('Choisis un nouveau créneau pour cette annonce.')
+      else if(result.total>result.rows.length)setNotice('Les 100 premiers brouillons prêts sont sélectionnés pour ce lot.')
     }).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
-  },[account,params.account,params.programmer,login?.id,blocked,revision])
+  },[account,params.account,params.programmer,params.reprogrammer,login?.id,blocked,revision])
   const inProgress=!!Object.keys(local).length||data?.rows.some(r=>stage(r)==='running')
   useEffect(()=>{
     const tick=()=>{if(document.visibilityState==='visible')reload()}
@@ -169,7 +178,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
   function updateProfile(id,changes){setProfiles(rows=>rows.map(a=>a.id===id?{...a,...changes}:a))}
   const choose=useCallback(id=>{
     setScheduled(false)
-    userPicked.current=true;setAccount(id);setSelected({});setReview(false);setPage(0);setNotice('')
+    userPicked.current=true;setAccount(id);setSelected({});setReview(false);setPage(0);setNotice('');setAllReady(null)
     if(owner)try{localStorage.setItem('scalency-last-account:'+owner,id)}catch{}
   },[owner])
   useEffect(()=>{
@@ -268,7 +277,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
       const result=await act('accept-lot',{account,entries:entries.map(({id,version})=>({id,version})),...(windowPlan?{window:windowPlan}:{})})
       const submitted=new Set(entries.map(row=>row.id))
       setSelected(prev=>Object.fromEntries(Object.entries(prev).filter(([id])=>!submitted.has(id))));setReview(false);setScheduled(false)
-      setNotice({lotId:result.id,text:'Lot enregistré. Transmission à Scalency en cours…'})
+      setNotice({lotId:result.id,text:lotAcceptedMessage})
 
     }catch(e){setError(e.message)}
     finally{lock.current=false;setSending(false);reload();cadence.refresh()}
@@ -314,15 +323,19 @@ export default function ScalencyBatchStudio({params,focused=false}){
         <p role="status">{blocked||(!quota||cadence.error?'Vérification du plafond…':quota.remaining+' place(s) disponible(s) aujourd’hui.')}</p>
         {!blocked&&quota&&!cadence.error&&toQueue.length<chosen.length&&<p>Les {toQueue.length} premières fiches du récapitulatif peuvent partir. Les {chosen.length-toQueue.length} autres restent en brouillon.</p>}
         <button className="sc-primary" disabled={!!blocked||sending||!toQueue.length||!!quickEdit||duplicateCheck==='Vérification des doublons…'} onClick={()=>submit(toQueue)}>{sending?'Enregistrement…':'Mettre dans la file ('+toQueue.length+')'}</button>
-        <p className="bs-meta">Garde cet onglet ouvert jusqu’à la confirmation de réception par Scalency.</p></>}
+        <p className="bs-meta">{lotBeforeSendMessage}</p></>}
         <button className="bs-link" disabled={sending||!!quickEdit} onClick={()=>setReview(false)}>Retour à la sélection</button></>:
-        <><div className="bs-actions"><button disabled={!ready.length} onClick={()=>setSelected(prev=>({...prev,...Object.fromEntries(ready.map(r=>[r.id,r]))}))}>Sélectionner les prêtes</button>
+        <><div className="bs-actions"><button disabled={!ready.length} onClick={()=>setSelected(prev=>({...prev,...Object.fromEntries(ready.map(r=>[r.id,r]))}))}>{pageReadyLabel(ready.length)}</button>
+        <button disabled={!account||allReady?.account===account} onClick={()=>{const n=++readyRead.current;query('batch-drafts',{account,ready:'1',page:0}).then(r=>{if(readyRead.current===n)setAllReady({account,rows:r.rows,total:r.total})}).catch(e=>{if(readyRead.current===n)setError(e.message)})}}>Toutes les prêtes du compte</button>
         <button className="sc-primary" disabled={!!blocked||(!chosen.length&&!ready.length)} onClick={()=>{
           if(!chosen.length)setSelected(Object.fromEntries(ready.map(r=>[r.id,r])))
           setScheduled(true);setReview(true)
         }}>{chosen.length?'Programmer la sélection ('+chosen.length+')':'Programmer les prêtes ('+ready.length+')'}</button>
         <button disabled={!chosen.length} onClick={()=>{setScheduled(false);setReview(true)}}>{selection.length===chosen.length?'Relire la sélection':'Relire les prêtes'} ({chosen.length})</button>
         {selection.length>0&&<button type="button" className="bs-link bs-danger" onClick={()=>setDiscarding(selection)}>Supprimer la sélection ({selection.length})</button>}</div>
+        {allReady?.account===account&&<div className="bs-notice" role="status"><p>{accountReadySummary({total:allReady.total,count:allReady.rows.length,remaining:quota&&!cadence.error?quota.remaining:null})}</p>
+          <div className="bs-actions">{allReady.rows.length>0&&<button className="sc-primary" onClick={()=>{setSelected(Object.fromEntries(allReady.rows.map(r=>[r.id,r])));setAllReady(null)}}>Sélectionner ces {allReady.rows.length} prêtes</button>}
+          <button className="bs-link" onClick={()=>setAllReady(null)}>{allReady.rows.length?'Annuler':'Fermer'}</button></div></div>}
         {intake.map(t=><article key={t.id} className="bs-row"><div className="bs-row-body"><h3>{t.fields.sku||'Annonce en préparation'}</h3>
           <p className="bs-meta">{t.fields.size_text} · {formatMoney(t.fields.price)}</p>
           <span className={'bs-badge '+(t.stage==='error'?'error':'running')}>{transferLabels[t.stage]}</span>

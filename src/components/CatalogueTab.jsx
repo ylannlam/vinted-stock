@@ -93,7 +93,10 @@ function SkuRow({group,data,isAdmin,busy,onLink,onHistory}) {
 }
 
 export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequest,collectorRequest=defaultCollectorRequest,collectorBridge,onPreparePhoto,onCreateListing}) {
-  const [goalsOpen,setGoalsOpen]=useState(false)
+  const [goalsOpen,setGoalsOpen]=useState(false),[selection,setSelection]=useState([])
+  const goalsRef=useRef(null)
+  const select=(id,on)=>setSelection(old=>on?(old.includes(id)?old:[...old,id].slice(0,500)):old.filter(x=>x!==id))
+  function distributeSelection(){setGoalsOpen(true);requestAnimationFrame(()=>goalsRef.current?.scrollIntoView({behavior:'smooth',block:'start'}))}
   const [data,setData]=useCachedState(request,'manual-supplier-catalog',{products:[],items:[],links:[],sales:[],posted:[],pricing:null,library_ready:false}), [tab,setTab]=useState('added')
   const [filtersOpen,setFiltersOpen]=useState(false)
   const [category,setCategory]=useState('all'),[pricingOpen,setPricingOpen]=useState(false)
@@ -244,11 +247,15 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   // Sans la migration de la bibliothèque, tous les produits sont des produits vendus.
   const isSold=p=>!data.library_ready||p.sold
   const sectionProducts=data.products.filter(p=>tab!=='sold'||isSold(p))
-  const categoryCounts=(tab==='posted'?postedGroups.map(g=>g.product||{title:g.title}):sectionProducts).reduce((a,p)=>{const c=productCategory(p);a[c]=(a[c]||0)+1;return a},{})
+  // Same view and filter as the list, before the category: each chip announces what it will show.
+  const matchesFilter=p=>filter==='all'||filter==='review'&&(isStale(p)||missingProductFields(p).length>0||['blocked','failed'].includes(p.collection_status)||(p.price_scope!=='product'&&p.availability==='unknown'))||filter==='up'&&observationChange(p)?.amount>0||filter==='down'&&observationChange(p)?.amount<0||filter==='best'&&hot.has(p.id)
+  const inView=p=>(tab!=='fluctuations'||!!observationChange(p)?.amount)&&matchesFilter(p)
+  const matchesTerm=p=>!term||`${p.title} ${p.supplier_sku||''} ${p.supplier_id} ${data.links.filter(l=>l.product_id===p.id).map(l=>l.sku).join(' ')}`.toLowerCase().includes(term)
+  const categoryCounts=(tab==='posted'?postedGroups.filter(g=>!term||`${g.title} ${g.sku} ${g.accounts.join(' ')}`.toLowerCase().includes(term)).map(g=>g.product||{title:g.title})
+    :sectionProducts.filter(p=>matchesTerm(p)&&inView(p))).reduce((a,p)=>{const c=productCategory(p);a[c]=(a[c]||0)+1;return a},{})
   const inCategory=p=>category==='all'||productCategory(p)===category
   const visiblePosted=postedGroups.filter(g=>inCategory(g.product||{title:g.title})&&`${g.title} ${g.sku} ${g.accounts.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase()))
-  const visibleProducts=sectionProducts.filter(p=>inCategory(p)&&(tab!=='fluctuations'||!!observationChange(p)?.amount)&&`${p.title} ${p.supplier_sku||''} ${p.supplier_id} ${data.links.filter(l=>l.product_id===p.id).map(l=>l.sku).join(' ')}`.toLowerCase().includes(term) &&
-    (filter==='all'||filter==='review'&&(isStale(p)||missingProductFields(p).length>0||['blocked','failed'].includes(p.collection_status)||(p.price_scope!=='product'&&p.availability==='unknown'))||filter==='up'&&observationChange(p)?.amount>0||filter==='down'&&observationChange(p)?.amount<0||filter==='best'&&hot.has(p.id)))
+  const visibleProducts=sectionProducts.filter(p=>inCategory(p)&&matchesTerm(p)&&inView(p))
   const visibleGroups=groups.filter(g=>`${g.sku} ${g.items.map(i=>i.title).join(' ')}`.toLowerCase().includes(term))
   const visible=productView?visibleProducts:tab==='posted'?visiblePosted:visibleGroups
   const pages=Math.max(1,Math.ceil(visible.length/20)),currentPage=Math.min(page,pages-1)
@@ -270,7 +277,11 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     {isAdmin&&<AddReferencesPanel busy={adding} onAdd={addReferences}/>}
     <details className="rounded-2xl border border-slate-200 bg-white [&[open]>summary]:border-b"><summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-teal-800">Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
-    {isAdmin&&<details className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition du jour</summary>{goalsOpen&&<PreparationGoals/>}</details>}
+    {isAdmin&&<details ref={goalsRef} open={goalsOpen} className="rounded-xl border bg-white p-4" onToggle={e=>{if(e.target===e.currentTarget)setGoalsOpen(e.currentTarget.open)}}><summary className="cursor-pointer font-semibold">Répartition du jour{selection.length>0&&' · '+selection.length+' article'+(selection.length>1?'s':'')+' sélectionné'+(selection.length>1?'s':'')}</summary>{goalsOpen&&<PreparationGoals selection={selection} onClearSelection={()=>setSelection([])}/>}</details>}
+    {isAdmin&&selection.length>0&&!goalsOpen&&<div role="status" className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900 shadow">
+      <strong>{selection.length} article{selection.length>1?'s':''} sélectionné{selection.length>1?'s':''}</strong>
+      <button type="button" className={primary} onClick={distributeSelection}>Répartir la sélection</button>
+      <button type="button" className="underline" onClick={()=>setSelection([])}>Vider la sélection</button></div>}
     {filtersOpen&&<AllocationFilters request={request} close={()=>setFiltersOpen(false)} onSaved={()=>{setFiltersOpen(false);setNotice('Filtres de répartition enregistrés.')}}/>}
     {pricingOpen&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPricingOpen(false)}/>}
     {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
@@ -286,13 +297,13 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
       {tab==='collector'&&<CollectionManager isAdmin={isAdmin} full request={collectorRequest} bridge={collectorBridge} onCollected={()=>run(load)}/>}
       <TrackingPeriod period={data.tracking}/>
     </section>}
-    <nav aria-label="Vues des produits" className="workspace-view-tabs">{[['added','Mon catalogue · '+data.products.length],['sold','Vendus · '+data.products.filter(isSold).length],['posted','Postés · '+postedGroups.length],['fluctuations','Fluctuations'],['bestsellers','Meilleures ventes']].map(([key,label])=><button key={key} onClick={()=>{setTab(key);setSearch('');setFilter('all');setCategory('all')}} aria-pressed={tab===key} className={'whitespace-nowrap px-3 py-3 text-sm border-b-2 '+(tab===key?'border-teal-700 text-teal-800 font-semibold':'border-transparent text-slate-500')}>{label}</button>)}</nav>
+    <nav aria-label="Vues des produits" className="workspace-view-tabs">{[['added','Mon catalogue · '+data.products.length],['sold','Vendus · '+data.products.filter(isSold).length],['posted','Postés · '+postedGroups.length],['fluctuations','Fluctuations'],['bestsellers','Meilleures ventes']].map(([key,label])=><button key={key} onClick={()=>{setTab(key);setFilter('all');setCategory('all');setPage(0)}} aria-pressed={tab===key} className={'whitespace-nowrap px-3 py-3 text-sm border-b-2 '+(tab===key?'border-teal-700 text-teal-800 font-semibold':'border-transparent text-slate-500')}>{label}</button>)}</nav>
     {tab!=='collector'&&<>
       <div className="workspace-search-row"><input aria-label="Rechercher un produit Shein" value={search} onChange={e=>setSearch(e.target.value)} className={`${input} flex-1 min-w-48`} placeholder="Rechercher un produit ou un SKU…"/>{(productView||tab==='posted')&&<CategoryChips value={category} onChange={setCategory} counts={categoryCounts}/>}{productView&&<select aria-label="Filtrer les produits" value={filter} onChange={e=>setFilter(e.target.value)} className={`${input} sm:!w-auto`}><option value="all">Tous les produits</option><option value="review">À vérifier</option><option value="up">Prix en hausse</option><option value="down">Prix en baisse</option><option value="best">Best-sellers du moment ({hot.size})</option></select>}</div>
       {tab==='fluctuations'&&<p className="text-sm text-gray-500">Variation entre deux prix de même portée et de même couleur. Les prix de fiche et ceux d’une taille précise restent comparés séparément.</p>}
       {tab==='sku'&&<p className="text-sm text-gray-500">Chaque SKU vendu est recherché automatiquement sur Shein. {withoutSku>0&&`${withoutSku} ventes n’ont pas encore de SKU. Renseigne-le dans Mes ventes : la recherche démarrera dès l’enregistrement.`}</p>}
       {productView?<>
-        <div className="article-grid catalog-grid">{visibleProducts.slice(currentPage*20,(currentPage+1)*20).map(p=>{const skus=productSkus(p);return <LibraryCard key={p.id} product={p} skus={data.links.filter(l=>l.product_id===p.id).map(l=>l.sku)} sales={(data.sales||[]).filter(s=>skus.includes(String(s.sku).toLowerCase())).reduce((n,s)=>n+Number(s.quantity),0)} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onMeta={saveMeta} onCreateListing={isAdmin?onCreateListing:undefined}/>})}</div>
+        <div className="article-grid catalog-grid">{visibleProducts.slice(currentPage*20,(currentPage+1)*20).map(p=>{const skus=productSkus(p);return <LibraryCard key={p.id} product={p} skus={data.links.filter(l=>l.product_id===p.id).map(l=>l.sku)} sales={(data.sales||[]).filter(s=>skus.includes(String(s.sku).toLowerCase())).reduce((n,s)=>n+Number(s.quantity),0)} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onMeta={saveMeta} onCreateListing={isAdmin?onCreateListing:undefined} selected={selection.includes(p.id)} onSelect={isAdmin?select:undefined}/>})}</div>
         {!visibleProducts.length&&<div className="workspace-empty" role="status"><span className="workspace-empty-symbol" aria-hidden="true">◇</span><h2>{busy?'Chargement des produits…':term||filter!=='all'||category!=='all'?'Aucun produit trouvé':tab==='fluctuations'?'Aucune variation pour le moment':tab==='added'?'Ton catalogue est vide':'Tes produits, en images'}</h2><p>{term||filter!=='all'||category!=='all'?'Essaie un autre mot-clé, une autre catégorie ou un autre filtre.':tab==='fluctuations'?'Les variations apparaîtront après deux relevés de prix comparables.':tab==='added'?'Ajoute des SKU ou des liens Shein : ils apparaîtront ici avec leurs photos, mesures et prix.':'Les photos, les tailles et le prix Shein apparaîtront ici après la récupération des produits vendus.'}</p></div>}
       </>:tab==='posted'?<>
         <div className="article-grid catalog-grid">{visiblePosted.slice(currentPage*20,(currentPage+1)*20).map(g=><PostedCard key={g.key} group={g} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onMeta={saveMeta} onCollect={g=>addReferences(g.sku,true).catch(()=>{})} onCreateListing={isAdmin?onCreateListing:undefined}/>)}</div>

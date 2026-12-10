@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {distribute,allocatePreparations,allocationPool,dailyGoals,distributeToday} from './preparation-allocation.js'
+import {distribute,allocatePreparations,allocationPool,allocationScope,dailyGoals,distributeToday,previewToday} from './preparation-allocation.js'
 import {replacementId} from './preparation-eligibility.js'
-import {clearPreparations,preparationList} from './shein-preparations.js'
+import {clearPreparations,preparationList,removePreparation} from './shein-preparations.js'
 import {variantForSize,measuresForSize} from '../src/lib/library.js'
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 
@@ -78,6 +78,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      if(method==='PATCH'){settings.set(key,{id:key,value:body.value});return new Response(null,{status:204})}
      if(key)return response(settings.get(key)||null)
      if(q.get('id')?.startsWith('in.'))return response([...settings.values()].filter(r=>inside('id').includes(r.id)))
+     if(q.get('id')?.includes('allocation-rejected:'))return response([...settings.values()].filter(r=>r.id.startsWith('allocation-rejected:')))
      if(q.get('id')?.includes('listing-size:'))return response([{id:'listing-size:'+account,value:{size:'L'}}])
      if(q.get('id')?.includes('supplier-catalog-entry:'))return response([...members].map(v=>({id:'supplier-catalog-entry:product:'+v})))
      if(q.get('id')?.includes('shein-allocation:'))return response([...settings.values()].filter(r=>q.has('value->>day')?r.value.day===eq('value->>day'):r.value.status==='pending'))
@@ -151,20 +152,23 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  const batch=await preparationList(db,account,0,'pending',null,partial.lot)
  assert.deepEqual(batch.rows.map(r=>r.sku).sort(),['SZ4','SZ5'])
  assert.equal(batch.order.pending,2);assert.deepEqual(batch.waitingLots,[])
+ assert.deepEqual([batch.order.requested,batch.order.found,batch.order.missing],[5,2,3])
  assert.equal((await preparationList(db,'autre',0,'pending',null,partial.lot)).order,null)
  const after=(await dailyGoals(db)).accounts[0]
- assert.equal(after.waiting,0);assert.equal(after.needed,3)
+ assert.equal(after.shortage[0].missing,3);assert.equal(after.shortage[0].lot,partial.lot);assert.equal(after.needed,3)
  assert.notEqual(after.request_id,card.request_id)
  products[1].sizes[0].price=29
  products[1].last_checked_at='2001-01-01'
  assert.equal((await preparationList(db,account)).total,4)
  assert.equal((await dailyGoals(db)).accounts[0].needed,3)
- for(let n=6;n<=25;n++){const p=makeProduct(n);p.last_checked_at='2001-01-01';p.color=null;p.sizes=[];products.push(p);members.add(String(n))}
+ // Sheets without any size read are refused at allocation (publication would refuse them after the photos).
+ for(let n=6;n<=25;n++){const p=makeProduct(n);p.last_checked_at='2001-01-01';p.color=null;if(n>8)p.sizes=[];products.push(p);members.add(String(n))}
  await allocatePreparations(db,null,null)
  assert.equal(tasks.size,4)
  const extra={day:plan.day,accounts:[{account,request_id:after.request_id}]}
  const [click1,click2]=await Promise.all([distributeToday(db,owner,extra),distributeToday(db,owner,extra)])
  assert.equal(click1[0].assigned,3);assert.equal(click2[0].assigned,3);assert.equal(tasks.size,7)
+ assert.equal(click1[0].skipped.unverified,17)
  assert.ok([...tasks.values()].every(t=>t.size_label==='L'))
  assert.equal((await dailyGoals(db)).accounts[0].needed,0)
  const policy='catalog-allocation-filters-v1'
@@ -178,10 +182,14 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.equal((await dailyGoals(db)).accounts[0].needed,1)
  assert.equal(tasks.size,7)
  settings.delete(policy)
+ // Without the Catalogue filter, the publication rule still applies: a dress costing 29 euros exceeds the 25 euro dress ceiling.
+ const ceiling=await preparationList(db,account)
+ assert.equal(ceiling.total,6);assert.equal(ceiling.excluded[0].reason,'ceiling');assert.match(ceiling.excluded[0].detail,/29,00.*25,00/)
+ expensive.category='top'
  assert.equal((await preparationList(db,account)).total,7)
  assert.equal(checkBatches.length,0)
  await assert.rejects(distributeToday(db,owner,{...extra,day:'2000-01-01'}),/jour a changé/)
- for(let n=30;n<60;n++){const p=makeProduct(n);tasks.set(p.id,{id:p.id,account,product_id:p.id,sku:p.supplier_sku,size_label:'L'})}
+ for(let n=30;n<60;n++){const p=makeProduct(n);products.push(p);tasks.set(p.id,{id:p.id,account,product_id:p.id,sku:p.supplier_sku,size_label:'L'})}
  const first=await preparationList(db,account,0),second=await preparationList(db,account,1)
  assert.equal(first.total,37);assert.equal(first.blocked,0)
  assert.equal(first.rows.length,24);assert.equal(second.rows.length,13)
@@ -207,4 +215,74 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.ok(tasks.has(other));assert.ok(tasks.has(preserve))
  assert.ok(tasks.has(parent.id));assert.ok(!tasks.has(child))
  assert.deepEqual(await clearPreparations(db,{account,ids}),{removed:0})
+ // Preview writes nothing; removing one article remembers it as refused for this account.
+ const before=tasks.size
+ const [seen]=await previewToday(db,{day:plan.day,accounts:[{account,request_id:'33333333-3333-4333-8333-333333333333',quantity:2}],scope:{order:'newest'}})
+ assert.equal(seen.account,account);assert.ok(Array.isArray(seen.items));assert.equal(tasks.size,before)
+ const freshTask=tasks.get(fresh)
+ assert.deepEqual(await removePreparation(db,{account,id:fresh}),{removed:1})
+ assert.ok(!tasks.has(fresh));assert.equal(settings.get('allocation-rejected:'+account+':'+freshTask.product_id).value.sku,freshTask.sku)
+ await assert.rejects(removePreparation(db,{account,id:fresh}),/plus à préparer/)
+})
+
+test('la répartition respecte la catégorie, la sélection, l’ordre, les règles de publication et varie entre comptes',()=>{
+ const products=Array.from({length:6},(_,i)=>({...makeProduct(i+1),created_at:'2026-01-0'+(i+1)+'T00:00:00Z',category:i<4?'robe':'top'}))
+ products[1].sold=false;products[2].sold=false
+ const ids=p=>p.pool.map(x=>x.product.supplier_sku)
+ assert.deepEqual(ids(allocationPool(products,[],'L',noPriceFilters,{scope:{category:'top',order:'oldest'}})),['SZ5','SZ6'])
+ assert.deepEqual(ids(allocationPool(products,[],'L',noPriceFilters,{scope:{product_ids:[products[3].id,products[0].id],order:'newest'}})),['SZ4','SZ1'])
+ assert.deepEqual(ids(allocationPool(products.slice(0,4),[],'L',noPriceFilters,{scope:{order:'sold'}})),['SZ1','SZ4','SZ2','SZ3'])
+ // Publication rules: 25 € dress ceiling, manual exclusion, no size read.
+ const expensive={...products[0],sizes:[{...products[0].sizes[0],price:26}]},blank={...products[1],sizes:[]}
+ const policy={rules:{},exclusions:[{sku:'SZ3',color:'',until:null}]}
+ const checked=allocationPool([expensive,blank,products[2],products[3]],[],'L',noPriceFilters,{policy})
+ assert.deepEqual(ids(checked),['SZ4']);assert.deepEqual(checked.skipped,{ceiling:1,unverified:1,excluded:1})
+ assert.match(checked.reasons.ceiling[0].detail,/26,00.*25,00/)
+ // An article refused by hand on this account is never offered again.
+ assert.deepEqual(ids(allocationPool(products.slice(0,2),[{product_id:products[0].id,sku:'SZ1'}],'L')),['SZ2'])
+ // Within one run, an article already handed to another account goes last.
+ const taken=new Map([[products[0].id,1]])
+ assert.deepEqual(ids(allocationPool(products.slice(0,3),[],'L',noPriceFilters,{taken})),['SZ2','SZ3','SZ1'])
+ assert.equal(allocationScope(null),null);assert.equal(allocationScope({order:'oldest'}),null)
+ assert.deepEqual(allocationScope({category:'robe',order:'sold'}),{category:'robe',order:'sold'})
+ assert.throws(()=>allocationScope({category:'chaussure'}),/Catégorie/)
+ assert.throws(()=>allocationScope({product_ids:['x']}),/Sélection/)
+})
+
+test('la validation suit l’aperçu et la règle d’écart entre tailles est appliquée dès la répartition',()=>{
+ const products=Array.from({length:4},(_,i)=>makeProduct(i+1))
+ const ids=p=>p.pool.map(x=>x.product.supplier_sku)
+ // The previewed articles, in the previewed order; nothing else, even if eligible.
+ assert.deepEqual(ids(allocationPool(products,[],'L',noPriceFilters,{plan:[products[2].id,products[0].id],scope:{order:'newest'}})),['SZ3','SZ1'])
+ assert.deepEqual(ids(allocationPool(products,[],'L',noPriceFilters,{plan:[]})),[])
+ // A previewed article refused since then is simply missing.
+ assert.deepEqual(ids(allocationPool(products,[{product_id:products[2].id,sku:'SZ3'}],'L',noPriceFilters,{plan:[products[2].id,products[0].id]})),['SZ1'])
+ // L at 19 € while S is 12 €: publication refuses a gap above 5 €, so does the allocation.
+ const wide={...products[0],category:'top',sizes:[{size:'36 (S)',availability:'available',price:12,currency:'EUR',price_observed_at:now},products[0].sizes[0]]}
+ wide.sizes[1]={...wide.sizes[1],price:19}
+ const checked=allocationPool([wide,{...products[1],category:'top'}],[],'L',noPriceFilters,{policy:{rules:{},exclusions:[]}})
+ assert.deepEqual(ids(checked),['SZ2']);assert.deepEqual(checked.skipped,{spread:1})
+ assert.match(checked.reasons.spread[0].detail,/écart supérieur à 5 €/)
+})
+
+test('une même demande relue depuis la base n’est pas prise pour une autre, et le plan reste dans la sélection',async()=>{
+ const {allocationIntent}=await import('./preparation-allocation.js')
+ // JSONB gives keys back in its own order.
+ assert.equal(allocationIntent({size:'L',scope:{category:'robe',order:'sold'}}),allocationIntent({scope:{order:'sold',category:'robe'},size:'L'}))
+ assert.notEqual(allocationIntent({size:'L',requested:2}),allocationIntent({size:'L',requested:5}))
+ // The plan is not part of the intent: an interrupted order resumes with its own plan.
+ assert.equal(allocationIntent({size:'L',plan:['a']}),allocationIntent({size:'L',plan:['b']}))
+ const products=Array.from({length:3},(_,i)=>makeProduct(i+1))
+ const ids=p=>p.pool.map(x=>x.product.supplier_sku)
+ assert.deepEqual(ids(allocationPool(products,[],'L',noPriceFilters,{scope:{product_ids:[products[0].id]},plan:[products[1].id,products[0].id]})),['SZ1'])
+ // An empty plan still explains why the scope gave nothing.
+ const empty=allocationPool([{...products[0],sizes:[{...products[0].sizes[0],availability:'unavailable'}]}],[],'L',noPriceFilters,{plan:[]})
+ assert.deepEqual([ids(empty),empty.skipped],[[],{size:1}])
+})
+
+test('le plafond d’une robe porte sur le prix de la taille, comme à la publication',()=>{
+ const p={...makeProduct(1),category:'robe',price:28,currency:'EUR',price_scope:'product',observed_at:new Date(Date.now()+1000).toISOString(),
+   sizes:[{size:'38 (M)',availability:'available',price:12,currency:'EUR',price_observed_at:now}]}
+ const checked=allocationPool([p],[],'M',noPriceFilters,{policy:{rules:{},exclusions:[]}})
+ assert.deepEqual([checked.pool.length,checked.skipped],[1,{}])
 })

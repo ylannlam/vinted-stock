@@ -213,6 +213,12 @@ export async function transmitPublicationLot(db,user,id,prepare,saveRecords){
   return summarize(updated,!!claimed&&result?.status!=='pending'&&updated.some(e=>canTransmitEntry(e)))
 }
 
+// Échec rendu au brouillon : relance directe sans horaire, sinon nouveau créneau depuis l'atelier.
+export function lotEntryActions(entry,draft,reviewedVersion){
+  const returned=entry.status==='failed'&&draft?.state==='draft'&&draft.version===reviewedVersion+2
+  return {editable:draft?.state==='draft',retryable:returned&&!entry.scheduled_for,reschedulable:returned&&!!entry.scheduled_for}
+}
+
 export async function publicationLots(db,user,q,saveRecords){
   const page=Math.max(0,parseInt(q.page,10)||0),pageSize=5
   let read=db.from('scalency_publication_lots').select('id,account,created_at,entries:scalency_lot_entries(id,position,draft_id,reviewed_version,sku,title,size_text,cover_path,status,job_id,message,next_attempt,scheduled_for,window_end)',{count:'exact'}).eq('owner_id',user.id)
@@ -249,6 +255,6 @@ export async function publicationLots(db,user,q,saveRecords){
   return {lots:lots.map(l=>({...l,login:logins.get(l.account)||l.account,entries:l.entries.sort((a,b)=>a.position-b.position).map(e=>{
     const {cover_path,reviewed_version,...row}=e,d=byDraft.get(e.draft_id)
     return {...row,photo:photos.get(cover_path)||null,job:byJob.get(String(e.job_id))?.payload,
-      editable:d?.state==='draft',retryable:!e.scheduled_for&&d?.state==='draft'&&d.version===reviewed_version+2}
+      ...lotEntryActions(e,d,reviewed_version)}
   })})),total:result.count,pageSize}
 }

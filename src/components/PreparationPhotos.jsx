@@ -2,6 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {filesFromClipboard,readTransfer,resolveTransfer} from '../lib/dropFiles'
 import {validateListingPhoto} from '../lib/listingStudio'
+import {movePhoto} from '../lib/photoOrder'
+import PhotoOrderControls from './PhotoOrderControls'
 
 const reorderType='application/x-vinted-preparation-photo'
 export function acceptsPhotoDrag(transfer){
@@ -26,7 +28,8 @@ function Thumb({file}){
   return url?<img src={url} alt={file.name} draggable={false}/>:null
 }
 
-export default function PreparationPhotos({items,change,disabled,onImporting,onBatchDrop,title,destination}){
+// showSend: a parent form that already has its own submit button (price + rules) hides this one.
+export default function PreparationPhotos({items,change,disabled,onImporting,onBatchDrop,title,destination,showSend=true}){
   const picker=useRef(null),live=useRef(true),imports=useRef(0),limit=20
   const [error,setError]=useState(''),[dragging,setDragging]=useState(false),[notice,setNotice]=useState(null)
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(null),3200);return()=>clearTimeout(timer)},[notice])
@@ -55,17 +58,11 @@ export default function PreparationPhotos({items,change,disabled,onImporting,onB
     }catch(e){if(live.current)setError(e.message)}
     finally{if(!--imports.current&&live.current)onImporting(false)}
   }
-  function receiveDrop(data){
-    if(disabled)return
-    if(!onBatchDrop){void importData(data);return}
-    try{
-      data.files.forEach(validateListingPhoto)
-      const unique=new Set(items.current.map(item=>item.file))
-      const fresh=data.files.filter(file=>!unique.has(file)&&unique.add(file))
-      if(!fresh.length&&!data.urls.length)throw Error('Aucune nouvelle photo reconnue.')
-      if(items.current.length+fresh.length+data.urls.length>limit)throw Error('Tu peux ajouter 20 photos par annonce.')
-      onBatchDrop([...items.current,...fresh.map(file=>({id:crypto.randomUUID(),file}))],data.urls)
-    }catch(error){setError(error.message)}
+  // Déposer, choisir ou coller : le même geste ajoute au panier. Seul le bouton d'envoi transmet la série.
+  function receiveDrop(data){if(!disabled)void importData(data)}
+  function send(){
+    if(disabled||!onBatchDrop)return
+    try{onBatchDrop(items.current,[]);setError('')}catch(e){setError(e.message)}
   }
   actions.current={disabled,importData,receiveDrop}
   useEffect(()=>{
@@ -107,10 +104,8 @@ export default function PreparationPhotos({items,change,disabled,onImporting,onB
 
   },[])
   function move(id,index){
-    const from=items.current.findIndex(p=>p.id===id)
-    if(disabled||from<0||index<0||index>=items.current.length||from===index)return
-    const next=items.current.slice(),[item]=next.splice(from,1)
-    next.splice(index,0,item);change(next)
+    const from=items.current.findIndex(p=>p.id===id),next=movePhoto(items.current,from,index)
+    if(!disabled&&next!==items.current)change(next)
   }
   function drop(event,index){
     event.preventDefault();event.stopPropagation();setDragging(false)
@@ -121,22 +116,21 @@ export default function PreparationPhotos({items,change,disabled,onImporting,onB
   }
   return <section className={'sh-photos'+(dragging?' sh-dragging':'')} aria-label="Photos de l’annonce"
     onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e)}>
-    {dragging&&createPortal(<div className="sh-page-drop" aria-hidden="true"><div><strong>Dépose tes photos n’importe où</strong><span>{title}</span><small>{destination}</small></div></div>,document.body)}
+    {dragging&&createPortal(<div className="sh-page-drop" aria-hidden="true"><div><strong>Dépose tes photos n’importe où pour les ajouter</strong><span>{title}</span><small>{destination}</small></div></div>,document.body)}
     {notice&&!error&&createPortal(<div className="sh-photo-toast" role="status">{notice.text} · {destination}</div>,document.body)}
     <div className="sh-section-head"><h3>Photos de l’annonce</h3><span>{items.current.length} / {limit}</span></div>
     <input ref={picker} type="file" multiple hidden disabled={disabled} accept="image/jpeg,image/png,image/webp" onChange={e=>{add(e.target.files);e.target.value=''}}/>
     <button className="sh-drop" type="button" disabled={disabled} onClick={()=>picker.current?.click()}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" width="31" height="31" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
-      <strong>Dépose toutes les photos de cette annonce pour passer à la suivante</strong><span>Choisir des fichiers ou coller avec Ctrl + V</span>
+      <strong>Ajouter des photos</strong><span>Dépose-les, choisis des fichiers ou colle avec Ctrl + V</span>
     </button>
     {!!items.current.length&&<ol className="sh-film">{items.current.map((item,i)=><li key={item.id} draggable={!disabled}
       onDragStart={e=>{e.dataTransfer.effectAllowed='move';e.dataTransfer.setData(reorderType,item.id)}}
       onDragEnd={()=>setDragging(false)} onDrop={e=>drop(e,i)}>
       {item.file?<Thumb file={item.file}/>:<img src={item.url} alt={'Photo déposée '+(i+1)} draggable={false}/>}<span className="sh-photo-index">{i===0?'Couverture':i+1}</span>
-      <div className="sh-thumb-actions"><button type="button" aria-label={'Avancer la photo '+(i+1)} disabled={disabled||i===0} onClick={()=>move(item.id,i-1)}>←</button>
-      <button type="button" aria-label={'Reculer la photo '+(i+1)} disabled={disabled||i===items.current.length-1} onClick={()=>move(item.id,i+1)}>→</button>
-      <button type="button" aria-label={'Retirer la photo '+(i+1)} disabled={disabled} onClick={()=>change(items.current.filter(p=>p.id!==item.id))}>×</button></div>
+      <PhotoOrderControls index={i} count={items.current.length} disabled={disabled} onMove={to=>move(item.id,to)} onRemove={()=>change(items.current.filter(p=>p.id!==item.id))}/>
     </li>)}</ol>}
+    {onBatchDrop&&showSend&&<button type="button" className="sh-primary sh-send" disabled={disabled||!items.current.length} onClick={send}>Envoyer et passer au suivant</button>}
     {error&&<p role="alert">{error}</p>}
   </section>
 }

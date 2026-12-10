@@ -73,6 +73,14 @@ export function salePriceOf(product,pricing,size) {
   const price=gridPrice(quoted??(legacy?product?.price:null),pricing)
   return price==null?null:{price,manual:false}
 }
+// Prix d'une nouvelle annonce : le prix manuel de la fiche l'emporte, sinon le prix de grille de la taille.
+// Une saisie à la main n'est jamais remplacée (null = ne rien changer).
+export function draftPrice({manual=null,grid=null,edited=false}={}) {
+  if(edited)return null
+  if(manual!=null&&manual!==''&&Number.isFinite(Number(manual)))return {price:String(Number(manual)),origin:'manual'}
+  return grid==null||!Number.isFinite(Number(grid))?{price:'',origin:''}:{price:String(Number(grid)),origin:'grid'}
+}
+export const priceOriginLabel=origin=>origin==='manual'?'Prix manuel':origin==='grid'?'Prix de grille':''
 
 // Articles Dotb présents, regroupés par SKU, sans ceux déjà vendus (ils sont dans « Vendus »).
 export function groupPosted(posted=[],{products=[],links=[],sales=[],includeSold=false}={}) {

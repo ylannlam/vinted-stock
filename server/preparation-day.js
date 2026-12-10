@@ -26,7 +26,7 @@ export async function dayInputs(db,day,account){
       return account?q.eq('account',account):q
     }),
     all(()=>{
-      let q=db.from('listing_drafts').select('id,account:fields->>account_id,product_id:catalog_product_id,size_label:fields->>size_text,sku:fields->>sku,price:fields->>price,stock_item_id').eq('state','draft').is('published_at',null).is('vinted_id',null)
+      let q=db.from('listing_drafts').select('id,owner_id,batch_status:payload->batch->>status,account:fields->>account_id,product_id:catalog_product_id,size_label:fields->>size_text,sku:fields->>sku,price:fields->>price,stock_item_id').eq('state','draft').is('published_at',null).is('vinted_id',null)
         .is('payload->>scalency_job_id',null).is('publication_task_id',null).is('dotb_item_id',null).is('inflight',null)
       return account?q.eq('fields->>account_id',account):q
     }),
@@ -40,14 +40,26 @@ export async function dayInputs(db,day,account){
   const draftIds=new Set(drafts.map(d=>d.id).filter(Boolean))
   const active=await activePreparationRows(db,tasks.filter(t=>!draftIds.has(t.id)))
   const {ready:pending}=await priceEligibleTasks(db,active)
-  const counts=Object.create(null),draftCounts=new Map()
+  const counts=Object.create(null),draftCounts=new Map(),draftDetail=new Map()
   for(const task of pending)counts[task.account]=(counts[task.account]||0)+1
-  for(const draft of drafts)draftCounts.set(draft.account,(draftCounts.get(draft.account)||0)+1)
-  return {day,counts,draftCounts,orders,sizes:new Map(sizes.map(s=>[s.id.slice('listing-size:'.length),s.value.size]))}
+  // A draft in error cannot be published as is: it no longer covers a slot of the day, but stays listed so it gets fixed.
+  for(const draft of drafts){
+    const detail=draftDetail.get(draft.account)||{ready:0,todo:0,error:0,owners:{}}
+    const kind=draft.batch_status==='ready'?'ready':draft.batch_status==='error'?'error':'todo'
+    detail[kind]++
+    if(draft.owner_id)detail.owners[draft.owner_id]=(detail.owners[draft.owner_id]||0)+1
+    draftDetail.set(draft.account,detail)
+    if(kind!=='error')draftCounts.set(draft.account,(draftCounts.get(draft.account)||0)+1)
+  }
+  return {day,counts,draftCounts,draftDetail,orders,sizes:new Map(sizes.map(s=>[s.id.slice('listing-size:'.length),s.value.size]))}
+}
+const shortageOf=order=>{
+  const r=order.value.result
+  return {lot:order.id.slice(dayOrderPrefix.length),size:order.value.size,quantity:r.quantity,assigned:r.assigned,missing:r.missing,skipped:r.skipped,reasons:r.reasons,attempt:order.value.attempt}
 }
 
-export async function accountDay(db,input,account){
-  const {day,counts,draftCounts,orders,sizes}=input
+export async function accountDay(db,input,account,userId=null){
+  const {day,counts,draftCounts,draftDetail,orders,sizes}=input
   const capacity=check(await db.rpc('scalency_daily_capacity',{p_account:account,p_day:day}))
   if(capacity?.day!==day||!Number.isSafeInteger(capacity?.remaining)||capacity.remaining<0)throw new AppError('Le planning du jour est indisponible.',503)
   const mine=orders.filter(o=>o.value.account===account&&(!o.value.day||o.value.day===day))
@@ -55,7 +67,12 @@ export async function accountDay(db,input,account){
   const pending=Number(counts[account]||0),drafts=draftCounts.get(account)||0
   const resume=latest?.value.mode==='catalog'&&latest.value.status==='allocating'
   const completed=mine.filter(o=>o.value.status==='completed'&&o.value.result?.assigned>0).sort((a,b)=>(b.value.sequence||0)-(a.value.sequence||0))[0]
-  return {day,account,size:sizes.get(account)||'',limit:capacity.day_limit,remaining:capacity.remaining,pending,drafts,waiting:0,held:0,checking:0,blocked:0,
+  const detail=draftDetail?.get(account)||{ready:0,todo:0,error:0,owners:{}}
+  const others=userId?Object.entries(detail.owners).reduce((n,[owner,count])=>owner===userId?n:n+count,0):0
+  // The last run of the day that left places empty stays readable after the panel is closed.
+  const lastToday=mine.filter(o=>o.value.day===day&&o.value.status==='completed'&&o.value.result).sort((a,b)=>(b.value.sequence||0)-(a.value.sequence||0))[0]
+  return {day,account,size:sizes.get(account)||'',limit:capacity.day_limit,remaining:capacity.remaining,pending,drafts,
+    drafts_ready:detail.ready,drafts_todo:detail.todo,drafts_error:detail.error,drafts_others:others,
     needed:Math.max(0,capacity.remaining-pending-drafts),sequence:resume?latest.value.sequence:(latest?.value.sequence||0)+1,
-    shortage:[],latest_lot:completed?.id.slice(dayOrderPrefix.length)||null}
+    shortage:lastToday?.value.result.missing>0?[shortageOf(lastToday)]:[],latest_lot:completed?.id.slice(dayOrderPrefix.length)||null}
 }

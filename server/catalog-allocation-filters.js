@@ -2,6 +2,9 @@ import {AppError} from './dotb.js'
 import {manualProductIds} from './manual-catalog.js'
 import {pages} from './preparation-eligibility.js'
 import {productCategory,variantForSize} from '../src/lib/library.js'
+import {norm,dressPurchaseLimit,moneyCents} from '../src/lib/sheinRules.js'
+import {parisDay} from '../src/lib/publications.js'
+import {readRules} from './shein-rule-store.js'
 
 const settingsId='catalog-allocation-filters-v1'
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -55,16 +58,45 @@ export function priceReason(product,variant,filters=noPriceFilters){
   return null
 }
 
-export async function allocationCatalog(db){
-  const [ids,filters]=await Promise.all([manualProductIds(db),readAllocationFilters(db)])
-  return {products:await allocationProducts(db,ids,filters),filters}
+// Publication refuses these cases anyway (sheinRules.checkVariant). Refusing them at allocation spares the photos and the text.
+const otherRange=/(?:^|[^a-z])(tall|curvy?|curve|petite|maternity|plus size)(?:$|[^a-z])/i
+export function policyReason(product,variant,policy){
+  if(!policy)return null
+  const sku=norm(product.supplier_sku),color=norm(product.color),day=parisDay()
+  if((policy.exclusions||[]).some(e=>norm(e.sku)===sku&&(!e.color||norm(e.color)===color)&&(!e.until||e.until>=day)))return {reason:'excluded',detail:'Exclusion manuelle.'}
+  if(['failed','blocked'].includes(product.collection_status))return {reason:'unverified',detail:product.collection_message||'Dernière lecture SHEIN en échec.'}
+  if(!product.sizes?.length)return {reason:'unverified',detail:'Aucune taille lue sur la fiche.'}
+  const rules=policy.rules||{},category=productCategory(product),byCategory=rules.categories?.[category]||{}
+  const ceiling=category==='robe'
+    ?Math.min(dressPurchaseLimit*100,moneyCents(rules.maxCost)??Infinity,moneyCents(byCategory.maxCost)??Infinity)
+    :moneyCents(byCategory.maxCost??rules.maxCost)
+  // The ceiling applies to the price publication checks: the size's own price when there is one.
+  const cost=(variant?.currency==='EUR'?cents(variant.price):null)??recordedCost(product,variant)
+  if(ceiling&&cost&&cost>ceiling)return {reason:'ceiling',detail:euro(cost)+' pour un plafond d’achat de '+euro(ceiling)+'.'}
+  // Publication refuses a size costing more than 5 € above the cheapest available size (sheinRules "spread").
+  // Compared on the sizes' own prices, as publication does: a product-wide price is not a size gap.
+  const own=s=>s?.currency==='EUR'?cents(s.price):null
+  if(own(variant)){
+    const others=usableSizes(product).filter(s=>s.availability==='available'&&s!==variant).map(s=>({size:s.size,cost:own(s)})).filter(s=>s.cost)
+    const cheapest=others.reduce((a,b)=>!a||b.cost<a.cost?b:a,null)
+    if(cheapest&&own(variant)-cheapest.cost>500)return {reason:'spread',detail:variant.size+' à '+euro(own(variant))+' · '+cheapest.size+' à '+euro(cheapest.cost)+' : écart supérieur à 5 €.'}
+  }
+  return null
+}
+export const usableSizes=p=>(p.sizes||[]).filter(s=>!otherRange.test(s.size))
+
+export async function allocationCatalog(db,scope=null){
+  const [manual,filters,policy]=await Promise.all([manualProductIds(db),readAllocationFilters(db),readRules(db)])
+  const wanted=scope?.product_ids?.length?new Set(scope.product_ids):null
+  const ids=wanted?manual.filter(id=>wanted.has(id)):manual
+  return {products:await allocationProducts(db,ids,filters),filters,policy}
 }
 
 export async function allocationProducts(db,ids,filters){
   const products=[]
   for(let offset=0;offset<ids.length;offset+=75){
     const batch=ids.slice(offset,offset+75)
-    const rows=check(await db.from('scalency_product_library').select('id,supplier_id,supplier_sku,color,title,category,price,currency,price_scope,observed_at,sizes,created_at').in('id',batch))
+    const rows=check(await db.from('scalency_product_library').select('id,supplier_id,supplier_sku,color,title,category,price,currency,price_scope,observed_at,sizes,created_at,sold,collection_status,collection_message,photo_url').in('id',batch))
     const missing=rows.filter(p=>!p.supplier_sku).map(p=>p.id)
     const aliases=missing.length?await pages(()=>db.from('scalency_product_keys').select('product_id,sku').in('product_id',missing).order('product_id').order('sku')):[]
     const byId=new Map(rows.map(p=>[p.id,p]))
@@ -95,31 +127,37 @@ export async function allocationProducts(db,ids,filters){
 }
 
 // Apply the same saved limits to outstanding work, including tasks assigned before a settings change.
+// The queue counter, the task sheet and the allocation share one verdict: a task blocked here is neither counted nor offered.
 export async function priceEligibleTasks(db,rows){
   if(!rows.length)return {ready:[],blocked:[]}
-  const filters=await readAllocationFilters(db)
-  if(filters.maxPrice===null&&filters.maxRise===null)return {ready:rows,blocked:[]}
+  const [filters,policy]=await Promise.all([readAllocationFilters(db),readRules(db)])
   const products=await allocationProducts(db,[...new Set(rows.map(r=>r.product_id).filter(Boolean))],filters)
   const byId=new Map(products.map(p=>[p.id,p]))
   const ready=[],blocked=[]
   for(const row of rows){
     const p=byId.get(row.product_id)
-    const terms=p?priceTerms(p,row.size_label,filters):{reason:'catalog',detail:'Fiche fournisseur introuvable.'}
-    if(terms.reason)blocked.push({...row,title:p?.title,detail:terms.detail})
+    const terms=taskTerms(p,row,filters,policy)
+    if(terms.reason)blocked.push({...row,title:p?.title,detail:terms.detail,reason:terms.reason})
     else ready.push(row)
   }
   return {ready,blocked}
 }
 
 const euro=c=>new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(c/100)
-export async function preparationTerms(db,task){
-  const filters=await readAllocationFilters(db)
-  const [product]=await allocationProducts(db,[task.product_id],filters)
+export function taskTerms(product,task,filters,policy){
   if(!product)return {reason:'catalog',detail:'Cette fiche fournisseur est introuvable.'}
-  if(!product.supplier_sku||product.supplier_sku.trim().toLowerCase()!==task.sku.trim().toLowerCase())return {reason:'identity',detail:'Le SKU de la fiche a changé.'}
-  const variant=variantForSize(product,task.size_label)
-  if(variant?.availability==='unavailable')return {reason:'size',detail:'Cette taille est indiquée épuisée dans le catalogue.'}
-  return priceTerms(product,task.size_label,filters)
+  if(!product.supplier_sku||product.supplier_sku.trim().toLowerCase()!==String(task.sku||'').trim().toLowerCase())return {reason:'identity',detail:'Le SKU de la fiche a changé.'}
+  const variant=variantForSize({...product,sizes:usableSizes(product)},task.size_label)
+  if(variant?.availability==='unavailable')return {reason:'size',detail:'Taille '+task.size_label+' épuisée chez SHEIN.'}
+  if(String(task.size_label||'').trim()&&product.sizes?.length&&!variant)return {reason:'size',detail:'Taille '+task.size_label+' plus proposée sur la fiche SHEIN.'}
+  // The filter chosen in the Catalogue speaks first: its message names the limit the user set.
+  const terms=priceTerms(product,task.size_label,filters)
+  return terms.reason?terms:policyReason(product,variant,policy)||terms
+}
+export async function preparationTerms(db,task){
+  const [filters,policy]=await Promise.all([readAllocationFilters(db),readRules(db)])
+  const [product]=await allocationProducts(db,[task.product_id],filters)
+  return taskTerms(product,task,filters,policy)
 }
 function priceTerms(product,size,filters){
   const variant=variantForSize(product,size)

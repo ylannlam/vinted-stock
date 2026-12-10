@@ -12,11 +12,11 @@ import {removalPage,removeCatalogDresses} from '../server/catalog-removal.js'
 import {handleLibraryAction,missingRelation} from '../server/library.js'
 
 import {ScalencyError} from '../server/scalency-api.js'
-import {allocatePreparations,clearPreparations,distribute,preparationGoals,preparationList,taskDetails,taskResources,taskAction} from '../server/shein-preparations.js'
+import {allocatePreparations,clearPreparations,distribute,preparationGoals,preparationList,taskDetails,taskResources,taskAction,removePreparation,replacePreparation,movePreparation} from '../server/shein-preparations.js'
 
 import {readAllocationFilters,saveAllocationFilters} from '../server/catalog-allocation-filters.js'
 import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
-import {dailyGoals,distributeToday} from '../server/preparation-allocation.js'
+import {dailyGoals,distributeToday,previewToday} from '../server/preparation-allocation.js'
 
 export const config = { maxDuration: 180 }
 const check = error => { if (error) throw error }
@@ -36,6 +36,7 @@ export default async function handler(req, res) {
     }
     if(req.method==='POST'&&req.body?.action==='refresh-preparation-lot')return res.json(await refreshPreparationLot(db,req.body.account,req.body.lot,user.id))
     if(req.method==='POST'&&req.body?.action==='clear-preparations')return res.json(await clearPreparations(db,req.body))
+    if(req.method==='POST'&&req.body?.action==='remove-preparation')return res.json(await removePreparation(db,req.body))
     if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0),req.query.stage,role==='admin'?user.id:null,req.query.lot))
     if(req.method==='GET'&&req.query?.view==='task'){
       res.setHeader('Cache-Control','private, no-store')
@@ -57,7 +58,7 @@ export default async function handler(req, res) {
       const {syncPage}=await import('../server/scalency-workspace.js')
       let sync_delayed=false
       await syncPage(db,'jobs').catch(()=>{sync_delayed=true})
-      return res.json({...await dailyGoals(db),sync_delayed})
+      return res.json({...await dailyGoals(db,user),sync_delayed})
     }
     if(req.method==='GET'&&req.query?.view==='goals'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
@@ -99,6 +100,9 @@ export default async function handler(req, res) {
     if(req.method==='POST'&&body?.action==='save-distribution-rules')return res.json(await saveRules(db,body.rules))
     if(req.method==='POST'&&body?.action==='supplier-exclusion')return res.json(await saveExclusion(db,body))
     if(req.method==='POST'&&body?.action==='distribute-today')return res.json(await distributeToday(db,user,body))
+    if(req.method==='POST'&&body?.action==='distribute-preview')return res.json(await previewToday(db,body))
+    if(req.method==='POST'&&body?.action==='replace-preparation')return res.json(await replacePreparation(db,user,body))
+    if(req.method==='POST'&&body?.action==='move-preparation')return res.json(await movePreparation(db,body))
     if(req.method==='POST'&&body?.action==='distribute')return res.json(await distribute(db,user,body))
     if(req.method==='POST'&&body?.action==='allocate')return res.json(await allocatePreparations(db,user,body.goals))
     if(body?.action==='library-sync')return res.status(410).json({error:'Ouvre le dressing Scalency pour synchroniser les annonces.'})

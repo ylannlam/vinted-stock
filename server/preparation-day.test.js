@@ -47,12 +47,24 @@ test('le quota compte les attributions existantes et ne double pas une tâche de
   }}})
   const inputs=await dayInputs(db,day,account)
   const plan=await accountDay(db,inputs,account)
-  assert.equal(plan.pending,5)
+  // task(6) has no catalogue sheet: the sheet refuses it, so the counter no longer counts it either.
+  assert.equal(plan.pending,4)
   assert.equal(plan.drafts,4)
-  assert.equal(plan.needed,3)
-  tasks.push({...task(7),id:replacementId(tasks[2].id)})
+  assert.equal(plan.needed,4)
+  tasks.push({...task(3),id:replacementId(tasks[2].id)})
   const restored=await accountDay(db,await dayInputs(db,day,account),account)
-  assert.equal(restored.pending,5)
-  assert.equal(restored.blocked,0)
-  assert.equal(restored.needed,3)
+  assert.equal(restored.pending,4)
+  assert.equal(restored.needed,4)
+})
+
+test('un brouillon en erreur ne couvre plus une place du jour et le détail est rendu',async()=>{
+  const day=todayInParis(),account='acc'
+  const input={day,counts:{acc:2},draftCounts:new Map([['acc',1]]),draftDetail:new Map([['acc',{ready:1,todo:0,error:2,owners:{me:1,other:2}}]]),
+    orders:[{id:'shein-allocation:lot-1',value:{account,day,sequence:1,status:'completed',size:'M',attempt:'t',result:{quantity:10,assigned:3,missing:7,skipped:{size:7},reasons:{}}}}],sizes:new Map()}
+  const db={rpc:async()=>({data:{day,remaining:10,day_limit:10},error:null})}
+  const plan=await accountDay(db,input,account,'me')
+  assert.equal(plan.needed,7)
+  assert.deepEqual([plan.drafts_ready,plan.drafts_error,plan.drafts_others],[1,2,2])
+  assert.equal(plan.shortage.length,1)
+  assert.deepEqual([plan.shortage[0].lot,plan.shortage[0].missing,plan.shortage[0].quantity],['lot-1',7,10])
 })

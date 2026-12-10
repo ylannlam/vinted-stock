@@ -9,7 +9,7 @@ test('la tâche utilise les données déjà enregistrées et réserve la relectu
   const at=new Date().toISOString()
   const variant=(size,price)=>({size,availability:'available',price,currency:'EUR',price_observed_at:at})
   const product={id:task.product_id,supplier_id:'4321',supplier_sku:task.sku,color:'Bleu',collection_status:'completed',last_checked_at:at,
-    price:9,sizes:[variant('38 (M)',18),variant('40/42 (L)',null)]}
+    price:9,sizes:[variant('38 (M)',19),variant('40/42 (L)',null)]}
   const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
     const u=new URL(url),table=u.pathname.split('/').pop()
     if(table==='shein_preparations')return Response.json(u.searchParams.get('id')?.startsWith('eq.')?task:[])
