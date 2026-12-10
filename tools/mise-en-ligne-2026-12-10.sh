@@ -82,6 +82,7 @@ case "${1:-}" in
   sauvegarder) sauvegarder ;;
   reception) appliquer "$MIG/20261210140000_receive_stock_item.sql" postgres ;;
   bordereaux) appliquer "$MIG/20261210140100_private_bordereaux.sql" supabase_admin ;;
-  retours) appliquer "$MIG/20261210150000_cancel_shein_return_request.sql" postgres ;;
+  # shein_receipts appartient à supabase_admin : seul son propriétaire peut lui ajouter une colonne.
+  retours) appliquer "$MIG/20261210150000_cancel_shein_return_request.sql" supabase_admin ;;
   *) echo "Étape attendue : verifier | sauvegarder | reception | retours | bordereaux" >&2; exit 1 ;;
 esac
