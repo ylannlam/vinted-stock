@@ -1,18 +1,59 @@
 import { createClient } from '@supabase/supabase-js'
+import { createHash } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
 
-export async function authorize(req, res, roles = ['admin']) {
+// Server-Timing: each answer says how many database round trips it made and how long they took.
+const timing = new AsyncLocalStorage()
+const timedFetch = async (...args) => {
+  const store = timing.getStore(), start = performance.now()
+  try { return await fetch(...args) } finally { if (store) { store.count++; store.ms += performance.now() - start } }
+}
+function startTiming(res) {
+  const store = { count: 0, ms: 0, start: performance.now() }
+  timing.enterWith(store)
+  const send = res.json?.bind(res)
+  if (send && res.setHeader) res.json = body => {
+    try { res.setHeader('Server-Timing', `db;desc="${store.count} requetes";dur=${store.ms.toFixed(0)}, total;dur=${(performance.now() - store.start).toFixed(0)}`) } catch {}
+    return send(body)
+  }
+  return store
+}
+
+// The database sits behind a tunnel: every round trip is costly. A warm server instance keeps
+// one client and remembers a checked session for a minute (never past the token's expiry).
+let client = null
+const sessions = new Map()
+const SESSION_TTL = 60000
+export const _resetAuthCache = () => { client = null; sessions.clear() }
+
+function tokenExpiry(token) {
+  try { return Number(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).exp) * 1000 || 0 } catch { return 0 }
+}
+
+export async function authorize(req, res, roles = ['admin'], { now = Date.now } = {}) {
   res.setHeader('Cache-Control', 'no-store')
+  startTiming(res)
   const token = req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1]
   if (!token) { res.status(401).json({ error: 'Connectez-vous pour continuer.' }); return null }
   const url = process.env.VITE_SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!url || !key) { res.status(503).json({ error: 'La connexion au serveur reste à configurer.' }); return null }
-  const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
-  const { data, error } = await db.auth.getUser(token)
-  if (error || !data.user) { res.status(401).json({ error: 'Session expirée. Reconnectez-vous.' }); return null }
-  const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', data.user.id).single()
-  if (profileError || !roles.includes(profile?.role)) {
-    res.status(403).json({ error: 'Votre rôle ne permet pas cette action.' }); return null
+  if (!client || client.url !== url || client.key !== key)
+    client = { url, key, db: createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: timedFetch } }) }
+  const db = client.db
+  const id = createHash('sha256').update(url + '\n' + token).digest('base64url')
+  let known = sessions.get(id)
+  if (!known || known.until <= now()) {
+    sessions.delete(id)
+    const { data, error } = await db.auth.getUser(token)
+    if (error || !data.user) { res.status(401).json({ error: 'Session expirée. Reconnectez-vous.' }); return null }
+    const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', data.user.id).single()
+    if (profileError || !profile?.role) { res.status(403).json({ error: 'Votre rôle ne permet pas cette action.' }); return null }
+    const expiry = tokenExpiry(token)
+    known = { user: data.user, role: profile.role, until: Math.min(now() + SESSION_TTL, expiry || now() + SESSION_TTL) }
+    if (sessions.size > 500) sessions.clear()
+    if (known.until > now()) sessions.set(id, known)
   }
-  return { db, user: data.user, role: profile.role }
+  if (!roles.includes(known.role)) { res.status(403).json({ error: 'Votre rôle ne permet pas cette action.' }); return null }
+  return { db, user: known.user, role: known.role }
 }

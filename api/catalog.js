@@ -76,8 +76,9 @@ export default async function handler(req, res) {
       res.setHeader('Cache-Control','private, no-store')
       const {syncPage}=await import('../server/scalency-workspace.js')
       let sync_delayed=false
-      await syncPage(db,'jobs').catch(()=>{sync_delayed=true})
-      return res.json({...await dailyGoals(db,user),sync_delayed})
+      const ready=syncPage(db,'jobs').catch(()=>{sync_delayed=true})
+      const goals=await dailyGoals(db,user,{ready})
+      return res.json({...goals,sync_delayed})
     }
     if(req.method==='GET'&&req.query?.view==='goals'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)

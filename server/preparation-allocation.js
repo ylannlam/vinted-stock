@@ -217,13 +217,15 @@ async function runOrder(db,entry,catalog){
 }
 const dailyId=(day,account,sequence)=>allocationSlot('daily:'+day+':'+account,sequence)
 
-export async function dailyGoals(db,user=null){
+// ready: work that must finish before the daily capacity is read (the publication sync). It runs
+// alongside the other reads. The capacities are read in groups of 25: each one is a round trip to the base.
+export async function dailyGoals(db,user=null,{ready=null}={}){
   const day=todayInParis()
-  const [inputs,health]=await Promise.all([dayInputs(db,day),readAccountHealth(db)])
+  const [inputs,health]=await Promise.all([dayInputs(db,day),readAccountHealth(db),ready])
   const active=health.accounts.filter(a=>a.linked&&!a.block)
   const accounts=[]
-  for(let i=0;i<active.length;i+=8){
-    const cards=await Promise.all(active.slice(i,i+8).map(async a=>{
+  for(let i=0;i<active.length;i+=25){
+    const cards=await Promise.all(active.slice(i,i+25).map(async a=>{
       const row=await accountDay(db,inputs,a.id,user?.id)
       return {...row,login:a.login||a.id,request_id:dailyId(day,a.id,row.sequence)}
     }))
