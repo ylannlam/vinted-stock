@@ -249,12 +249,18 @@ export function reconcileCatalogMeasures(product){
 export function measuresForSize(product,size){return measurementAssessment(product,size).measures}
 // Caractéristiques utiles à la rédaction (le guide des tailles et le marketing Shein sont retirés).
 const NOT_FOR_LISTING=/^(festivals|mesures du vêtement|mesures produits?|mesures (?:du )?corps|body measurements|product measurements|unit[ée] des mesures|instructions d'entretien|origine|type)$/i
+// The Shein link often names the colour (« …-Women-s-Black-Floral-… ») when the French title does not.
+function urlColorWords(url) {
+  let words=[]
+  try{words=decodeURIComponent(new URL(String(url||'')).pathname.split('/').pop()||'').split(/[-_\s]+/)}catch{return ''}
+  return words.filter(w=>/^(?:black|white|red|blue|navy|green|pink|burgundy|wine|brown|purple|lilac|lavender|grey|gray|yellow|gold|golden|silver|light|sky)$/i.test(w)).slice(0,4).join(' ')
+}
 export function listingFacts(product,size) {
   if(!product)return null
   const details=(Array.isArray(product.details)?product.details:[]).filter(d=>d?.name&&d?.value&&!d.name.includes(' · ')&&!NOT_FOR_LISTING.test(d.name.trim())&&
     !/\d\s*(?:cm|mm|in(?:ch(?:es)?)?|pouces?)\b/i.test(d.value))
     .map(d=>({name:String(d.name).slice(0,100),value:String(d.value).slice(0,300)}))
-  return {...(product.category?{category:product.category}:{}),title:String(product.title||'').slice(0,300),color:String(product.color||'').trim(),details,measures:measuresForSize(product,size),size:String(size||'').trim()}
+  return {...(product.category?{category:product.category}:{}),title:String(product.title||'').slice(0,300),color:String(product.color||'').trim()||urlColorWords(product.supplier_url),details,measures:measuresForSize(product,size),size:String(size||'').trim()}
 }
 export function measuresBlock(facts) {
   if(!facts?.measures?.length)return ''

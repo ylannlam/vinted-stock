@@ -58,3 +58,11 @@
 .sc-seo>div+div{border-top:1px solid #d8e4df;margin-top:1rem;padding-top:1rem}
 .sc-seo h3{margin:0;font-weight:650}.sc-seo p{margin:.4rem 0 .7rem;overflow-wrap:anywhere}.sc-seo-bio{white-space:pre-wrap}
 .sc-seo [role=status]:not(:empty){display:block;margin-top:.6rem}
+
+/* Brouillon : chaque photo est une colonne de même largeur, boutons alignés dessous, « Couverture » posée sur l'image. */
+.sc-photo{display:grid;gap:4px;width:116px;justify-items:center}
+.sc-photo-frame{position:relative;display:block}
+.sc-photos .sc-photo img{width:116px;height:145px}
+.sc-photo-cover{position:absolute;left:4px;bottom:4px;padding:1px 6px;border-radius:6px;background:#0f3d2e;color:#fff;font-size:11px}
+.sc-photo-actions{display:flex;gap:2px;justify-content:center;width:100%}
+.sc-photo-actions button{min-width:0;width:28px;height:28px;padding:0;font-size:13px;line-height:1}

@@ -58,17 +58,28 @@ export async function warmListings(db){
 // Tests replace the Scalency read.
 export const listingSource={refresh:refreshListings}
 
+const settleDelay=48*3600e3
+const settled=(at,now=Date.now())=>!!at&&now-Date.parse(at)>settleDelay
 export async function priorWork(db,account){
   await listingSource.refresh(db)
   const results=await Promise.all([
     // "_" and "%" are wildcards for LIKE: the account is checked exactly on the stored value.
     pages(()=>db.from('scalency_settings').select('value').like('id',rejectedPrefix+'%').eq('value->>account',account).order('id')).then(rows=>rows.map(r=>r.value)),
-    pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,submitted_at').eq('account',account).order('id')),
-    pages(()=>db.from('listing_drafts').select('catalog_product_id,sku:fields->>sku').eq('fields->>account_id',account).order('id')),
+    // history: work finished more than two days ago (photos deposited, listing published). It no longer blocks a dress
+    // sold on this account. Recent work still blocks: the local list of listings can lag behind a fresh publication.
+    pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,submitted_at').eq('account',account).order('id'))
+      .then(rows=>rows.map(r=>settled(r.submitted_at)?{...r,history:true}:r)),
+    // A private Vinted draft (vinted_draft) can still be published: it keeps blocking.
+    pages(()=>db.from('listing_drafts').select('catalog_product_id,sku:fields->>sku,state,published_at,updated_at').eq('fields->>account_id',account).order('id'))
+      .then(rows=>rows.map(r=>r.state==='published'&&settled(r.published_at||r.updated_at)?{...r,history:true}:r)),
     // Every listing still on the account blocks its article, hidden or paused included. Only a sale or a deletion frees it.
     pages(()=>db.from('scalency_catalog_inventory').select('product_id,sku:resolved_sku').eq('account',account).neq('payload->>status','deleted').eq('payload->>sold','false').order('remote_id')),
     pages(()=>db.from('scalency_records').select('sku:payload->refs->>sku').eq('kind','jobs').eq('account',account).eq('payload->>type','publish').in('payload->>status',activeJobs).order('remote_id')),
-    pages(()=>db.from('scalency_lot_entries').select('sku,lot:scalency_publication_lots!inner(account)').eq('lot.account',account).neq('status','failed').order('id')),
+    pages(()=>db.from('scalency_lot_entries').select('sku,status,next_attempt,lot:scalency_publication_lots!inner(account)').eq('lot.account',account).neq('status','failed').order('id'))
+      .then(rows=>rows.map(r=>['queued','uncertain','stopped'].includes(r.status)&&settled(r.next_attempt)?{...r,history:true}:r)),
+    // Sold on this account: the same dress goes back on it, first in the next distribution.
+    pages(()=>db.from('scalency_catalog_inventory').select('product_id,sku:resolved_sku').eq('account',account).eq('payload->>sold','true').order('remote_id'))
+      .then(rows=>rows.map(r=>({...r,resold:true}))),
   ])
   return results.flat()
 }
@@ -110,8 +121,20 @@ const orderings={oldest:byDate,newest:(a,b)=>-byDate(a,b),sold:(a,b)=>Number(!!b
 
 // plan: the exact articles shown in the preview, in their order. Validation then gives what was previewed, or less if one became ineligible.
 export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null}={}){
-  const usedProducts=new Set(previous.map(p=>p.product_id||p.catalog_product_id).filter(Boolean))
-  const usedSkus=new Set(previous.map(p=>normalize(p.sku)).filter(Boolean))
+  // A dress sold on this account comes back: its finished history no longer blocks it, only what is still
+  // live (listing online, publication or preparation in progress) or a refusal does.
+  // A sale linked to a catalog article frees that article only, never another one sharing its SKU; a sale known
+  // only by its SKU frees the articles carrying that SKU.
+  const resold=new Set(),resoldSkus=new Set(),soldSkus=new Set()
+  for(const p of previous)if(p.resold){
+    if(normalize(p.sku))soldSkus.add(normalize(p.sku))
+    if(p.product_id)resold.add(p.product_id);else if(normalize(p.sku))resoldSkus.add(normalize(p.sku))
+  }
+  const isResold=product=>resold.has(product.id)||resoldSkus.has(normalize(product.supplier_sku))
+  const freed=p=>{const id=p.product_id||p.catalog_product_id;return id?resold.has(id)||resoldSkus.has(normalize(p.sku)):soldSkus.has(normalize(p.sku))}
+  const blocking=previous.filter(p=>!p.resold&&!(p.history&&freed(p)))
+  const usedProducts=new Set(blocking.map(p=>p.product_id||p.catalog_product_id).filter(Boolean))
+  const usedSkus=new Set(blocking.map(p=>normalize(p.sku)).filter(Boolean))
   // The scope decides what is examined (and explained); the plan only narrows what is finally given.
   const wanted=scope?.product_ids?new Set(scope.product_ids):null
   const pool=[],skipped={},reasons={}
@@ -120,7 +143,8 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
     const group=reasons[reason]||=[]
     if(group.length<50)group.push({sku:p.supplier_sku||p.supplier_id,product_id:p.id,title:p.title||'',...(detail?{detail}:{})})
   }
-  for(const p of products){
+  // Resold dresses are examined first, so a twin sharing their SKU never takes their place.
+  for(const p of resold.size||resoldSkus.size?[...products].sort((x,y)=>isResold(y)-isResold(x)):products){
     if(wanted&&!wanted.has(p.id))continue
     if(scope?.category&&productCategory(p)!==scope.category)continue
     const sku=normalize(p.supplier_sku)
@@ -137,6 +161,12 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
     pool.push({product:p,size:simple?size:literal})
     usedProducts.add(p.id);usedSkus.add(sku)
   }
+  // The old deposited preparation of a resold dress holds its place (one per account and article): it is replaced.
+  for(const item of pool)if(isResold(item.product)){
+    const sku=normalize(item.product.supplier_sku)
+    const stale=previous.filter(p=>p.history&&p.submitted_at&&p.id&&(p.product_id===item.product.id||normalize(p.sku)===sku)).map(p=>p.id)
+    if(stale.length)item.stale=stale
+  }
   if(plan){
     const rank=new Map(plan.map((id,i)=>[id,i]))
     const kept=pool.filter(item=>rank.has(item.product.id)).sort((a,b)=>rank.get(a.product.id)-rank.get(b.product.id))
@@ -145,7 +175,8 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   const order=orderings[scope?.order]||byDate
   // Within one run, articles already handed to another account go last: each account starts with different ones.
   const shared=item=>taken?.get(item.product.id)||0
-  pool.sort((a,b)=>shared(a)-shared(b)||order(a,b))
+  const again=item=>Number(isResold(item.product))
+  pool.sort((a,b)=>again(b)-again(a)||shared(a)-shared(b)||order(a,b))
   return {pool,skipped,reasons}
 }
 
@@ -184,6 +215,9 @@ async function fill(db,command,key,catalog,budget=command.quantity){
   const take=row=>catalog.taken?.set(row.product_id,(catalog.taken.get(row.product_id)||0)+1)
   while(free.length&&pool.length){
     const choices=pool.splice(0,Math.min(free.length,pool.length,32))
+    const stale=choices.flatMap(c=>c.stale||[])
+    // Only a preparation deposited more than two days ago is replaced, never one still in progress.
+    if(stale.length)check(await db.from('shein_preparations').delete().eq('account',account).in('id',stale).not('submitted_at','is',null).lt('submitted_at',new Date(Date.now()-settleDelay).toISOString()))
     const rows=choices.map(({product,size},i)=>({id:free[i],account,owner_id:owner,product_id:product.id,sku:product.supplier_sku,size_label:size}))
     const batch=await db.from('shein_preparations').insert(rows)
     if(!batch.error){free.splice(0,rows.length);rows.forEach(take);continue}

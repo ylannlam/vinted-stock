@@ -65,3 +65,36 @@ test('relecture Codex : âge null, robes sans interaction, SKU en double',async(
   assert.equal(products[1].performance.tier,0)
   clearPerformanceCache()
 })
+
+test('une robe vendue sur un compte y revient en premier ; ce qui est encore en ligne la bloque toujours',()=>{
+  const make=n=>({id:'20000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:'SV'+n,color:'Noir',category:'Robes',title:'Robe '+n,
+    sizes:[{size:'L',availability:'available'}],created_at:'2026-01-0'+n})
+  const [a,b,c]=[make(1),make(2),make(3)]
+  const previous=[
+    {product_id:c.id,sku:'SV3',submitted_at:'2026-12-01',history:true},   // déjà publiée puis vendue
+    {catalog_product_id:c.id,sku:'SV3',state:'published',history:true},
+    {product_id:c.id,sku:'SV3',resold:true},
+    {product_id:b.id,sku:'SV2',submitted_at:'2026-12-01',history:true},   // publiée, pas vendue : reste bloquée
+  ]
+  const {pool}=allocationPool([a,b,c],previous,'L',noPriceFilters,{})
+  assert.deepEqual(pool.map(p=>p.product.supplier_sku),['SV3','SV1'])
+  // Vendue, mais déjà remise en ligne sur ce compte : pas de doublon.
+  const live=allocationPool([a,b,c],[...previous,{product_id:c.id,sku:'SV3'}],'L',noPriceFilters,{})
+  assert.deepEqual(live.pool.map(p=>p.product.supplier_sku),['SV1'])
+  // Refusée à la main sur ce compte : jamais reproposée.
+  const refused=allocationPool([a,b,c],[...previous,{account:'x',product_id:c.id,sku:'SV3',at:'2026-12-02'}],'L',noPriceFilters,{})
+  assert.deepEqual(refused.pool.map(p=>p.product.supplier_sku),['SV1'])
+})
+
+test('robe revendue : ancienne préparation déposée remplacée, SKU partagé sans confusion, brouillon privé bloquant',()=>{
+  const make=(n,sku)=>({id:'30000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:sku,color:'Noir',category:'Robes',title:'Robe '+n,
+    sizes:[{size:'L',availability:'available'}],created_at:'2026-01-0'+n})
+  const [a,b]=[make(1,'SAME'),make(2,'SAME')]
+  const old={id:'40000000-0000-4000-8000-000000000001',product_id:b.id,sku:'SAME',submitted_at:'2026-12-01',history:true}
+  const {pool}=allocationPool([a,b],[old,{product_id:b.id,sku:'SAME',resold:true}],'L',noPriceFilters,{})
+  assert.equal(pool[0].product.id,b.id)               // la robe vendue, pas sa jumelle
+  assert.deepEqual(pool[0].stale,[old.id])             // sa vieille préparation laisse la place
+  // Brouillon Vinted privé encore publiable : bloque.
+  const priv=allocationPool([b],[{product_id:b.id,sku:'SAME',resold:true},{catalog_product_id:b.id,sku:'SAME',state:'vinted_draft'}],'L',noPriceFilters,{})
+  assert.equal(priv.pool.length,0)
+})
