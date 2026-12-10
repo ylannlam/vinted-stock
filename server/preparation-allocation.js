@@ -2,6 +2,7 @@ import {dayInputs,accountDay,todayInParis,dayOrderPrefix} from './preparation-da
 import {pages,allocationSlot,replacementId} from './preparation-eligibility.js'
 export {allocationSlot} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
+import {remote} from './scalency-api.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {variantForSize,productCategory,CATEGORIES} from '../src/lib/library.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
@@ -22,13 +23,41 @@ export async function rememberRejected(db,account,task){
 export async function forgetRejected(db,account,task){
   check(await db.from('scalency_settings').delete().eq('id',rejectedKey(account,task.product_id)))
 }
+// Vinted listings change outside this site (manual posts, Scalency, other tools). Before any choice the local
+// copy is refreshed from Scalency, at most every 2 minutes, so an article still online is never given twice.
+const listingFreshness=120000
+let listingsReadAt=0,listingsReading=null
+async function refreshListings(db){
+  if(!process.env.SCALENCY_API_KEY||Date.now()-listingsReadAt<listingFreshness)return
+  listingsReading||=(async()=>{
+    const {saveRecords}=await import('./scalency-workspace.js')
+    const rows=[]
+    let cursor=null,count=0
+    do{
+      const page=await remote('items',{query:{limit:100,cursor}})
+      if(!Array.isArray(page.data)||(page.has_more&&(!page.next_cursor||page.next_cursor===cursor)))throw Error('incomplete')
+      rows.push(...page.data)
+      cursor=page.has_more?page.next_cursor:null
+    }while(cursor&&++count<100)
+    if(cursor)throw Error('incomplete')
+    await saveRecords(db,'items',rows)
+    listingsReadAt=Date.now()
+  })().finally(()=>{listingsReading=null})
+  try{await listingsReading}
+  catch{throw new AppError('Scalency ne répond pas : impossible de vérifier les annonces déjà en ligne sur les comptes. Réessaie dans une minute.',503)}
+}
+// Tests replace the Scalency read.
+export const listingSource={refresh:refreshListings}
+
 export async function priorWork(db,account){
+  await listingSource.refresh(db)
   const results=await Promise.all([
     // "_" and "%" are wildcards for LIKE: the account is checked exactly on the stored value.
     pages(()=>db.from('scalency_settings').select('value').like('id',rejectedPrefix+'%').eq('value->>account',account).order('id')).then(rows=>rows.map(r=>r.value)),
     pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,submitted_at').eq('account',account).order('id')),
     pages(()=>db.from('listing_drafts').select('catalog_product_id,sku:fields->>sku').eq('fields->>account_id',account).order('id')),
-    pages(()=>db.from('scalency_posted_catalog').select('product_id,sku').eq('account_id',account).order('id')),
+    // Every listing still on the account blocks its article, hidden or paused included. Only a sale or a deletion frees it.
+    pages(()=>db.from('scalency_catalog_inventory').select('product_id,sku:resolved_sku').eq('account',account).neq('payload->>status','deleted').eq('payload->>sold','false').order('remote_id')),
     pages(()=>db.from('scalency_records').select('sku:payload->refs->>sku').eq('kind','jobs').eq('account',account).eq('payload->>type','publish').in('payload->>status',activeJobs).order('remote_id')),
     pages(()=>db.from('scalency_lot_entries').select('sku,lot:scalency_publication_lots!inner(account)').eq('lot.account',account).neq('status','failed').order('id')),
   ])

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {distribute,allocatePreparations,allocationPool,allocationScope,dailyGoals,distributeToday,previewToday} from './preparation-allocation.js'
+import {distribute,allocatePreparations,allocationPool,allocationScope,dailyGoals,distributeToday,previewToday,listingSource,priorWork} from './preparation-allocation.js'
 import {replacementId} from './preparation-eligibility.js'
 import {clearPreparations,preparationList,removePreparation} from './shein-preparations.js'
 import {variantForSize,measuresForSize} from '../src/lib/library.js'
@@ -9,6 +9,9 @@ import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 
 import {allocationFilters,noPriceFilters,priceReason} from './catalog-allocation-filters.js'
 import {parisDay} from '../src/lib/publications.js'
+
+// The Scalency listing read is covered by its own test; the other scenarios use their own fixtures.
+listingSource.refresh=async()=>{}
 
 const now=new Date().toISOString()
 const makeProduct=n=>({id:'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:'SZ'+n,color:'Noir',sold:true,sizes:[{size:'40/42 (L)',availability:'available',price:18,currency:'EUR',price_observed_at:now}],collection_status:'completed',created_at:now,last_checked_at:now})
@@ -127,7 +130,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      if(q.has('submitted_at'))return response(rows,{headers:{'content-range':'0-1/'+rows.length}})
      return response(rows)
    }
-   assert.ok(['shein_preparation_uploads','scalency_posted_catalog','scalency_lot_entries','shein_preparation_goals','catalog_sku_links'].includes(table),table)
+   assert.ok(['shein_preparation_uploads','scalency_catalog_inventory','scalency_lot_entries','shein_preparation_goals','catalog_sku_links'].includes(table),table)
    return response([])
  }}})
  const order={account,quantity:2,size:'L',request_id:'11111111-1111-4111-8111-111111111111'}
@@ -306,4 +309,25 @@ test('changer la catégorie fixe ne transforme pas un clic rejoué en autre dema
  assert.notEqual(allocationIntent({size:'L',scope:{category:'robe'}}),allocationIntent({size:'L',scope:{category:'top'}}))
  const {saveAccountCategory}=await import('./preparation-allocation.js')
  await assert.rejects(saveAccountCategory({},{account:'a'}),/Choisis une catégorie/)
+})
+
+test('une annonce encore sur le compte bloque son article, même masquée ; vendue ou supprimée elle le libère',async()=>{
+  const queries=[]
+  const fake={from(table){
+    const q={table,filters:[]}
+    queries.push(q)
+    const chain={select(){return chain},eq(k,v){q.filters.push(['eq',k,v]);return chain},neq(k,v){q.filters.push(['neq',k,v]);return chain},
+      like(){return chain},in(){return chain},order(){return chain},range(){return Promise.resolve({data:[],error:null})},
+      then(ok,ko){return Promise.resolve({data:[],error:null}).then(ok,ko)}}
+    return chain
+  }}
+  let refreshed=0
+  const saved=listingSource.refresh
+  listingSource.refresh=async()=>{refreshed++}
+  try{await priorWork(fake,'acc-1')}finally{listingSource.refresh=saved}
+  assert.equal(refreshed,1)
+  const inventory=queries.find(q=>q.table==='scalency_catalog_inventory')
+  assert.ok(inventory,'la répartition lit le dressing du compte')
+  assert.deepEqual(inventory.filters,[['eq','account','acc-1'],['neq','payload->>status','deleted'],['eq','payload->>sold','false']])
+  assert.ok(!queries.some(q=>q.table==='scalency_posted_catalog'))
 })
