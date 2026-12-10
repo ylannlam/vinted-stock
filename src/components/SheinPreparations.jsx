@@ -15,9 +15,11 @@ const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchPara
 // Every account's robes to prepare, account after account, for one continuous generation run.
 async function loadAllRows(){
   const first=await get('tasks',{stage:'pending'}),rows=[]
-  for(const group of first.groups.filter(g=>g.count>0)){
+  for(const group of first.groups.filter(g=>g.count>0&&!g.unavailable)){
     for(let page=0;page<20;page++){
       const list=await get('tasks',{stage:'pending',account:group.remote_id,page:String(page)})
+      // The account became unavailable meanwhile: its articles wait to be moved, never generated.
+      if(list.account!==group.remote_id||list.groups?.find(g=>g.remote_id===group.remote_id)?.unavailable)break
       rows.push(...list.rows)
       if(!list.rows.length||(page+1)*24>=list.total||rows.length>=50)break
     }
@@ -297,7 +299,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     trays.current.delete(trayKey(r));focus.current=null;advanceFocus.current=false
     setId(next?.id||'');setMobileList(false);setNotice(message);setRevision(n=>n+1)
   }
-  const taskActions=loaded&&{canAllocate:!!list.can_allocate,accounts:list.groups||[],
+  const taskActions=loaded&&{canAllocate:!!list.can_allocate,accounts:(list.groups||[]).filter(a=>!a.unavailable),
     remove:async r=>{await post('remove-preparation',{account:active,id:r.id,lot:order||null});afterChange(r,(r.sku||'L’article')+' retiré de la file de '+login+'. Il ne lui sera plus proposé.')},
     replace:async r=>{
       const {replacement}=await post('replace-preparation',{account:active,id:r.id,lot:order||null})
@@ -350,14 +352,19 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
   return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Prépare les photos et le texte de chaque annonce par compte.</p></div>
     <div className="sh-heading-buttons"><button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
-      {stage==='pending'&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
+      {stage==='pending'&&!group?.unavailable&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
     {(error||clearError)&&<p role="alert">{error||clearError}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
     {gone&&<p className="sh-warning" role="alert">Le compte {gone.account} demandé par ce lien n’est plus disponible (suspendu ou délié){gone.lot&&', ses articles de répartition ne peuvent pas s’afficher'}. La file affichée est celle de {login||'un autre compte'} : vérifie le compte avant de déposer des photos.
       <button type="button" style={{marginLeft:'.5rem',textDecoration:'underline'}} onClick={()=>setGone(null)}>Compris</button></p>}
     {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={active} onChange={e=>chooseAccount(e.target.value)}>
-      {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}{a.fix?' · '+a.fix+' à corriger':''}</option>)}</select></label>
+      {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.unavailable?'⚠ ':''}{a.login||a.remote_id}{a.unavailable?' · '+a.unavailable:''}{a.count?' · '+a.count+(a.unavailable?' article'+(a.count>1?'s':'')+' à déplacer':' à préparer'):''}{a.fix?' · '+a.fix+' à corriger':''}</option>)}</select></label>
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted],...(list.fix||stage==='fix'?[['fix','À corriger',list.fix||0]]:[])].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
+    {loaded&&list.groups.some(a=>a.unavailable)&&<section className="sh-warning" role="alert" aria-label="Articles sur un compte bloqué" style={{color:'#b91c1c',borderColor:'#fca5a5',background:'#fef2f2'}}>
+      <strong>Articles bloqués sur un compte indisponible</strong> · ne les achète pas pour ce compte : ouvre-le puis déplace chaque article vers un autre compte, ou retire-le.
+      {list.groups.filter(a=>a.unavailable).map(a=><button key={a.remote_id} type="button" disabled={busy} style={{marginLeft:'.5rem',textDecoration:'underline',fontWeight:600}}
+        onClick={()=>chooseAccount(a.remote_id)}>{a.login} ({a.unavailable}) · {a.count}</button>)}</section>}
+    {loaded&&group?.unavailable&&<p className="sh-warning" role="alert" style={{color:'#b91c1c'}}><strong>{group.login} · {group.unavailable}</strong> — photos et publication impossibles : utilise « Déplacer » ou « Retirer » sur chaque article.</p>}
     {loaded&&list.groups.some(a=>a.fix)&&<section className="sh-warning" role="status" aria-label="Robes à corriger"><strong>À corriger</strong> · ChatGPT n’a pas livré le bon nombre d’images ou l’annonce n’a pas pu être rédigée :
       {list.groups.filter(a=>a.fix).map(a=><button key={a.remote_id} type="button" disabled={busy} style={{marginLeft:'.5rem',textDecoration:'underline',fontWeight:600}}
         onClick={()=>{chooseAccount(a.remote_id);setStage('fix')}}>{a.login||a.remote_id} ({a.fix})</button>)}</section>}

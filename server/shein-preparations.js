@@ -74,8 +74,11 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   const flagged=await needsFixing(db,queue.ready)
   const accounts=health.accounts.filter(a=>a.linked&&!a.block).map(a=>({remote_id:a.id,login:a.login}))
   const waitingCount=id=>queue.ready.filter(r=>r.account===id&&!flagged.staged.has(r.id)).length
-  const groups=accounts.map(a=>({...a,count:waitingCount(a.remote_id),fix:flagged.fix.get(a.remote_id)||0,blocked:queue.paused.get(a.remote_id)||0})).sort((a,b)=>
-    Number(b.count>0||b.fix>0)-Number(a.count>0||a.fix>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
+  // Articles still waiting on an account that became banned or restricted: listed last, to be moved elsewhere.
+  const stuck=health.accounts.filter(a=>a.block&&a.block.kind!=='unknown').map(a=>({remote_id:a.id,login:a.login,
+    count:queue.ready.filter(r=>r.account===a.id).length+(queue.paused.get(a.id)||0),fix:0,blocked:0,unavailable:a.block.label})).filter(a=>a.count>0)
+  const groups=[...accounts.map(a=>({...a,count:waitingCount(a.remote_id),fix:flagged.fix.get(a.remote_id)||0,blocked:queue.paused.get(a.remote_id)||0})),...stuck].sort((a,b)=>
+    Number(!b.unavailable)-Number(!a.unavailable)||Number(b.count>0||b.fix>0)-Number(a.count>0||a.fix>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
   const found=groups.find(a=>a.remote_id===account)?.remote_id
   // An old link to a suspended or unlinked account: say so instead of silently opening another account.
   const unavailable=account&&!found?account:null
@@ -135,10 +138,10 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   return {groups,rows,total,pendingIds:submitted||fixing?[]:pending.map(r=>r.id),submitted:historyCount,fix:toFix.length,blocked,account:selected,unavailable,can_allocate:!!editorId,order,waitingLots,
     excluded:excluded.slice(0,500).map(({id,sku,title,size_label,detail,reason})=>({id,sku,title,size:size_label,detail,reason}))}
 }
-export async function clearPreparations(db,{account,lot,ids},{includeBlocked=false}={}){
+export async function clearPreparations(db,{account,lot,ids},{includeBlocked=false,leaving=false}={}){
   if(typeof account!=='string'||!account.trim()||account.length>150||!Array.isArray(ids)||!ids.length||!ids.every(isId))
     throw new AppError('Sélection de préparations invalide.')
-  await requireWorkspaceAccount(db,account)
+  if(!leaving)await requireWorkspaceAccount(db,account)
   const [queue,order]=await Promise.all([pendingQueue(db,account),lot?allocationDetail(db,account,lot):null])
   const requested=new Set(ids),inLot=order&&new Set(order.ids)
   const selected=(includeBlocked?[...queue.ready,...queue.blocked]:queue.ready).filter(r=>requested.has(r.id)&&(!inLot||inLot.has(r.id))).map(r=>r.id)
@@ -156,9 +159,11 @@ export async function clearPreparations(db,{account,lot,ids},{includeBlocked=fal
 }
 
 const reasonText={already:'cet article est déjà utilisé sur ce compte',size:'la taille n’est pas disponible',identity:'le SKU de la fiche est à confirmer',excluded:'il est exclu de la répartition',ceiling:'il dépasse le plafond d’achat',spread:'l’écart de prix entre tailles dépasse 5 €',unverified:'la fiche SHEIN est à revérifier',max_price:'il dépasse le prix maximum',max_rise:'sa hausse dépasse la limite',missing_price:'son prix d’achat manque',missing_history:'son premier prix manque'}
-async function pendingTask(db,account,id){
+// leaving: the article leaves the account (removed or moved). It stays possible when the account is banned
+// or restricted, otherwise its articles would be stuck there.
+async function pendingTask(db,account,id,{leaving=false}={}){
   if(typeof account!=='string'||!account.trim()||account.length>150||!isId(id))throw new AppError('Article invalide.')
-  await requireWorkspaceAccount(db,account)
+  if(!leaving)await requireWorkspaceAccount(db,account)
   const task=check(await db.from('shein_preparations').select('*').eq('id',id).maybeSingle())
   if(!task||task.account!==account||task.submitted_at)throw new AppError('Cet article n’est plus à préparer sur ce compte. Actualise la file.',409)
   return task
@@ -167,7 +172,7 @@ async function pendingTask(db,account,id){
 // A refusal can therefore never be missing once the article has left the queue.
 async function withdrawTask(db,account,task,lot){
   await rememberRejected(db,account,task)
-  const {removed}=await clearPreparations(db,{account,lot,ids:[task.id]},{includeBlocked:true})
+  const {removed}=await clearPreparations(db,{account,lot,ids:[task.id]},{includeBlocked:true,leaving:true})
   if(!removed){
     // Withdrawn only if the article is still there (deposited meanwhile). If it is gone, another tab removed it:
     // its refusal is the same one and must stay.
@@ -179,7 +184,7 @@ async function withdrawTask(db,account,task,lot){
 }
 // One article, not the whole queue. The article is remembered as refused for this account.
 export async function removePreparation(db,{account,id,lot=null}){
-  const task=await pendingTask(db,account,id)
+  const task=await pendingTask(db,account,id,{leaving:true})
   return {removed:await withdrawTask(db,account,task,lot)}
 }
 // The replacement order is recorded first, then the original leaves, then the order runs within the lot's perimeter.
@@ -219,7 +224,7 @@ export async function replacePreparation(db,user,{account,id,lot=null}){
 export async function movePreparation(db,{account,id,to,size}){
   if(typeof to!=='string'||!to.trim()||to.length>150||to===account)throw new AppError('Choisis un autre compte.')
   if(size!=null&&(typeof size!=='string'||size.length>80||/[\x00-\x1f]/.test(size)))throw new AppError('Taille invalide.')
-  const task=await pendingTask(db,account,id)
+  const task=await pendingTask(db,account,id,{leaving:true})
   await requireWorkspaceAccount(db,to)
   const [free,staged]=await Promise.all([replaceablePreparations(db,[task]),db.from('scalency_settings').select('id').eq('id',stagingKey(id)).maybeSingle().then(check)])
   if(!free.has(task.id)||staged)throw new AppError('Déplacement impossible : des photos sont déjà déposées pour cet article. Retire-le de cette file puis répartis-le sur l’autre compte.',409)

@@ -3,7 +3,11 @@ import {remote,remoteId,ScalencyError} from './scalency-api.js'
 import {readBoardRows} from './team-board.js'
 
 const unavailable='État du compte indisponible. Actualise pour réessayer avant de préparer une annonce.'
-const labels={banned:'Compte banni',restricted:'Compte restreint',blocked:'Compte bloqué',publication:'Publication suspendue',unlinked:'Compte non relié',unknown:'État indisponible'}
+const labels={banned:'Compte banni',temporary:'Bannissement temporaire',restricted:'Compte restreint',blocked:'Compte bloqué',
+  review:'Fin du blocage · compte à vérifier',shadowban:'Shadowban signalé (onglet Comptes)',publication:'Publication suspendue',unlinked:'Compte non relié',unknown:'État indisponible'}
+// One state per account, read the same way everywhere: the strongest block wins.
+const strength={banned:9,temporary:8,blocked:7,review:6,restricted:5,shadowban:4,publication:3,unlinked:2,unknown:1}
+const strongest=(...blocks)=>blocks.filter(Boolean).sort((a,b)=>(strength[b.kind]||0)-(strength[a.kind]||0))[0]||null
 const normalize=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[_-]+/g,' ').trim()
 const date=value=>{
   if(!value)return null
@@ -88,29 +92,115 @@ export function createHealthReader(request=remote,clock=Date.now){
 }
 const readPublicAccounts=createHealthReader()
 
-// Public account pauses can be empty even when Scalency Desktop saw Vinted's block page.
+// The state of an account gathers every source:
+// - Scalency (pauses, restrictions) and what the robot saw on the Vinted profile (profile-ban / profile-restriction);
+// - the Comptes tab: Banni déf., Banni temp. (with its déban date), Suspendu, creation blocked, shadowban.
+// A block with an end date is never lifted alone: once the date passes, the account waits for a human check.
+export function nativeBlock(native,now=Date.now()){
+  if(!native||native.deleted_at)return null
+  if(native.statut==='banni_def')return block('banned')
+  if(native.statut==='banni_temp'){
+    const end=date(native.deban_at)
+    if(end!==null&&end<=now)return {...block('review',new Date(end).toISOString()),detail:'Le bannissement temporaire est terminé : vérifie le compte puis passe-le en Actif dans l’onglet Comptes.'}
+    return block('temporary',end===null?null:new Date(end).toISOString())
+  }
+  if(native.statut==='suspendu'||native.creation_stage==='blocked')return block('blocked')
+  if(native.is_shadowbanned)return block('shadowban')
+  return null
+}
+const latest=(...rows)=>rows.filter(r=>r&&r.status!=='cleared'&&date(r.checked_at)!==null).map(r=>r.checked_at).sort((a,b)=>date(b)-date(a))[0]||null
+export function observedBlock(ban,restriction,now=Date.now()){
+  const found=observedOnly(ban,restriction,now)
+  return found&&{...found,observedLatest:latest(ban,restriction)}
+}
+function observedOnly(ban,restriction,now){
+  if(ban?.status==='banned')return {...block('banned'),observedAt:ban.checked_at,observed:true}
+  if(restriction?.status!=='restricted')return null
+  const end=date(restriction.until)
+  if(end!==null&&end<=now)return {...block('review',restriction.until),observedAt:restriction.checked_at,observed:true,
+    detail:'La restriction annoncée est terminée : vérifie le compte dans Vinted, puis confirme qu’il fonctionne.'}
+  return {...block('restricted',restriction.until||null),observedAt:restriction.checked_at,observed:true}
+}
+const username=value=>String(value||'').trim().toLowerCase()
 export async function readAccountHealth(db,read=readPublicAccounts){
   const getRecords=prefix=>db.from('scalency_settings').select('id,value').like('id',prefix+':%')
-  const registeredBans=readBoardRows(()=>db.from('vinted_accounts').select('id,pseudo',{count:'exact'})
-    .eq('statut','banni_def').is('deleted_at',null).order('id'))
-  const [report,bans,restrictions,permanent]=await Promise.all([read(),getRecords('profile-ban'),getRecords('profile-restriction'),registeredBans])
+  const registered=readBoardRows(()=>db.from('vinted_accounts').select('id,pseudo,statut,creation_stage,deban_at,blocked_at,is_shadowbanned,deleted_at',{count:'exact'})
+    .is('deleted_at',null).order('id'))
+  const [report,bans,restrictions,natives]=await Promise.all([read(),getRecords('profile-ban'),getRecords('profile-restriction'),registered])
   if(bans.error||restrictions.error)throw new ScalencyError(unavailable,503)
   const observations=new Map([...bans.data,...restrictions.data].map(row=>[row.id,row.value]))
-  const username=value=>String(value||'').trim().toLowerCase()
-  const bannedIds=new Set(permanent.map(row=>row.id))
-  const bannedNames=new Set(permanent.map(row=>username(row.pseudo)).filter(Boolean))
-  const now=Date.now()
-  return {...report,accounts:report.accounts.map(account=>{
+  const byId=new Map(natives.map(row=>[row.id,row])),byName=new Map()
+  for(const row of natives){
+    const name=username(row.pseudo)
+    // Two fiches with the same pseudo: the strongest status of the two counts.
+    if(name)byName.set(name,byName.has(name)?[...byName.get(name),row]:[row])
+  }
+  const now=Date.now(),toSync=[],toRemember=[]
+  const profileIds=new Set(report.accounts.map(a=>a.id)),logins=new Map()
+  for(const a of report.accounts)logins.set(username(a.login),(logins.get(username(a.login))||0)+1)
+  const result={...report,accounts:report.accounts.map(account=>{
+    const byLogin=(byName.get(username(account.login))||[]).filter(f=>!profileIds.has(f.id)||f.id===account.id)
+    const fiches=byId.has(account.id)?[byId.get(account.id)]:byLogin
+    const certain=byId.has(account.id)||logins.get(username(account.login))===1
     const ban=observations.get('profile-ban:'+account.id)
-    if(ban?.status==='banned')return {...account,block:{...block('banned'),observedAt:ban.checked_at}}
-    if(bannedIds.has(account.id)||bannedNames.has(username(account.login)))return {...account,block:block('banned')}
-    const restriction=observations.get('profile-restriction:'+account.id)
-    if(account.block?.kind==='banned'||restriction?.status!=='restricted')return account
-    const end=date(restriction.until)
-    if(end!==null&&end<=now)return account
-    return {...account,block:{...block('restricted',restriction.until||null),observedAt:restriction.checked_at}}
+    // Written in the Comptes tab only when one fiche is certain: by its id, or a pseudo shared by no other fiche.
+    if(ban?.status==='banned'&&fiches.length===1&&certain)toSync.push({account:account.id,fiche:fiches[0],ban})
+    // A dated restriction announced by Scalency is remembered: when Scalency stops showing it, the account waits for a check.
+    if(['restricted','blocked'].includes(account.block?.kind)&&account.block.until)toRemember.push({account:account.id,until:account.block.until,
+      stored:observations.get('profile-restriction:'+account.id),seenAt:report.checkedAt})
+    const chosen=strongest(account.block,observedBlock(observations.get('profile-ban:'+account.id),observations.get('profile-restriction:'+account.id),now),...fiches.map(f=>nativeBlock(f,now)))
+    return {...account,block:chosen,...(fiches.length?{}:{without_fiche:true})}
   })}
+  if(toSync.length)await syncObservedBans(db,toSync).catch(()=>{})
+  if(toRemember.length)await rememberRestrictions(db,toRemember).catch(()=>{})
+  return result
 }
+// A ban seen by the robot is written once in the Comptes tab (Banni déf.). If someone then puts the account
+// back to Actif by hand, that choice stays until the robot sees a newer ban.
+export async function rememberRestrictions(db,rows){
+  for(const {account,until,stored,seenAt} of rows){
+    if(stored?.status==='restricted'&&stored.until===until)continue
+    // A Scalency answer read before the last observation or check never overrides it.
+    if(stored&&date(stored.checked_at)!==null&&date(stored.checked_at)>=date(seenAt))continue
+    // Conditional write: a check or an observation stored meanwhile is never overwritten.
+    const id='profile-restriction:'+account,value={status:'restricted',until,checked_at:seenAt,source:'scalency'}
+    if(stored){check(await db.from('scalency_settings').update({value}).eq('id',id).eq('value->>checked_at',stored.checked_at))}
+    else{const created=await db.from('scalency_settings').insert({id,value});if(created.error&&created.error.code!=='23505')throw created.error}
+  }
+}
+export async function syncObservedBans(db,rows){
+  const keys=rows.map(r=>'profile-ban-synced:'+r.account)
+  const done=new Map(check(await db.from('scalency_settings').select('id,value').in('id',keys)).map(r=>[r.id,r.value?.checked_at]))
+  for(const {account,fiche,ban} of rows){
+    const key='profile-ban-synced:'+account
+    if(done.get(key)===ban.checked_at)continue
+    if(!['banni_def','banni_temp','suspendu'].includes(fiche.statut))
+      check(await db.from('vinted_accounts').update({statut:'banni_def'}).eq('id',fiche.id).eq('statut',fiche.statut).is('deleted_at',null))
+    check(await db.from('scalency_settings').upsert({id:key,value:{checked_at:ban.checked_at,fiche:fiche.id}},{onConflict:'id'}))
+  }
+}
+// After a check in Vinted: the account works again. Only what the robot observed is cleared, and only
+// observations not newer than the one shown (seen): a restriction recorded meanwhile stays.
+// A status of the Comptes tab is changed in the Comptes tab.
+export async function confirmAccountWorks(db,value,seen=null){
+  const id=remoteId(value)
+  if(!id)throw new ScalencyError('Compte invalide.',400)
+  const limit=date(seen),at=new Date().toISOString()
+  const rows=check(await db.from('scalency_settings').select('id,value').in('id',['profile-ban:'+id,'profile-restriction:'+id]))
+  for(const row of rows){
+    if(row.value?.status==='cleared')continue
+    const observed=date(row.value?.checked_at)
+    if(limit===null||observed===null||observed>limit)throw new ScalencyError('Un nouveau blocage a été constaté depuis : actualise et vérifie de nouveau le compte.',409)
+  }
+  for(const row of rows){
+    if(row.value?.status==='cleared')continue
+    const saved=check(await db.from('scalency_settings').update({value:{status:'cleared',checked_at:at,source:'manual'}})
+      .eq('id',row.id).eq('value->>checked_at',row.value.checked_at).select('id'))
+    if(!saved.length)throw new ScalencyError('Un nouveau blocage a été constaté depuis : actualise et vérifie de nouveau le compte.',409)
+  }
+  return {account:id,cleared_at:at}
+}
+const check=result=>{if(result.error)throw result.error;return result.data}
 
 export function requireWorkspaceAccount(db,value){
   return requireListingAccount(value,options=>readAccountHealth(db,()=>readPublicAccounts(options)))

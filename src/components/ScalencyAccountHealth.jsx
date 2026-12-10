@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useState} from 'react'
-import {query} from '../lib/scalency'
+import {query,act} from '../lib/scalency'
 
 export function useAccountHealth(enabled=true){
   const [report,setReport]=useState(null),[error,setError]=useState(''),[revision,setRevision]=useState(0)
@@ -44,13 +44,24 @@ export function preparationBlock(health,id){
   if(!health.report)return 'Vérification du compte…'
   return current?'':'Compte introuvable dans Scalency'
 }
+// Only what the robot observed can be cleared here; a status of the Comptes tab is changed in the Comptes tab.
+function WorksButton({account,health}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  if(!account?.block?.observed)return null
+  async function confirm(){
+    if(!window.confirm(account.login+' : tu as vérifié dans Vinted que le compte fonctionne de nouveau ?'))return
+    setBusy(true);setError('')
+    try{await act('account-works',{account:account.id,seen:account.block.observedLatest||account.block.observedAt||null});health.refresh()}catch(e){setError(e.message||'Échec.')}finally{setBusy(false)}
+  }
+  return <> <button type="button" className="bs-link" disabled={busy} onClick={confirm}>{busy?'Enregistrement…':'Le compte fonctionne : reprendre'}</button>{error&&<span role="alert"> {error}</span>}</>
+}
 const when=value=>new Intl.DateTimeFormat('fr-FR',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Paris'}).format(new Date(value))
 export function AccountHealthNotice({health,id,overview=false,showOtherBans=true}){
   const entries=health.report?.accounts||[]
   const selected=entries.find(a=>a.id===String(id))
   const warning=id?preparationBlock(health,id):''
   const others=overview?entries.filter(a=>a.id!==String(id)&&
-    (a.block?.kind==='banned'?showOtherBans:['restricted','blocked','publication'].includes(a.block?.kind))):[]
+    (a.block?.kind==='banned'?showOtherBans:['temporary','restricted','blocked','review','shadowban','publication'].includes(a.block?.kind))):[]
   if(!warning&&!others.length&&!health.error){
     if(!selected)return null
     return <p className="sc-account-clear" role="status"><strong>{selected.login}</strong> · Aucun blocage de publication connu de l’atelier
@@ -59,8 +70,9 @@ export function AccountHealthNotice({health,id,overview=false,showOtherBans=true
   return <aside className="sc-account-warning" aria-live="polite">
     {warning&&<p><strong>{selected?.login&&selected.login+' · '}{warning}</strong>{health.report||health.error?' — Préparation et mise en file suspendues.':''}
       {selected?.block?.observedAt&&' Blocage constaté par Scalency le '+when(selected.block.observedAt)+' (heure de Paris).'}
-      {selected?.block?.until&&' Fin indiquée par Scalency le '+when(selected.block.until)+' (heure de Paris).'}</p>}
-    {others.map(a=><p key={a.id}><strong>{a.login}</strong> · {a.block.label}</p>)}
+      {selected?.block?.until&&' Fin indiquée le '+when(selected.block.until)+' (heure de Paris).'}
+      {selected?.block?.detail&&' '+selected.block.detail}<WorksButton account={selected} health={health}/></p>}
+    {others.map(a=><p key={a.id}><strong>{a.login}</strong> · {a.block.label}{a.block.until&&' · fin '+when(a.block.until)}{a.block.detail&&' — '+a.block.detail}<WorksButton account={a} health={health}/></p>)}
     {health.error&&<p>La vérification auprès de Scalency a échoué.</p>}
     {(health.error||health.report)&&<button type="button" className="bs-link" onClick={health.refresh}>Revérifier les comptes</button>}
   </aside>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {accountBlock,createHealthReader,requireListingAccount,readAccountHealth} from './scalency-account-health.js'
+import {nativeBlock,observedBlock,syncObservedBans,confirmAccountWorks,accountBlock,createHealthReader,requireListingAccount,readAccountHealth} from './scalency-account-health.js'
 
 const now=Date.parse('2026-11-24T07:00:00Z'),end='2026-11-26T07:00:00.000Z'
 const account=(agent={},extra={})=>({id:'demo',login:'boutique-test',linked:true,agent:{paused:null,paused_until:null,publication_pause:null,paused_actions:[],...agent},...extra})
@@ -8,7 +8,7 @@ function healthDb(records,registry=[]){
   return {from(table){
     if(table==='scalency_settings')return {select:()=>({like:async(_,pattern)=>({data:records.filter(r=>r.id.startsWith(pattern.slice(0,-1)))})})}
     assert.equal(table,'vinted_accounts')
-    return {select(){return this},eq(key,value){assert.equal(key,'statut');assert.equal(value,'banni_def');return this},
+    return {select(){return this},eq(){return this},
       is(key,value){assert.equal(key,'deleted_at');assert.equal(value,null);return this},order(){return this},
       async range(from,to){return {count:registry.length,data:registry.slice(from,to+1)}}}
   }}
@@ -79,7 +79,8 @@ test('une restriction du journal bloque malgré les pauses publiques vides et sa
   const current=async()=>(await readAccountHealth(db,read)).accounts[0].block?.kind
   assert.equal(await current(),'restricted')
   rows[0].value.until='2000-01-01T00:00:00Z'
-  assert.equal(await current(),undefined)
+  // End date passed: the account waits for a human check instead of publishing again alone.
+  assert.equal(await current(),'review')
   delete rows[0].value.until
   rows.push({id:'profile-ban:demo',value:{status:'banned',checked_at:end}})
   assert.equal(await current(),'banned')
@@ -90,7 +91,7 @@ test('une restriction du journal bloque malgré les pauses publiques vides et sa
 })
 
 test('un bannissement définitif du registre empêche de préparer sur un ancien profil encore relié',async()=>{
-  const registry=[{id:'local',pseudo:' Boutique-Test '},{id:'autre',pseudo:'ancien-pseudo'}]
+  const registry=[{id:'local',pseudo:' Boutique-Test ',statut:'banni_def'},{id:'autre',pseudo:'ancien-pseudo',statut:'banni_def'}]
   const read=createHealthReader(async()=>({data:[account({}, {agent:null}),account({}, {id:'autre',login:'nouveau-pseudo'}),account({}, {id:'actif',login:'boutique-test2'})]}),()=>now)
   const report=()=>readAccountHealth(healthDb([],registry),read)
   await assert.rejects(requireListingAccount('demo',report),{status:423})
@@ -111,4 +112,89 @@ test('après la minute, les listes répondent tout de suite avec l’ancien éta
   stamp+=10*60000
   const late=read();release?.();await late
   assert.equal(calls,3,'au-delà de cinq minutes, on attend une liste neuve')
+})
+
+test('onglet Comptes : banni temporaire, suspendu, shadowban bloquent ; fin du déban = à vérifier',()=>{
+  const at=Date.parse('2026-12-10T12:00:00Z')
+  assert.equal(nativeBlock({statut:'banni_def'},at).kind,'banned')
+  assert.deepEqual(nativeBlock({statut:'banni_temp',deban_at:'2026-12-12T08:00:00Z'},at),{kind:'temporary',label:'Bannissement temporaire',until:'2026-12-12T08:00:00.000Z'})
+  assert.equal(nativeBlock({statut:'banni_temp',deban_at:'2026-12-09T08:00:00Z'},at).kind,'review')
+  assert.equal(nativeBlock({statut:'banni_temp'},at).kind,'temporary')
+  assert.equal(nativeBlock({statut:'suspendu'},at).kind,'blocked')
+  assert.equal(nativeBlock({statut:'actif',creation_stage:'blocked'},at).kind,'blocked')
+  assert.equal(nativeBlock({statut:'actif',is_shadowbanned:true},at).kind,'shadowban')
+  assert.equal(nativeBlock({statut:'actif'},at),null)
+  assert.equal(observedBlock(null,{status:'restricted'},at).kind,'restricted')
+  assert.equal(observedBlock(null,{status:'restricted',until:'2026-12-01T00:00:00Z'},at).kind,'review')
+  assert.equal(observedBlock(null,{status:'cleared'},at),null)
+})
+test('le compte reçoit le blocage le plus fort de toutes les sources',async()=>{
+  const read=createHealthReader(async()=>({data:[account()]}),()=>now)
+  const kind=async registry=>(await readAccountHealth(healthDb([],registry),read)).accounts[0].block?.kind
+  assert.equal(await kind([{id:'x',pseudo:'boutique-test',statut:'actif',is_shadowbanned:true}]),'shadowban')
+  assert.equal(await kind([{id:'x',pseudo:'boutique-test',statut:'banni_temp'}]),'temporary')
+  assert.equal(await kind([{id:'x',pseudo:'boutique-test',statut:'actif'}]),undefined)
+  assert.equal((await readAccountHealth(healthDb([],[]),read)).accounts[0].without_fiche,true)
+})
+test('un ban vu par le robot passe une seule fois en Banni déf. dans l’onglet Comptes',async()=>{
+  const writes=[],settings=new Map()
+  const db={from(table){
+    if(table==='scalency_settings')return {select:()=>({in:async(_,ids)=>({data:ids.filter(id=>settings.has(id)).map(id=>({id,value:settings.get(id)}))})}),
+      upsert:async row=>{settings.set(row.id,row.value);return {data:null}}}
+    const q={update(patch){q.patch=patch;return q},eq(k,v){q[k]=v;return q},is(){writes.push({...q});return Promise.resolve({data:null})}};return q
+  }}
+  const row={account:'demo',fiche:{id:'f1',statut:'actif'},ban:{checked_at:'2026-12-01T10:00:00Z'}}
+  await syncObservedBans(db,[row])
+  assert.deepEqual(writes.map(w=>[w.patch.statut,w.id,w.statut]),[['banni_def','f1','actif']])
+  await syncObservedBans(db,[row])
+  assert.equal(writes.length,1,'déjà recopié : un retour manuel en Actif est respecté')
+  await syncObservedBans(db,[{...row,ban:{checked_at:'2026-12-05T10:00:00Z'}}])
+  assert.equal(writes.length,2,'un nouveau ban vu plus tard est recopié')
+})
+function settingsDb(rows){
+  const writes=[]
+  return {writes,from(){
+    const q={select(){return q},in:async(_,ids)=>({data:rows.filter(r=>ids.includes(r.id))}),
+      update(value){q.value=value;return q},eq(k,v){(q.filters||=[]).push([k,v]);return q},
+      upsert:async row=>{writes.push(row);return {data:null}}}
+    q.select=function(){if(q.value){const [[,id],[,at]]=q.filters,row=rows.find(r=>r.id===id&&r.value.checked_at===at);if(row){row.value=q.value.value;writes.push({id,...q.value.value})}return Promise.resolve({data:row?[{id}]:[]})}return q}
+    return q
+  }}
+}
+test('« le compte fonctionne » efface ce que le robot a vu, jamais une observation plus récente',async()=>{
+  const rows=[{id:'profile-ban:demo',value:{status:'banned',checked_at:'2026-12-01T10:00:00Z'}},{id:'profile-restriction:demo',value:{status:'cleared',checked_at:'2026-11-01T10:00:00Z'}}]
+  await assert.rejects(confirmAccountWorks(settingsDb(rows),'demo','2026-11-30T10:00:00Z'),{status:409})
+  const db=settingsDb(rows)
+  await confirmAccountWorks(db,'demo','2026-12-01T10:00:00Z')
+  assert.deepEqual(db.writes.map(w=>[w.id,w.status,w.source]),[['profile-ban:demo','cleared','manual']])
+})
+test('restriction datée de Scalency mémorisée ; ban déjà en Banni déf. : repère posé, retour manuel respecté',async()=>{
+  const {rememberRestrictions}=await import('./scalency-account-health.js')
+  const saved=[]
+  const db={from:()=>{const q={insert:async row=>{saved.push(row);return {data:null}},update(patch){q.patch=patch;return q},eq(k,v){(q.f||=[]).push(v);if(q.f.length===2)saved.push({id:q.f[0],value:q.patch.value,onlyIf:q.f[1]});return q}};return q}}
+  const seenAt='2026-11-24T07:00:00.000Z'
+  await rememberRestrictions(db,[{account:'demo',until:end,stored:null,seenAt},{account:'b',until:end,stored:{status:'restricted',until:end},seenAt},
+    {account:'c',until:end,stored:{status:'cleared',checked_at:'2026-11-25T00:00:00Z'},seenAt},{account:'d',until:end,stored:{status:'cleared',checked_at:'2026-11-20T00:00:00Z'},seenAt}])
+  assert.deepEqual(saved.map(r=>[r.id,r.value.status,r.onlyIf||null]),[['profile-restriction:demo','restricted',null],['profile-restriction:d','restricted','2026-11-20T00:00:00Z']])
+  const writes=[],settings=new Map()
+  const sdb={from(table){
+    if(table==='scalency_settings')return {select:()=>({in:async(_,ids)=>({data:ids.filter(id=>settings.has(id)).map(id=>({id,value:settings.get(id)}))})}),
+      upsert:async row=>{settings.set(row.id,row.value);return {data:null}}}
+    const q={update(patch){q.patch=patch;return q},eq(){return q},is(){writes.push(q.patch);return Promise.resolve({data:null})}};return q
+  }}
+  const row={account:'demo',fiche:{id:'f1',statut:'banni_def'},ban:{checked_at:'2026-12-01T10:00:00Z'}}
+  await syncObservedBans(sdb,[row])
+  assert.equal(writes.length,0)
+  // The admin puts the fiche back to Actif: the same observation does not ban it again.
+  await syncObservedBans(sdb,[{...row,fiche:{id:'f1',statut:'actif'}}])
+  assert.equal(writes.length,0)
+})
+test('deux fiches au même pseudo : le compte reste bloqué mais aucune fiche n’est modifiée',async()=>{
+  const read=createHealthReader(async()=>({data:[account()]}),()=>now)
+  let synced=false
+  const db=healthDb([{id:'profile-ban:demo',value:{status:'banned',checked_at:end}}],[{id:'a',pseudo:'boutique-test',statut:'actif'},{id:'b',pseudo:'Boutique-Test',statut:'actif'}])
+  const original=db.from
+  db.from=table=>{if(table==='scalency_settings'){const q=original(table);q.select=()=>({like:original(table).select().like,in:async()=>{synced=true;return {data:[]}}});return q}return original(table)}
+  assert.equal((await readAccountHealth(db,read)).accounts[0].block.kind,'banned')
+  assert.equal(synced,false)
 })

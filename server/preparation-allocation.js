@@ -233,7 +233,10 @@ export async function dailyGoals(db,user=null,{ready=null}={}){
     accounts.push(...cards)
   }
   accounts.sort((a,b)=>Number(b.needed>0)-Number(a.needed>0)||a.login.localeCompare(b.login,'fr'))
-  return {day,accounts}
+  // Accounts left out of the distribution, with the reason: nobody wonders where an account went.
+  const excluded=health.accounts.filter(a=>a.block&&(a.linked||a.block.observed)).map(a=>({account:a.id,login:a.login||a.id,label:a.block.label,until:a.block.until||null,
+    ...(a.block.observed?{observed_at:a.block.observedLatest||a.block.observedAt||null}:{})}))
+  return {day,accounts,excluded}
 }
 
 // A retried click reuses its order and deterministic task IDs.

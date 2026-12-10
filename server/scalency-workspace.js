@@ -2,7 +2,7 @@ import {privateGeminiAvailable,refreshPrivateGeminiTitle,writePrivateGemini} fro
 import {saveOrderPage} from './scalency-order-store.js'
 import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
-import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
+import {readAccountHealth,requireWorkspaceAccount,confirmAccountWorks} from './scalency-account-health.js'
 import {isId} from './dotb.js'
 import {createHash} from 'node:crypto'
 import {collections,remote,remoteId,ScalencyError,snapshot,shippable,draftPayload} from './scalency-api.js'
@@ -327,6 +327,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='listing-sku')return res.json(await saveListingSku(db,b))
   if(action==='sku-link')return res.json(await linkSku(db,b))
   if(action==='cadence-save')return res.json(await setCadence(db,b))
+  if(action==='account-works')return res.json(await confirmAccountWorks(db,b.account,b.seen))
   if(action==='manage-publication')return res.json(await managePublication(db,user,b,saveRecords))
   if(action==='move-publications')return res.json(await reschedulePublications(db,user,b,saveRecords))
   if(action==='accept-lot')return res.json(await acceptPublicationLot(db,user,b))
