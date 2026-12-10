@@ -206,14 +206,21 @@ function ReceiveArticleModal({ item, stockItems, onClose, onConfirm }) {
   }, [])
   const [emplacement, setEmplacement] = useState(suggestion)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
 
   const occupied = new Set(stockItems.filter(i => i.emplacement).map(i => i.emplacement.trim().toUpperCase()))
   const conflict = emplacement.trim() && occupied.has(emplacement.trim().toUpperCase())
 
+  // On failure the window stays open with the typed slot and the reason.
   async function handleConfirm() {
     setSaving(true)
-    await onConfirm(item.id, emplacement.trim() || null)
-    setSaving(false)
+    setError('')
+    try {
+      await onConfirm(item.id, emplacement.trim() || null)
+    } catch (err) {
+      setError(err.message || 'La réception n’a pas été enregistrée. Réessaie.')
+      setSaving(false)
+    }
   }
 
   return (
@@ -244,7 +251,7 @@ function ReceiveArticleModal({ item, stockItems, onClose, onConfirm }) {
               <input
                 type="text"
                 value={emplacement}
-                onChange={e => setEmplacement(e.target.value)}
+                onChange={e => { setEmplacement(e.target.value); setError('') }}
                 placeholder="ex : A1"
                 maxLength={10}
                 autoFocus
@@ -259,6 +266,7 @@ function ReceiveArticleModal({ item, stockItems, onClose, onConfirm }) {
               )}
             </div>
             {conflict && <p className="text-xs text-red-500 mt-1">⚠ Emplacement déjà occupé</p>}
+            {error && <p role="alert" className="text-xs text-red-600 mt-1">{error}</p>}
           </div>
           <div className="flex gap-3 pb-2">
             <button type="button" onClick={onClose}

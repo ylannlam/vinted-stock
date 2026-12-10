@@ -2,6 +2,8 @@ import { useState } from 'react'
 
 export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
   const [open, setOpen] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [pdfError, setPdfError] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -25,17 +27,23 @@ export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
         {/* Ligne 2 : actions gauche */}
         <div className="flex items-center gap-1.5">
           {bordereau_url && (
-            <a
-              href={bordereau_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 px-1.5 py-1 rounded-full transition-colors flex-shrink-0"
+            <button
+              type="button"
+              disabled={opening}
+              onClick={async () => {
+                const tab = window.open('', '_blank') // ouvert pendant le clic pour éviter le blocage
+                setOpening(true); setPdfError('')
+                try { const { openBordereau } = await import('../lib/bordereaux'); await openBordereau(bordereau_url, { tab }) }
+                catch (err) { if (tab && !tab.closed) tab.close(); setPdfError(err.message) }
+                finally { setOpening(false) }
+              }}
+              className="flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 px-1.5 py-1 rounded-full transition-colors flex-shrink-0 disabled:opacity-50"
             >
               <svg className="w-2.5 h-2.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
-              PDF
-            </a>
+              {opening ? '…' : 'PDF'}
+            </button>
           )}
           <button
             onClick={() => setOpen(v => !v)}
@@ -45,13 +53,15 @@ export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
           </button>
         </div>
 
+        {pdfError && <p role="alert" className="text-[11px] text-red-600">{pdfError}</p>}
+
         {/* Ligne 3 : actions droite (toujours visibles) */}
         <div className="flex items-center justify-end gap-1.5">
           {confirmDelete ? (
             <>
               <span className="text-[10px] text-gray-600 font-medium">Remettre en stock ?</span>
               <button
-                onClick={() => { setConfirmDelete(false); onDeleteLot(items[0].bordereau_url) }}
+                onClick={() => { setConfirmDelete(false); onDeleteLot(items.map(i => ({ id: i.id, sold_at: i.sold_at }))) }}
                 className="text-xs font-bold bg-red-500 text-white px-2.5 py-1 rounded-full flex-shrink-0"
               >Oui</button>
               <button

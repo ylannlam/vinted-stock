@@ -19,6 +19,7 @@ import {TAB_HOME,TAB_HISTORY,TAB_PUBLICATION} from './constants'
 const HistoryTab=lazy(()=>import('./components/HistoryTab'))
 const PhotoPreparation=lazy(()=>import('./components/PhotoPreparation'))
 import { supabase } from './lib/supabase'
+import { uploadBordereau, removeBordereauIfUnused } from './lib/bordereaux'
 import { TAB_TOUT, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_COMPTES_VINTED, TAB_WORKSPACE } from './constants'
 import Login from './Login'
 const ScalencyRelations = lazy(() => import('./components/ScalencyRelations'))
@@ -174,34 +175,20 @@ export default function App({initialSpace}={}) {
     setItems(prev => [newItem, ...prev])
   }
 
+  function receptionMessage(error) {
+    const key = Object.keys(workspaceErrors).find(k => error?.message?.includes(k))
+    return key ? workspaceErrors[key] : 'La réception n’a pas été enregistrée. Réessaie.'
+  }
+
+  // Throws on failure so the reception window stays open with the message.
   async function handleReceptionnerArticle(commandeId, itemId, emplacement) {
-    if (emplacement) {
-      const conflict = items.find(i =>
-        i.id !== itemId && i.status !== 'envoye' && i.emplacement &&
-        i.emplacement.trim().toLowerCase() === emplacement.toLowerCase()
-      )
-      if (conflict) { alert(`L'emplacement "${emplacement}" est déjà occupé.`); return }
-    }
-    try {
-      const { data, error } = await supabase
-        .from('items')
-        .update({ status: 'en_stock', emplacement: emplacement || null })
-        .eq('id', itemId)
-        .select()
-        .single()
-      if (error) throw error
-      setItems(prev => prev.map(i => i.id === data.id ? data : i))
-      const remaining = items.filter(i =>
-        i.commande_id === commandeId && i.id !== itemId && i.status === 'a_recevoir'
-      )
-      if (remaining.length === 0) {
-        await supabase.from('commandes').update({ status: 'recue' }).eq('id', commandeId)
-        setCommandes(prev => prev.filter(c => c.id !== commandeId))
-        setSelectedCommandeId(null)
-        setActiveTab(TAB_TOUT)
-      }
-    } catch (err) {
-      alert('Erreur : ' + err.message)
+    const { data, error } = await supabase.rpc('receive_stock_item', { p_item: itemId, p_slot: emplacement || null })
+    if (error) throw new Error(receptionMessage(error))
+    setItems(prev => prev.map(i => i.id === data.item.id ? data.item : i))
+    if (data.order_received) {
+      setCommandes(prev => prev.filter(c => c.id !== commandeId))
+      setSelectedCommandeId(null)
+      setActiveTab(TAB_TOUT)
     }
   }
 
@@ -288,52 +275,41 @@ export default function App({initialSpace}={}) {
     if(data)setItems(prev=>prev.map(i=>i.id===data.id?data:i))
   }
 
+  // Same database path as the order view: the linked order closes with its last piece.
   async function handleMarkReceived(item) {
     const others = items.filter(i => i.id !== item.id)
     const emplacement = item.emplacement || firstFreeSlot(getCapacities(others), getOccupied(others)) || null
-    const { data, error } = await supabase
-      .from('items')
-      .update({ status: 'en_stock', emplacement })
-      .eq('id', item.id)
-      .select()
-      .single()
-    if (error) { alert('Erreur : ' + error.message); return }
-    if (data) {
-      setItems(prev => prev.map(i => i.id === data.id ? data : i))
-      setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_TOUT)
-    }
+    const { data, error } = await supabase.rpc('receive_stock_item', { p_item: item.id, p_slot: emplacement })
+    if (error) { alert(receptionMessage(error)); return }
+    setItems(prev => prev.map(i => i.id === data.item.id ? data.item : i))
+    if (data.order_received) setCommandes(prev => prev.filter(c => c.id !== item.commande_id))
+    setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_TOUT)
   }
 
+  // Throws a readable message; the card shows it with a retry button.
   async function handleBordereauDrop(itemId, file) {
-    try {
-      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.pdf`
-      const { error: uploadErr } = await supabase.storage.from('bordereaux').upload(fileName, file)
-      if (uploadErr) throw uploadErr
-      const { data: { publicUrl } } = supabase.storage.from('bordereaux').getPublicUrl(fileName)
-      const { data, error: updateErr } = await supabase
-        .from('items')
-        .update({ bordereau_url: publicUrl })
-        .eq('id', itemId)
-        .select()
-        .single()
-      if (updateErr) throw updateErr
-      setItems(prev => prev.map(i => i.id === data.id ? data : i))
-    } catch (err) {
-      console.error('Bordereau upload failed:', err.message)
+    const path = await uploadBordereau(file)
+    const { data, error } = await supabase
+      .from('items')
+      .update({ bordereau_url: path })
+      .eq('id', itemId)
+      .select()
+      .single()
+    if (error || !data) {
+      await removeBordereauIfUnused(path, error)
+      throw new Error('Le bordereau n’a pas été associé à l’article. Réessaie.')
     }
+    setItems(prev => prev.map(i => i.id === data.id ? data : i))
   }
 
   async function handleCreateLot(ids, file) {
     try {
-      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.pdf`
-      const { error: uploadErr } = await supabase.storage.from('bordereaux').upload(fileName, file)
-      if (uploadErr) throw uploadErr
-      const { data: { publicUrl } } = supabase.storage.from('bordereaux').getPublicUrl(fileName)
+      const path = await uploadBordereau(file)
       const { data, error } = await supabase
         .from('items')
-        .update({ status: 'vendu', bordereau_url: publicUrl, sold_at: new Date().toISOString() })
+        .update({ status: 'vendu', bordereau_url: path, sold_at: new Date().toISOString() })
         .in('id', ids).select()
-      if (error) throw error
+      if (error) { await removeBordereauIfUnused(path, error); throw new Error('Le lot n’a pas été enregistré. Réessaie.') }
       if (data) {
         setItems(prev => prev.map(i => data.find(d => d.id === i.id) ?? i))
         setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_A_ENVOYER_LOT)
@@ -359,15 +335,21 @@ export default function App({initialSpace}={}) {
     }
   }
 
-  async function handleDeleteLot(bordereauUrl) {
+  // Each piece is matched with its own sale time as shown on the card: works even
+  // if the label value was converted since the tab loaded, and never cancels a
+  // newer sale of the same pieces made from another tab.
+  async function handleDeleteLot(pieces) {
+    const ids = pieces.map(p => p.id)
     try {
       const { data, error } = await supabase
         .from('items')
         .update({ status: 'en_stock', bordereau_url: null, sold_at: null })
-        .eq('bordereau_url', bordereauUrl)
+        .eq('status', 'vendu')
+        .or(pieces.map(p => p.sold_at ? `and(id.eq.${p.id},sold_at.eq."${p.sold_at}")` : `and(id.eq.${p.id},sold_at.is.null)`).join(','))
         .select()
       if (error) throw error
       if (data) setItems(prev => prev.map(i => data.find(d => d.id === i.id) ?? i))
+      if (!data || data.length !== ids.length) alert('Une partie du lot a changé entre-temps. Actualise la page pour voir son état.')
     } catch (err) {
       alert('Erreur : ' + err.message)
     }

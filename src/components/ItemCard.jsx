@@ -11,37 +11,43 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
   const [dragType, setDragType] = useState(null) // 'image' | 'pdf' | null
   const [uploading, setUploading] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [bordereauError, setBordereauError] = useState('')
   const pdfInputRef = useRef(null)
 
   async function handlePrint() {
     if (!item.bordereau_url) return
+    const tab = window.open('', '_blank') // ouvert pendant le clic pour éviter le blocage
     setPrinting(true)
+    setBordereauError('')
     try {
-      const res = await fetch(item.bordereau_url)
-      if (!res.ok) throw new Error()
-      const blob = await res.blob()
-      const blobUrl = URL.createObjectURL(blob)
-      const w = window.open(blobUrl, '_blank')
-      if (!w) {
-        window.open(item.bordereau_url, '_blank')
-      } else {
-        w.onload = () => { try { w.print() } catch {} }
-      }
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000)
-    } catch {
-      window.open(item.bordereau_url, '_blank')
+      const { openBordereau } = await import('../lib/bordereaux')
+      await openBordereau(item.bordereau_url, { tab, print: true })
+    } catch (err) {
+      if (tab && !tab.closed) tab.close()
+      setBordereauError(err.message)
     } finally {
       setPrinting(false)
     }
   }
 
+  async function sendBordereau(file) {
+    setUploading(true)
+    setBordereauError('')
+    try {
+      await onBordereauDrop(item.id, file)
+    } catch (err) {
+      setBordereauError(err.message)
+    } finally {
+      setUploading(false)
+    }
+  }
+
   async function handlePdfInput(e) {
     const file = e.target.files[0]
-    if (!file || file.type !== 'application/pdf') return
     e.target.value = ''
-    setUploading(true)
-    await onBordereauDrop(item.id, file)
-    setUploading(false)
+    if (!file) return
+    if (file.type !== 'application/pdf') { setBordereauError('Le fichier doit être un PDF.'); return }
+    await sendBordereau(file)
   }
   const isOrdered = item.status === 'a_recevoir'
   const isStock   = item.status === 'en_stock'
@@ -78,9 +84,7 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
       await onPhotoDrop(item.id, file)
       setUploading(false)
     } else if (file.type === 'application/pdf' && canDropBordereau) {
-      setUploading(true)
-      await onBordereauDrop(item.id, file)
-      setUploading(false)
+      await sendBordereau(file)
     }
   }
 
@@ -484,6 +488,16 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
           </svg>
+        </div>
+      )}
+
+      {bordereauError && (
+        <div role="alert" className="absolute inset-x-1 bottom-1 z-20 flex items-start gap-1 rounded-lg bg-red-50 border border-red-200 px-2 py-1.5 text-[11px] text-red-700 shadow-sm">
+          <span className="flex-1">{bordereauError}</span>
+          {canDropBordereau && !uploading && (
+            <button type="button" onClick={() => pdfInputRef.current?.click()} className="font-semibold underline flex-shrink-0">Réessayer</button>
+          )}
+          <button type="button" onClick={() => setBordereauError('')} aria-label="Fermer le message" className="font-bold flex-shrink-0">×</button>
         </div>
       )}
     </div>
