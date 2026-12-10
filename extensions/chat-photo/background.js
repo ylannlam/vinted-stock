@@ -16,6 +16,7 @@ const idle = {state: 'ready', text: ''}
 let jobs, tabLimit
 const validTabLimit=n=>Number.isInteger(n)&&n>=1&&n<=10
 const probeRetries=new Map()
+const editorTimeout=300000
 let pending = Promise.resolve(), nextProbe = 0
 
 // Tab creation, claims and state changes must stay ordered, when several articles start together.
@@ -41,7 +42,7 @@ async function save(id, job) {
 }
 
 function publicStatus(job) {
-  return job ? {state: job.state, text: job.text, ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...(job.detached ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{})} : idle
+  return job ? {state: job.state, text: job.text, ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...((job.detached||job.sourceLost) ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{})} : idle
 }
 
 function messageSource(job, message) {
@@ -102,7 +103,7 @@ async function advanceWindow(windowId) {
     let tab
     try {
       tab = await chrome.tabs.create({url: chatOrigin + '/', active: true, windowId})
-      await save(id, {...job, tab: tab.id, text: 'Préparation du chat. Si ChatGPT demande une connexion, termine-la dans cet onglet.'})
+      await save(id, {...job, tab: tab.id, tabOpened: Date.now(), text: 'Préparation du chat. Si ChatGPT demande une connexion, termine-la dans cet onglet.'})
       await trace(job, 'tab', 'ok')
       return
     } catch {
@@ -175,7 +176,7 @@ async function recoverDeposit(req,sender){
   if(!tab&&req.openExistingOnly)throw Error('Rouvre la conversation de cette annonce pour reprendre son dépôt.')
   if(!tab)tab=await chrome.tabs.create({url:chatOrigin+path,active:false,windowId:sender.tab.windowId})
   const following=prior?.watching && prior.tab===tab.id && prior.attemptId===receipt.attemptId
-  const next={...prior,state:following?prior.state:'sent',text:following?prior.text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
+  const next={...prior,sourceLost:false,state:following?prior.state:'sent',text:following?prior.text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
     tab:tab.id,windowId:tab.windowId,sourceTab:sender.tab.id,sourceDocument:sender.documentId,sku:req.sku,watching:true,verified:matchedConversation,
     deposit:prior?.deposit||{reference:req.reference,minimum:req.minimum,sku:req.sku,token:req.token,photos:{}}}
   await save(req.id,next)
@@ -185,6 +186,28 @@ async function recoverDeposit(req,sender){
   return publicStatus(next)
 }
 
+// Runs on every status read and once a minute, even when Stock Vinted shows another screen.
+async function expireStale() {
+  let changed = false
+  for (const [id, job] of Object.entries(jobs)) {
+    if (job.state !== 'running') continue
+    if (Number.isInteger(job.tab) && !job.claimedBy && job.tabOpened && Date.now() - job.tabOpened > editorTimeout) {
+      // A sign-in or verification page never shows the composer. Free the slot for the next robe.
+      changed = true
+      await finish(id, job, 'error', 'ChatGPT n’a pas affiché la zone de message en 5 minutes (connexion ou vérification ?). Termine-la dans cet onglet puis relance cette robe.', 'editor_timeout', false)
+    } else if (job.claimedBy && job.activity && Date.now() - job.activity > 240000) {
+      changed = true
+      await interrupt(id, job, 'Le chat ne répond plus. Vérifie le brouillon de cette robe.', 'chat_stalled', false)
+    }
+  }
+  return changed
+}
+chrome.alarms?.create('photo-watchdog', {periodInMinutes: 1})
+chrome.alarms?.onAlarm.addListener(alarm => {
+  if (alarm.name !== 'photo-watchdog') return
+  transaction(async () => {if (await expireStale()) await advanceQueues()}).catch(() => {})
+})
+
 async function stockRequest(req, sender) {
   if (req?.action === 'diagnostics') return stockPhotoDiagnostics.list(req, jobs)
   if (req?.action === 'ack-diagnostics') return stockPhotoDiagnostics.acknowledge(req.receipts, jobs)
@@ -193,11 +216,13 @@ async function stockRequest(req, sender) {
     const windows = new Set()
     const probe=Date.now()>=nextProbe
     if(probe)nextProbe=Date.now()+3500
+    await expireStale()
     for (const [id, job] of Object.entries(jobs)) {
       if(probe && job.watching)void wakeWatcher(job)
       if (job.state === 'running') windows.add(job.windowId)
-      if (job.state === 'running' && job.claimedBy && job.activity && Date.now() - job.activity > 240000) {
-        await interrupt(id, job, 'Le chat ne répond plus. Vérifie le brouillon de cette robe.', 'chat_stalled', false)
+      if (job.watching && !job.sourceLost && job.sourceTab === sender.tab.id && job.sourceDocument !== sender.documentId) {
+        // Stock Vinted was refreshed while the chat generates. Its grants are kept by the browser.
+        await save(id, {...job, sourceDocument: sender.documentId})
       } else if (job.state === 'running' && job.sourceTab === sender.tab.id && job.sourceDocument !== sender.documentId) {
         await interrupt(id, job, 'La page Stock Vinted a été rechargée. Vérifie le chat avant de reprendre.', 'source_reloaded', false)
       }
@@ -312,7 +337,7 @@ async function resultRequest(req, sender, path) {
     await writeReceipt(id,'check',job.path,job.attemptId)
     await trace(job,'generation','check',{reason},'check')
     const next={state:'check',text,attemptId:job.attemptId,path:job.path}
-    if(!stopped)Object.assign(next,{...(job.deposit?{deposit:job.deposit}:{}),watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
+    if(!stopped)Object.assign(next,{...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
       sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,sku:info.sku,verified:job.verified,messageId:job.messageId,generationActive:job.generationActive})
     await save(id,next)
     if(!job.watching)release(job)
@@ -322,7 +347,7 @@ async function resultRequest(req, sender, path) {
   if(job.verified && job.path && stockPhotoThread.id(job.path)!==stockPhotoThread.id(path))throw Error('La conversation a changé.')
   const stage=req.action==='photo-clicked'?'submitted':req.stage
   if ((stage==='submitted' && job.watching) || (stage==='check' && job.state==='sent')) return info
-  const next={...(job.candidatePath?{candidatePath:job.candidatePath}:{}),...(job.deposit?{deposit:job.deposit}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
+  const next={...(job.candidatePath?{candidatePath:job.candidatePath}:{}),...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
     messageId:req.matched&&path&&uuid(req.messageId)?req.messageId:job.messageId,
     sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:(stage==='submitted'?'':path)||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
     verified:!!job.verified || (stage!=='submitted' && !!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
@@ -441,7 +466,8 @@ async function depositRequest(req,sender,pathname){
     })
   }
   const keys=req.digests
-  if(!Array.isArray(keys)||!keys.length||keys.length<(job.deposit.minimum||1)||keys.length>20||new Set(keys).size!==keys.length||
+  // Fewer views than requested are accepted only after ChatGPT's FINI marker. Stock Vinted keeps any mismatch aside.
+  if(!Array.isArray(keys)||!keys.length||(keys.length<(job.deposit.minimum||1)&&req.finished!==true)||keys.length>20||new Set(keys).size!==keys.length||
       keys.some(k=>typeof k!=='string'||!/^[a-f0-9]{64}$/.test(k)||!job.deposit.photos[k]))throw Error('La série de photos est incomplète.')
   if(job.deposit.committed)return job.deposit.committed
   const ack=await send('submit',{photos:keys.map(k=>job.deposit.photos[k])})
@@ -524,6 +550,12 @@ chrome.tabs.onRemoved.addListener(tab => {
   transaction(async () => {
     let changed=false
     for (const [id, job] of Object.entries(jobs)) {
+      if (job.watching && job.sourceTab===tab && job.tab!==tab) {
+        // The chat keeps its images. Any Stock Vinted tab of this browser resumes the deposit.
+        changed=true
+        await save(id,{...job,sourceLost:true,text:'Stock Vinted a été fermé. Le dépôt reprendra à la réouverture d’Articles à préparer.'})
+        continue
+      }
       if (job.watching && job.tab===tab) {
         changed=true
         await writeReceipt(id,'check',job.path,job.attemptId)

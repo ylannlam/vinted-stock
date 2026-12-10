@@ -10,7 +10,7 @@ const stockPhotoDiagnostics = (() => {
   const reasons = new Set(('control_missing menu_missing choice_missing value_unchanged level_unknown editor_missing existing_draft ' +
     'prompt_changed prompt_missing files_changed upload_timeout button_missing button_disabled button_covered generation_active ' +
     'price_unavailable reservation_denied draft_changed no_ack user_message generation_started tab_open_failed source_closed ' +
-    'chat_closed chat_stalled other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed prompt_identity_pending result_files_pending result_verify_pending view_read view_upload commit_start deposit_confirmed completion_marker wrong_finish_marker series_visible view_saved result_read_error source_reloaded chat_reloaded browser_restart first_resource_unavailable photo_unavailable').split(' '))
+    'chat_closed chat_stalled other_sku other_thread route_pending operator_stopped generation_error voice_returned image_ready operator_confirmed prompt_identity_pending result_files_pending result_verify_pending view_read view_upload commit_start deposit_confirmed completion_marker wrong_finish_marker series_visible view_saved result_read_error source_reloaded chat_reloaded browser_restart editor_timeout first_resource_unavailable photo_unavailable').split(' '))
   const states = new Set(['running', 'prepared', 'error', 'blocked', 'check', 'sent', 'submitted', 'depositing', 'generated'])
   let cache
 

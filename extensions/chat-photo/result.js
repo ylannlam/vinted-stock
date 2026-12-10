@@ -270,7 +270,9 @@
         const finishedOutput=obs.path && stable && obs.outputReady && now-since>=2500
         const fileSignature=obs.files.map(a=>a.key).join('\n')
         if(fileSignature!==depositSignature){depositSignature=fileSignature;depositSince=now}
-        const filesReady=obs.filesReady&&obs.files.length>=(job.minimum||1)&&(obs.completeSet||now-depositSince>=(job.minimum?2500:5000))
+        // After its own FINI marker, a shorter series is imported too. Stock Vinted keeps it aside for sorting.
+        const shortFinished=!!job.reference&&obs.finishLine&&!obs.busy&&obs.files.length>0&&now-depositSince>=5000
+        const filesReady=obs.filesReady&&(obs.files.length>=(job.minimum||1)||shortFinished)&&(obs.completeSet||now-depositSince>=(job.minimum?2500:5000))
         if(accepted && (returnedToVoice || finishedOutput || (job.reference&&filesReady))){
           if(job.reference){
             const send=(action,data={})=>ask(action,{id:job.id,reference:job.reference,attemptId:job.attemptId,path:obs.path,...data})
@@ -309,7 +311,7 @@
                   current.files.map(a=>a.key).join('\n')!==fileSignature)return
               operation='commit_start';view=undefined
               await notice('Confirmation du dépôt sur l’annonce en attente.',operation)
-              await send('deposit-submit',{digests:[...new Set(hashes)]})
+              await send('deposit-submit',{digests:[...new Set(hashes)],finished:shortFinished})
             }catch(error){
               retryAfter=Date.now()+15000
               await notice('Dépôt en attente · '+(error.message||'Transfert interrompu.'),operation,view,true)

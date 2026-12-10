@@ -223,7 +223,9 @@
   const depositTail=/\s+Joins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé\.(?:\s+Ajoute à ta réponse un lien de téléchargement par photo finale en pleine résolution\. Nomme les fichiers dans l’ordre [\da-f-]{36}-01\.png, puis -02\.png et ainsi de suite\. Utilise uniquement les fichiers réellement générés\.)?\s+Repère de génération\s*:\s*[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.\s+Ne pas inscrire ce repère sur les images\.\s*$/iu
   const depositHeader=/^(Génère les photos demandées ci-dessous avec les images jointes\.)\s+Repère de génération\s*:\s*[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.\s+Référence de suivi\s*:\s*[a-z0-9_-]+\.\s+/iu
   const completionInstruction=/\s+Après la dernière photo, écris sur une ligne à part « FINI [\da-f-]{36} » dans la conversation uniquement\.\s*$/iu
-  const articlePrompt=text=>text.normalize('NFC').replace(completionInstruction,'').replace(depositTail,'').replace(depositHeader,'$1 ')
+  // The requested count (1.5.0) is part of the envelope too: a draft restored from 1.4.8 stays recognizable.
+  const countLine=/\s+Livre exactement \d{1,2} images? finales?, ni plus ni moins\.(?=\s+Référence de suivi)/u
+  const articlePrompt=text=>text.normalize('NFC').replace(completionInstruction,'').replace(depositTail,'').replace(depositHeader,'$1 ').replace(countLine,'')
   const trackedSKU = text => articlePrompt(text).match(/(?:^|\s)Référence\s+de\s+suivi\s*:\s*([a-z0-9][a-z0-9_-]{0,99})\.\s+Ne\s+pas\s+inscrire\s+cette\s+référence\s+sur\s+les\s+images\.\s*$/iu)?.[1]
   const stockOpening = 'Génère les photos demandées ci-dessous avec les images jointes.'
   function isStockDraft(text) {

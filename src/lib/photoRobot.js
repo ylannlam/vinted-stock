@@ -26,15 +26,20 @@ export async function photoFile(blob){
   }finally{bitmap.close()}
 }
 
+// Each prompt states its own number of views. The face and back prompts add up.
+// A prompt that states two different numbers is ambiguous and stops the automatic deposit.
 export function requestedPhotoCount(resources={}){
   const words=['','une','deux','trois','quatre','cinq','six','sept','huit','neuf','dix']
-  const counts=new Set()
+  let total=0
   for(const prompt of [resources.front,resources.back]){
     const text=String(prompt||'').replace(/[*_]/g,'')
+    const counts=new Set()
     for(const match of text.matchAll(/(?:^|[.!?\n])\s*(?:génère|crée|produis)\s+(?:exactement\s+)?(\d{1,2}|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s+(?:photo(?:graphie)?s?|images?|vues?)\b/gi)){
       const n=Number(match[1])||words.indexOf(match[1].toLowerCase())
       if(n>0&&n<=20)counts.add(n)
     }
+    if(counts.size>1)return 0
+    if(counts.size)total+=[...counts][0]
   }
-  return counts.size===1?[...counts][0]:0
+  return total<=20?total:0
 }

@@ -36,10 +36,13 @@ function sameTask(row,detail) {
   if(detail.draft||detail.submitted_at||row.submitted_at) throw Error('Cet article est déjà traité.')
   if(detail.sku!==row.sku||detail.size!==row.size_label) throw Error('Le SKU ou la taille a changé. Actualise la file.')
 }
-function trackingPrompt(row,resources){
+// The extension imports exactly this many views. Extra or missing views are kept aside for sorting.
+export const MAX_QUEUE=50
+function trackingPrompt(row,resources,count){
   const prompt=accountGenerationPrompt(resources||{})
   if(!prompt)throw Error('Renseigne le prompt de ce compte.')
-  return prompt+'\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'
+  return prompt+(count?'\n\nLivre exactement '+count+' image'+(count>1?'s':'')+' finale'+(count>1?'s':'')+', ni plus ni moins.':'')+
+    '\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'
 }
 
 async function submit(row,mode,api,signal,update,extension,tabLimit) {
@@ -53,31 +56,26 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   const resources=await api.getResources(row.id)
   signal.throwIfAborted()
   const photos=mergeGalleryPhotos([detail.product.photo_url],detail.product.photos)
-  let prompt=trackingPrompt(row,resources)
+  // The automatic deposit needs the listing's account and product, and the number of views to import.
+  const depositing=!!extension&&!!row.account&&!!detail.product?.id
+  const minimum=requestedPhotoCount(resources)
+  if(depositing&&!minimum)throw Error('Écris dans le prompt du compte combien de photos générer, par exemple « Génère 3 photos ». L’extension dépose exactement ce nombre.')
+  let prompt=trackingPrompt(row,resources,depositing?minimum:0)
   if(!resources?.background) throw Error('Renseigne le fond de ce compte.')
   if(!photos.length) throw Error('Aucune photo fournisseur disponible.')
   const urls=[resources.background,...photos]
   const token=crypto.randomUUID()
   let deposit
-  if(typeof extension==='string'&&extension.localeCompare('1.4.0','en',{numeric:true})>=0&&row.account&&detail.product?.id){
+  if(depositing){
     const reference=crypto.randomUUID()
     const {authorizePhotoDeposit}=await import('../lib/generatedPhotoDeposit')
-    deposit={sku:row.sku,reference,minimum:requestedPhotoCount(resources)}
+    deposit={sku:row.sku,reference,minimum}
     authorizePhotoDeposit(token,{...deposit,id:row.id,account:row.account,size:row.size_label,productId:detail.product.id})
-    if(extension.localeCompare('1.4.1','en',{numeric:true})>=0){
-      const first=prompt.indexOf('\n')
-      if(first>=0)prompt=prompt.slice(0,first)+'\nRepère de génération : '+reference+'. Référence de suivi : '+row.sku+'.'+prompt.slice(first)
-    }
-    prompt+='\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'
-    // Older clients depend on the numbered exports. Recent clients can import the
-    // finished gallery directly, without waiting for a separate file export.
-    if(extension.localeCompare('1.4.4','en',{numeric:true})>=0&&extension.localeCompare('1.4.6','en',{numeric:true})<0){
-      prompt+='\nAjoute à ta réponse un lien de téléchargement par photo finale en pleine résolution. Nomme les fichiers dans l’ordre '+reference+'-01.png, puis -02.png et ainsi de suite. Utilise uniquement les fichiers réellement générés.'
-    }
-    prompt+='\nRepère de génération : '+reference+'. Ne pas inscrire ce repère sur les images.'
-    if(extension.localeCompare('1.4.8','en',{numeric:true})>=0){
-      prompt+='\nAprès la dernière photo, écris sur une ligne à part « FINI '+reference+' » dans la conversation uniquement.'
-    }
+    const first=prompt.indexOf('\n')
+    if(first>=0)prompt=prompt.slice(0,first)+'\nRepère de génération : '+reference+'. Référence de suivi : '+row.sku+'.'+prompt.slice(first)
+    prompt+='\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'+
+      '\nRepère de génération : '+reference+'. Ne pas inscrire ce repère sur les images.'+
+      '\nAprès la dernière photo, écris sur une ligne à part « FINI '+reference+' » dans la conversation uniquement.'
   }
   async function confirm(){
     const current=await api.getTask(row.id)
@@ -122,8 +120,9 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
 export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   const [extension,setExtension]=useState(false)
   const olderThan=version=>Boolean(extension&&extension.localeCompare(version,'en',{numeric:true})<0)
-  const needsUpdate=olderThan('1.2.2'),updateAvailable=olderThan(photoManifest.version)
-  const adjustable=Boolean(extension)&&!olderThan('1.3.0')
+  // 1.4.8 is the oldest release still in use. It imports the views and reads the FINI marker.
+  const needsUpdate=olderThan('1.4.8'),updateAvailable=olderThan(photoManifest.version)
+  const adjustable=Boolean(extension)
   const [preferredTabs,setPreferredTabs]=usePersistedState('photo-chat-tab-limit',4)
   const tabLimit=adjustable&&Number.isInteger(preferredTabs)&&preferredTabs>=1&&preferredTabs<=10?preferredTabs:4
   const connected=extension||typeof window.stockVintedPhotoRobot==='function'
@@ -168,12 +167,25 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   }
   const available=rows.filter(r=>!r.submitted_at&&!['generated','submitted','sent','prepared','running','depositing','check'].includes(state(r.id).state))
   const preparing=busy||(extension&&batchIds.some(id=>state(id).state==='running'))
-  const picked=preparing?batchIds:checked===null?available.slice(0,tabLimit).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id)).slice(0,tabLimit)
+  // Beyond the simultaneous tabs, the extension keeps the robes queued and opens each chat when a slot frees up.
+  const queueLimit=extension?MAX_QUEUE:tabLimit
+  const picked=preparing?batchIds:checked===null?available.slice(0,tabLimit).map(r=>r.id):checked.filter(id=>available.some(r=>r.id===id)).slice(0,queueLimit)
   const counts={}
   for(const id of batchIds){const key=state(id).state;counts[key]=(counts[key]||0)+1}
   function toggle(id) {
-    setChecked(picked.includes(id)?picked.filter(v=>v!==id):[...picked,id].slice(0,tabLimit))
+    setChecked(picked.includes(id)?picked.filter(v=>v!==id):[...picked,id].slice(0,queueLimit))
   }
+  const [sorting,setSorting]=usePersistedState('photo-sorting',{})
+  useEffect(()=>{
+    const deposited=({detail})=>{if(detail?.id)setSorting(prev=>{
+      const next={...prev}
+      if(detail.mismatch)next[detail.id]={count:detail.count,expected:detail.expected}
+      else delete next[detail.id]
+      return next
+    })}
+    window.addEventListener('stock-vinted:photos-deposited',deposited)
+    return ()=>window.removeEventListener('stock-vinted:photos-deposited',deposited)
+  },[])
   async function launch() {
     if(lock.current||preparing||needsUpdate||!ready||!picked.length) return
     lock.current=true;setLastBatch({ids:picked,startedAt:Date.now()});setBusy(true)
@@ -181,12 +193,16 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
     const signal=controller.current.signal
     const batch=rows.filter(r=>picked.includes(r.id))
     setLocal(old=>({...old,...Object.fromEntries(batch.map(r=>[r.id,{state:'running',text:'Lecture de la fiche…'}]))}))
-    await Promise.all(batch.map(async row=>{
-      let result
-      const update=value=>{if(live.current)setLocal(old=>({...old,[row.id]:value}))}
-      try {result=await submit(row,mode,api,signal,update,extension,tabLimit)}
-      catch(e){result=e.name==='AbortError'?{state:'cancelled',text:'Attente arrêtée'}:{state:'error',text:e.message||'Transfert interrompu.'}}
-      update(result)
+    // Read the listings a few at a time. The extension then queues every robe in this order.
+    const queue=[...batch]
+    await Promise.all(Array.from({length:Math.min(4,queue.length)},async()=>{
+      for(let row=queue.shift();row;row=queue.shift()){
+        let result
+        const update=value=>{if(live.current)setLocal(old=>({...old,[row.id]:value}))}
+        try {result=await submit(row,mode,api,signal,update,extension,tabLimit)}
+        catch(e){result=e.name==='AbortError'?{state:'cancelled',text:'Attente arrêtée'}:{state:'error',text:e.message||'Transfert interrompu.'}}
+        update(result)
+      }
     }))
     lock.current=false
     if(live.current){setBusy(false);setChecked(null)}
@@ -202,7 +218,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   const [recovery,setRecovery]=useState({})
   const nextRecovery=useRef(new Map())
   useEffect(()=>{
-    if(!extension||olderThan('1.4.2'))return
+    if(!extension||needsUpdate)return
     for(const row of rows){
       if(!status[row.id]?.needsDepositRecovery||Date.now()<(nextRecovery.current.get(row.id)||0))continue
       nextRecovery.current.set(row.id,Infinity)
@@ -212,12 +228,18 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   async function recoverImages(row,automatic=false){
     setRecovery(prev=>({...prev,[row.id]:{busy:true}}))
     try{
-      const {findPhotoDeposit}=await import('../lib/generatedPhotoDeposit')
-      const grant=findPhotoDeposit(row)
-      if(!grant&&automatic){setRecovery(prev=>({...prev,[row.id]:{}}));return}
-      if(!grant)throw Error('Ouvre l’onglet Stock Vinted qui a lancé cette génération pour reprendre son dépôt.')
-      const minimum=grant.minimum??requestedPhotoCount(await getResources(row.id))
-      const next=await request({action:'recover-deposit',openExistingOnly:automatic,id:row.id,sku:row.sku,token:grant.token,reference:grant.reference,minimum})
+      const {findPhotoDeposits}=await import('../lib/generatedPhotoDeposit')
+      const grants=findPhotoDeposits(row)
+      if(!grants.length&&automatic){setRecovery(prev=>({...prev,[row.id]:{}}));return}
+      if(!grants.length)throw Error('Cette génération a été lancée depuis un autre navigateur. Reprends son dépôt depuis ce navigateur.')
+      let next,failure
+      // Try each grant of this robe: the extension accepts only the attempt it follows.
+      for(const grant of grants){
+        const minimum=grant.minimum??requestedPhotoCount(await getResources(row.id))
+        try{next=await request({action:'recover-deposit',openExistingOnly:automatic,id:row.id,sku:row.sku,token:grant.token,reference:grant.reference,minimum});break}
+        catch(e){failure=e;if(!/autre tentative/.test(e.message))break}
+      }
+      if(!next)throw failure
       setStatus(prev=>({...prev,[row.id]:next}))
       setRecovery(prev=>({...prev,[row.id]:{}}))
     }catch(e){setRecovery(prev=>({...prev,[row.id]:{error:e.message}}))}
@@ -251,15 +273,17 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
       <a className="underline" href={extensionDownload} download>Télécharger la mise à jour {photoManifest.version}</a>
       <p>Extrais le ZIP dans le dossier de l’extension, remplace les fichiers puis clique sur ↻ dans la page des extensions de ton navigateur. Actualise ensuite Stock Vinted.</p>
     </div>}
-    <p>{extension&&!olderThan('1.4.0')?'Garde Stock Vinted ouvert. Les photos sont déposées sur l’annonce de chaque compte avant la fermeture du chat.':'Garde Stock Vinted ouvert pendant l’envoi. Chaque onglet se ferme quand ses images sont prêtes.'}</p>
+    <p>{extension?'Garde Stock Vinted ouvert. Coche autant de robes que tu veux : '+tabLimit+' chats travaillent en même temps, les suivantes partent dès qu’une place se libère. Les photos sont déposées sur l’annonce avant la fermeture du chat.':'Garde Stock Vinted ouvert pendant l’envoi. Récupère ensuite les images dans ChatGPT et dépose-les sur la fiche de chaque robe.'}</p>
     <div className="sh-robot-actions"><label>Réflexion <select value={mode} disabled={needsUpdate||preparing} onChange={e=>setMode(e.target.value)}>
       <option value="extra">Très élevé</option><option value="high">Élevé</option></select></label>
       {adjustable&&<label>Onglets simultanés <select value={tabLimit} disabled={needsUpdate||preparing} onChange={e=>{
         const limit=Number(e.target.value)
-        setPreferredTabs(limit);setChecked(ids=>ids===null?null:ids.slice(0,limit))
+        setPreferredTabs(limit)
       }}>{Array.from({length:10},(_,i)=><option key={i+1} value={i+1}>{i+1}</option>)}</select></label>}
       <button className="sh-primary" type="button" disabled={needsUpdate||preparing||!ready||!picked.length} onClick={launch}>
         {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button>
+      {extension&&!preparing&&available.length>picked.length&&<button type="button" disabled={needsUpdate||!ready}
+        onClick={()=>setChecked(available.slice(0,queueLimit).map(r=>r.id))}>Tout cocher ({Math.min(available.length,queueLimit)})</button>}
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
       <strong>Dernier lot · {counts.generated||0} / {batchIds.length} robes avec images générées</strong>
@@ -276,14 +300,15 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
       const s=state(row.id),included=picked.includes(row.id),photo=safeUrl(row.product?.photo_url)||safeUrl(row.product?.first_photo)
       const details=['running','sent','depositing','error','blocked','check'].includes(s.state)
       return <div key={row.id} className={'sh-robot-card'+(included?' is-picked':'')} data-photo-state={s.state||'ready'}>
-        <label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=tabLimit)} onChange={()=>toggle(row.id)}/>
+        <label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=queueLimit)} onChange={()=>toggle(row.id)}/>
           {photo&&<img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
           <span><strong title={row.product?.title}>{row.product?.title||row.sku}</strong><small>{row.sku}</small>
             <small>{s.cost||'Taille '+row.size_label}</small></span></label>
-        <div className="sh-robot-card-foot"><span className="sh-photo-state">{s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
+        <div className="sh-robot-card-foot"><span className="sh-photo-state">{sorting[row.id]?'À trier sur la fiche':s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
           {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}</div>
         {details&&s.text&&<small className="sh-robot-detail">{s.text}</small>}
-        {extension&&!olderThan('1.4.1')&&(s.url||!olderThan('1.4.2'))&&['depositing','check','sent','submitted'].includes(s.state)&&
+        {sorting[row.id]&&<small className="sh-robot-detail">ChatGPT a livré {sorting[row.id].count} images pour {sorting[row.id].expected} demandées. Elles attendent sur la fiche : retire celles en trop avant d’enregistrer.</small>}
+        {extension&&!needsUpdate&&['depositing','check','sent','submitted'].includes(s.state)&&
           <button type="button" className="sh-confirm-photos" disabled={recovery[row.id]?.busy} onClick={()=>recoverImages(row)}>Reprendre le dépôt</button>}
         {recovery[row.id]?.error&&<p role="alert">{recovery[row.id].error}</p>}
         {!s.pendingDeposit&&['check','sent','submitted'].includes(s.state)&&<button type="button" className="sh-confirm-photos" onClick={()=>confirmImages(row)}>Marquer comme générées</button>}

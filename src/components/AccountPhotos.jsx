@@ -3,6 +3,7 @@ import {creativeAccountsRequest,uploadResourceImage} from '../lib/api'
 import {validateImage} from '../lib/resources'
 import {readBackgroundFile} from '../lib/backgroundDownload'
 import {downloadListingFile} from '../lib/listingExport'
+import {requestedPhotoCount} from '../lib/photoRobot'
 import ResourceDialog from './ResourceDialog'
 import './AccountPhotos.css'
 
@@ -55,6 +56,8 @@ function PhotoEditor({profile,onClose,onSaved}){
       {!loaded&&<button type="button" onClick={()=>setRevision(r=>r+1)}>Recharger les fonds</button>}{loaded&&!options.length&&<p>Importe ton premier fond ci-dessus.</p>}</details>
       {promptField('Prompt ChatGPT',front,setFront)}
       <details className="ap-back"><summary>Prompt pour le dos (facultatif)</summary>{promptField('Prompt dos',back,setBack)}</details>
+      {(()=>{const count=requestedPhotoCount({front,back})
+        return (front||'').trim()?<p className={count?'ap-count':'ap-count ap-error'} role="status">{count?'L’extension attendra et déposera '+count+' photo'+(count>1?'s':'')+' pour ce compte.':'Précise le nombre de photos, par exemple « Génère 3 photos ». Sans lui, l’extension ne lance pas ce compte.'}</p>:null})()}
     </fieldset>{error&&<p role="alert" className="ap-error">{error}</p>}
     <div className="ap-actions"><button className="ap-button" type="button" disabled={busy} onClick={onClose}>Annuler</button><button type="submit" className="ap-button ap-primary" disabled={busy||(!loaded&&!!profile.background_id&&!file)}>{busy?'Enregistrement…':'Enregistrer pour '+profile.login}</button></div>
   </form></ResourceDialog>

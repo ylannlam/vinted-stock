@@ -72,7 +72,7 @@ async function siteBundle(modern=false,nine=false,total,deposit=false,withStorag
           recorded_purchase_price:blocked?null:21,product:{...(${deposit}?{id:'p-'+n}:{}),photo_url:'https://img.ltwebstatic.com/'+n+'-face.png',
           photos:${JSON.stringify(views)}.map(view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png')}}
       }
-      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:(window.testPhotoCount?'Génère trois photos. ':'')+'Vue de face pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))+' ${privatePrompt}',back:'Vue de dos pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))})
+      const getResources=async id=>({background:'/compte.png?signature=${signedQuery}',front:(window.testPhotoCount||${deposit}?'Génère trois photos. ':'')+'Vue de face pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))+' ${privatePrompt}',back:'Vue de dos pour '+(window.testSharedBatch?'compte':String(Number(id.slice(-12))))})
       window.addEventListener('message',e=>{
         if(e.source!==window || e.origin!==location.origin || e.data?.from!=='site' || e.data?.request?.action!=='run')return
         sessionStorage.setItem('test-transfer:'+e.data.request.id,e.data.request.token)
@@ -1027,7 +1027,8 @@ test('dépôt automatique de deux annonces du même SKU sur deux comptes, sans d
 
 test('un brouillon de dépôt 1.4.0 autorise une nouvelle tentative du même SKU et une annonce différente', {timeout:65000},async t=>{
   const site=await localSite(t,true,false,2,true)
-  const old=sku=>accountGenerationPrompt({front:'Vue de face pour 1 '+privatePrompt,back:'Vue de dos pour 1'})+
+  // A 1.4.x draft: same account prompt, without the requested-count line added in 1.5.0.
+  const old=sku=>accountGenerationPrompt({front:'Génère trois photos. Vue de face pour 1 '+privatePrompt,back:'Vue de dos pour 1'})+
     '\n\nRéférence de suivi : '+sku+'. Ne pas inscrire cette référence sur les images.'+
     '\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'+
     '\nRepère de génération : '+taskId(90)+'. Ne pas inscrire ce repère sur les images.'

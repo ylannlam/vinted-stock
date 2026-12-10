@@ -303,3 +303,66 @@ test('le plafond inclut les générations en cours, même après un redémarrage
   assert.equal(app.opened.length,4)
   assert.equal((await app.send(chat('claim'),dest(103))).value.id,uid(4))
 })
+
+test('un onglet ChatGPT sans zone de message libère sa place au bout de 5 minutes',async()=>{
+  const app=browser()
+  await app.send(run(1));await app.send(run(2))
+  assert.deepEqual(app.opened,[100])
+  app.state.stockVintedPhotoJobs[uid(1)].tabOpened=Date.now()-301000
+  app.restart()
+  const poll=await app.send(status([1,2]))
+  assert.equal(poll.value[uid(1)].state,'error')
+  assert.match(poll.value[uid(1)].text,/5 minutes/)
+  assert.equal(poll.value[uid(2)].state,'running')
+  assert.deepEqual(app.opened,[100,101])
+  // The sign-in finished later in the old tab cannot take a robe back.
+  assert.equal((await app.send(chat('claim'),dest(100))).value,null)
+  assert.equal((await app.send(chat('claim'),dest(101))).value.id,uid(2))
+})
+
+test('une file de douze robes n’ouvre qu’un chat à la fois et garde les autres en attente',async()=>{
+  const app=browser()
+  for(let n=1;n<=12;n++){
+    const job=run(n);job.request.tabLimit=2
+    assert.equal((await app.send(job)).value.state,'running')
+  }
+  assert.deepEqual(app.opened,[100])
+  const poll=await app.send(status(Array.from({length:12},(_,i)=>i+1)))
+  assert.equal(Object.values(poll.value).filter(s=>s.state==='running').length,12)
+})
+
+test('un dépôt suivi reprend après la fermeture ou l’actualisation de Stock Vinted',async()=>{
+  const app=browser(),id=uid(1),launch=run(1)
+  launch.request.prompt='Référence de suivi : DRESS-1.'
+  const chatTab=dest(100)
+  await app.send(launch)
+  await app.send(chat('claim'),chatTab)
+  await app.send(chat('before-send'),chatTab)
+  const {attemptId}=(await app.send(chat('photo-clicked',{generationActive:true}),chatTab)).value
+  assert.equal((await app.send(chat('photo-result',{id,attemptId,stage:'sent',path:'/c/one',matched:true}),chatTab)).value.verified,true)
+  // Refreshing the same tab rebinds the source document.
+  const refreshed={...source,documentId:'site-b'}
+  assert.equal((await app.send(status([1]),refreshed)).value[id].needsDepositRecovery,undefined)
+  assert.equal(app.state.stockVintedPhotoJobs[id].sourceDocument,'site-b')
+  // Closing it asks the next Stock Vinted tab to resume the deposit.
+  app.close(source.tab.id)
+  await app.send(status([1]),refreshed)
+  const reopened={...source,documentId:'site-c',tab:{id:13,windowId:9}}
+  const poll=await app.send(status([1]),reopened)
+  assert.equal(poll.value[id].needsDepositRecovery,true)
+  assert.equal(poll.value[id].state,'sent')
+})
+
+test('la reprise reste demandée si Stock Vinted ferme entre le clic et l’accusé de ChatGPT',async()=>{
+  const app=browser(),id=uid(1),launch=run(1)
+  launch.request.prompt='Référence de suivi : DRESS-1.'
+  const chatTab=dest(100)
+  await app.send(launch)
+  await app.send(chat('claim'),chatTab)
+  await app.send(chat('before-send'),chatTab)
+  const {attemptId}=(await app.send(chat('photo-clicked',{generationActive:true}),chatTab)).value
+  app.close(source.tab.id)
+  await app.send(chat('photo-result',{id,attemptId,stage:'sent',path:'/c/one',matched:true}),chatTab)
+  const poll=await app.send(status([1]),{...source,documentId:'site-c',tab:{id:13,windowId:9}})
+  assert.equal(poll.value[id].needsDepositRecovery,true)
+})

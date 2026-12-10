@@ -17,7 +17,7 @@ const reasons={completion_marker:'FINI reconnu pour cette annonce',series_visibl
   photo_unavailable:'Fichier photo indisponible ou illisible',reservation_denied:'Autorisation d’envoi refusée',draft_changed:'Le brouillon a changé',
   no_ack:'ChatGPT n’a pas confirmé la réception',user_message:'Message utilisateur détecté',generation_started:'Génération démarrée',
   tab_open_failed:'Ouverture de l’onglet impossible',source_closed:'Onglet Stock Vinted fermé',chat_closed:'Onglet ChatGPT fermé',chat_stalled:'Onglet ChatGPT sans réponse',
-  source_reloaded:'Stock Vinted a été actualisé',chat_reloaded:'ChatGPT a été actualisé',browser_restart:'Navigateur redémarré'}
+  source_reloaded:'Stock Vinted a été actualisé',chat_reloaded:'ChatGPT a été actualisé',browser_restart:'Navigateur redémarré',editor_timeout:'Zone de message ChatGPT absente (connexion ?)'}
 Object.assign(reasons,{result_verify_pending:'Images repérées, fin de génération à confirmer',view_read:'Lecture de l’original dans ChatGPT',
   view_upload:'Transfert vers Stock Vinted',commit_start:'Confirmation du dépôt sur l’annonce',deposit_confirmed:'Dépôt confirmé par Stock Vinted'})
 const flags={present:'Présent',enabled:'Activé',covered:'Recouvert',busy:'Occupé',match:'Conforme',ordered:'Ordre correct',userSeen:'Message utilisateur visible',foreground:'Onglet au premier plan'}
