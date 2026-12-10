@@ -1,13 +1,15 @@
 import { createClient } from '@supabase/supabase-js'
 import { createHash } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { hedgedFetch } from './hedged-fetch.js'
 
 // Server-Timing: each answer says how many database round trips it made and how long they took.
 const timing = new AsyncLocalStorage()
 const queryName = url => { try { const p = new URL(String(url)).pathname.split('/').filter(Boolean); return p.slice(-2).join('.').replace(/[^a-z0-9_.]/gi, '') } catch { return 'base' } }
+const baseFetch = hedgedFetch()
 const timedFetch = async (...args) => {
   const store = timing.getStore(), start = performance.now()
-  try { return await fetch(...args) } finally {
+  try { return await baseFetch(...args) } finally {
     if (store) { const ms = performance.now() - start; store.count++; store.ms += ms; store.slow.push([queryName(args[0]?.url || args[0]), ms]) }
   }
 }
