@@ -29,7 +29,8 @@ export async function resetUnfinished(db,user,{drafts=[],accounts=[],stuck=[]}={
     const queue=await pendingQueue(db,account)
     const ids=[...queue.ready,...queue.blocked].map(r=>r.id)
     if(!ids.length)continue
-    const {removed}=await clearPreparations(db,{account,ids},{includeBlocked:true})
+    // A fresh start also empties an account that is banned or to check: its articles are leaving it.
+    const {removed}=await clearPreparations(db,{account,ids},{includeBlocked:true,leaving:true})
     removedTasks+=removed
     // Photos staged for these articles go with them.
     for(let i=0;i<ids.length;i+=75)check(await db.from('scalency_settings').delete().in('id',ids.slice(i,i+75).map(id=>'preparation-photos:'+id)))

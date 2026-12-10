@@ -1,7 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {Shortage} from './SupplierRules'
 import {catalogRequest} from '../lib/api'
-import {act} from '../lib/scalency'
 import {parisDay} from '../lib/publications'
 import {CATEGORIES} from '../lib/library'
 import {usePersistedState} from '../lib/usePersistedState'
@@ -103,11 +102,6 @@ export default function PreparationGoals({selection=[],onClearSelection}){
   const login=id=>accounts.find(a=>a.account===id)?.login||id
   const categoryLabel=id=>CATEGORIES.find(([c])=>c===id)?.[1]||id
   // Saved on the account at once and kept from one day to the next ("only dresses on this account").
-  // Clears only what the robot saw, and only if nothing newer was seen since this screen was read.
-  async function accountWorks(a){
-    if(!window.confirm(a.login+' : tu as vérifié dans Vinted que le compte fonctionne de nouveau ?'))return
-    try{await act('account-works',{account:a.account,seen:a.observed_at||null});await refresh()}catch(e){setError(e.message)}
-  }
   async function saveCategory(a,value){
     if(savingCategory)return
     // A refresh already in flight would show the old category again.
@@ -134,9 +128,6 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     </div>
     {plan&&withoutSize>0&&<p role="alert" style={{color:'#b91c1c',fontWeight:600,border:'1px solid #fca5a5',background:'#fef2f2',borderRadius:8,padding:'.5rem .7rem',marginBottom:'.6rem'}}>⚠ {plural(withoutSize,'compte n’a','comptes n’ont')} pas de taille et ne {withoutSize>1?'recevront':'recevra'} rien : {accounts.filter(a=>a.needed>0&&!sizeOf(a)).map(a=>a.login).join(', ')}. Indique la taille dans la colonne « Taille ».</p>}
     {plan&&accounts.length>0&&<p role="status" style={{fontSize:'.86rem',marginBottom:'.6rem'}}>{plural(eligible.length,'compte prêt','comptes prêts')}{full>0&&' · '+plural(full,'compte complet','comptes complets')}</p>}
-    {plan?.excluded?.length>0&&<div role="status" style={{fontSize:'.84rem',color:'#92400e',marginBottom:'.6rem'}}>Hors répartition :{plan.excluded.map(a=><span key={a.account} style={{display:'inline-block',marginLeft:'.5rem'}}>
-      {a.login} ({a.label}{a.until?' · fin '+new Date(a.until).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris'}):''})
-      {'observed_at' in a&&<button type="button" style={{marginLeft:'.3rem',textDecoration:'underline'}} disabled={!!active} onClick={()=>accountWorks(a)}>le compte fonctionne</button>}</span>)}</div>}
     {error&&<p role="alert">{error}</p>}
     {plan?.sync_delayed&&<p className="sh-warning">Synchronisation Scalency retardée. Les quantités utilisent le dernier planning disponible.</p>}
     {!plan&&!error&&<p role="status">Lecture du planning…</p>}
