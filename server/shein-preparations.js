@@ -17,7 +17,7 @@ import {allocationDetail,allocationPool,allocationSlot,distribute,priorWork,reme
 import {allocationCatalog} from './catalog-allocation-filters.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
-async function pendingQueue(db,account){
+export async function pendingQueue(db,account){
   const rows=await pages(()=>{
     const q=db.from('shein_preparations').select('id,account,product_id,sku,size_label,created_at').is('submitted_at',null).order('created_at').order('id')
     return account?q.eq('account',account):q

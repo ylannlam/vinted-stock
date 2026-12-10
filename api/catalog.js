@@ -35,6 +35,11 @@ export default async function handler(req, res) {
       return res.status(200).send(image.data)
     }
     if(req.method==='POST'&&req.body?.action==='refresh-preparation-lot')return res.json(await refreshPreparationLot(db,req.body.account,req.body.lot,user.id))
+    if(req.method==='POST'&&req.body?.action==='reset-unfinished'){
+      if(role!=='admin')return res.status(403).json({error:'Réservé à l’administrateur.'})
+      const {resetUnfinished}=await import('../server/reset-unfinished.js')
+      return res.json(await resetUnfinished(db,user,req.body))
+    }
     if(req.method==='POST'&&req.body?.action==='clear-preparations')return res.json(await clearPreparations(db,req.body))
     if(req.method==='POST'&&req.body?.action==='remove-preparation')return res.json(await removePreparation(db,req.body))
     if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0),req.query.stage,role==='admin'?user.id:null,req.query.lot))
