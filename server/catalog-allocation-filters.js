@@ -152,7 +152,10 @@ export function taskTerms(product,task,filters,policy){
   if(String(task.size_label||'').trim()&&product.sizes?.length&&!variant)return {reason:'size',detail:'Taille '+task.size_label+' plus proposée sur la fiche SHEIN.'}
   // The filter chosen in the Catalogue speaks first: its message names the limit the user set.
   const terms=priceTerms(product,task.size_label,filters)
-  return terms.reason?terms:policyReason(product,variant,policy)||terms
+  if(terms.reason)return terms
+  // A blocking rule keeps the recorded purchase price: the fiche still shows it and the grid can still suggest a price.
+  const blocked=policyReason(product,variant,policy)
+  return blocked?{...blocked,cost:terms.cost}:terms
 }
 export async function preparationTerms(db,task){
   const [filters,policy]=await Promise.all([readAllocationFilters(db),readRules(db)])

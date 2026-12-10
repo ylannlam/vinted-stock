@@ -79,6 +79,9 @@ test('un dépôt ouvre la robe suivante pendant le transfert, conserve chaque lo
         for(const name of names)dt.items.add(new File(['fixture'],name,{type:'image/png'}))
         window.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}))
       },names)
+      // A drop fills the fiche; only the save button sends the series and opens the next robe.
+      await page.getByText(names.length+' / 20').waitFor()
+      await page.getByRole('button',{name:'Enregistrer et passer au suivant'}).click()
     }
     await drop(1,['face-1.png','dos-1.png'])
     await page.locator('.sh-product').getByText('Robe 2').waitFor()

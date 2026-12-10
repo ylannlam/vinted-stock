@@ -88,7 +88,9 @@ test('la répartition directe utilise ses filtres et la publication conserve son
       assert.equal(limited.pool.length,product.sizes[1].price>25?0:1)
       assert.equal(assessPreparation(task,new Map([[productId,product]]),now).reason||null,reason)
       const info=await taskDetails(db,task.id,false)
-      assert.equal(info.rule_reason,null)
+      // Ceiling and spread between sizes apply from the fiche on (the robe says why before any photo is made);
+      // a stale or unverified price is checked again only at publication.
+      assert.equal(info.rule_reason,['ceiling','spread'].includes(reason)?reason:null)
       assert.equal(info.recorded_purchase_price,product.sizes[1].price)
       let sent=false,outcome
       await runLotEntry({

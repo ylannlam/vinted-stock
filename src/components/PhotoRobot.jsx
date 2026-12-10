@@ -122,7 +122,7 @@ const listingLabel={running:'Annonce en rédaction…',ready:'Prête à poster',
 // Sale price of every robe = purchase price × coefficient, unless the grid has a tier for it. Admin only.
 function PriceCoefficient(){
   const [pricing,setPricing]=useState(null),[value,setValue]=useState(''),[editable,setEditable]=useState(false),[note,setNote]=useState(''),[saving,setSaving]=useState(false)
-  useEffect(()=>{catalogRequest('GET',undefined,'?view=pricing').then(r=>{setPricing(r.pricing||{tiers:[],above:null});setEditable(!!r.editable);setValue(r.pricing?.above?String(r.pricing.above).replace('.',','):'')}).catch(()=>{})},[])
+  useEffect(()=>{laterRequest('GET',undefined,'?view=pricing').then(r=>{setPricing(r.pricing||{tiers:[],above:null});setEditable(!!r.editable);setValue(r.pricing?.above?String(r.pricing.above).replace('.',','):'')}).catch(()=>{})},[])
   if(!pricing)return null
   async function save(e){
     e.preventDefault()
@@ -140,6 +140,8 @@ function PriceCoefficient(){
   </form>
 }
 
+// Side requests (price coefficient, lease) never break the screen, even if the request fails before returning a promise.
+const laterRequest=(...args)=>Promise.resolve().then(()=>catalogRequest(...args))
 // One id per open tab (kept across account changes) and the robes already sent during this visit.
 const chainHolder=crypto.randomUUID()
 const chainTried=new Set()
@@ -263,13 +265,13 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
   useEffect(()=>{
     if(!automatic){setLeader(null);return}
     let current=true
-    const claim=()=>catalogRequest('POST',{action:'photo-chain-lease',holder:chainHolder}).then(r=>{if(current)setLeader(!!r.mine)}).catch(()=>{if(current)setLeader(false)})
+    const claim=()=>laterRequest('POST',{action:'photo-chain-lease',holder:chainHolder}).then(r=>{if(current)setLeader(!!r.mine)}).catch(()=>{if(current)setLeader(false)})
     claim()
     const timer=setInterval(claim,30000)
     return ()=>{current=false;clearInterval(timer)}
   },[automatic])
   useEffect(()=>{
-    const release=()=>{void catalogRequest('POST',{action:'photo-chain-lease',holder:chainHolder,release:true}).catch(()=>{})}
+    const release=()=>{void laterRequest('POST',{action:'photo-chain-lease',holder:chainHolder,release:true}).catch(()=>{})}
     window.addEventListener('pagehide',release)
     return ()=>window.removeEventListener('pagehide',release)
   },[])
