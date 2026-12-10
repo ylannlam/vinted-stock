@@ -50,12 +50,31 @@ const getTask=async(db,id)=>{
   if(!task)throw new AppError('Tâche introuvable.',404)
   return task
 }
+// Robes that need a person: photos kept aside on the fiche (count differs, no price, rule), or a listing whose
+// automatic writing failed. They leave "À préparer" so the generation chain never stops on them.
+export async function needsFixing(db,ready){
+  const staged=new Set()
+  for(let i=0;i<ready.length;i+=75){
+    const keys=ready.slice(i,i+75).map(r=>stagingKey(r.id))
+    for(const row of check(await db.from('scalency_settings').select('id').in('id',keys)))staged.add(row.id.slice(stagingKey('').length))
+  }
+  const failed=check(await db.from('listing_drafts').select('id,account:fields->>account_id,missing:payload->batch->missing')
+    .eq('state','draft').eq('payload->batch->>status','error').limit(500))
+  const ids=failed.length?new Set(check(await db.from('shein_preparations').select('id').in('id',failed.map(d=>d.id))).map(r=>r.id)):new Set()
+  const listings=failed.filter(d=>ids.has(d.id))
+  const fix=new Map()
+  for(const row of ready)if(staged.has(row.id))fix.set(row.account,(fix.get(row.account)||0)+1)
+  for(const row of listings)fix.set(row.account,(fix.get(row.account)||0)+1)
+  return {staged,listings,fix}
+}
 export async function preparationList(db,account,page=0,stage='pending',editorId=null,orderId=null){
   if(!Number.isSafeInteger(page)||page<0||page>10000)throw new AppError('Page invalide.')
-  if(!['pending','submitted'].includes(stage))throw new AppError('Étape de préparation invalide.')
+  if(!['pending','submitted','fix'].includes(stage))throw new AppError('Étape de préparation invalide.')
   const [health,queue]=await Promise.all([readAccountHealth(db),pendingQueue(db)])
+  const flagged=await needsFixing(db,queue.ready)
   const accounts=health.accounts.filter(a=>a.linked&&!a.block).map(a=>({remote_id:a.id,login:a.login}))
-  const groups=accounts.map(a=>({...a,count:queue.counts.get(a.remote_id)||0,blocked:queue.paused.get(a.remote_id)||0})).sort((a,b)=>
+  const waitingCount=id=>queue.ready.filter(r=>r.account===id&&!flagged.staged.has(r.id)).length
+  const groups=accounts.map(a=>({...a,count:waitingCount(a.remote_id),fix:flagged.fix.get(a.remote_id)||0,blocked:queue.paused.get(a.remote_id)||0})).sort((a,b)=>
     Number(b.count>0)-Number(a.count>0)||String(a.login||a.remote_id).localeCompare(String(b.login||b.remote_id),'fr'))
   const found=groups.find(a=>a.remote_id===account)?.remote_id
   // An old link to a suspended or unlinked account: say so instead of silently opening another account.
@@ -66,7 +85,9 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   const ids=lot?.ids
   const waitingLots=[]
   const allowed=new Set(ids),scoped=r=>r.account===selected&&(!ids||allowed.has(r.id))
-  const pending=queue.ready.filter(scoped),excluded=queue.blocked.filter(scoped),blocked=excluded.length
+  const pending=queue.ready.filter(r=>scoped(r)&&!flagged.staged.has(r.id)),excluded=queue.blocked.filter(scoped),blocked=excluded.length
+  const toFix=[...queue.ready.filter(r=>scoped(r)&&flagged.staged.has(r.id)).map(r=>({id:r.id,problem:'staged'})),
+    ...flagged.listings.filter(d=>d.account===selected).map(d=>({id:d.id,problem:'listing',missing:Array.isArray(d.missing)?d.missing.slice(0,3):[]}))]
   if(ids){
     const positions=new Map(ids.map((id,i)=>[id,i]))
     pending.sort((a,b)=>positions.get(a.id)-positions.get(b.id))
@@ -85,27 +106,33 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     const result=await db.from('shein_preparations').select('id',{head:true,count:'exact'}).eq('account',selected).not('submitted_at','is',null)
     check(result);historyCount=result.count
   }
-  const total=submitted?historyCount:pending.length
+  const fixing=stage==='fix'
+  const total=submitted?historyCount:fixing?toFix.length:pending.length
   // "requested" is what was asked, not what was found: 10 asked and 3 found must not read "3 of 3".
   const asked=lot?.entry.value,attributed=asked?.result?.assigned??ids?.length
   const order=ids?{id:orderId,requested:asked?.quantity??ids.length,found:attributed,missing:Math.max(0,(asked?.quantity??ids.length)-attributed),assigned:pending.length+historyCount,pending:pending.length,blocked}:null
   let rows=historyRows
-  if(!submitted){
+  if(fixing){
+    const pageRows=toFix.slice(page*24,page*24+24)
+    const details=pageRows.length?check(await db.from('shein_preparations').select(queueColumns).eq('account',selected).in('id',pageRows.map(r=>r.id))):[]
+    const byId=new Map(details.map(r=>[r.id,r]))
+    rows=pageRows.filter(r=>byId.has(r.id)).map(r=>({...byId.get(r.id),problem:r.problem,...(r.missing?{missing:r.missing}:{})}))
+  }else if(!submitted){
     const pageIds=pending.slice(page*24,page*24+24).map(t=>t.id)
     const details=pageIds.length?check(await db.from('shein_preparations').select(queueColumns).eq('account',selected).is('submitted_at',null).in('id',pageIds)):[]
     const byId=new Map(details.map(r=>[r.id,r]))
     rows=await addGenerationStatus(db,pageIds.map(id=>byId.get(id)).filter(Boolean))
   }
-  if(submitted&&rows.length){
-    const drafts=check(await db.from('listing_drafts').select('id,owner_id,state,batch_status:payload->batch->>status').in('id',rows.map(r=>r.id)))
+  if((submitted||fixing)&&rows.some(r=>r.submitted_at)){
+    const drafts=check(await db.from('listing_drafts').select('id,owner_id,state,batch_status:payload->batch->>status').in('id',rows.filter(r=>r.submitted_at).map(r=>r.id)))
     const byId=new Map(drafts.map(d=>[d.id,d]))
-    for(const row of rows){
+    for(const row of rows.filter(r=>r.submitted_at)){
       const draft=byId.get(row.id)
       row.draft_status=draft?.state==='draft'?draft.batch_status:null
       row.can_open_draft=!!editorId&&draft?.state==='draft'&&draft.owner_id===editorId
     }
   }
-  return {groups,rows,total,pendingIds:submitted?[]:pending.map(r=>r.id),submitted:historyCount,blocked,account:selected,unavailable,can_allocate:!!editorId,order,waitingLots,
+  return {groups,rows,total,pendingIds:submitted||fixing?[]:pending.map(r=>r.id),submitted:historyCount,fix:toFix.length,blocked,account:selected,unavailable,can_allocate:!!editorId,order,waitingLots,
     excluded:excluded.slice(0,500).map(({id,sku,title,size_label,detail,reason})=>({id,sku,title,size:size_label,detail,reason}))}
 }
 export async function clearPreparations(db,{account,lot,ids},{includeBlocked=false}={}){

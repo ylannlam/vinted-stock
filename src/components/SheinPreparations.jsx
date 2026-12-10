@@ -355,8 +355,8 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     {gone&&<p className="sh-warning" role="alert">Le compte {gone.account} demandé par ce lien n’est plus disponible (suspendu ou délié){gone.lot&&', ses articles de répartition ne peuvent pas s’afficher'}. La file affichée est celle de {login||'un autre compte'} : vérifie le compte avant de déposer des photos.
       <button type="button" style={{marginLeft:'.5rem',textDecoration:'underline'}} onClick={()=>setGone(null)}>Compris</button></p>}
     {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={active} onChange={e=>chooseAccount(e.target.value)}>
-      {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}</option>)}</select></label>
-      <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted]].map(([key,label,count])=>
+      {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}{a.count?' · '+a.count+' à préparer':''}{a.fix?' · '+a.fix+' à corriger':''}</option>)}</select></label>
+      <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted],...(list.fix||stage==='fix'?[['fix','À corriger',list.fix||0]]:[])].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
     {accountTransfers.length>0&&<section className="sh-notice" aria-label="Dépôts en arrière-plan"><strong>Dépôts en arrière-plan</strong>
       {accountTransfers.map(t=><div key={t.id}><span>{t.fields.sku} · {t.stage==='error'?t.error:t.stage==='generating'?'Rédaction de la bio…':'Envoi des photos…'}</span>
@@ -378,17 +378,17 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
         <span>{item.title||item.sku} · <code>{item.sku}</code> · {item.size} · {item.detail}</span>
         {item.id&&taskActions&&<ExcludedActions item={item} actions={taskActions} disabled={busy}/>}</li>)}</ul>
       {list.blocked>(list.excluded?.length||0)&&<small>Les {list.excluded?.length||0} premiers articles écartés sont affichés.</small>}</details>}
-    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(accountTransfers.some(t=>t.stage==='error')?'Un dépôt est à reprendre sur ce compte.':accountTransfers.length?'Les dépôts de ce compte sont en cours.':list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'Aucun autre article attribué dans cette répartition.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
+    {loaded&&!rows.length&&!retained&&<div className="sh-empty"><h2>{group?(stage==='pending'?(accountTransfers.some(t=>t.stage==='error')?'Un dépôt est à reprendre sur ce compte.':accountTransfers.length?'Les dépôts de ce compte sont en cours.':list.waitingLots?.length?'Les articles apparaîtront ici dès leur attribution.':list.blocked>0?'Aucun article éligible à préparer pour le moment.':order?(list.order?.assigned<list.order?.requested?'Aucun autre article attribué dans cette répartition.':'Tous les articles de cette répartition ont été traités.'):'Tous les articles de ce compte sont à jour.'):stage==='fix'?'Rien à corriger sur ce compte.':'Aucune photo déposée pour ce compte.'):'Aucun compte disponible.'}</h2>
       {group&&stage==='pending'&&list.submitted>0&&<button onClick={()=>chooseStage('submitted')}>Voir les photos déposées</button>}</div>}
     {row&&<div className="sh-layout"><aside className={'sh-queue'+(mobileList?' sh-expanded':'')}>
-      <div className="sh-queue-head"><h2>{stage==='pending'?'File du compte':'Articles traités'}</h2><span>{list.total}</span>
+      <div className="sh-queue-head"><h2>{stage==='pending'?'File du compte':stage==='fix'?'À corriger':'Articles traités'}</h2><span>{list.total}</span>
         <button type="button" className="sh-mobile-toggle" aria-expanded={mobileList} onClick={()=>setMobileList(!mobileList)}>{mobileList?'Fermer':'Changer d’article'}</button></div>
       <div className="sh-queue-body">{rows.map(r=><button type="button" key={r.id} disabled={busy} className="sh-queue-item" aria-pressed={r.id===row.id}
         onClick={()=>{advanceFocus.current=false;focus.current=null;setId(r.id);setMobileList(false);setNotice('')}}>
         {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
-        <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{!r.submitted_at&&r.images_generated&&<em>Images générées</em>}{r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
+        <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{!r.submitted_at&&r.images_generated&&<em>Images générées</em>}{r.problem?<em>{r.problem==='staged'?'Photos à trier':'Annonce à reprendre'}</em>:r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
     </aside><Task key={trayKey(row)} row={row} login={login} priceRevision={revision} focusDrop={advanceFocus.current&&stage==='pending'}
-      tray={trays.current.get(trayKey(row))} retained={retained} actions={stage==='pending'?taskActions:null} onQueue={enqueue} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
+      tray={trays.current.get(trayKey(row))} retained={retained} actions={stage!=='submitted'?taskActions:null} onQueue={enqueue} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}
   </main>
 }

@@ -5,7 +5,7 @@ import {PGlite} from '@electric-sql/pglite'
 import {collectionReferences} from '../src/lib/collector.js'
 import {listingFacts} from '../src/lib/library.js'
 import {createClient} from '@supabase/supabase-js'
-import {preparationList} from './shein-preparations.js'
+import {needsFixing,preparationList} from './shein-preparations.js'
 
 test('les deux files de photos sont paginées et comptées pour le compte sélectionné parmi les comptes Scalency actifs',async t=>{
  const oldKey=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='fixture'
@@ -22,6 +22,7 @@ test('les deux files de photos sont paginées et comptées pour le compte sélec
    if(u.pathname.endsWith('/vinted_accounts'))return Response.json([],{headers:{'content-range':'*/0'}})
    if(u.pathname.endsWith('/scalency_settings'))return Response.json([])
    if(u.pathname.endsWith('/shein_preparations')&&q.get('submitted_at')==='is.null'&&!q.has('account'))return Response.json([])
+   if(u.pathname.endsWith('/listing_drafts')&&q.has('payload->batch->>status'))return Response.json([])
    if(u.pathname.endsWith('/listing_drafts'))return Response.json([{id:'one',owner_id:'owner',state:'draft',batch_status:'review'}])
    assert.ok(u.pathname.endsWith('/shein_preparations'))
    assert.equal(q.get('account'),'eq.a')
@@ -43,6 +44,30 @@ test('les deux files de photos sont paginées et comptées pour le compte sélec
  assert.equal((await preparationList(db,'old')).account,'a')
  await assert.rejects(preparationList(db,'a',0,'published'),/Étape/)
  assert.equal((await preparationList(db,'a',1,'submitted','someone-else')).rows[0].can_open_draft,false)
+})
+
+test('« À corriger » sort de la file les photos mises de côté et les annonces en échec, sans bloquer les autres robes',async t=>{
+ const oldKey=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='fixture'
+ t.after(()=>{if(oldKey===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=oldKey})
+ t.mock.method(globalThis,'fetch',async()=>Response.json({data:[{id:'a',login:'Alpha',linked:true,agent:{paused:false}}]}))
+ const ready=[{id:'11111111-1111-4111-8111-111111111111',account:'a',sku:'S1',size_label:'M',created_at:'2026-12-01'},
+   {id:'22222222-2222-4222-8222-222222222222',account:'a',sku:'S2',size_label:'M',created_at:'2026-12-02'}]
+ const failed='33333333-3333-4333-8333-333333333333'
+ const db=createClient('https://example.test','anon',{global:{fetch:async url=>{
+   const u=new URL(url),q=u.searchParams
+   if(u.pathname.endsWith('/vinted_accounts'))return Response.json([],{headers:{'content-range':'*/0'}})
+   if(u.pathname.endsWith('/scalency_settings'))return Response.json(q.get('id')?.startsWith('in.')?[{id:'preparation-photos:'+ready[0].id}]:[])
+   if(u.pathname.endsWith('/listing_drafts'))return Response.json(q.has('payload->batch->>status')?[{id:failed,account:'a',missing:['Bio refusée']}]:[])
+   if(u.pathname.endsWith('/shein_preparations')&&q.get('submitted_at')==='is.null'&&!q.has('account'))return Response.json(ready)
+   if(u.pathname.endsWith('/shein_preparations')&&q.get('select')==='id')return Response.json([{id:failed}])
+   if(u.pathname.endsWith('/shein_preparations')&&q.has('id'))return Response.json([...ready,{id:failed,account:'a',sku:'S3',size_label:'M',submitted_at:'2026-12-03'}].filter(r=>q.get('id').includes(r.id)))
+   return Response.json([],{headers:{'content-range':'*/0'}})
+ }}})
+ const flagged=await needsFixing(db,ready)
+ assert.deepEqual([...flagged.staged],[ready[0].id])
+ assert.deepEqual(flagged.listings.map(d=>[d.id,d.missing]),[[failed,['Bio refusée']]])
+ assert.equal(flagged.fix.get('a'),2)
+ assert.equal((await needsFixing(db,[])).fix.get('a'),1)
 })
 
 test('250 inputs are accepted only in the library and legacy body measurements are omitted',()=>{
