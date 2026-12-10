@@ -11,7 +11,9 @@ import {restrictOrderPage} from '../src/lib/shopPeriod.js'
 import {refreshShopPage,shopSources} from '../server/shop-refresh.js'
 
 // Populate an empty workspace once. Later refreshes and history imports run in the app.
-if(process.env.VERCEL_ENV==='production' && process.env.SCALENCY_API_KEY){
+// Maintenance only: a base briefly out of reach (tunnel, relay) must not block the deployment.
+// Every step is idempotent and runs again at the next deployment.
+async function maintain(){
   const db=createClient(process.env.VITE_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})
   const check=r=>{if(r.error)throw Error(r.error.code||'database');return r.data}
   console.log('Catalogue · anciennes demandes clôturées',JSON.stringify(await resetPendingAllocations(db)))
@@ -89,4 +91,8 @@ if(process.env.VERCEL_ENV==='production' && process.env.SCALENCY_API_KEY){
   }
   check(await db.rpc('scalency_import_references'))
   check(await db.rpc('scalency_connect_pieces'))
+}
+if(process.env.VERCEL_ENV==='production' && process.env.SCALENCY_API_KEY){
+  try{await maintain()}
+  catch(e){console.warn('Maintenance de la base reportée au prochain déploiement : '+String(e?.message||e).replace(/\s+/g,' ').slice(0,200))}
 }
