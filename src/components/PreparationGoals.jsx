@@ -126,7 +126,8 @@ export default function PreparationGoals({selection=[],onClearSelection}){
       <label>Catégorie pour cette répartition <select value={category} onChange={e=>setCategory(e.target.value)}><option value="">Toutes</option>{CATEGORIES.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
       <label>Ordre <select value={order} onChange={e=>setOrder(e.target.value)}>{orders.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
     </div>
-    {plan&&accounts.length>0&&<p role="status" style={{fontSize:'.86rem',marginBottom:'.6rem'}}>{plural(eligible.length,'compte prêt','comptes prêts')}{withoutSize>0&&' · '+plural(withoutSize,'compte sans taille','comptes sans taille')+' : renseigne la taille pour l’inclure'}{full>0&&' · '+plural(full,'compte complet','comptes complets')}</p>}
+    {plan&&withoutSize>0&&<p role="alert" style={{color:'#b91c1c',fontWeight:600,border:'1px solid #fca5a5',background:'#fef2f2',borderRadius:8,padding:'.5rem .7rem',marginBottom:'.6rem'}}>⚠ {plural(withoutSize,'compte n’a','comptes n’ont')} pas de taille et ne {withoutSize>1?'recevront':'recevra'} rien : {accounts.filter(a=>a.needed>0&&!sizeOf(a)).map(a=>a.login).join(', ')}. Indique la taille dans la colonne « Taille ».</p>}
+    {plan&&accounts.length>0&&<p role="status" style={{fontSize:'.86rem',marginBottom:'.6rem'}}>{plural(eligible.length,'compte prêt','comptes prêts')}{full>0&&' · '+plural(full,'compte complet','comptes complets')}</p>}
     {error&&<p role="alert">{error}</p>}
     {plan?.sync_delayed&&<p className="sh-warning">Synchronisation Scalency retardée. Les quantités utilisent le dernier planning disponible.</p>}
     {!plan&&!error&&<p role="status">Lecture du planning…</p>}
@@ -141,9 +142,10 @@ export default function PreparationGoals({selection=[],onClearSelection}){
           {drafts.length>0&&<small>Brouillons : {drafts.join(' · ')}{a.drafts_others>0&&' · dont '+a.drafts_others+' d’un autre opérateur'}</small>}
           {result&&!result.error&&<small role="status">{result.assigned} article{result.assigned>1?'s':''} attribué{result.assigned>1?'s':''} sur {result.quantity}</small>}
           {shortage&&<Shortage order={shortage}>{shortage.lot&&<a href={preparationLink(a.account,shortage.lot)}>Ouvrir le lot →</a>}</Shortage>}
-          {errors[key(a)]&&<small role="alert">{errors[key(a)]}</small>}</th>
+          {errors[key(a)]&&<small role="alert">{errors[key(a)]}</small>}
+          {a.needed>0&&!sizeOf(a)&&<small style={{color:'#b91c1c',fontWeight:600}}>Taille à renseigner : ce compte ne recevra rien</small>}</th>
           <td>{a.needed>0?(a.size&&!editing[a.account]?<span className="sh-default-size">{a.size} <button type="button" style={{textDecoration:'underline',fontSize:'.78rem'}} disabled={!!active} onClick={()=>setEditing(old=>({...old,[a.account]:true}))} aria-label={'Changer la taille pour '+a.login}>changer</button></span>
-            :<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder={a.size||'Taille'} value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>)
+            :<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder={a.size||'Taille'} style={a.needed>0&&!sizeOf(a)?{borderColor:'#dc2626',boxShadow:'0 0 0 2px #fecaca'}:undefined} aria-invalid={a.needed>0&&!sizeOf(a)||undefined} value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>)
             :<span>—</span>}</td>
           <td><select aria-label={'Catégorie fixe pour '+a.login} value={a.category||''} disabled={!!active||!!savingCategory} onChange={e=>saveCategory(a,e.target.value)}>
             <option value="">Toutes</option>{CATEGORIES.map(([id,label])=><option key={id} value={id}>{label+' uniquement'}</option>)}</select>
