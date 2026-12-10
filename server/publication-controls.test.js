@@ -17,7 +17,7 @@ function scenario(job,item={},reply={}) {
   return {run,calls,saved}
 }
 test('absence de SKU dans une fiche complète et dans le corps envoyé à Scalency',()=>{
-  const f={account_id:'a',price:'20',catalog_id:1,status_id:2,package_size_id:1,color_ids:[1],title:'Robe',description:'Robe de soirée'}
+  const f={account_id:'a',price:'20',catalog_id:1,status_id:2,package_size_id:1,color_ids:[1],title:'Robe',size_text:'M',description:'Robe de soirée\n\nMesures (taille M) :\n– Poitrine : 88 cm'}
   const options={catalog:{id:1},conditions:[{id:2}],package_sizes:[{id:1,title:'Petit'}]}
   assert.deepEqual(quickIssues(f,options),[])
   assert.equal(Object.hasOwn(draftPayload({fields:f},['photo'],'a'),'sku'),false)

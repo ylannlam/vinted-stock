@@ -10,7 +10,7 @@ import {verifiedPhotos,listingFields,generateListingText} from './listing-studio
 import {ASSET_BUCKET} from './resources.js'
 import {readListingSettings} from './listing-settings.js'
 import {completeDraftOptions,describeDraftCatalogIssues,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
-import {listingColors,bioCondition,conditionForCatalog,withBioCondition} from '../src/lib/scalencyQuick.js'
+import {vintedSizeMatches,hasSizeMeasures,listingColors,bioCondition,conditionForCatalog,withBioCondition} from '../src/lib/scalencyQuick.js'
 import {listingFacts} from '../src/lib/library.js'
 import {catalogChoices,matchingSize} from '../src/lib/listingStudio.js'
 import {CatalogTemporarilyUnavailable,listingCatalogs,workspaceCategoryOptions} from './scalency-catalogs.js'
@@ -161,6 +161,9 @@ export async function prepareScalencyPublication(db,row,{quick=false,schedule=nu
   const options=await catalogConditions(db,row.fields)
   row.fields=applyCondition(row.fields,options)
   if(!row.fields.status_id)fail('Très bon état indisponible pour cette catégorie.',409)
+  // Last gate before Scalency: never a listing without the measurements of its size.
+  if(!vintedSizeMatches(options?.size_groups?.flatMap(g=>g.sizes||[]),row.fields.size_id,row.fields.size_text))fail('La taille Vinted choisie ne correspond pas à la taille '+row.fields.size_text+' de l’article.',409)
+  if(!hasSizeMeasures(row.fields.description,row.fields.size_text))fail('Mesures de la taille '+(row.fields.size_text||'')+' absentes de la bio : relance le robot sur ce SKU ou ajoute-les avant la mise en ligne.',409)
   if(quick)await verifyQuickFields(db,row.fields,options)
   const at=schedule?new Date(schedule):null
   if(at&&(!Number.isFinite(at.getTime())||at<=new Date()||at.getTime()-Date.now()>30*86400000))fail('Choisis une date future dans les 30 prochains jours.')
@@ -427,7 +430,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(relink||refreshMeasures&&(previous?.catalog_product_id||fields.sku)){
       const source=await draftSource(db,relink?b.piece:previous?.stock_item_id,relink?b.product:previous?.catalog_product_id,fields.sku)
       if(relink){row.stock_item_id=source.stock?.id||null;row.catalog_product_id=source.product?.id||null}
-      if(refreshMeasures&&source.product)Object.assign(fields,syncDraftMeasures(fields,listingFacts(source.product,fields.size_text)))
+      if(refreshMeasures&&source.product)Object.assign(fields,syncDraftMeasures(fields,listingFacts(source.product,fields.size_text),{sameArticle:!relink&&previous?.fields.sku===fields.sku}))
     }
     if(action==='save-review'||previous?.payload?.batch){
       const review=await reviewEditedDraft(db,fields,photos,options)
@@ -458,7 +461,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       if(!locked)fail('Le brouillon a changé. Actualise la liste.',409)
       if(titleOnly){
         const {started:_started,title_refresh:_refresh,title_error:_error,...previous}=batch
-        const ready={...previous,status:'ready'}
+        const ready=hasSizeMeasures(row.fields.description,row.fields.size_text)?{...previous,status:'ready'}:{...previous,status:'review',missing:[...new Set([...(previous.missing||[]),'Mesures de la taille dans la bio'])]}
         const finish=patch=>db.from('listing_drafts').update({...patch,version:version+1,updated_at:now()})
           .eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',version).select('id,fields,version').maybeSingle()
         let result

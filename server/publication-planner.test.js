@@ -72,7 +72,7 @@ test('plan settings are validated', () => {
 })
 
 test('draft readiness ignores the category check when a catalog is chosen', () => {
-  const fields={account_id:'a',sku:'S',price:'12',title:'Robe longue noire',description:'Belle robe',catalog_id:10,brand_id:1}
+  const fields={account_id:'a',sku:'S',price:'12',title:'Robe longue noire',size_text:'M',description:'Belle robe\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,brand_id:1}
   assert.deepEqual(draftIssues({fields,photos:[{path:'p'}]}),[])
   assert.deepEqual(draftIssues({fields:{...fields,price:''},photos:[]}),['au moins une photo','le prix'])
 })

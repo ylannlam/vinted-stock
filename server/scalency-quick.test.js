@@ -7,7 +7,7 @@ import {listingAiDb} from './test-support/listing-ai-db.js'
 import {reviewMetadata} from './scalency-batch.js'
 import {draftPayload} from './scalency-api.js'
 const options={catalog:{id:10},conditions:[{id:2}],size_groups:[{sizes:[{id:3,title:'S'}]}],package_sizes:[{id:1,title:'Petit'}]}
-const fields={account_id:'account1',sku:'piece',price:'25',title:'Robe rouge',description:'Robe rouge cintrée.',status_id:2,catalog_id:10,size_id:3,color_ids:[7],package_size_id:1,brand_id:null,brand_title:'Marque du compte'}
+const fields={account_id:'account1',sku:'piece',price:'25',title:'Robe rouge',size_text:'S',description:'Robe rouge cintrée.\n\nMesures (taille S) :\n– Poitrine : 88 cm',status_id:2,catalog_id:10,size_id:3,color_ids:[7],package_size_id:1,brand_id:null,brand_title:'Marque du compte'}
 
 test('un référentiel en chargement utilise uniquement le secours de la même catégorie',async()=>{
   const warming=Object.assign(Error('Le référentiel Vinted se charge'),{status:409})
@@ -61,7 +61,8 @@ test('le texte et les photos du brouillon sont conservés puis la catégorie seu
   down=false
   await run()
   assert.equal(aiCalls,0)
-  assert.equal(row.payload.batch.status,'ready')
+  // Sans fiche SHEIN, aucune mesure : la fiche reste à vérifier.
+  assert.equal(row.payload.batch.status,'review');assert.deepEqual(row.payload.batch.missing,['Mesures de la taille dans la bio'])
   assert.equal(row.fields.title,title)
   assert.equal(row.fields.description,description)
   assert.deepEqual(row.photos,[{path:'photo'}])
@@ -76,7 +77,7 @@ test('seules les combinaisons confirmées pour les bodies en France sont propos�
   const secondary=async()=>null
   const observed=await readCategoryOptions(1835,read,secondary,wait)
   assert.deepEqual(observed.size_groups[0].sizes,[{id:1739,title:'M'},{id:1741,title:'XL'}])
-  const body={...fields,catalog_id:1835,size_id:1739,status_id:2,package_size_id:1}
+  const body={...fields,size_text:'M',description:'Robe rouge cintrée.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:1835,size_id:1739,status_id:2,package_size_id:1}
   assert.deepEqual(quickIssues(body,observed),[])
   assert.deepEqual(quickIssues({...body,size_id:4},observed),['Taille sur l’étiquette'])
   await assert.rejects(readCategoryOptions(999,read,secondary,wait),CatalogTemporarilyUnavailable)
@@ -92,7 +93,7 @@ test('le catalogue indisponible conserve les options effectivement publiées pou
     const options=await readCategoryOptions(id,unavailable,unavailable,async()=>{})
     assert.equal(options.catalog.title,title)
     assert.deepEqual(options.size_groups[0].sizes.map(s=>s.title),labels)
-    assert.deepEqual(quickIssues({...fields,catalog_id:id,size_id:1741,status_id:2,package_size_id:1},options),[])
+    assert.deepEqual(quickIssues({...fields,size_text:'XL',description:'Robe rouge cintrée.\n\nMesures (taille XL) :\n– Poitrine : 88 cm',catalog_id:id,size_id:1741,status_id:2,package_size_id:1},options),[])
     assert.deepEqual(quickIssues({...fields,catalog_id:id,size_id:999},options),['Taille sur l’étiquette'])
   }
 })
@@ -175,7 +176,7 @@ test('les robes de soirée et de bal en L se remplissent depuis le format public
       conditions:[{id:'2',name:'Très bon état'}],size_groups:[{sizes:[{id:'1740',title:'L / 40 / 12'}]}],
       package_sizes:[{id:'1',title:'Petit'}],attributes:[]}
     const options=await readCategoryOptions(id,async()=>raw,()=>assert.fail('référentiel déjà complet'))
-    const draft=completeDraftOptions({...fields,catalog_id:id,size_text:'L',size_id:null,status_id:null,package_size_id:null},options)
+    const draft=completeDraftOptions({...fields,catalog_id:id,size_text:'L',description:'Robe rouge cintrée.\n\nMesures (taille L) :\n– Poitrine : 88 cm',size_id:null,status_id:null,package_size_id:null},options)
     assert.deepEqual(reviewMetadata(options,quickIssues(draft,options),draft),{status:'ready',missing:[],category:title,condition:'Très bon état'})
     const outgoing=draftPayload({fields:draft},['https://example.org/photo'],fields.account_id)
     assert.deepEqual([outgoing.catalog_id,outgoing.size_id,outgoing.package_size_id],[id,1740,1])

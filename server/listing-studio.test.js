@@ -7,7 +7,7 @@ import {matchingSize,catalogChoices} from '../src/lib/listingStudio.js'
 const owner='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222',account='33333333-3333-4333-8333-333333333333',remoteId='44444444-4444-4444-8444-444444444444'
 const photo={path:`${owner}/55555555-5555-4555-8555-555555555555.png`,type:'image/png',size:10}
 const opts={catalog:{id:10},conditions:[{id:2,title:'Bon état'}],size_groups:[{sizes:[{id:4,title:'M / 38'}]}],package_sizes:[{id:1,title:'Petit'}],attributes:[{code:'length',title:'Longueur',required:true,selection_limit:1,options:[{id:8,title:'Court'}]}]}
-const fields=()=>listingFields({account_id:account,sku:'sku-test',price:'12,50',size_text:'M',title:'Robe noire courte',description:'Robe noire à manches courtes. Taille M.',brand_id:1,brand_title:'Sans marque',catalog_id:10,size_id:4,status_id:2,package_size_id:1,color_ids:[1],item_attributes:[{code:'length',ids:[8]}]})
+const fields=()=>listingFields({account_id:account,sku:'sku-test',price:'12,50',size_text:'M',title:'Robe noire courte',description:'Robe noire à manches courtes. Taille M.\n\nMesures (taille M) :\n– Poitrine : 88 cm',brand_id:1,brand_title:'Sans marque',catalog_id:10,size_id:4,status_id:2,package_size_id:1,color_ids:[1],item_attributes:[{code:'length',ids:[8]}]})
 const base=(patch={})=>({id,owner_id:owner,state:'draft',version:1,fields:fields(),photos:[photo],uploaded:0,ai_count:0,lease:null,lease_until:null,inflight:null,dotb_item_id:null,created_at:new Date().toISOString(),updated_at:new Date().toISOString(),...patch})
 function database(row=base()){
  const rows=[structuredClone(row)]

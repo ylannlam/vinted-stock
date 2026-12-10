@@ -41,7 +41,7 @@ function database(tables){
 test('le lot envoie une seule fois les versions relues du même compte',async t=>{
   const account='vt-28',user={id:'proprietaire'}
   const options={catalog:{id:10,title:'Robes de soirée'},conditions:[{id:2,title:'Très bon état'},{id:6,title:'Neuf sans étiquette'}],size_groups:[{sizes:[{id:3,title:'S'}]}],package_sizes:[{id:1,title:'Petit'}]}
-  const fields={account_id:account,brand_title:'Maison',sku:'ref',price:'25',size_text:'S',title:'Robe noire S',description:'Robe noire à sequins.',catalog_id:10,status_id:6,size_id:3,color_ids:[1],package_size_id:1}
+  const fields={account_id:account,brand_title:'Maison',sku:'ref',price:'25',size_text:'S',title:'Robe noire S',description:'Robe noire à sequins.\n\nMesures (taille S) :\n– Poitrine : 88 cm',catalog_id:10,status_id:6,size_id:3,color_ids:[1],package_size_id:1}
   const drafts=Array.from({length:10},(_,i)=>({id:'draft-'+i,owner_id:user.id,version:3,state:'draft',fields:{...fields,sku:'ref-'+i},photos:[{path:'photo'}],payload:{batch:reviewMetadata(options,[])}}))
   const db=database({vinted_accounts:[],listing_drafts:drafts,scalency_settings:[{id:'profile-ban:restreint',value:{status:'banned',checked_at:'2026-11-23T22:50:57Z'}},{id:'listing-brand:'+account,value:{name:'Maison'}}],
     scalency_records:[{kind:'accounts',remote_id:account,payload:{linked:true}}],scalency_product_keys:[],scalency_commands:[]})
@@ -81,7 +81,7 @@ test('le lot envoie une seule fois les versions relues du même compte',async t=
 test('enregistrer puis vérifier une fiche prête conserve son statut et simule sans mise en file',async t=>{
   const user={id:'79eafe37-47f9-42eb-835b-de39800f5288'},account='vt-28'
   const fields={account_id:account,brand_title:'Maison',catalog_id:1835,size_id:1739,size_text:'M',status_id:2,
-    package_size_id:1,color_ids:[1],price:'39.90',title:'Body noir taille M',description:'Body noir brodé.',sku:'article'}
+    package_size_id:1,color_ids:[1],price:'39.90',title:'Body noir taille M',description:'Body noir brodé.\n\nMesures (taille M) :\n– Poitrine : 88 cm',sku:'article'}
   const photos=[{path:user.id+'/d130e154-92e7-4bd9-92e4-2f38db67d3a7.png',type:'image/png',size:1024}]
   const row={id:'7980482e-d558-456d-95e6-837f37472e29',owner_id:user.id,version:8,state:'draft',fields,photos,
     payload:{scalency_source:'stock-vinted',batch:{status:'ready',missing:[],ai_model:'fixture'}}}
@@ -132,10 +132,12 @@ test('Remplir avec Gemini sauvegarde une robe violette et laisse les autres util
   Object.assign(process.env,{gemini_vinted:'fixture',STOCK_VINTED_GEMINI_TESTER_ID:owner,SCALENCY_API_KEY:'fixture'})
   t.after(()=>{for(const key of ['gemini_vinted','STOCK_VINTED_GEMINI_TESTER_ID','SCALENCY_API_KEY']){if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key]}})
   const cover=owner+'/d130e154-92e7-4bd9-92e4-2f38db67d3a7.png',photos=[{path:cover},{path:owner+'/dos.png'}]
-  const row={id:'draft-violette',owner_id:owner,state:'draft',version:3,photos,fields:{account_id:account,size_text:'L',price:'74.90',title:'Article taille L',catalog_id:999,sku:''},
+  const row={id:'draft-violette',owner_id:owner,state:'draft',version:3,photos,fields:{account_id:account,size_text:'L',price:'74.90',title:'Article taille L',catalog_id:999,sku:'violette'},
     payload:{batch:{status:'review',missing:['Couleur'],writing:{local:true}}}}
   const options={catalog:{id:1777,title:'Robes de bal'},conditions:[{id:2,title:'Très bon état'}],size_groups:[{sizes:[{id:1740,title:'L'}]}],package_sizes:[{id:1,title:'Petit'}],attributes:[]}
-  const db=database({listing_drafts:[row],listing_settings:[],vinted_accounts:[],scalency_records:[{kind:'accounts',remote_id:account,payload:{linked:true}}],
+  // The SHEIN sheet gives the measurements of size L: without them the draft could not be « ready ».
+  const db=database({listing_drafts:[row],listing_settings:[],vinted_accounts:[],scalency_product_keys:[{sku:'violette',product_id:'p-violette'}],
+    scalency_product_library:[{id:'p-violette',title:'Robe de bal violette',sizes:[{size:'L',availability:'available',measures:[{name:'Poitrine',value:'92 cm'}]}]}],scalency_records:[{kind:'accounts',remote_id:account,payload:{linked:true}}],
     scalency_settings:[{id:'listing-brand:'+account,value:{name:'Maison'}},{id:'category-options-fr:1777',value:{options,at:new Date().toISOString()}}]})
   const {createCanvas}=await import('@napi-rs/canvas')
   const png=await createCanvas(8,8).encode('png')

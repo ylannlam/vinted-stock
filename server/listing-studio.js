@@ -1,3 +1,4 @@
+import {hasSizeMeasures} from '../src/lib/sizeMeasures.js'
 import {publicationStatus,publicationStatuses,queueYlavintListing} from './listing-ylavint.js'
 import {selectedListingAccounts,requireSelectedAccount} from './adspower-selection.js'
 import {randomUUID} from 'node:crypto'
@@ -76,6 +77,7 @@ export async function listingStep(db,row,{read=dotbListingRequest,allowDotb=dotb
    if(item.photos.length!==current.uploaded)return updateListing(db,current,{state:'attention',message:'Les photos de Dotb ne correspondent plus à cet envoi.',lease:null,lease_until:null})
   }
   if(!current.dotb_item_id){
+   if(!hasSizeMeasures(current.fields?.description,current.fields?.size_text))return updateListing(db,current,{state:'attention',message:'Mesures de la taille absentes de la description : complète la fiche avant l’envoi.',lease:null,lease_until:null})
    current=await updateListing(db,current,{inflight:'create',message:'Création de la fiche sur le compte choisi…'})
    const item=validateRemoteItem(await read('items',{method:'POST',body:current.payload}),current)
    return updateListing(db,current,{dotb_item_id:item.id,uploaded:item.photos.length,inflight:null,lease:null,lease_until:null,message:'Fiche créée. Envoi des photos…'})

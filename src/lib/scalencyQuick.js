@@ -32,18 +32,22 @@ export const listingColors=Object.entries({
   1:'Noir',2:'Marron',3:'Gris',4:'Beige',5:'Rose',6:'Violet',7:'Rouge',8:'Jaune',9:'Bleu',10:'Vert',11:'Orange',12:'Blanc',13:'Argenté',14:'Doré',15:'Multicolore',16:'Kaki',17:'Turquoise',20:'Crème',21:'Abricot',22:'Corail',23:'Bordeaux',24:'Vieux rose',25:'Lilas',26:'Bleu clair',27:'Bleu marine',28:'Vert foncé',29:'Moutarde',30:'Menthe',32:'Transparent'
 }).map(([id,title])=>({id:Number(id),title}))
 
+import {hasSizeMeasures,MISSING_MEASURES,vintedSizeMatches,WRONG_VINTED_SIZE} from './sizeMeasures.js'
+export {hasSizeMeasures,MISSING_MEASURES,vintedSizeMatches,WRONG_VINTED_SIZE}
 export function quickIssues(fields,options){
   const missing=[]
   if(!fields.account_id)missing.push('Compte Vinted')
   if(!(Number(fields.price)>0))missing.push('Prix')
   if(!fields.title?.trim())missing.push('Titre')
   if(!fields.description?.trim())missing.push('Bio')
+  else if(!hasSizeMeasures(fields.description,fields.size_text))missing.push(MISSING_MEASURES)
   const categoryValid=!!fields.catalog_id && options?.catalog?.id===fields.catalog_id && !options.offline
   const categoryHasOptions=categoryValid && !!(options.conditions?.length||options.package_sizes?.length)
   if(!categoryValid)missing.push('Catégorie Vinted')
   else if(!categoryHasOptions)missing.push('Choisis une catégorie Vinted plus précise')
   if(categoryHasOptions&&!options.conditions?.some(c=>c.id===fields.status_id))missing.push('État')
   if(options?.size_groups?.some(g=>g.sizes?.length)&&!options.size_groups.some(g=>g.sizes?.some(s=>s.id===fields.size_id)))missing.push('Taille sur l’étiquette')
+  else if(!vintedSizeMatches(options?.size_groups?.flatMap(g=>g.sizes||[]),fields.size_id,fields.size_text))missing.push(WRONG_VINTED_SIZE)
   if(!fields.color_ids?.length||fields.color_ids.some(id=>!listingColors.some(c=>c.id===id)))missing.push('Couleur')
   if(categoryHasOptions&&(!fields.package_size_id||!options.package_sizes?.some(p=>p.id===fields.package_size_id&&p.title.toLowerCase()==='petit')))missing.push('Petit colis indisponible pour cette catégorie')
   for(const a of options?.attributes||[])if(a.required&&!fields.item_attributes?.some(x=>x.code===a.code&&x.ids?.length&&x.ids.every(id=>a.options?.some(o=>o.id===id))))missing.push(a.title||a.code)

@@ -5,7 +5,7 @@ import {handleListingStudio,listingStep} from './listing-studio.js'
 
 const owner='11111111-1111-4111-8111-111111111111',account='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333'
 const photo={path:`${owner}/55555555-5555-4555-8555-555555555555.png`,type:'image/png',size:10}
-const fields={account_id:account,sku:'SKU1',title:'Robe courte noire',description:'Une robe noire en bon état.',price:'20',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1],item_attributes:[]}
+const fields={account_id:account,sku:'SKU1',title:'Robe courte noire',size_text:'M',description:'Une robe noire en bon état.\n\nMesures (taille M) :\n– Poitrine : 88 cm',price:'20',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1],item_attributes:[]}
 const options={catalog:{id:10},size_groups:[{sizes:[{id:4}]}],conditions:[{id:2}],package_sizes:[{id:1}],attributes:[]}
 function fixture(){
  const d={id,owner_id:owner,version:1,state:'draft',fields,photos:[photo]},settings={account_id:account,enabled:true,paused:false,features:{publish:true},extension_version:'3.8.0'}

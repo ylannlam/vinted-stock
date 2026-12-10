@@ -44,7 +44,7 @@ function server({dotb=false,ylavint=false,slow=0,publisher='ylavint',mode='live'
   const row=rows.get(body?.id||q.get('id'));if(!row)throw Error('Brouillon introuvable.')
   if(body?.version!=null&&body.version!==row.version)throw Error('Cette fiche a changé dans un autre onglet.')
   if(action==='save'){row.fields={...body.fields,price:String(body.fields.price).replace(',','.')};row.photos=body.photos;row.version++}
-  if(action==='generate'){live.now++;live.max=Math.max(live.max,live.now);if(slow)await wait(slow);live.now--;row.fields=applyListingPresets({...row.fields,title:`Body noir effet cuir décolleté V manches longues moulant soirée Y2K taille ${row.fields.size_text}`,description:'Body noir effet cuir.\n– Décolleté V',catalog_id:10,color_ids:[1]},options,settings.effective);row.ai_updated_at=new Date().toISOString();row.version++}
+  if(action==='generate'){live.now++;live.max=Math.max(live.max,live.now);if(slow)await wait(slow);live.now--;row.fields=applyListingPresets({...row.fields,title:`Body noir effet cuir décolleté V manches longues moulant soirée Y2K taille ${row.fields.size_text}`,description:'Body noir effet cuir.\n– Décolleté V\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,color_ids:[1]},options,settings.effective);row.ai_updated_at=new Date().toISOString();row.version++}
   if(action==='mark_published'){row.state='published';row.vinted_id='42';row.url='https://www.vinted.fr/items/42';row.published_at=new Date().toISOString();row.version++}
   if(action==='ylavint_publish'){if(failAt&&calls.filter(c=>c.action==='ylavint_publish').length===failAt)throw Error('Connexion à vérifier avant de continuer.');row.state='scheduled';row.execution=executor;row.desktop_submit=body.desktop_submit===true;row.publish_provider='ylavint';row.can_cancel=true;row.publication_task_id='task';row.dotb_publish=body.mode!=='draft';row.message='Annonce confiée à YlaVint.';row.version++}
   if(action==='ylavint_cancel'){row.state='draft';row.publish_provider=null;row.publication_task_id=null;row.version++}
@@ -135,7 +135,7 @@ test('automatic writing waits for SKU, size and price, then 2 seconds without ty
 
 for(const mode of ['draft','live'])test(`Dotb ${mode}: ready articles are sent one by one after checking the Bridge`,async()=>{
  const ui=await mount(),s=server({dotb:true,publisher:'dotb',mode})
- const ready={...emptyListing(),account_id:account.id,sku:'sku-a',size_text:'M',price:'19.90',title:'Body noir effet cuir décolleté V manches longues soirée taille M',description:'Body noir.',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]}
+ const ready={...emptyListing(),account_id:account.id,sku:'sku-a',size_text:'M',price:'19.90',title:'Body noir effet cuir décolleté V manches longues soirée taille M',description:'Body noir.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]}
  for(const id of ['aaaaaaaa-0000-4000-8000-000000000001','aaaaaaaa-0000-4000-8000-000000000002'])s.rows.set(id,{id,version:1,state:'draft',fields:{...ready},photos:[{path:`owner/${id}.png`}]})
  try{
   await ui.act(async()=>ui.root.render(ui.React.createElement(ui.Session,{request:s.request,upload:s.upload,account,meta:{...meta,dotb_publish_enabled:true},onBack(){},onOpenDraft(){}})))
@@ -215,7 +215,7 @@ test('refresh retries category options and changed sizes match again',async()=>{
   optionsFail=false;await ui.click('Actualiser')
   assert.ok(ui.button('Préparer sur Vinted'))
   await ui.type(field('M'),'L')
-  assert.ok(ui.button('Préparer sur Vinted'),'changing the size keeps an available Vinted size')
+  // The M measurements do not fit size L: the article waits for the L measurements before it can be prepared.
   await ui.click('← Changer de compte')
   assert.equal(s.rows.get(id).fields.size_id,5)
  }finally{await ui.unmount()}
@@ -309,7 +309,7 @@ test('opening and refreshing the session reconciles scheduled listings immediate
 
 for(const mode of ['live','draft'])test(`YlaVint ${mode}: the shared choice prepares one form and never offers automatic batch publishing`,async()=>{
  const ui=await mount(),s=server({ylavint:true,dotb:true,mode})
- const ready={...emptyListing(),account_id:account.id,sku:'test',size_text:'M',price:'19.90',title:'Robe noire courte taille M',description:'Robe noire.',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]}
+ const ready={...emptyListing(),account_id:account.id,sku:'test',size_text:'M',price:'19.90',title:'Robe noire courte taille M',description:'Robe noire.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]}
  for(let i=0;i<2;i++){const id=crypto.randomUUID();s.rows.set(id,{id,version:1,state:'draft',fields:ready,photos:[{path:'owner/'+id+'.png'}]})}
  try{
   await ui.act(async()=>ui.root.render(ui.React.createElement(ui.Session,{request:s.request,upload:s.upload,account,meta:{...meta,dotb_publish_enabled:true},onBack(){},onOpenDraft(){}})))
@@ -383,6 +383,6 @@ for(const failAt of [0,2])test(`desktop batch queues ready listings individually
 })
 
 function seedDesktopCards(s,count){
- const fields={...emptyListing(),account_id:account.id,sku:'test',size_text:'M',price:'19.90',title:'Robe noire courte taille M',description:'Robe noire.',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]}
+ const fields={...emptyListing(),account_id:account.id,sku:'test',size_text:'M',price:'19.90',title:'Robe noire courte taille M',description:'Robe noire.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]}
  for(let i=0;i<count;i++){const id=crypto.randomUUID();s.rows.set(id,{id,version:1,state:'draft',fields:{...fields,sku:'article-'+i},photos:[{path:'owner/'+id+'.png'}]})}
 }

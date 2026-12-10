@@ -8,7 +8,7 @@ import {emptyListing,listingIssues,generationIssues} from '../src/lib/listingStu
 
 const account={id:'account-a',login:'compte-test',profile_number:'78',country:'FR',connected:true}
 const options={catalog:{id:10},conditions:[{id:2,title:'Très bon état'}],size_groups:[{sizes:[{id:4,title:'M'}]}],package_sizes:[{id:1,title:'Petit'}],attributes:[]}
-const fields={...emptyListing(),account_id:account.id,sku:'SKU-TEST',size_text:'M',price:'15',title:'Combinaison noire M',description:'Combinaison noire à manches longues.',catalog_id:10,brand_id:1,size_id:4,status_id:2,package_size_id:1}
+const fields={...emptyListing(),account_id:account.id,sku:'SKU-TEST',size_text:'M',price:'15',title:'Combinaison noire M',description:'Combinaison noire à manches longues.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,brand_id:1,size_id:4,status_id:2,package_size_id:1}
 const base=()=>({id:'draft-a',version:1,state:'draft',fields:{...fields},photos:[{path:'test/photo.png',url:'https://example.test/photo.png'}],uploaded:0,created_at:new Date().toISOString(),updated_at:new Date().toISOString()})
 
 test('full listing editor keeps the visible desktop intent, including preparation and an executor change',async()=>{

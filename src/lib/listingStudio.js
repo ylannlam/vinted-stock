@@ -1,3 +1,4 @@
+import {hasSizeMeasures,vintedSizeMatches} from './sizeMeasures.js'
 import {variantForSize} from './library.js'
 export const clothingSizeSuggestions=['XXS','XS','S','M','L','XL','XXL','3XL','Taille unique']
 export const MAX_LISTING_PHOTOS=20
@@ -38,11 +39,13 @@ export function listingIssues(f,photos,options){
  // Vinted refuse un titre avec plus de 6 majuscules en dehors de la première lettre des mots.
  else if(f.title.split(/\s+/).reduce((n,w)=>n+[...w.slice(1)].filter(c=>c!==c.toLowerCase()).length,0)>6)add('title','un titre avec moins de majuscules (6 au maximum hors initiales)')
  if(!f.description?.trim()||f.description.trim().length<5||f.description.length>2000)add('description','une description de 5 à 2 000 caractères')
+ else if(!hasSizeMeasures(f.description,f.size_text))add('measures','les mesures de la taille '+(f.size_text||'')+' dans la description')
  if(!f.catalog_id||!options||options.catalog?.id!==Number(f.catalog_id))add('category','la catégorie et ses options')
  if(!f.brand_id)add('brand','la marque ou « Sans marque »')
  const has=(rows,id)=>(rows||[]).some(row=>row.id===id)
  if(options?.conditions?.length&&!has(options.conditions,f.status_id))add('condition','l’état réel de l’article')
  if(listingSizes(options).length&&!has(listingSizes(options),f.size_id))add('size','la taille Vinted')
+ else if(!vintedSizeMatches(listingSizes(options),f.size_id,f.size_text))add('size','une taille Vinted identique à la taille '+f.size_text)
  if(options?.package_sizes?.length&&!has(options.package_sizes,f.package_size_id))add('package','le format du colis')
  if(options?.parcel_measurements)add('package','les dimensions du colis (à renseigner dans Dotb pour cette catégorie)')
  for(const a of options?.attributes||[]){

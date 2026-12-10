@@ -107,8 +107,17 @@ export function updateSeoDetails(fields,{size,condition,measures}){
   return {description}
 }
 
-export function syncDraftMeasures(fields,facts){
+export function syncDraftMeasures(fields,facts,{sameArticle=true}={}){
   if(!facts||!fields.description?.trim())return {}
+  // No catalogue measurements for this size: a block written by hand for this same size stays; any other is removed.
+  if(!facts.measures?.length){
+    const up=v=>String(v||'').trim().toUpperCase(),lineSize=fields.description.match(/^Taille : ([^\n|]+?) \|/m)?.[1]
+    const same=label=>sameArticle&&(label?up(label)===up(facts.size):!!lineSize&&up(lineSize)===up(facts.size))
+    const kept=fields.description.replace(/(?:^|\n)Mesures(?: \(taille ([^\n]+)\))?\s*:\s*\n(?:[–-] [^\n]+(?:\n|$))+/g,(block,label)=>same(label)?block:'\n').replace(/\n{3,}/g,'\n\n').trim()
+    const adjusted=updateSeoDetails({...fields,description:kept},{size:facts.size})
+    if(adjusted.description)return adjusted
+    return kept!==fields.description.trim()?{description:kept}:{}
+  }
   const previous=fields.description.replace(/(?:^|\n)Mesures(?: \(taille [^\n]+\))?\s*:\s*\n(?:[–-] [^\n]+(?:\n|$))+/g,'\n').trim()
   const adjusted=updateSeoDetails({...fields,description:previous},{size:facts.size,measures:facts.measures})
   if(adjusted.description)return adjusted

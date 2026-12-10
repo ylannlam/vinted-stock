@@ -194,6 +194,12 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     setProgress('Relecture demandée. En attente du navigateur connecté à SHEIN.')
     void (collectorBridge||wakeBridge)('wake').catch(()=>{})
   }
+  // Several quick adds share one background reload: a reload running now is followed by just one more.
+  const reloading=useRef(null),reloadAgain=useRef(false)
+  function reloadSoon(){
+    if(reloading.current){reloadAgain.current=true;return}
+    reloading.current=load().catch(()=>{}).finally(()=>{reloading.current=null;if(reloadAgain.current&&alive.current){reloadAgain.current=false;reloadSoon()}})
+  }
   async function addReferences(text,quiet=false){
     if(addingRef.current)throw Error('Un ajout est déjà en cours.')
     addingRef.current=true
@@ -203,13 +209,16 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     setNotice('')
     try{
       const result=await request('POST',{action:'library-add',references:text})
+      // The references are queued: the box is free again at once for the next ones; the list reloads behind.
+      addingRef.current=false
+      if(alive.current)setAdding(false)
       void (collectorBridge||wakeBridge)('wake').catch(()=>{})
       if(!alive.current)return
       const refs=text.trim().split(/\r?\n/).filter(Boolean)
       if(refs.length===1)setFollowing({reference:refs[0]})
       if(!quiet){setTab('added');setSearch('');setFilter('all');setCategory('all');setPage(0)}
       setNotice(result.queued ? result.queued+' référence(s) en file de récupération.' : 'Ces références sont déjà dans la file de récupération.')
-      await load()
+      reloadSoon()
     }catch(e){if(quiet&&alive.current)setError(e.message);throw e}
     finally{addingRef.current=false;if(alive.current)setAdding(false)}
   }

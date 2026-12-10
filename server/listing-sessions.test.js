@@ -108,7 +108,7 @@ test('le texte local applique la taille, les deux paragraphes et le pied de page
 test('preparing an article applies the presets without sending the sales history',async()=>{
  const row=draft(),db=database({drafts:[row],titles:{own:['Combinaison noire effet cuir moulante taille S'],others:[]}})
  let received
- const generate=async(_row,_urls,_c,_col,args)=>{received=args;return {title:'Body noir effet cuir décolleté taille M',description:'Body noir.',catalog_id:10,color_ids:[1],review_notes:'Matière à vérifier.'}}
+ const generate=async(_row,_urls,_c,_col,args)=>{received=args;return {title:'Body noir effet cuir décolleté taille M',description:'Body noir.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,color_ids:[1],review_notes:'Matière à vérifier.'}}
  const {draft:result}=await handle(db,{method:'POST',body:{action:'generate',id:row.id,version:1}},{generate})
  assert.equal(received.examples,undefined)
  assert.equal(received.settings.condition,'Très bon état')
@@ -118,7 +118,7 @@ test('preparing an article applies the presets without sending the sales history
 })
 
 test('Dotb publishes only for accounts whose switch is on, and only when the server allows it',async()=>{
- const row=draft({fields:fields({title:'Body noir effet cuir taille M',description:'Body noir effet cuir.',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]})})
+ const row=draft({fields:fields({title:'Body noir effet cuir taille M',description:'Body noir effet cuir.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]})})
  const off=database({drafts:[row]}),s=dotb()
  await assert.rejects(handle(off,{method:'POST',body:{action:'publish',id:row.id,version:1,confirmation_account_id:account}},{read:s.read}),e=>e.status===409&&e.message===accountManualMessage)
  assert.equal(s.calls.length,0);assert.equal(off.tables.listing_drafts[0].state,'draft')
@@ -205,7 +205,7 @@ test('before the migration, settings fall back to the defaults and Dotb stays of
 })
 
 test('Dotb can create a Vinted draft instead of publishing, then the link is noted once it is online',async()=>{
- const ready=fields({title:'Body noir effet cuir taille M',description:'Body noir effet cuir.',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]})
+ const ready=fields({title:'Body noir effet cuir taille M',description:'Body noir effet cuir.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,brand_id:1,brand_title:'Sans marque',size_id:4,status_id:2,package_size_id:1,color_ids:[1]})
  const row=draft({fields:ready}),s=dotb()
  const db=database({drafts:[row],settings:[{scope:account,settings:{dotb:true,spacing_minutes:0},version:1}]})
  db.rpc=function(name,args){
@@ -259,7 +259,7 @@ test('la catégorie locale respecte les univers de la boutique',async()=>{
 test('the AI needs only the photos and the size; sold categories are read in parallel and cached',async()=>{
  const row=draft({fields:fields({sku:'',price:''})}),db=database({drafts:[row]})
  let received
- const generate=async(_row,urls,_c,_col,args)=>{received={urls,...args};return {title:'Body noir effet cuir décolleté taille M',description:'Body noir.',catalog_id:10,color_ids:[1],review_notes:''}}
+ const generate=async(_row,urls,_c,_col,args)=>{received={urls,...args};return {title:'Body noir effet cuir décolleté taille M',description:'Body noir.\n\nMesures (taille M) :\n– Poitrine : 88 cm',catalog_id:10,color_ids:[1],review_notes:''}}
  const {draft:result}=await handle(db,{method:'POST',body:{action:'generate',id:row.id,version:1}},{generate,soldCatalogs:async()=>[10]})
  assert.equal(result.fields.title,'Body noir effet cuir décolleté taille M','written without SKU or price')
  assert.deepEqual([...received.roots],[1]);assert.deepEqual(received.urls,[])

@@ -1,4 +1,5 @@
 // Publication de l'atelier par le profil Vinted choisi. Dotb reste une voie séparée.
+import {hasSizeMeasures} from '../src/lib/sizeMeasures.js'
 import {AppError,isId} from './dotb.js'
 import {effectiveSettings} from './vinted-agent-config.js'
 import {check,listingAccounts,listingMetadata,listingPayload,verifiedPhotos,dotbListingRequest} from './listing-studio-core.js'
@@ -67,6 +68,7 @@ export async function publicationBundle(db,task){
  const snap=task.payload.listing
  if(snap?.assisted!==true)throw new AppError('L’ancien envoi direct est désactivé. Aucun nouvel essai automatique.',409)
  if(snap.fields?.account_id!==task.account_id||!Array.isArray(snap.photos)||!snap.photos.length)throw new AppError('Les données de cet envoi sont incomplètes.',409)
+ if(!hasSizeMeasures(snap.fields.description,snap.fields.size_text))throw new AppError('Mesures de la taille absentes de la description : complète la fiche avant l’envoi.',409)
  const paths=snap.photos.map(p=>p.path)
  const signed=check(await db.storage.from(ASSET_BUCKET).createSignedUrls(paths,3600))
  const urls=new Map(signed.map(p=>[p.path,p.signedUrl]))
