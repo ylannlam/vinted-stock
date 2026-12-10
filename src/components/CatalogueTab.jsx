@@ -213,7 +213,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     }catch(e){if(quiet&&alive.current)setError(e.message);throw e}
     finally{addingRef.current=false;if(alive.current)setAdding(false)}
   }
-  const savePricing=pricing=>run(async()=>{const r=await request('POST',{action:'pricing',pricing});setData(d=>({...d,pricing:r.pricing}));setPricingOpen(false);setNotice('Grille tarifaire enregistrée.')})
+  const savePricing=pricing=>run(async()=>{const r=await request('POST',{action:'pricing',pricing});setData(d=>({...d,pricing:r.pricing}));setPricingOpen(false);setNotice('Coefficient enregistré : appliqué à toutes les robes.')})
   async function saveObservation() {
     const saved=await request('POST',{...editing,action:'observe'})
     if(editing.sku) {
@@ -266,7 +266,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
       <h1 className="text-2xl font-bold">Catalogue fournisseur</h1>
       <div className="flex flex-wrap gap-2">
         {isAdmin&&<button type="button" className={button} aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}>Filtres de répartition</button>}
-        {isAdmin&&data.library_ready&&<button type="button" className={button} aria-expanded={pricingOpen} onClick={()=>setPricingOpen(!pricingOpen)}>Grille tarifaire</button>}
+        {isAdmin&&data.library_ready&&<button type="button" className={button} aria-expanded={pricingOpen} onClick={()=>setPricingOpen(!pricingOpen)}>Prix de vente</button>}
         <button type="button" className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button>
         <button type="button" className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>{
           if(toolsOpen&&['collector','sku'].includes(tab))setTab('added')

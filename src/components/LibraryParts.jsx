@@ -131,22 +131,21 @@ export function AddReferencesPanel({busy,onAdd}) {
   </section>
 }
 
-const EXAMPLE={tiers:[{max:6,price:31},{max:10,price:39},{max:14,price:49},{max:18,price:64}],above:4.4}
+// One coefficient for every robe: sale price = purchase price × coefficient, rounded to the euro.
 export function PricingPanel({pricing,busy,onSave,onClose}) {
-  const start=pricing?.tiers?.length?pricing:EXAMPLE
-  const [tiers,setTiers]=useState(start.tiers.map(t=>({max:String(t.max),price:String(t.price)}))),[above,setAbove]=useState(start.above==null?'':String(start.above)),[error,setError]=useState('')
-  const set=(i,key,v)=>setTiers(tiers.map((t,j)=>j===i?{...t,[key]:v}:t))
-  function save(){try{const valid=validatePricing({tiers,above});setError('');onSave(valid)}catch(e){setError(e.message)}}
+  const [above,setAbove]=useState(pricing?.above==null?'':String(pricing.above).replace('.',',')),[error,setError]=useState('')
+  const tiers=pricing?.tiers?.length||0
+  function save(){
+    try{if(!String(above).trim())throw Error('Indique le coefficient, par exemple 2,5.');const valid=validatePricing({tiers:[],above});setError('');onSave(valid)}
+    catch(e){setError(e.message)}
+  }
+  const n=Number(String(above).replace(',','.'))
   return <section className="rounded-2xl border border-teal-100 bg-white p-4 space-y-3">
-    <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">Grille tarifaire</h2><p className="text-xs text-slate-500 mt-1">Prix de vente conseillé selon le prix Shein. Il suit les variations de prix ; un prix choisi à la main sur un article reste prioritaire.{!pricing?.tiers?.length&&' Exemple à adapter : rien n’est appliqué avant l’enregistrement.'}</p></div><button className={button} onClick={onClose}>Fermer</button></div>
-    <div className="space-y-2">{tiers.map((t,i)=><div key={i} className="flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-slate-500 w-24">Shein jusqu’à</span><input aria-label={`Palier ${i+1} : prix Shein maximum`} inputMode="decimal" className={field+' w-20'} value={t.max} onChange={e=>set(i,'max',e.target.value)}/><span>€ →</span>
-      <input aria-label={`Palier ${i+1} : prix de vente`} inputMode="decimal" className={field+' w-20'} value={t.price} onChange={e=>set(i,'price',e.target.value)}/><span>€</span>
-      <button type="button" className="text-xs text-rose-700 underline" onClick={()=>setTiers(tiers.filter((_,j)=>j!==i))}>retirer</button>
-    </div>)}</div>
-    <div className="flex flex-wrap items-center gap-2 text-sm"><button type="button" className={button} disabled={tiers.length>=20} onClick={()=>setTiers([...tiers,{max:'',price:''}])}>+ Palier</button>
-      <span className="text-slate-500 ml-2">Au-delà : ×</span><input aria-label="Coefficient au-delà du dernier palier" inputMode="decimal" className={field+' w-20'} value={above} onChange={e=>setAbove(e.target.value)} placeholder="aucun"/></div>
+    <div className="flex items-start justify-between gap-3"><div><h2 className="font-semibold">Prix de vente</h2><p className="text-xs text-slate-500 mt-1">Un seul coefficient pour toutes les robes : prix de vente = prix d’achat × coefficient, arrondi à l’euro. Un prix choisi à la main sur un article reste prioritaire.{tiers>0&&' L’enregistrement remplace les '+tiers+' paliers de l’ancienne grille.'}</p></div><button className={button} onClick={onClose}>Fermer</button></div>
+    <div className="flex flex-wrap items-center gap-2 text-sm"><span className="text-slate-500">Prix d’achat ×</span>
+      <input aria-label="Coefficient du prix de vente" inputMode="decimal" className={field+' w-20'} value={above} onChange={e=>setAbove(e.target.value)} placeholder="2,5"/>
+      {n>0&&<span className="text-slate-500">ex. 15 € d’achat → {Math.round(15*n)} € de vente</span>}</div>
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
-    <div className="flex justify-end"><button className={primary} disabled={busy} onClick={save}>Enregistrer la grille</button></div>
+    <div className="flex justify-end"><button className={primary} disabled={busy} onClick={save}>Enregistrer le coefficient</button></div>
   </section>
 }

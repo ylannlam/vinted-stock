@@ -128,16 +128,15 @@ function PriceCoefficient(){
     e.preventDefault()
     const above=value.trim()===''?null:value.trim().replace(',','.')
     setSaving(true);setNote('')
-    try{const r=await catalogRequest('POST',{action:'pricing',pricing:{tiers:pricing.tiers||[],above}});setPricing(r.pricing);setNote('Enregistré : appliqué aux prochaines robes déposées.')}
+    try{const r=await catalogRequest('POST',{action:'pricing',pricing:{tiers:[],above}});setPricing(r.pricing);setNote('Enregistré : appliqué aux prochaines robes déposées.')}
     catch(err){setNote(err.message)}
     finally{setSaving(false)}
   }
-  const tiers=pricing.tiers?.length||0
   return <form className="sh-robot-actions" onSubmit={save} aria-label="Prix de vente automatique">
     <label>Prix de vente = prix d’achat × <input type="text" inputMode="decimal" style={{width:'4.5rem'}} value={value} disabled={!editable||saving}
       placeholder="2,5" onChange={e=>setValue(e.target.value)} aria-label="Coefficient du prix de vente"/></label>
     {editable&&<button type="submit" disabled={saving}>{saving?'Enregistrement…':'Appliquer à toutes les robes'}</button>}
-    <small>{tiers?tiers+' palier'+(tiers>1?'s':'')+' de la grille tarifaire passent avant. ':''}{!pricing.above&&!tiers?'Sans coefficient, les photos restent de côté sur la fiche faute de prix. ':''}{note}</small>
+    <small>{!pricing.above?'Sans coefficient, les photos restent de côté sur la fiche faute de prix. ':''}{note}</small>
   </form>
 }
 
