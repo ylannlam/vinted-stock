@@ -72,11 +72,18 @@ export function createHealthReader(request=remote,clock=Date.now){
     }while(cursor)
     return {checkedAt:new Date(clock()).toISOString(),accounts}
   }
-  return async function(){
-    if(cached&&clock()<expires)return cached
-    if(!pending)pending=read().then(value=>{cached=value;expires=clock()+8000;return value})
+  // The Scalency list takes seconds. Fresh for a minute; afterwards, up to maxStale, the last list is
+  // answered at once while a new one is read in the background. A check before publishing asks maxStale:0.
+  const refresh=()=>{
+    if(!pending)pending=read().then(value=>{cached=value;expires=clock()+60000;return value})
       .catch(()=>{throw new ScalencyError(unavailable,503)}).finally(()=>{pending=null})
     return pending
+  }
+  return async function({maxStale=5*60000}={}){
+    const now=clock()
+    if(cached&&now<expires)return cached
+    if(cached&&now<expires+maxStale){refresh().catch(()=>{});return cached}
+    return refresh()
   }
 }
 const readPublicAccounts=createHealthReader()
@@ -106,12 +113,13 @@ export async function readAccountHealth(db,read=readPublicAccounts){
 }
 
 export function requireWorkspaceAccount(db,value){
-  return requireListingAccount(value,()=>readAccountHealth(db))
+  return requireListingAccount(value,options=>readAccountHealth(db,()=>readPublicAccounts(options)))
 }
 export async function requireListingAccount(value,read){
   if(!value)throw new ScalencyError('Choisis le compte de publication.',409)
   const id=remoteId(value)
-  const report=await read()
+  // Before preparing or publishing, never an answer older than the fresh minute.
+  const report=await read({maxStale:0})
   const account=report.accounts.find(a=>a.id===id)
   if(!account)throw new ScalencyError('Compte introuvable dans Scalency. Préparation suspendue.',409)
   if(account.block){

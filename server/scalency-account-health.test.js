@@ -46,13 +46,13 @@ test('toutes les pages sont lues une seule fois pour plusieurs préparations et 
   const [a,b]=await Promise.all([read(),read()]);assert.equal(a,b);assert.equal(calls,2)
   await assert.rejects(requireListingAccount('demo',read),{status:423})
   await requireListingAccount('autre',read);assert.equal(calls,2)
-  restricted=false;stamp+=31000;await requireListingAccount('demo',read);assert.equal(calls,4)
+  restricted=false;stamp+=61000;await requireListingAccount('demo',read);assert.equal(calls,4)
 })
 test('une panne ou une page manquante empêche tout feu vert à partir du cache expiré',async()=>{
   let stamp=now,failed=false
   const read=createHealthReader(async()=>failed?{data:[],has_more:true}:{data:[account()]},()=>stamp)
   await requireListingAccount('demo',read)
-  failed=true;stamp+=31000
+  failed=true;stamp+=61000
   await assert.rejects(requireListingAccount('demo',read),{status:503})
   failed=false;await requireListingAccount('demo',read)
   await assert.rejects(requireListingAccount('absent',read),{status:409})
@@ -96,4 +96,19 @@ test('un bannissement définitif du registre empêche de préparer sur un ancien
   await assert.rejects(requireListingAccount('demo',report),{status:423})
   await assert.rejects(requireListingAccount('autre',report),{status:423})
   await requireListingAccount('actif',report)
+})
+
+test('après la minute, les listes répondent tout de suite avec l’ancien état et le relisent en arrière-plan',async()=>{
+  let stamp=now,calls=0,release
+  const read=createHealthReader(async()=>{calls++;if(calls>1)await new Promise(r=>{release=r});return {data:[account()]}},()=>stamp)
+  const first=await read()
+  stamp+=90000
+  assert.equal(await read(),first,'réponse immédiate avec la liste précédente')
+  assert.equal(calls,2,'nouvelle lecture lancée en arrière-plan')
+  release()
+  await new Promise(r=>setTimeout(r,0))
+  assert.notEqual(await read(),first)
+  stamp+=10*60000
+  const late=read();release?.();await late
+  assert.equal(calls,3,'au-delà de cinq minutes, on attend une liste neuve')
 })

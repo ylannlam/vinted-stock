@@ -4,16 +4,20 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 
 // Server-Timing: each answer says how many database round trips it made and how long they took.
 const timing = new AsyncLocalStorage()
+const queryName = url => { try { const p = new URL(String(url)).pathname.split('/').filter(Boolean); return p.slice(-2).join('.').replace(/[^a-z0-9_.]/gi, '') } catch { return 'base' } }
 const timedFetch = async (...args) => {
   const store = timing.getStore(), start = performance.now()
-  try { return await fetch(...args) } finally { if (store) { store.count++; store.ms += performance.now() - start } }
+  try { return await fetch(...args) } finally {
+    if (store) { const ms = performance.now() - start; store.count++; store.ms += ms; store.slow.push([queryName(args[0]?.url || args[0]), ms]) }
+  }
 }
 function startTiming(res) {
-  const store = { count: 0, ms: 0, start: performance.now() }
+  const store = { count: 0, ms: 0, start: performance.now(), slow: [] }
   timing.enterWith(store)
   const send = res.json?.bind(res)
   if (send && res.setHeader) res.json = body => {
-    try { res.setHeader('Server-Timing', `db;desc="${store.count} requetes";dur=${store.ms.toFixed(0)}, total;dur=${(performance.now() - store.start).toFixed(0)}`) } catch {}
+    const slowest = store.slow.sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name, ms], i) => `q${i};desc="${name}";dur=${ms.toFixed(0)}`)
+    try { res.setHeader('Server-Timing', [`db;desc="${store.count} requetes";dur=${store.ms.toFixed(0)}`, `total;dur=${(performance.now() - store.start).toFixed(0)}`, ...slowest].join(', ')) } catch {}
     return send(body)
   }
   return store
