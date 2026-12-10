@@ -117,7 +117,31 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   } finally {transfers.delete(token)}
 }
 
-export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
+const listingLabel={running:'Annonce en rédaction…',ready:'Prête à poster',review:'Annonce à compléter',error:'Annonce à rédiger',skipped:'Photos déposées'}
+
+// Sale price of every robe = purchase price × coefficient, unless the grid has a tier for it. Admin only.
+function PriceCoefficient(){
+  const [pricing,setPricing]=useState(null),[value,setValue]=useState(''),[editable,setEditable]=useState(false),[note,setNote]=useState(''),[saving,setSaving]=useState(false)
+  useEffect(()=>{catalogRequest('GET',undefined,'?view=pricing').then(r=>{setPricing(r.pricing||{tiers:[],above:null});setEditable(!!r.editable);setValue(r.pricing?.above?String(r.pricing.above).replace('.',','):'')}).catch(()=>{})},[])
+  if(!pricing)return null
+  async function save(e){
+    e.preventDefault()
+    const above=value.trim()===''?null:value.trim().replace(',','.')
+    setSaving(true);setNote('')
+    try{const r=await catalogRequest('POST',{action:'pricing',pricing:{tiers:pricing.tiers||[],above}});setPricing(r.pricing);setNote('Enregistré : appliqué aux prochaines robes déposées.')}
+    catch(err){setNote(err.message)}
+    finally{setSaving(false)}
+  }
+  const tiers=pricing.tiers?.length||0
+  return <form className="sh-robot-actions" onSubmit={save} aria-label="Prix de vente automatique">
+    <label>Prix de vente = prix d’achat × <input type="text" inputMode="decimal" style={{width:'4.5rem'}} value={value} disabled={!editable||saving}
+      placeholder="2,5" onChange={e=>setValue(e.target.value)} aria-label="Coefficient du prix de vente"/></label>
+    {editable&&<button type="submit" disabled={saving}>{saving?'Enregistrement…':'Appliquer à toutes les robes'}</button>}
+    <small>{tiers?tiers+' palier'+(tiers>1?'s':'')+' de la grille tarifaire passent avant. ':''}{!pricing.above&&!tiers?'Sans coefficient, les photos restent de côté sur la fiche faute de prix. ':''}{note}</small>
+  </form>
+}
+
+export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAllRows=null,allCount=0}) {
   const [extension,setExtension]=useState(false)
   const olderThan=version=>Boolean(extension&&extension.localeCompare(version,'en',{numeric:true})<0)
   // 1.4.8 is the oldest release still in use. It imports the views and reads the FINI marker.
@@ -176,6 +200,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
     setChecked(picked.includes(id)?picked.filter(v=>v!==id):[...picked,id].slice(0,queueLimit))
   }
   const [sorting,setSorting]=usePersistedState('photo-sorting',{})
+  const [listing,setListing]=useState({})
   useEffect(()=>{
     const deposited=({detail})=>{if(detail?.id)setSorting(prev=>{
       const next={...prev}
@@ -183,15 +208,35 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
       else delete next[detail.id]
       return next
     })}
+    // Photos saved with their price: the listing (title, bio, Vinted fields) is written right away and lands in "ready to post".
+    const writeListing=async id=>{
+      setListing(prev=>({...prev,[id]:{state:'running'}}))
+      try{
+        const r=await catalogRequest('POST',{action:'prepare-listing',id})
+        const done=r.status||r.skipped
+        setListing(prev=>({...prev,[id]:done==='ready'?{state:'ready'}:done==='review'?{state:'review',missing:r.missing||[]}:done==='running'?{state:'running'}:{state:'skipped'}}))
+      }catch(e){setListing(prev=>({...prev,[id]:{state:'error',text:e.message}}))}
+    }
+    const listingAfterDeposit=({detail})=>{if(detail?.id&&!detail.staged&&!detail.mismatch)void writeListing(detail.id)}
+    window.addEventListener('stock-vinted:photos-deposited',listingAfterDeposit)
     window.addEventListener('stock-vinted:photos-deposited',deposited)
-    return ()=>window.removeEventListener('stock-vinted:photos-deposited',deposited)
+    return ()=>{window.removeEventListener('stock-vinted:photos-deposited',deposited);window.removeEventListener('stock-vinted:photos-deposited',listingAfterDeposit)}
   },[])
-  async function launch() {
-    if(lock.current||preparing||needsUpdate||!ready||!picked.length) return
-    lock.current=true;setLastBatch({ids:picked,startedAt:Date.now()});setBusy(true)
+  // source: every account's queue, account after account. Otherwise the robes ticked on this page.
+  async function launch(source=null) {
+    if(lock.current||preparing||needsUpdate||!ready||(!source&&!picked.length)) return
+    lock.current=true;setBusy(true)
+    let batch
+    if(source){
+      try{
+        const busyStates=['generated','submitted','sent','prepared','running','depositing','check']
+        batch=(await source()).filter(r=>!r.submitted_at&&!r.images_generated&&!busyStates.includes(state(r.id).state)).slice(0,MAX_QUEUE)
+      }catch(e){setError(e.message);batch=[]}
+      if(!batch.length){lock.current=false;if(live.current)setBusy(false);return}
+    }else batch=rows.filter(r=>picked.includes(r.id))
+    setLastBatch({ids:batch.map(r=>r.id),startedAt:Date.now()})
     controller.current=new AbortController()
     const signal=controller.current.signal
-    const batch=rows.filter(r=>picked.includes(r.id))
     setLocal(old=>({...old,...Object.fromEntries(batch.map(r=>[r.id,{state:'running',text:'Lecture de la fiche…'}]))}))
     // Read the listings a few at a time. The extension then queues every robe in this order.
     const queue=[...batch]
@@ -220,7 +265,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
   useEffect(()=>{
     if(!extension||needsUpdate)return
     for(const row of rows){
-      if(!status[row.id]?.needsDepositRecovery||Date.now()<(nextRecovery.current.get(row.id)||0))continue
+      if(!status[row.id]?.needsDepositRecovery||status[row.id]?.deposited||Date.now()<(nextRecovery.current.get(row.id)||0))continue
       nextRecovery.current.set(row.id,Infinity)
       void recoverImages(row,true)
     }
@@ -242,7 +287,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
       if(!next)throw failure
       setStatus(prev=>({...prev,[row.id]:next}))
       setRecovery(prev=>({...prev,[row.id]:{}}))
-    }catch(e){setRecovery(prev=>({...prev,[row.id]:{error:e.message}}))}
+    }catch(e){setRecovery(prev=>({...prev,[row.id]:automatic?{}:{error:e.message}}))}
     finally{nextRecovery.current.set(row.id,Date.now()+30000)}
   }
   async function confirmImages(row) {
@@ -266,7 +311,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
         <li>Clique sur <strong>Charger l’extension non empaquetée</strong> et choisis le dossier contenant <code>manifest.json</code>.</li>
         <li>Ouvre ChatGPT dans ce navigateur et connecte-toi. Actualise ensuite Stock Vinted, sélectionne tes robes et clique sur <strong>Lancer</strong>.</li></ol></details>
     {journal}</section>
-  if(!rows.length&&!batchIds.length&&!updateAvailable)return journal
+  if(!rows.length&&!batchIds.length&&!updateAvailable&&!(loadAllRows&&allCount>0))return journal
   return <section className="sh-source sh-photo-robot" aria-label="Robot photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
     {updateAvailable&&<div className="sh-warning">
@@ -280,11 +325,14 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
         const limit=Number(e.target.value)
         setPreferredTabs(limit)
       }}>{Array.from({length:10},(_,i)=><option key={i+1} value={i+1}>{i+1}</option>)}</select></label>}
-      <button className="sh-primary" type="button" disabled={needsUpdate||preparing||!ready||!picked.length} onClick={launch}>
+      <button className="sh-primary" type="button" disabled={needsUpdate||preparing||!ready||!picked.length} onClick={()=>launch()}>
         {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button>
       {extension&&!preparing&&available.length>picked.length&&<button type="button" disabled={needsUpdate||!ready}
         onClick={()=>setChecked(available.slice(0,queueLimit).map(r=>r.id))}>Tout cocher ({Math.min(available.length,queueLimit)})</button>}
+      {extension&&loadAllRows&&allCount>0&&<button type="button" disabled={needsUpdate||preparing||!ready} onClick={()=>launch(loadAllRows)}
+        title="Toutes les robes à préparer, compte après compte (50 au maximum par lancement)">Tous les comptes ({Math.min(allCount,MAX_QUEUE)})</button>}
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
+    {extension&&<PriceCoefficient/>}
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
       <strong>Dernier lot · {counts.generated||0} / {batchIds.length} robes avec images générées</strong>
       <progress aria-label="Robes avec images générées" value={counts.generated||0} max={batchIds.length}/>
@@ -304,9 +352,11 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated}) {
           {photo&&<img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
           <span><strong title={row.product?.title}>{row.product?.title||row.sku}</strong><small>{row.sku}</small>
             <small>{s.cost||'Taille '+row.size_label}</small></span></label>
-        <div className="sh-robot-card-foot"><span className="sh-photo-state">{sorting[row.id]?'À trier sur la fiche':s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
+        <div className="sh-robot-card-foot"><span className="sh-photo-state">{sorting[row.id]?'À trier sur la fiche':listing[row.id]?listingLabel[listing[row.id].state]:s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
           {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}</div>
         {details&&s.text&&<small className="sh-robot-detail">{s.text}</small>}
+        {listing[row.id]?.state==='review'&&<small className="sh-robot-detail">À compléter dans Annonces : {listing[row.id].missing.join(', ')||'vérifie la fiche'}.</small>}
+        {listing[row.id]?.state==='error'&&<small className="sh-robot-detail">{listing[row.id].text} L’annonce reste à rédiger dans Annonces.</small>}
         {sorting[row.id]&&<small className="sh-robot-detail">ChatGPT a livré {sorting[row.id].count} images pour {sorting[row.id].expected} demandées. Elles attendent sur la fiche : retire celles en trop avant d’enregistrer.</small>}
         {extension&&!needsUpdate&&['depositing','check','sent','submitted'].includes(s.state)&&
           <button type="button" className="sh-confirm-photos" disabled={recovery[row.id]?.busy} onClick={()=>recoverImages(row)}>Reprendre le dépôt</button>}

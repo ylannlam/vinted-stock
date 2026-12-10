@@ -296,6 +296,8 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
           if(settings.loseReply===id){settings.loseReply=null;res.writeHead(503);res.end();return}
           return send('application/json',JSON.stringify({saved:true,status:n===2?'staged':'ready'}))
         }
+        // After a saved deposit the site asks for the listing text at once.
+        if(action==='prepare-listing'){(settings.listings||=[]).push(id);return send('application/json',JSON.stringify({id,status:'ready',missing:[]}))}
         if(action==='confirm-generated-photos'){settings.confirmed={id,sku};return send('application/json',JSON.stringify({generated:true}))}
         if(action==='photo-diagnostics'&&Array.isArray(attempts)){
           reports.push(...attempts)
@@ -1101,7 +1103,8 @@ test('reprend une galerie 1.4.0 dans son chat existant, vérifie le repère repl
     await Promise.all([tab.waitForEvent('close',{timeout:30000}),tab.evaluate(()=>window.correctRun())])
     assert.deepEqual(site.settings.submissions.get(id),['face','dos','zoom'].map(v=>hex(site.image('/backend-api/files/full-'+v+'.png'))))
     assert.equal(site.settings.files.size,3)
-    await source.getByText('Photos déposées',{exact:true}).waitFor()
+    await source.getByText('Prête à poster',{exact:true}).waitFor()
+    assert.deepEqual(site.settings.listings,[id])
   }finally{await context.close()}
 })
 

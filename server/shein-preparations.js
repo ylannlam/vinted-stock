@@ -8,7 +8,7 @@ import {reviewMetadata} from './scalency-batch.js'
 import {listingFields,verifiedPhotos} from './listing-studio-core.js'
 import {ASSET_BUCKET,uploadTarget} from './resources.js'
 import {readPhotos} from './account-photos.js'
-import {salePriceOf,measurementAssessment,reconcileCatalogMeasures,CATEGORIES} from '../src/lib/library.js'
+import {gridPrice,salePriceOf,measurementAssessment,reconcileCatalogMeasures,CATEGORIES} from '../src/lib/library.js'
 import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 
@@ -267,9 +267,11 @@ export async function taskDetails(db,id,includeResources=true,includeStaged=fals
     includeResources?photoResources(db,t.account).catch(()=>null):null,t.submitted_at?draftByTask(db,t):null
   ])
   const p={...reconcileCatalogMeasures(item),category:item.category??null,...check(meta)}
-  const suggested=salePriceOf(p,check(settings)?.pricing,t.size_label)?.price??null
+  const pricing=check(settings)?.pricing
   const active=t.submitted_at||!!(await activePreparationRows(db,[t])).length
   const assessment=t.submitted_at?{}:active?await preparationTerms(db,t):{reason:'replaced',detail:'Une autre robe a été attribuée à cette place.'}
+  // Without a SHEIN price for this size, the recorded purchase price goes through the same grid (coefficient).
+  const suggested=salePriceOf(p,pricing,t.size_label)?.price??gridPrice(assessment.cost,pricing)??null
   const measured=measurementAssessment(p,t.size_label)
   return {rule_reason:assessment.reason||null,rule_warning:assessment.reason?assessment.detail:null,
     recorded_purchase_price:assessment.cost??null,account:t.account,sku:t.sku,size:t.size_label,draft:t.submitted_at?{...receipt(draft),...(includeStaged?{previews:await photoPreviews(db,draft?.photos)}:{})}:null,price:suggested,

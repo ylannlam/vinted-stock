@@ -16,10 +16,11 @@ import {allocatePreparations,clearPreparations,distribute,preparationGoals,prepa
 
 import {readAllocationFilters,saveAllocationFilters} from '../server/catalog-allocation-filters.js'
 import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
-import {dailyGoals,distributeToday,previewToday,saveAccountCategory} from '../server/preparation-allocation.js'
+import {dailyGoals,distributeToday,previewToday,saveAccountCategory,warmListings} from '../server/preparation-allocation.js'
 
 export const config = { maxDuration: 180 }
 const check = error => { if (error) throw error }
+const check2 = result => { if (result.error) throw result.error; return result.data }
 export default async function handler(req, res) {
   if (!['GET','POST','PATCH'].includes(req.method)) { res.setHeader('Allow','GET, POST, PATCH'); return res.status(405).end() }
   try {
@@ -35,6 +36,15 @@ export default async function handler(req, res) {
       return res.status(200).send(image.data)
     }
     if(req.method==='POST'&&req.body?.action==='refresh-preparation-lot')return res.json(await refreshPreparationLot(db,req.body.account,req.body.lot,user.id))
+    if(req.method==='POST'&&req.body?.action==='prepare-listing'){
+      const {fillPreparedDraft}=await import('../server/scalency-workspace.js')
+      return res.json(await fillPreparedDraft(db,req.body.id))
+    }
+    if(req.method==='GET'&&req.query?.view==='pricing'){
+      const settings=check2(await db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle())
+      return res.json({pricing:settings?.pricing||null,editable:role==='admin'})
+    }
+    if(req.method==='POST'&&req.body?.action==='warm-listings')return res.json(await warmListings(db))
     if(req.method==='POST'&&req.body?.action==='reset-unfinished'){
       if(role!=='admin')return res.status(403).json({error:'Réservé à l’administrateur.'})
       const {resetUnfinished}=await import('../server/reset-unfinished.js')

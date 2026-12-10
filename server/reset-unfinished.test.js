@@ -20,3 +20,10 @@ test('la remise à zéro ne supprime que des brouillons jamais envoyés, du bon 
     assert.ok(ops.includes(expected),expected)
   await assert.rejects(resetUnfinished(db,{id:'owner-1'},{drafts:[{id:'pas-un-id',version:1}]}),/invalide/)
 })
+
+test('le prix conseillé applique le coefficient au prix d’achat quand la grille n’a pas de palier',async()=>{
+  const {gridPrice}=await import('../src/lib/library.js')
+  assert.equal(gridPrice(14.93,{tiers:[],above:2.5}),37)
+  assert.equal(gridPrice(14.93,{tiers:[{max:20,price:30}],above:2.5}),30)
+  assert.equal(gridPrice(14.93,{tiers:[],above:null}),null)
+})

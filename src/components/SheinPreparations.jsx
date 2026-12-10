@@ -12,6 +12,19 @@ export {default as PreparationGoals} from './PreparationGoals'
 import './SheinPreparations.css'
 
 const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchParams({view,...fields}))
+// Every account's robes to prepare, account after account, for one continuous generation run.
+async function loadAllRows(){
+  const first=await get('tasks',{stage:'pending'}),rows=[]
+  for(const group of first.groups.filter(g=>g.count>0)){
+    for(let page=0;page<20;page++){
+      const list=await get('tasks',{stage:'pending',account:group.remote_id,page:String(page)})
+      rows.push(...list.rows)
+      if(!list.rows.length||(page+1)*24>=list.total||rows.length>=50)break
+    }
+    if(rows.length>=50)break
+  }
+  return rows
+}
 const getTaskResources=id=>get('task-resources',{id})
 const post=(action,body)=>catalogRequest('POST',{...body,action})
 const trayKey=row=>JSON.stringify([row.id,row.sku,row.size_label])
@@ -357,7 +370,8 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
         {!order&&<a href={preparationLink(active,lot.lot)}>Suivre ce lot →</a>}
       </Shortage>)}
     </section>}
-    {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}/>}
+    {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}
+      loadAllRows={loadAllRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='pending'&&list.blocked>0&&<details className="sh-notice"><summary>{list.blocked} {list.blocked>1?'articles écartés':'article écarté'} par les filtres de répartition</summary>
       <ul style={{maxHeight:'22rem',overflow:'auto'}}>{(list.excluded||[]).map(item=><li key={item.id||item.sku} style={{display:'flex',flexWrap:'wrap',gap:'.3rem .7rem',alignItems:'center',padding:'.3rem 0',borderTop:'1px solid #e6ece6'}}>

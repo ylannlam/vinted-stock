@@ -24,27 +24,35 @@ export async function forgetRejected(db,account,task){
   check(await db.from('scalency_settings').delete().eq('id',rejectedKey(account,task.product_id)))
 }
 // Vinted listings change outside this site (manual posts, Scalency, other tools). Before any choice the local
-// copy is refreshed from Scalency, at most every 2 minutes, so an article still online is never given twice.
-const listingFreshness=120000
-let listingsReadAt=0,listingsReading=null
+// copy is refreshed from Scalency when it is older than 10 minutes. The time is kept in the database so every
+// server instance shares it, and the distribution screen starts the read in the background when it opens.
+const listingFreshness=600000,listingMarker='listings-refreshed-at'
+let listingsReading=null
 async function refreshListings(db){
-  if(!process.env.SCALENCY_API_KEY||Date.now()-listingsReadAt<listingFreshness)return
+  if(!process.env.SCALENCY_API_KEY)return
+  const marker=check(await db.from('scalency_settings').select('value').eq('id',listingMarker).maybeSingle())?.value
+  if(marker?.at&&Date.now()-Date.parse(marker.at)<listingFreshness)return
   listingsReading||=(async()=>{
     const {saveRecords}=await import('./scalency-workspace.js')
-    const rows=[]
+    const rows=[],started=new Date().toISOString()
     let cursor=null,count=0
     do{
-      const page=await remote('items',{query:{limit:100,cursor}})
+      const page=await remote('items',{query:{limit:100,cursor},timeoutMs:45000})
       if(!Array.isArray(page.data)||(page.has_more&&(!page.next_cursor||page.next_cursor===cursor)))throw Error('incomplete')
       rows.push(...page.data)
       cursor=page.has_more?page.next_cursor:null
     }while(cursor&&++count<100)
     if(cursor)throw Error('incomplete')
     await saveRecords(db,'items',rows)
-    listingsReadAt=Date.now()
+    // The start time counts: a listing posted during the read is caught by the next one.
+    check(await db.from('scalency_settings').upsert({id:listingMarker,value:{at:started,count:rows.length}},{onConflict:'id'}))
   })().finally(()=>{listingsReading=null})
   try{await listingsReading}
   catch{throw new AppError('Scalency ne répond pas : impossible de vérifier les annonces déjà en ligne sur les comptes. Réessaie dans une minute.',503)}
+}
+// Opening the distribution screen: read in advance, errors are reported at the click.
+export async function warmListings(db){
+  try{await listingSource.refresh(db);return {ready:true}}catch{return {ready:false}}
 }
 // Tests replace the Scalency read.
 export const listingSource={refresh:refreshListings}

@@ -178,6 +178,33 @@ export async function prepareScalencyPublication(db,row,{quick=false,schedule=nu
   }
   return {payload,preview:await validatePayload(),at}
 }
+// Writes the title, bio and Vinted fields of a draft already locked as "running". The batch ends "ready" (ready to post)
+// or "review"; any failure is recorded on the draft so the studio shows it.
+async function fillLockedDraft(db,user,row,payload,version,writer=null){
+  try{return await prepareQuickDraft(db,user,null,{...row,payload,version},null,reviewMetadata,null,writer)}
+  catch(error){
+    const batch={...payload.batch,status:'error',missing:[error.message||'Le remplissage a été interrompu.']}
+    checked(await db.from('listing_drafts').update({payload:{...payload,batch},version:version+1,updated_at:now()}).eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',version))
+    throw error
+  }
+}
+// After the photo deposit of a preparation: its draft is written at once, as its owner, so it lands in "ready to post".
+export async function fillPreparedDraft(db,id){
+  if(!isId(id))fail('Fiche invalide.')
+  const row=checked(await db.from('listing_drafts').select(draftCols+',payload').eq('id',id).maybeSingle())
+  if(!row||row.state!=='draft')return {skipped:'absent'}
+  const batch=row.payload?.batch
+  if(batch?.status==='ready'||batch?.status==='review')return {skipped:batch.status}
+  if(batch?.status==='running'&&Date.now()-Date.parse(batch.started)<600000)return {skipped:'running'}
+  if(!row.photos?.length||!row.fields?.account_id)return {skipped:'incomplete'}
+  await requireWorkspaceAccount(db,row.fields.account_id)
+  const started=now(),version=row.version+1,user={id:row.owner_id}
+  const payload={...row.payload,scalency_source:'stock-vinted',batch:{...batch,status:'running',started}}
+  const locked=checked(await db.from('listing_drafts').update({payload,version,updated_at:started}).eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',row.version).select('id').maybeSingle())
+  if(!locked)return {skipped:'changed'}
+  const saved=await fillLockedDraft(db,user,row,payload,version)
+  return {id:row.id,status:saved.missing?.length?'review':'ready',missing:saved.missing||[]}
+}
 async function getDraft(db,user,id){
   const row=checked(await db.from('listing_drafts').select(draftCols+',payload').eq('id',remoteId(id)).eq('owner_id',user.id).maybeSingle())
   if(!row)fail('Brouillon introuvable.',404)
@@ -444,12 +471,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
         if(!saved)fail('Le brouillon a changé. Actualise la liste.',409)
         return res.json({...saved,missing:ready.missing||[]})
       }
-      try{return res.json(await prepareQuickDraft(db,user,req,{...row,payload,version},null,reviewMetadata,null,writer))}
-      catch(error){
-        const batch={...payload.batch,status:'error',missing:[error.message||'Le remplissage a été interrompu.']}
-        checked(await db.from('listing_drafts').update({payload:{...payload,batch},version:version+1,updated_at:now()}).eq('owner_id',user.id).eq('id',row.id).eq('state','draft').eq('version',version))
-        throw error
-      }
+      return res.json(await fillLockedDraft(db,user,row,payload,version,writer))
     }
     if(action==='batch-submit')checkBatchSubmission(row,b.account)
     if(action==='autofill')return res.json(await prepareQuickDraft(db,user,req,row,null))

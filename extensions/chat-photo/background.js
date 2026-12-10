@@ -42,7 +42,7 @@ async function save(id, job) {
 }
 
 function publicStatus(job) {
-  return job ? {state: job.state, text: job.text, ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...((job.detached||job.sourceLost) ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{})} : idle
+  return job ? {state: job.state, text: job.text, ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...((job.detached||job.sourceLost)&&!job.deposited ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{})} : idle
 }
 
 function messageSource(job, message) {
@@ -89,7 +89,8 @@ async function reconcile(id, receipt) {
   const state = ['sent','generated'].includes(receipt.state) ? receipt.state : 'check'
   if (job?.state === state) return job
   if (job?.state === 'running') return finish(id, job, state, receiptText[state])
-  return {state, detached:!!receipt.attemptId&&state!=='generated', text: receiptText[state], path: receipt.path,candidatePath:receipt.candidatePath, attemptId:receipt.attemptId,deposited:receipt.deposited}
+  // A deposited robe is finished: nothing to resume.
+  return {state, detached:!!receipt.attemptId&&state!=='generated'&&!receipt.deposited, text: receiptText[state], path: receipt.path,candidatePath:receipt.candidatePath, attemptId:receipt.attemptId,deposited:receipt.deposited}
 }
 
 // Open the destination only when this job can prepare it. Background tabs that
