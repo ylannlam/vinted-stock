@@ -8,8 +8,10 @@ import {saveFailure,startJournal} from './diagnostics.mjs'
 test('le journal date chaque ligne de la console et bascule au-delà de sa taille',async t=>{
   const dir=await mkdtemp(path.join(tmpdir(),'robot-journal-'))
   t.after(()=>rm(dir,{recursive:true,force:true}))
+  // The test runner reads this process's stdout: the journal must not print here.
+  const quiet=console.log;console.log=()=>{}
   const journal=startJournal(dir,{limit:60})
-  const quiet=console.log;t.after(()=>journal.stop())
+  t.after(()=>{journal.stop();console.log=quiet})
   try{
     console.log('Récupération : %s','SKU-1')
     console.log('Fiche enregistrée sur le site.')

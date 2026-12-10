@@ -15,6 +15,7 @@ import {keepActive,pageVisibility,saveFailure,startJournal} from './diagnostics.
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+const reopenDelay=Number(process.env.STOCK_SHEIN_REOPEN_MS)||10*60*1000
 const tokenPattern=/^svpc_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/
 const robotVersion=async()=>JSON.parse(await readFile(path.join(root,'package.json'),'utf8').catch(()=>'{}')).version||'?'
 export function allowedPage(value) {
@@ -164,23 +165,24 @@ async function main() {
   }
   const explicitBrowser=process.argv.includes('--opera')?'opera':process.argv.includes('--navigateur-robot')?'robot':null
   const browserMode=explicitBrowser||(await loadJSON('browser.json'))?.mode||'robot'
+  const openRobotBrowser=async()=>{
+    let context
+    for(const channel of ['msedge','chrome']) {
+      try {context=await chromium.launchPersistentContext(path.join(dataDir,'navigateur'),{channel,headless:false,locale:'fr-FR',viewport:{width:1280,height:900},acceptDownloads:false});break}catch{}
+    }
+    if(!context)throw Error('Installe Microsoft Edge ou Google Chrome, ou utilise run.bat --opera avec Opera GX.')
+    return {page:context.pages()[0]||await context.newPage(),close:()=>context.close()}
+  }
   let session
   try {
     if(browserMode==='opera'){
       console.log('Connexion à ton Opera GX. Si Opera affiche une demande du robot, accepte-la pour ouvrir son onglet.')
       const profile=path.join(process.env.APPDATA,'Opera Software','Opera GX Stable')
       session=await openOperaTab(chromium,profile,stdin.isTTY?question=>terminal.question(question):undefined)
-    }else{
-      let context
-      for(const channel of ['msedge','chrome']) {
-        try {context=await chromium.launchPersistentContext(path.join(dataDir,'navigateur'),{channel,headless:false,locale:'fr-FR',viewport:{width:1280,height:900},acceptDownloads:false});break}catch{}
-      }
-      if(!context)throw Error('Installe Microsoft Edge ou Google Chrome, ou utilise run.bat --opera avec Opera GX.')
-      session={page:context.pages()[0]||await context.newPage(),close:()=>context.close()}
-    }
+    }else session=await openRobotBrowser()
     if(explicitBrowser)await saveJSON('browser.json',{mode:explicitBrowser})
   }catch(error){terminal.close();await session?.close().catch(()=>{});throw error}
-  const page=session.page
+  let page=session.page
   await keepActive(page)
   let readingStarted=0,readingFinished=0,timings={}
   let nextPreparationCheck=0,preparationPending=false,nextScheduledClaim=0
@@ -190,8 +192,12 @@ async function main() {
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)
   const stop=()=>{stopping=true;wake.notify()}
-  page.once('close',stop)
-  page.context().once('close',stop)
+  // With its own Edge, a closed window is reopened after reopenDelay: the robot keeps its place in the queue.
+  // Closing the robot's black window (or Ctrl+C) still stops it. With Opera GX, closing the tab stops the robot.
+  let browserClosed=false,blockedOnClose=null
+  const onBrowserClosed=()=>{if(stopping)return;if(browserMode==='opera')return stop();browserClosed=true;wake.notify()}
+  const watchBrowser=()=>{page.once('close',onBrowserClosed);page.context().once('close',onBrowserClosed)}
+  watchBrowser()
   // The persisted queue also works while Realtime is offline or the server is updating.
   apiCall(connection.token,{action:'wake_config'}).then(settings=>wake.connect(settings.wake)).catch(()=>{})
   apiCall(connection.token,{action:'retry_missing_colors'}).then(({queued})=>{
@@ -205,9 +211,24 @@ async function main() {
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. '+(browserMode==='opera'?'Ferme l’onglet du robot pour arrêter.':'Si tu fermes sa fenêtre Edge, il la rouvre 10 minutes plus tard. Pour l’arrêter, ferme cette fenêtre-ci.'))
   try {
     while(!stopping) {
+      if(browserClosed){
+        console.log('Fenêtre du robot fermée. Elle se rouvrira dans '+Math.round(reopenDelay/60000)+' minutes (ferme cette fenêtre-ci pour arrêter le robot).')
+        const until=Date.now()+reopenDelay
+        while(!stopping&&Date.now()<until)await wait(Math.min(5000,until-Date.now()))
+        if(stopping)break
+        try{session=await openRobotBrowser();page=session.page;await keepActive(page);watchBrowser();browserClosed=false;console.log('Fenêtre du robot rouverte. La lecture reprend.')}
+        catch(e){console.log('Réouverture impossible : '+e.message);continue}
+        if(blockedOnClose){
+          // The verification was left in the closed window: put the sheet back in the queue.
+          await apiCall(connection.token,{action:'resume_blocked',job_id:blockedOnClose.id,lease:blockedOnClose.lease}).catch(()=>{})
+          blockedOnClose=null
+        }
+        wake.notify()
+        continue
+      }
       try {
         const pending=await loadJSON('pending.json')
         if(pending) {
@@ -264,7 +285,7 @@ async function main() {
           const blockedJob=currentJob
           currentJob=null
           console.log('SHEIN demande une vérification humaine. Valide-la dans la fenêtre SHEIN ouverte par le robot. La lecture reprendra automatiquement.')
-          if(!await waitForHuman(page,()=>stopping||page.isClosed())){stop();break}
+          if(!await waitForHuman(page,()=>stopping||browserClosed||page.isClosed())){if(browserMode!=='opera'&&!stopping){browserClosed=true;blockedOnClose=blockedJob}else stop();break}
           const resumed=await apiCall(connection.token,{action:'resume_blocked',job_id:job.id,lease:blockedJob.lease,keep_page:true})
           currentJob=resumed.job
           const open=await readOpenProduct(page,job)
@@ -273,6 +294,9 @@ async function main() {
           else result=await readJob()
         }
         if(stopping)break
+        // Window closed during the reading: nothing is reported. The heartbeat keeps the sheet reserved and the
+        // robot claims the same sheet again once its window is back.
+        if(browserClosed||page.isClosed()){if(browserMode==='opera')stop();else browserClosed=true;continue}
         // Nothing read on any size: often a tab the browser stopped painting. Wake it and read once more.
         let firstAttempt=null
         if(result.error==='size_readings_missing'&&!stopping){
