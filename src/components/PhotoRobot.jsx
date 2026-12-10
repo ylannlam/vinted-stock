@@ -140,6 +140,9 @@ function PriceCoefficient(){
   </form>
 }
 
+// One id per open tab (kept across account changes) and the robes already sent during this visit.
+const chainHolder=crypto.randomUUID()
+const chainTried=new Set()
 export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAllRows=null,allCount=0}) {
   const [extension,setExtension]=useState(false)
   const olderThan=version=>Boolean(extension&&extension.localeCompare(version,'en',{numeric:true})<0)
@@ -224,7 +227,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
   // source: every account's queue, account after account. Otherwise the robes ticked on this page.
   async function launch(source=null) {
     if(lock.current||preparing||needsUpdate||!ready||(!source&&!picked.length)) return
-    lock.current=true;setBusy(true);ranHere.current=true
+    lock.current=true;setBusy(true)
     let batch
     if(source){
       try{
@@ -233,7 +236,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
       }catch(e){setError(e.message);batch=[]}
       if(!batch.length){lock.current=false;if(live.current)setBusy(false);return}
     }else batch=rows.filter(r=>picked.includes(r.id))
-    for(const r of batch)tried.current.add(r.id)
+    for(const r of batch)chainTried.add(r.id)
     setLastBatch({ids:batch.map(r=>r.id),startedAt:Date.now()})
     controller.current=new AbortController()
     const signal=controller.current.signal
@@ -252,16 +255,30 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     lock.current=false
     if(live.current){setBusy(false);setChecked(null)}
   }
-  // Once a run started here ends, the next robes of every account leave on their own, account after account.
-  // A robe is tried once per visit: one that fails waits in « À corriger » instead of looping.
+  // Page open = generation runs by itself: every account's robes leave, account after account, with no click.
+  // One page only drives it (lease on the server). A robe is tried once per visit: a failure waits in « À corriger ».
   const [chain,setChain]=usePersistedState('photo-chain',true)
-  const ranHere=useRef(false),tried=useRef(new Set())
+  const [leader,setLeader]=useState(null)
+  const automatic=chain&&!!loadAllRows&&!!extension&&!needsUpdate&&ready
+  useEffect(()=>{
+    if(!automatic){setLeader(null);return}
+    let current=true
+    const claim=()=>catalogRequest('POST',{action:'photo-chain-lease',holder:chainHolder}).then(r=>{if(current)setLeader(!!r.mine)}).catch(()=>{if(current)setLeader(false)})
+    claim()
+    const timer=setInterval(claim,30000)
+    return ()=>{current=false;clearInterval(timer)}
+  },[automatic])
+  useEffect(()=>{
+    const release=()=>{void catalogRequest('POST',{action:'photo-chain-lease',holder:chainHolder,release:true}).catch(()=>{})}
+    window.addEventListener('pagehide',release)
+    return ()=>window.removeEventListener('pagehide',release)
+  },[])
   const inFlight=batchIds.some(id=>['running','sent','prepared'].includes(state(id).state))
   useEffect(()=>{
-    if(!chain||!ranHere.current||!loadAllRows||!extension||needsUpdate||!ready||busy||inFlight)return
-    const timer=setTimeout(()=>{void launch(async()=>(await loadAllRows()).filter(r=>!tried.current.has(r.id)))},4000)
+    if(!automatic||!leader||busy||inFlight)return
+    const timer=setTimeout(()=>{void launch(async()=>(await loadAllRows()).filter(r=>!chainTried.has(r.id)))},4000)
     return ()=>clearTimeout(timer)
-  },[chain,loadAllRows,extension,needsUpdate,ready,busy,inFlight,allCount])
+  },[automatic,leader,busy,inFlight,allCount])
   async function reset(row) {
     if(needsUpdate||!window.confirm('As-tu vérifié le chat de '+row.sku+' ? Autoriser un nouvel envoi peut créer une deuxième génération.')) return
     try {
@@ -341,7 +358,8 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
         onClick={()=>setChecked(available.slice(0,queueLimit).map(r=>r.id))}>Tout cocher ({Math.min(available.length,queueLimit)})</button>}
       {extension&&loadAllRows&&allCount>0&&<button type="button" disabled={needsUpdate||preparing||!ready} onClick={()=>launch(loadAllRows)}
         title="Toutes les robes à préparer, compte après compte (50 au maximum par lancement)">Tous les comptes ({Math.min(allCount,MAX_QUEUE)})</button>}
-      {extension&&loadAllRows&&<label title="À la fin d’un lot, les robes des autres comptes partent sans clic."><input type="checkbox" checked={chain} onChange={e=>setChain(e.target.checked)}/> Enchaîner les comptes</label>}
+      {extension&&loadAllRows&&<label title="Page ouverte : toutes les robes à préparer partent seules, compte après compte."><input type="checkbox" checked={chain} onChange={e=>setChain(e.target.checked)}/> Génération automatique</label>}
+      {automatic&&leader===false&&<small>Un autre ordinateur génère déjà : celui-ci attend.</small>}
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
     {extension&&<PriceCoefficient/>}
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
