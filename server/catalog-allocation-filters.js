@@ -1,3 +1,4 @@
+import {attachPerformance} from './allocation-performance.js'
 import {AppError} from './dotb.js'
 import {manualProductIds} from './manual-catalog.js'
 import {pages} from './preparation-eligibility.js'
@@ -89,7 +90,10 @@ export async function allocationCatalog(db,scope=null){
   const [manual,filters,policy]=await Promise.all([manualProductIds(db),readAllocationFilters(db),readRules(db)])
   const wanted=scope?.product_ids?.length?new Set(scope.product_ids):null
   const ids=wanted?manual.filter(id=>wanted.has(id)):manual
-  return {products:await allocationProducts(db,ids,filters),filters,policy}
+  const products=await allocationProducts(db,ids,filters)
+  const scored=scope?.order==='performance'
+  if(scored)await attachPerformance(db,products)
+  return {products,filters,policy,scored}
 }
 
 export async function allocationProducts(db,ids,filters){

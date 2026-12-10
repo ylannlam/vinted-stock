@@ -7,14 +7,14 @@ import {usePersistedState} from '../lib/usePersistedState'
 
 export const preparationLink=(account,lot)=>'#alicia/preparations'+(account?'?'+new URLSearchParams(lot?{account,lot}:{account}):'')
 const dayLabel=day=>new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Paris'}).format(new Date(day+'T12:00:00Z'))
-const orders=[['oldest','Les plus anciennes d’abord'],['newest','Les plus récentes d’abord'],['sold','Déjà vendues d’abord']]
+const orders=[['oldest','Les plus anciennes d’abord'],['newest','Les plus récentes d’abord'],['sold','Déjà vendues d’abord'],['performance','Les plus vues et vendues d’abord']]
 const plural=(n,one,many=one+'s')=>n+' '+(n>1?many:one)
 
 export default function PreparationGoals({selection=[],onClearSelection}){
   const [plan,setPlan]=useState(null),[sizes,setSizes]=useState({}),[quantities,setQuantities]=useState({}),[editing,setEditing]=useState({})
   const [results,setResults]=useState({}),[errors,setErrors]=useState({})
   // The category and order of the last distribution are kept from one visit to the next.
-  const [savedCategory,setCategory]=usePersistedState('distribution-category',''),[savedOrder,setOrder]=usePersistedState('distribution-order','oldest')
+  const [savedCategory,setCategory]=usePersistedState('distribution-category',''),[savedOrder,setOrder]=usePersistedState('distribution-order','performance')
   const category=CATEGORIES.some(([id])=>id===savedCategory)?savedCategory:'',order=orders.some(([id])=>id===savedOrder)?savedOrder:'oldest'
   const [useSelection,setUseSelection]=useState(true)
   const [savingCategory,setSavingCategory]=useState('')

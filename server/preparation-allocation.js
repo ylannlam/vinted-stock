@@ -5,6 +5,7 @@ import {AppError,isId} from './dotb.js'
 import {remote} from './scalency-api.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {variantForSize,productCategory,CATEGORIES} from '../src/lib/library.js'
+import {byPerformance,ensurePerformance} from './allocation-performance.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
@@ -72,7 +73,7 @@ export async function priorWork(db,account){
   return results.flat()
 }
 
-export const allocationOrders=['oldest','newest','sold']
+export const allocationOrders=['oldest','newest','sold','performance']
 // A category fixed on an account ("only dresses") is kept from one day to the next and wins over the category of the run.
 export const accountCategoryKey=account=>'listing-category:'+account
 export async function accountCategory(db,account){
@@ -105,7 +106,7 @@ export function allocationScope(raw){
   return {...(category?{category}:{}),...(ids?{product_ids:[...new Set(ids)].sort()}:{}),order}
 }
 const byDate=(a,b)=>String(a.product.created_at).localeCompare(String(b.product.created_at))||a.product.id.localeCompare(b.product.id)
-const orderings={oldest:byDate,newest:(a,b)=>-byDate(a,b),sold:(a,b)=>Number(!!b.product.sold)-Number(!!a.product.sold)||byDate(a,b)}
+const orderings={oldest:byDate,newest:(a,b)=>-byDate(a,b),sold:(a,b)=>Number(!!b.product.sold)-Number(!!a.product.sold)||byDate(a,b),performance:byPerformance(byDate)}
 
 // plan: the exact articles shown in the preview, in their order. Validation then gives what was previewed, or less if one became ineligible.
 export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null}={}){
@@ -209,7 +210,7 @@ async function runOrder(db,entry,catalog){
     const inputs=await dayInputs(db,command.day,command.account)
     budget=command.day===todayInParis()?(await accountDay(db,inputs,command.account)).needed:0
   }
-  const result=await fill(db,command,entry.id,catalog??await allocationCatalog(db),budget)
+  const result=await fill(db,command,entry.id,await ensurePerformance(db,catalog??await allocationCatalog(db,command.scope?.order?{order:command.scope.order}:null),command.scope),budget)
   const value={...command,status:'completed',result,attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').update({value}).eq('id',entry.id).eq('value->>status','allocating'))
   const winner=check(await db.from('scalency_settings').select('value').eq('id',entry.id).single())
@@ -270,7 +271,7 @@ export async function previewToday(db,body){
     // An interrupted order of this planning step is resumed as recorded: the preview shows that, not a new choice.
     const interrupted=inputs.orders.find(o=>o.id===prefix+row.request_id&&o.value.account===account&&o.value.status==='allocating')?.value
     if(interrupted){
-      const source=JSON.stringify(interrupted.scope?.product_ids||null)===JSON.stringify(scope?.product_ids||null)?catalog:await allocationCatalog(db,interrupted.scope||null)
+      const source=await ensurePerformance(db,JSON.stringify(interrupted.scope?.product_ids||null)===JSON.stringify(scope?.product_ids||null)?catalog:await allocationCatalog(db,interrupted.scope||null),interrupted.scope)
       const previous=await priorWork(db,account),owned=new Set(previous.map(r=>r.id))
       const free=Array.from({length:interrupted.quantity},(_,i)=>allocationSlot(prefix+row.request_id,i)).filter(id=>!owned.has(id)).length
       const left=Math.min(250,plan.needed,free)

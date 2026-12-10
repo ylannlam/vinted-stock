@@ -21,7 +21,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  globalThis.preparationRequest=async(method,body,query)=>{
    if(body?.action==='warm-listings')return {ready:true}
    if(body?.action==='distribute-today'){
-     assert.equal(body.day,parisDay());assert.equal(body.scope,undefined)
+     assert.equal(body.day,parisDay());assert.deepEqual(body.scope,{order:'performance'})
      if(retrying){
        // No preview: the click sends the planning row as it is.
        assert.deepEqual(body.accounts,[{account:'b',request_id:pendingId}])
