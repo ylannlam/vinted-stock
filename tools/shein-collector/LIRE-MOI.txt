@@ -9,3 +9,4 @@ La version 1.2.0 cherche les mises à jour au démarrage et toutes les 30 minute
 Sur le site, colle des liens produit ou des SKU dans le champ vide de la bibliothèque. Le robot les traite et revérifie les fiches toutes les 4 heures environ quand le PC est éveillé. Après un arrêt, il reprend la file conservée sur le site.
 Les prix affichés sur SHEIN sont des prix fournisseur. Ton prix de vente reste réglable dans la bibliothèque.
 Pour changer l’association de ce dossier, lance run.bat --associer. Pour révoquer un appareil, utilise les réglages de connexion sur le site.
+Depuis la version 1.4.15, le robot tient un journal dans .data\journal.log et garde une capture de chaque fiche en échec dans .data\echecs (les 30 dernières). Garde la fenêtre du robot ouverte et non réduite : un onglet caché empêche SHEIN de réagir aux clics. Le robot tente alors un second essai au premier plan et signale « onglet du robot caché » sur le site.

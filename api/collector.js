@@ -34,6 +34,20 @@ async function claimQueued(db,id){
   return normal.data
 }
 
+// Robot health, without a schema change: version, last contact and last failure per PC.
+const statusKey=id=>'collector-status:'+id
+const shortText=(v,max=40)=>typeof v==='string'?v.slice(0,max):null
+async function noteRobot(db,device,patch){
+  const key=statusKey(device.id)
+  const old=(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle()).data?.value||{}
+  await db.from('scalency_settings').upsert({id:key,value:{...old,...patch}},{onConflict:'id'})
+}
+export function robotDiagnostic(input,job){
+  const d=input&&typeof input==='object'?input:{}
+  const flag=v=>typeof v==='boolean'?v:null
+  return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
+    hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
+}
 const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
 
 export default async function handler(req,res) {
@@ -78,6 +92,7 @@ export default async function handler(req,res) {
             .eq('id',body.job_id).eq('collector_id',device.id).eq('lease',body.lease).eq('status','running').gt('lease_expires_at',new Date().toISOString()).select('id').maybeSingle()
           check(r.error);if(!r.data)throw new AppError('Cette récupération a expiré.',409)
         }
+        if(typeof body.version==='string')await noteRobot(db,device,{version:shortText(body.version,20),seen_at:new Date().toISOString()}).catch(()=>{})
         return res.json({enabled:device.enabled})
       }
       if(!isId(body.job_id)||!isId(body.lease))throw new AppError('Récupération invalide.')
@@ -107,10 +122,12 @@ export default async function handler(req,res) {
           selected_size:'Une taille est sélectionnée. Désélectionne-la dans l’onglet puis reprends le relevé du prix de fiche.',
           color_unreadable:unreadableColorMessage,
           size_readings_missing:'Aucun prix par taille ni aucune mesure du vêtement n’a pu être lu. Vérifie le guide des tailles puis relance la fiche.',
+          page_hidden:'L’onglet du robot était caché (fenêtre réduite ou autre onglet au premier plan) : SHEIN n’a pas réagi aux clics. Garde la fenêtre du robot ouverte puis relance la fiche.',
           photos_unreadable:'Photos non récupérées sur cette fiche. Vérifie ce produit puis relance-le.',
           result_rejected:'Le site n’a pas pu valider ce relevé. Le robot affiche le motif retourné par le site.',
           page_unavailable:'La fiche Shein est inaccessible. Clique sur Ouvrir Shein puis reprends ici après vérification.'}
         message=messages[body.code]||'Cet article n’a pas pu être récupéré. Vérifie sa fiche puis relance-le.'
+        if(body.diagnostic)await noteRobot(db,device,{last_failure:robotDiagnostic({...body.diagnostic,code:body.code},job)}).catch(()=>{})
       }
       const r=await db.rpc('finish_catalog_collection',{p_job:job.id,p_device:device.id,p_lease:job.lease,p_result:result,p_failure:failure,p_message:message});check(r.error)
       if(r.data&&result)await recordNextPriceCheck(db,r.data,result.observed_at)
@@ -126,7 +143,9 @@ export default async function handler(req,res) {
         db.from('catalog_collection_jobs').select('id',{count:'exact',head:true}).in('status',['queued','running']),
         db.rpc('catalog_collection_progress')
       ]);[devices,jobs,counts,progress].forEach(x=>check(x.error))
-      return res.json({devices:devices.data,jobs:jobs.data,pending:counts.count,progress:progress.data})
+      const statuses=devices.data.length?await db.from('scalency_settings').select('id,value').in('id',devices.data.map(d=>statusKey(d.id))):{data:[]}
+      const health=new Map((statuses.data||[]).map(r=>[r.id,r.value]))
+      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null})),jobs:jobs.data,pending:counts.count,progress:progress.data})
     }
     if(role!=='admin')throw new AppError('Seul un administrateur peut piloter la récupération.',403)
     const body=req.body

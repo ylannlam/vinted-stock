@@ -10,11 +10,13 @@ import {readSheinPage,readSheinSearch} from './extract.mjs'
 import {mergeGalleryPhotos} from './photos.mjs'
 import {collectGallery} from './gallery.mjs'
 import {openOperaTab} from './opera-session.mjs'
+import {keepActive,pageVisibility,saveFailure,startJournal} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const tokenPattern=/^svpc_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/
+const robotVersion=async()=>JSON.parse(await readFile(path.join(root,'package.json'),'utf8').catch(()=>'{}')).version||'?'
 export function allowedPage(value) {
   try {const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&['fr.shein.com','www.shein.com'].includes(u.hostname)}catch{return false}
 }
@@ -148,6 +150,8 @@ export async function waitForHuman(page,stopped,pause=wait) {
 async function main() {
   const {chromium}=await import('playwright-core')
   await mkdir(dataDir,{recursive:true})
+  const journal=startJournal(dataDir)
+  const version=await robotVersion()
   const terminal=createInterface({input:stdin,output:stdout})
   let connection=process.argv.includes('--associer')?null:await loadJSON('connection.json')
   if(!tokenPattern.test(connection?.token||'')) {
@@ -177,6 +181,7 @@ async function main() {
     if(explicitBrowser)await saveJSON('browser.json',{mode:explicitBrowser})
   }catch(error){terminal.close();await session?.close().catch(()=>{});throw error}
   const page=session.page
+  await keepActive(page)
   let readingStarted=0,readingFinished=0,timings={}
   let nextPreparationCheck=0,preparationPending=false,nextScheduledClaim=0
   let stopping=false,currentJob=null,heartbeatBusy=false
@@ -196,11 +201,11 @@ async function main() {
   const pulse=setInterval(async()=>{
     if(heartbeatBusy||stopping)return
     heartbeatBusy=true
-    try{await apiCall(connection.token,{action:'heartbeat',...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})}
+    try{await apiCall(connection.token,{action:'heartbeat',version,...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})}
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows 1.4.12 prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
+  console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. Ferme l’onglet du robot pour arrêter.')
   try {
     while(!stopping) {
       try {
@@ -247,6 +252,7 @@ async function main() {
         currentJob=job
         readingStarted=performance.now();readingFinished=0;timings={}
         console.log(`Récupération : ${job.expected_sku||job.expected_supplier_id}`)
+        await page.bringToFront().catch(()=>{})
         // A visible human verification always takes precedence over opening the next link.
         const existing=allowedPage(page.url())?await page.evaluate(readSheinPage).catch(()=>null):null
         const readJob=async()=>{
@@ -267,11 +273,25 @@ async function main() {
           else result=await readJob()
         }
         if(stopping)break
+        // Nothing read on any size: often a tab the browser stopped painting. Wake it and read once more.
+        let firstAttempt=null
+        if(result.error==='size_readings_missing'&&!stopping){
+          firstAttempt=await pageVisibility(page)
+          console.log('Aucune taille lue'+(firstAttempt.hidden?' (onglet du robot caché)':'')+'. Nouvel essai au premier plan.')
+          await keepActive(page)
+          timings={}
+          result=await readJob()
+        }
         if(!result.error&&job.expected_sku&&result.supplier_sku?.toLowerCase()!==job.expected_sku.toLowerCase())result={error:'sku_mismatch'}
         if(!result.error&&result.selected_size)result={error:'selected_size'}
         if(result.error){
-          await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'failed',code:result.error})
-          const reason=result.error==='size_readings_missing'?'aucun prix par taille et aucune mesure lus':result.error
+          const seen=await pageVisibility(page)
+          if(result.error==='size_readings_missing'&&(seen.hidden||firstAttempt?.hidden))result={error:'page_hidden'}
+          const diagnostic={code:result.error,version,hidden:seen.hidden,focused:seen.focused,first_attempt_hidden:firstAttempt?.hidden??null,retried:!!firstAttempt}
+          const capture=await saveFailure(dataDir,page,job,{...diagnostic,sku:job.expected_sku||null,timings})
+          if(capture)console.log('Capture de l’échec : .data/echecs/'+capture+'.png')
+          await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'failed',code:result.error,diagnostic})
+          const reason=result.error==='size_readings_missing'?'aucun prix par taille et aucune mesure lus':result.error==='page_hidden'?'onglet du robot caché : garde sa fenêtre ouverte, non réduite':result.error
           console.log(`Fiche à vérifier (${reason}). Le robot passe à la suivante.`)
           currentJob=null
           if(process.argv.includes('--once'))break
@@ -285,6 +305,6 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await session.close().catch(()=>{});if(process.connected)process.disconnect()}
+  } finally {await journal.flush();clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await session.close().catch(()=>{});if(process.connected)process.disconnect()}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1})

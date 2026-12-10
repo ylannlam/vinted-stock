@@ -17,6 +17,12 @@ async function verified(page,base) {
   if(!base.color_choice&&state.color_choice)base.color_choice=state.color_choice
   return state
 }
+// A hidden or unpainted tab never reaches Playwright's "stable" check (it waits for animation frames).
+// The same click is then dispatched directly; the readings that follow still verify its effect.
+async function tap(target,timeout){
+  try{await target.click({timeout});return true}
+  catch{try{await target.click({timeout,force:true});return true}catch{return false}}
+}
 async function firstVisible(locator) {
   for(const node of await locator.all())if(await node.isVisible())return node
 }
@@ -25,8 +31,7 @@ async function clickSize(page,base,size){
   try{
     const option=handle.asElement()
     if(!option||!await option.isVisible()||!await option.isEnabled())return false
-    await option.click({timeout:1800})
-    return true
+    return await tap(option,1800)
   }catch{return false}finally{await handle.dispose()}
 }
 export async function clearSelectedSize(page,base){
@@ -71,7 +76,7 @@ async function readMeasurements(page,base,{until,stopped=()=>false}={}) {
     if(stopped())return {rows}
     const target=guide.locator('xpath=ancestor-or-self::*[@aria-expanded][1]')
     if(!await target.count()||await target.getAttribute('aria-expanded')!=='true'){
-      await guide.click({timeout:1800}).catch(()=>{})
+      await tap(guide,1800)
     }
   }
   const scope=page.locator(scopeSelector).filter({visible:true})
@@ -87,7 +92,7 @@ async function readMeasurements(page,base,{until,stopped=()=>false}={}) {
     if(await garmentTab.getAttribute('aria-selected')!=='true'){
       // Some guides switch the tab label before the old body measurements are replaced.
       previousBodyTables=await page.evaluate(readGuideTables,'body')
-      await garmentTab.click({timeout:2500}).catch(()=>{})
+      await tap(garmentTab,2500)
       rowsUntil=Date.now()+5000
       rows=[]
     }
@@ -102,7 +107,7 @@ async function readMeasurements(page,base,{until,stopped=()=>false}={}) {
     if(!tab||await tab.getAttribute('aria-selected')==='true')continue
     const check=await verified(page,base)
     if(check.error)return check
-    await tab.click({timeout:1500}).catch(()=>{})
+    await tap(tab,1500)
     await pause(220)
     rows.push(...await chartSnapshot(page,previousBodyTables,undefined,null,stopped))
   }
@@ -114,7 +119,7 @@ async function readMeasurements(page,base,{until,stopped=()=>false}={}) {
   if(dialog){
     const close=await firstVisible(dialog.getByRole('button',{name:/^(?:fermer|close)(?: (?:le guide|la fenêtre|dialog|window))?$/i}))||
       await firstVisible(dialog.locator('.sui-drawer__close-btn,.sui-dialog__closebtn'))
-    if(close)await close.click({timeout:1500}).catch(()=>{})
+    if(close)await tap(close,1500)
     else await page.keyboard.press('Escape')
     await dialog.waitFor({state:'hidden',timeout:1200}).catch(()=>{})
   }
@@ -123,7 +128,7 @@ async function readMeasurements(page,base,{until,stopped=()=>false}={}) {
     if(fit&&await fit.getAttribute('aria-expanded')==='false'){
       finalCheck=await verified(page,base)
       if(finalCheck.error)return finalCheck
-      await fit.click({timeout:1500}).catch(()=>{})
+      await tap(fit,1500)
       rows=await chartSnapshot(page,[],undefined,null,stopped)
     }
   }

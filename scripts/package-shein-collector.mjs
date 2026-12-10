@@ -3,7 +3,7 @@ import {readFile,mkdir,writeFile} from 'node:fs/promises'
 import {zipFiles} from '../src/lib/zip.js'
 
 const root=new URL('../',import.meta.url)
-const files=['package.json','package-lock.json','collector.mjs','opera-session.mjs','queue-wake.mjs','variants.mjs','size-guide.mjs','launcher.cjs','extract.mjs','photos.mjs','enrich.mjs','gallery.mjs','run.bat','installer.cmd','demarrage.ps1','activer-base.cmd','activer-base.sh','LIRE-MOI.txt']
+const files=['package.json','package-lock.json','collector.mjs','opera-session.mjs','diagnostics.mjs','queue-wake.mjs','variants.mjs','size-guide.mjs','launcher.cjs','extract.mjs','photos.mjs','enrich.mjs','gallery.mjs','run.bat','installer.cmd','demarrage.ps1','activer-base.cmd','activer-base.sh','LIRE-MOI.txt']
 const sql={
   'shein-library.sql':'20261201182544_shein_library_work.sql',
   'shein-priority.sql':'20261201235500_shein_manual_priority.sql',
