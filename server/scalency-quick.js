@@ -7,6 +7,7 @@ import {applyListingPresets} from '../src/lib/listingSettings.js'
 import {accountBrandIssue,listingColors,quickIssues,vintedCondition,bioCondition,conditionForCatalog} from '../src/lib/scalencyQuick.js'
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 import {listingFacts} from '../src/lib/library.js'
+import {coverColor} from './listing-gemini-free.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const profileKey=id=>'listing-brand:'+remoteId(id)
@@ -73,6 +74,12 @@ async function generateQuickFields(db,row,settings,assignedProduct,writer){
   const writingFields={...fields,size_text:sizeText,seo_condition:bioCondition}
   const result=writer?await writer({row,fields:writingFields,facts})
     :generateListingText({...row,fields:writingFields},[],catalogs,listingColors,{settings,quick:true,shein:facts})
+  // No colour named anywhere: one short question on the cover photo, so the draft never waits on « Couleur ».
+  if(!writer&&!result.color_ids?.length&&row.photos?.length&&row.owner_id){
+    const {batchImages}=await import('./scalency-batch.js')
+    const color=await coverColor({loadCover:async()=>(await batchImages(db,row.owner_id,row.photos.slice(0,1)))[0]})
+    if(color)result.color_ids=[color.id]
+  }
   return {fields:{...fields,title:result.title,description:result.description,seo_condition:bioCondition,
     catalog_id:result.catalog_id,status_id:null,size_id:null,package_size_id:null,size_text:sizeText,color_ids:result.color_ids,item_attributes:[]},
     productId:product?.id||null,model:result.ai_model||null,

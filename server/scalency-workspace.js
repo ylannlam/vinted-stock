@@ -445,6 +445,10 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(!checked(result))fail('Ce brouillon a changé. Rouvre-le avant de continuer.',409)
     return res.json({...result.data,batch:row.payload?.batch})
   }
+  if(action==='fill-colors'){
+    const {fillMissingColors}=await import('./fill-colors.js')
+    return res.json(await fillMissingColors(db,user,{skip:b.skip}))
+  }
   if(['generate','autofill','autopost','validate','publish','quick-publish','batch-generate','batch-submit'].includes(action)){
     let row=await getDraft(db,user,b.id)
     if(row.version!==b.version||row.state!=='draft')fail('Ce brouillon a changé. Actualise avant de continuer.',409)

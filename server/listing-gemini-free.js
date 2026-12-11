@@ -69,6 +69,14 @@ async function photoColor(cover,key,fetcher,wait){
     return paletteColor(generatedCopy(reply).color)
   }catch{return null}
 }
+// Local writing (photos just deposited) found no colour in the texts: ask the photo, when the project key exists.
+export async function coverColor({loadCover,key=process.env.gemini_vinted,fetcher=fetch,wait=delay}){
+  if(!key)return null
+  let cover
+  try{cover=await loadCover()}catch{return null}
+  if(typeof cover!=='string'||!cover.startsWith('data:image/'))return null
+  return photoColor(cover,key,fetcher,wait)
+}
 const titleSchema={type:'array',items:{type:'string'},minItems:1,maxItems:5}
 function titleInstructions(size){
   const room=100-(' taille '+size).length

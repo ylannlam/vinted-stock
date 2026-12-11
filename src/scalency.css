@@ -66,3 +66,7 @@
 .sc-photo-cover{position:absolute;left:4px;bottom:4px;padding:1px 6px;border-radius:6px;background:#0f3d2e;color:#fff;font-size:11px}
 .sc-photo-actions{display:flex;gap:2px;justify-content:center;width:100%}
 .sc-photo-actions button{min-width:0;width:28px;height:28px;padding:0;font-size:13px;line-height:1}
+/* Couleurs du brouillon : une case de 16 px devant chaque nom, en colonnes régulières (iPhone compris). */
+.sc-colors{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:.5rem .75rem}
+.sc-colors label{display:flex;align-items:center;gap:.4rem;min-width:0;white-space:nowrap;font-size:14px}
+.bs-work .sc-field .sc-colors input[type=checkbox],.sc-field .sc-colors input[type=checkbox]{flex:none;width:18px;min-width:18px;height:18px;margin:0;padding:0}
