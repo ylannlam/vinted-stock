@@ -15,14 +15,19 @@ function nextPreset(value,direction){
   return next===undefined?value:next.toFixed(2)
 }
 
-export default function BatchEntry({account,owner,blocked,testGemini=false,active=true,onQueued,onDetailed}){
+export default function BatchEntry({account,owner,blocked,testGemini=false,active=true,onQueued,onDetailed,onDirty}){
   const [sku,setSku]=useState(''),[price,setPrice]=useState('')
   const [sizeOverride,setSizeOverride]=useState(null)
   const size=sizeOverride&&sizeOverride.account===account?.id?sizeOverride.value:account?.default_size||'M'
   useEffect(()=>setSizeOverride(null),[account?.id])
   const [photos,setPhotos]=useState([]),[error,setError]=useState('')
-  const [draggingFiles,setDraggingFiles]=useState(false)
+  // L'atelier sait qu'une saisie est commencée : il demande confirmation avant de changer de compte.
+  // Photos (ou import en cours) et SKU appartiennent à la robe du compte ; un prix seul suit le changement de compte.
   const [importing,setImporting]=useState(false)
+  const started=!!(sku.trim()||photos.length||importing)
+  useEffect(()=>{onDirty?.(started)},[started])
+  useEffect(()=>()=>onDirty?.(false),[])
+  const [draggingFiles,setDraggingFiles]=useState(false)
   const urls=useRef(new Set()),skuInput=useRef(null)
   const priceInput=useRef(null),priceListId=useId()
   useEffect(()=>{

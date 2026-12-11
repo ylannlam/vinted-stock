@@ -54,7 +54,8 @@ function Listing({row,login,selected,onSelect,onAction,disabled}){
   const date=row.kind==='draft'?row.scheduled_for||row.date:row.done_at||row.sent_at||row.not_before||row.created_at
   return <article className={'pub-row'+(selected?' chosen':'')}>
     <input type="checkbox" aria-label={'Sélectionner '+title} checked={selected} disabled={disabled||!row.actions.length} onChange={onSelect}/>
-    <div className="pub-cover">{row.photo?<img src={row.photo} alt="" loading="lazy"/>:<span aria-label="Sans photo">◇</span>}</div>
+    {/* Toucher la photo coche l'annonce : sur téléphone, la case seule (17 px) est trop petite à viser. */}
+    <div className="pub-cover" style={disabled||!row.actions.length?undefined:{cursor:'pointer'}} onClick={disabled||!row.actions.length?undefined:onSelect}>{row.photo?<img src={row.photo} alt="" loading="lazy"/>:<span aria-label="Sans photo">◇</span>}</div>
     <div className="pub-copy"><h3>{title}</h3><p>{[login,row.size&&'Taille '+row.size,row.sku&&'SKU '+row.sku].filter(Boolean).join(' · ')}</p>
       <span className={'pt-badge '+info.tone}>{info.label}</span>{date&&<time dateTime={date}>{row.kind==='job'&&row.not_before===date?'Scalency · au plus tôt le ':''}{publicationDate(date)}</time>}
       {row.kind==='job'&&<details><summary>Détails du suivi</summary><p>{info.detail||row.reason||info.label}</p>

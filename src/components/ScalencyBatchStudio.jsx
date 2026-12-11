@@ -187,7 +187,19 @@ export default function ScalencyBatchStudio({params,focused=false}){
     return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick)}
   },[inProgress,reload])
   function updateProfile(id,changes){setProfiles(rows=>rows.map(a=>a.id===id?{...a,...changes}:a))}
-  const choose=useCallback(id=>{
+  // Une robe commencée sur un compte (photos, SKU) ne doit pas partir sur un autre : changer de compte demande
+  // d'abandonner la saisie. Une saisie commencée sans compte choisi suit le premier compte sélectionné.
+  const entryDirty=useRef(false),entryAccount=useRef(''),[entryEpoch,setEntryEpoch]=useState(0)
+  const entryChanged=useCallback(dirty=>{
+    if(dirty&&!entryDirty.current)entryAccount.current=accountNow.current
+    if(!dirty)entryAccount.current=''
+    entryDirty.current=dirty
+  },[])
+  const choose=useCallback((id,forced=false)=>{
+    if(entryDirty.current&&id&&entryAccount.current&&id!==entryAccount.current){
+      if(!forced&&!window.confirm('Une annonce est en cours de saisie sur un autre compte (photos ou SKU). L’abandonner pour changer de compte ?'))return
+      entryDirty.current=false;entryAccount.current='';setEntryEpoch(n=>n+1)
+    }else if(entryDirty.current&&id&&!entryAccount.current)entryAccount.current=id
     setScheduled(false)
     userPicked.current=true;setAccount(id);setSelected({});setReview(false);setPage(0);setNotice('');setAllReady(null)
     if(owner)try{localStorage.setItem('scalency-last-account:'+owner,id)}catch{}
@@ -324,7 +336,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
       onClose={closeEditor} onGenerate={generate} onReviewed={savedEdit}
       onQueued={r=>{window.location.hash='publication'+(r?.job?.id?'?job='+r.job.id:'')}}/>}
     <div hidden={!!editor} className={'bs-layout'+(review?' bs-review-layout':'')}>
-      <div hidden={review}><BatchEntry active={!editor&&!review&&!discarding} blocked={!!blocked} account={login} owner={owner} testGemini={testGemini} onQueued={(sku,id)=>{setPage(0);setNotice({id,label:sku||'Brouillon'})}} onDetailed={()=>edit('new')}/></div>
+      <div hidden={review}><BatchEntry key={'entry-'+entryEpoch} onDirty={entryChanged} active={!editor&&!review&&!discarding} blocked={!!blocked} account={login} owner={owner} testGemini={testGemini} onQueued={(sku,id)=>{setPage(0);setNotice({id,label:sku||'Brouillon'})}} onDetailed={()=>edit('new')}/></div>
       <section className="bs-panel bs-list" ref={reviewPanel} tabIndex={-1}><div className="bs-panel-head"><div><h2>{review?'Récapitulatif du lot':'Annonces du compte'}</h2>
         <p className="bs-meta">{review?chosen.length+' sélectionnée(s) pour '+(login?.login||'ce compte'):login?login.login+' · '+(data?.total??'…')+' brouillon(s)':'Tous les brouillons · choisis un compte pour préparer un lot'}</p></div>
         {!review&&<button className="bs-link" onClick={()=>{reload();health.refresh();cadence.refresh()}}>Actualiser</button>}</div>

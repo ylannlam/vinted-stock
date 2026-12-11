@@ -16,8 +16,9 @@ export default function PhotoExtensionJournal({connected,rows,batchIds=[],batchS
     if(!connected&&!open)return
     let active=true,timer,busy=false,dirty=false
     let lastRead=0,unreadable=false
+    let waking=false
     async function refresh(){
-      busy=true;dirty=false
+      busy=true;dirty=false;waking=false
       let written=0,unsynced=false
       if(connected){
         try{
@@ -47,12 +48,18 @@ export default function PhotoExtensionJournal({connected,rows,batchIds=[],batchS
         }catch{/* The next worker wake will retry. */}
       }else if(active)setLocal([])
       busy=false
-      if(active)timer=setTimeout(refresh,dirty&&!unsynced?1000:open?10000:30000)
+      // Journal fermé : les étapes de génération sont envoyées par paquets toutes les 5 s (avant : à chaque étape,
+      // soit une écriture toutes les 2 à 6 s pendant toute la génération).
+      if(active)timer=setTimeout(refresh,dirty&&!unsynced?(open?1000:5000):open?10000:30000)
     }
     function wake(){
       if(!active)return
       if(busy){dirty=true;return}
-      clearTimeout(timer);timer=setTimeout(refresh,650)
+      // Journal fermé : l'échéance est fixée au premier événement et n'est pas repoussée par les suivants,
+      // sinon un flux continu d'étapes n'enverrait jamais rien.
+      if(!open&&waking)return
+      waking=true
+      clearTimeout(timer);timer=setTimeout(refresh,open?650:5000)
     }
     if(open)setLoading(true)
     const unsubscribe=connected?watchPhotoDiagnostics(wake):()=>{}

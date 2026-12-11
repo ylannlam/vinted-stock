@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {queuePreparation,recoverPreparation,retryIntake,watchIntake} from '../lib/batchIntake'
 import {safeUrl} from '../lib/fulfillment'
@@ -15,6 +15,10 @@ const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchPara
 // Every account's robes to prepare, account after account, for one continuous generation run.
 // accept: robes the robot can still send. Only those count toward the 50, so an already tried page never hides the next ones.
 async function loadAllRows(accept=()=>true){
+  // Une seule lecture pour tous les comptes. Si tout ce qu'elle renvoie a déjà été essayé et qu'il en reste
+  // au-delà, on revient à la lecture compte par compte, qui va plus loin.
+  const all=await get('tasks-all'),ready=all.rows.filter(accept)
+  if(ready.length||all.total<=all.rows.length)return ready.slice(0,50)
   const first=await get('tasks',{stage:'pending'}),rows=[]
   for(const group of first.groups.filter(g=>g.count>0&&!g.unavailable)){
     for(let page=0;page<20;page++){
@@ -203,6 +207,10 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   const focus=useRef(null),advanceFocus=useRef(false)
   const [transfers,setTransfers]=useState([]),[queueReady,setQueueReady]=useState(false)
   const reserved=useRef(new Set())
+  // Une robe dont les photos manuelles sont en cours de dépôt ne part pas en génération automatique.
+  const hiddenIds=useRef(new Set())
+  // Déjà déposées ou déjà générées : écartées avant la limite de 50, pour ne pas cacher les robes suivantes.
+  const allRows=useCallback(accept=>loadAllRows(r=>(accept?accept(r):true)&&!r.submitted_at&&!r.images_generated&&!hiddenIds.current.has(r.id)),[])
   useEffect(()=>{
     function deposited({detail}){
       if(!detail.staged)reserved.current.add(detail.id)
@@ -274,6 +282,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   const active=list?.account,group=list?.groups.find(a=>a.remote_id===active),login=group?.login||active
   const loaded=list&&list.requestAccount===account&&list.requestOrder===order&&list.stage===stage&&list.page===page
   const hidden=new Set([...reserved.current,...transfers.map(t=>t.fields.task)])
+  hiddenIds.current=hidden
   const rows=loaded?list.rows.filter(r=>stage!=='pending'||!hidden.has(r.id)):[]
   const clearIds=loaded&&stage==='pending'&&(!queueOwner||queueReady)?(list.pendingIds||[]).filter(key=>!hidden.has(key)):[]
   const accountTransfers=transfers.filter(t=>t.fields.account===active)
@@ -383,7 +392,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       </Shortage>)}
     </section>}
     {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}
-      loadAllRows={loadAllRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
+      loadAllRows={allRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='pending'&&list.blocked>0&&<details className="sh-notice"><summary>{list.blocked} {list.blocked>1?'articles écartés':'article écarté'} par les filtres de répartition</summary>
       <ul style={{maxHeight:'22rem',overflow:'auto'}}>{(list.excluded||[]).map(item=><li key={item.id||item.sku} style={{display:'flex',flexWrap:'wrap',gap:'.3rem .7rem',alignItems:'center',padding:'.3rem 0',borderTop:'1px solid #e6ece6'}}>

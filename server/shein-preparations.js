@@ -138,6 +138,22 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   return {groups,rows,total,pendingIds:submitted||fixing?[]:pending.map(r=>r.id),submitted:historyCount,fix:toFix.length,blocked,account:selected,unavailable,can_allocate:!!editorId,order,waitingLots,
     excluded:excluded.slice(0,500).map(({id,sku,title,size_label,detail,reason})=>({id,sku,title,size:size_label,detail,reason}))}
 }
+// Toute la file « à préparer », compte après compte, en une seule lecture. La chaîne photo relisait chaque compte
+// à part : 16 comptes = 16 lectures complètes de la même file.
+export async function preparationAll(db,limit=150){
+  const [health,queue]=await Promise.all([readAccountHealth(db),pendingQueue(db)])
+  const flagged=await needsFixing(db,queue.ready)
+  const accounts=health.accounts.filter(a=>a.linked&&!a.block).sort((a,b)=>String(a.login||a.id).localeCompare(String(b.login||b.id),'fr'))
+  const pending=accounts.flatMap(a=>queue.ready.filter(r=>r.account===a.id&&!flagged.staged.has(r.id)))
+  const ids=pending.slice(0,limit).map(r=>r.id),rows=[]
+  for(let i=0;i<ids.length;i+=50){
+    const part=ids.slice(i,i+50)
+    const details=check(await db.from('shein_preparations').select(queueColumns).is('submitted_at',null).in('id',part))
+    const byId=new Map(details.map(r=>[r.id,r]))
+    rows.push(...await addGenerationStatus(db,part.map(id=>byId.get(id)).filter(Boolean)))
+  }
+  return {rows,total:pending.length}
+}
 export async function clearPreparations(db,{account,lot,ids},{includeBlocked=false,leaving=false}={}){
   if(typeof account!=='string'||!account.trim()||account.length>150||!Array.isArray(ids)||!ids.length||!ids.every(isId))
     throw new AppError('Sélection de préparations invalide.')

@@ -1,5 +1,5 @@
 import {remote,remoteId,ScalencyError} from './scalency-api.js'
-import {ownedAsset,ASSET_BUCKET} from './resources.js'
+import {listingCovers} from './listing-covers.js'
 import {removalKey} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
 const pageSize=20
@@ -34,11 +34,11 @@ export async function activePublicationCounts(request=remote){
   return null
 }
 
+// Vignettes du suivi : l'aperçu réduit (384 px) quand il existe, l'original sinon. Les liens signés sont réutilisés
+// pendant 20 minutes au lieu d'être redemandés à chaque actualisation de la liste.
 async function covers(db,owner,paths){
-  const keys=[...new Set(paths.filter(p=>p&&ownedAsset(p,owner)))]
-  if(!keys.length)return new Map()
-  const result=await db.storage.from(ASSET_BUCKET).createSignedUrls(keys,900)
-  return new Map((result.data||[]).map(r=>[r.path,r.signedUrl]))
+  const found=await listingCovers(db,owner,paths.filter(Boolean)).catch(()=>new Map())
+  return new Map([...found].map(([path,entry])=>[path,entry.preview||entry.original]))
 }
 
 async function localRows(db,user,{account,accounts,tab,page,term,draft}){
