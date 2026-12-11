@@ -35,7 +35,7 @@ export default function DailyPublicationCount(){
     function resume(){if(document.visibilityState!=='hidden')schedule()}
     onPublication.current=schedule
     refresh(true)
-    const timer=setInterval(()=>refresh(true),30000)
+    const timer=setInterval(()=>{if(document.visibilityState==='visible')refresh(true)},120000)
     document.addEventListener('visibilitychange',resume)
     return ()=>{
       active=false;clearTimeout(wakeup);clearInterval(timer)

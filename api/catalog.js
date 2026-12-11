@@ -1,3 +1,4 @@
+import {meter} from '../server/db-meter.js'
 import {readPhotoDiagnostics,savePhotoDiagnostics,confirmGeneratedPhotos} from '../server/photo-extension-diagnostics.js'
 import {refreshPreparationLot} from '../server/preparation-refresh.js'
 import {readPreparationImage} from '../server/preparation-image.js'
@@ -21,7 +22,7 @@ import {dailyGoals,distributeToday,previewToday,saveAccountCategory,warmListings
 export const config = { maxDuration: 180 }
 const check = error => { if (error) throw error }
 const check2 = result => { if (result.error) throw result.error; return result.data }
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (!['GET','POST','PATCH'].includes(req.method)) { res.setHeader('Allow','GET, POST, PATCH'); return res.status(405).end() }
   try {
     const auth = await authorize(req,res,['admin','stock'])
@@ -176,3 +177,4 @@ export default async function handler(req, res) {
     return res.status(setup?503:error.status||500).json({error:setup?'Le catalogue est en cours d’activation. Réessayez dans un instant.':(error instanceof AppError||error instanceof ScalencyError)?error.message:'Impossible d’enregistrer. Vos données existantes sont conservées.'})
   }
 }
+export default meter(handler)

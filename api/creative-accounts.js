@@ -1,3 +1,4 @@
+import {meter} from '../server/db-meter.js'
 import {readPhotos,savePhotos,downloadPhoto,photoUpload,addPhotoBackground} from '../server/account-photos.js'
 import {authorize} from '../server/auth.js'
 import {AppError} from '../server/dotb.js'
@@ -52,4 +53,4 @@ export function creativeAccountsHandler(authorizer=authorize,readAccounts=readDo
   }
  }
 }
-export default creativeAccountsHandler()
+export default meter(creativeAccountsHandler())

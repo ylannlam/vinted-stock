@@ -1,3 +1,4 @@
+import {meter} from '../server/db-meter.js'
 import {syncArchiveSku} from '../server/scalency-sale-sync.js'
 import { readPage } from '../server/pagination.js'
 import { randomUUID } from 'node:crypto'
@@ -38,7 +39,7 @@ const errorMessages = {
   invalid_sku: 'Colle le SKU Shein seul, sans lien ni espaces.',
 }
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (!['GET', 'POST', 'PATCH'].includes(req.method)) { res.setHeader('Allow', 'GET, POST, PATCH'); return res.status(405).end() }
   try {
     if(req.query?.scope==='scalency-lot-worker'){
@@ -220,3 +221,4 @@ export default async function handler(req, res) {
     return res.status(key ? 409 : setup ? 503 : error.status || 500).json({ error: key ? errorMessages[key] : setup ? 'Le suivi des ventes reste à activer dans la base de données.' : error instanceof AppError ? error.message : 'Impossible de terminer l’opération. Vos données restent conservées.' })
   }
 }
+export default meter(handler)

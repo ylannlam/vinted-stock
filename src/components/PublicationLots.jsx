@@ -47,7 +47,7 @@ export default function PublicationLots({account,lotId,focused=false}){
     }
     read()
     const visible=()=>{if(document.visibilityState==='visible')read()}
-    const timer=setInterval(visible,20000)
+    const timer=setInterval(visible,60000)
     document.addEventListener('visibilitychange',visible)
     return ()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',visible)}
   },[account,lotId,page,revision])

@@ -43,7 +43,7 @@ export default function PublicationTab({request=defaultRequest,onOpenListings,st
  pollLatest.current=()=>{if(!plan&&!run.running)load(true)}
  useEffect(()=>{
   const check=()=>{if(document.visibilityState!=='hidden')pollLatest.current?.()}
-  const timer=setInterval(check,30000)
+  const timer=setInterval(check,60000)
   window.addEventListener('focus',check);document.addEventListener('visibilitychange',check)
   return()=>{clearInterval(timer);window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check)}
  },[])

@@ -42,7 +42,7 @@ export default function PublicationPlanning({account,health,revision,focused=fal
       finally{reading=false}
     }
     read()
-    const timer=setInterval(read,30000)
+    const timer=setInterval(()=>{if(document.visibilityState==='visible')read()},60000)
     document.addEventListener('visibilitychange',read)
     return ()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',read)}
   },[account,day,filter,page,revision,today,key])

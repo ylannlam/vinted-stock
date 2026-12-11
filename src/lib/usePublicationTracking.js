@@ -61,7 +61,7 @@ export function usePublicationTracking(profiles,request=publicationRequest){
         .sort((a,b)=>(Date.parse(a.last_checked_at)||0)-(Date.parse(b.last_checked_at)||0))[0]
       if(candidate)await sync(candidate)
     }
-    const timer=setInterval(tick,15000)
+    const timer=setInterval(tick,45000)
     document.addEventListener('visibilitychange',tick)
     return()=>{alive.current=false;generation.current++;batchController.current?.abort();clearInterval(timer);document.removeEventListener('visibilitychange',tick)}
   },[request])

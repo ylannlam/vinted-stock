@@ -1,7 +1,8 @@
+import {meter} from '../server/db-meter.js'
 import { authorize } from '../server/auth.js'
 import { validateTracker } from '../server/drop-tracker.js'
 
-export default async function handler(req, res) {
+async function handler(req, res) {
   if (!['GET', 'PUT'].includes(req.method)) { res.setHeader('Allow', 'GET, PUT'); return res.status(405).end() }
   try {
     const auth = await authorize(req, res, ['admin'])
@@ -29,3 +30,4 @@ export default async function handler(req, res) {
     return res.status(500).json({error: 'Impossible de joindre la sauvegarde. Réessayez.'})
   }
 }
+export default meter(handler)

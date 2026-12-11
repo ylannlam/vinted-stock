@@ -1,3 +1,4 @@
+import {meter} from '../server/db-meter.js'
 import {authorize} from '../server/auth.js'
 import {AppError,isId} from '../server/dotb.js'
 import {resourceValue,uploadTarget,ownedAsset,checkAssetInfo,ensureAssetBucket,attachImages,ASSET_BUCKET} from '../server/resources.js'
@@ -84,4 +85,4 @@ return async function handler(req,res) {
   }
 }
 }
-export default resourcesHandler()
+export default meter(resourcesHandler())

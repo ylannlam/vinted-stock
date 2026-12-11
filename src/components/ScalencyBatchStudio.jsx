@@ -172,7 +172,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
   const inProgress=!!Object.keys(local).length||data?.rows.some(r=>stage(r)==='running')
   useEffect(()=>{
     const tick=()=>{if(document.visibilityState==='visible')reload()}
-    const timer=setInterval(tick,inProgress?4500:45000)
+    const timer=setInterval(tick,inProgress?12000:90000)
     document.addEventListener('visibilitychange',tick)
     return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick)}
   },[inProgress,reload])

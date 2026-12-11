@@ -1,9 +1,10 @@
+import {meter} from '../server/db-meter.js'
 import { createClient } from '@supabase/supabase-js'
 import { AppError } from '../server/dotb.js'
 
 export const config={api:{bodyParser:false},maxDuration:15}
 
-export default async function handler(req,res){
+async function handler(req,res){
   res.setHeader('Cache-Control','no-store')
   if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).end()}
   if(req.query?.provider!=='scalency')return res.status(204).end()
@@ -19,3 +20,4 @@ export default async function handler(req,res){
     return res.status(error.status||503).json({error:error instanceof AppError?error.message:'Réception à réessayer.'})
   }
 }
+export default meter(handler)

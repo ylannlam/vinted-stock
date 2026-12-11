@@ -1,3 +1,4 @@
+import {meter} from '../server/db-meter.js'
 import {authorize} from '../server/auth.js'
 import {AppError} from '../server/dotb.js'
 import {readPage} from '../server/pagination.js'
@@ -66,10 +67,11 @@ export function workspaceHandler(authorizer=authorize) {
  }
 }
 const workspace=workspaceHandler()
-export default async function handler(req,res){
+async function handler(req,res){
   if(req.query?.operation==='create-user'){
     const {default:createUser}=await import('../server/create-user.js')
     return createUser(req,res)
   }
   return workspace(req,res)
 }
+export default meter(handler)

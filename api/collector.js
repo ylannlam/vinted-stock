@@ -1,3 +1,4 @@
+import {meter} from '../server/db-meter.js'
 import {wakeSettings,notifyCollector} from '../server/collector-wake.js'
 import {retryManualColorFailures,unreadableColorMessage} from '../server/manual-catalog.js'
 import { authorize } from '../server/auth.js'
@@ -50,7 +51,7 @@ export function robotDiagnostic(input,job){
 }
 const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary'])
 
-export default async function handler(req,res) {
+async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
   if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');return res.status(405).end()}
   try {
@@ -185,3 +186,4 @@ export default async function handler(req,res) {
     return res.status(conflict?409:error.status||500).json({error:conflict?'Cette récupération ou l’association du PC a expiré. Actualisez le site.':error instanceof AppError?error.message:String(req.body?.action||'').startsWith('agent_')?'YlaVint est momentanément indisponible. Réessaie dans un instant.':'La récupération est momentanément indisponible. Les fiches existantes sont conservées.'})
   }
 }
+export default meter(handler)
