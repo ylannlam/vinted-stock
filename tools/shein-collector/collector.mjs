@@ -49,7 +49,10 @@ async function navigate(page,url) {
     // A challenge may already be visible even when navigation never completes.
     const visible=await page.evaluate(readSheinPage).catch(()=>null)
     if(visible?.error==='human_check')return visible
-    throw error
+    // Navigation trop longue alors que la bonne fiche est déjà affichée : elle est lue (contrôles de SKU plus bas)
+    // au lieu d'être déclarée inaccessible.
+    const shown=u=>{try{return new URL(u).pathname.match(/-p-(\d+)\.html$/i)?.[1]}catch{return null}}
+    if(!(error.name==='TimeoutError'&&shown(url)&&shown(url)===shown(page.url())))throw error
   }
   if(!allowedPage(page.url()))return {error:'page_unavailable'}
   const product=/-p-\d+\.html$/i.test(new URL(url).pathname)
@@ -225,13 +228,17 @@ async function main() {
         if(stopping)break
         try{session=await openRobotBrowser();page=session.page;await keepActive(page);watchBrowser();browserClosed=false;console.log('Fenêtre du robot rouverte. La lecture reprend.')}
         catch(e){console.log('Réouverture impossible : '+e.message);continue}
-        if(blockedOnClose){
-          // The verification was left in the closed window: put the sheet back in the queue.
-          await apiCall(connection.token,{action:'resume_blocked',job_id:blockedOnClose.id,lease:blockedOnClose.lease}).catch(()=>{})
-          blockedOnClose=null
-        }
         wake.notify()
         continue
+      }
+      if(blockedOnClose){
+        // The verification was left in the closed window: put the sheet back in the queue. A network failure keeps
+        // the reference for the next turn; only a refusal from the site (sheet already handled) drops it.
+        try{await apiCall(connection.token,{action:'resume_blocked',job_id:blockedOnClose.id,lease:blockedOnClose.lease});blockedOnClose=null}
+        catch(e){
+          if(e.status>=400&&e.status<500&&e.status!==429)blockedOnClose=null
+          else{console.log('Remise en file de la fiche à vérifier impossible pour l’instant. Nouvel essai dans 30 secondes.');await wait(30000);continue}
+        }
       }
       try {
         const pending=await loadJSON('pending.json')
@@ -309,6 +316,18 @@ async function main() {
           await keepActive(page)
           timings={}
           result=await readJob()
+        }
+        // Measures read but no price on any available size (« Prix 0/N »): one reading in the foreground.
+        // The first reading is kept when the second one brings no price either.
+        if(!result.error&&!firstAttempt&&timings.priceTotal>0&&!timings.prices&&!stopping&&!browserClosed&&!page.isClosed()){
+          const kept=result,keptTimings=timings
+          console.log('Aucun prix lu sur les tailles. Nouvel essai au premier plan.')
+          await keepActive(page)
+          timings={}
+          const again=await readJob()
+          if(again.error||!timings.prices){result=kept;timings=keptTimings}
+          else result=again
+          if(browserClosed||page.isClosed()){if(browserMode==='opera')stop();else browserClosed=true;continue}
         }
         if(!result.error&&job.expected_sku&&result.supplier_sku?.toLowerCase()!==job.expected_sku.toLowerCase())result={error:'sku_mismatch'}
         if(!result.error&&result.selected_size)result={error:'selected_size'}

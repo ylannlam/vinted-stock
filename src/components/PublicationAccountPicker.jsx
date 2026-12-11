@@ -9,7 +9,7 @@ function dailyStatus(row,block,loading){
   return {order:1,tone:'queued',label:'Places du jour réservées'}
 }
 
-export default function PublicationAccountPicker({profiles,account,onSelect,health,cadence,loadingProfiles,draftCounts}){
+export default function PublicationAccountPicker({profiles,account,onSelect,health,cadence,loadingProfiles,draftCounts,children}){
   const byAccount=new Map(cadence.rows.map(row=>[row.account,row]))
   const cards=profiles.map(profile=>{
     const row=cadence.error?null:byAccount.get(profile.id)
@@ -19,7 +19,7 @@ export default function PublicationAccountPicker({profiles,account,onSelect,heal
 
   return <section className="bs-daily" aria-label="Choisir le compte de publication">
     <div className="bs-daily-head"><h2>Publications du jour</h2>
-      {account&&<button className="bs-link" type="button" onClick={()=>onSelect('')}>Voir tous les brouillons</button>}
+      {account?<button className="bs-link" type="button" onClick={()=>onSelect('')}>Voir tous les brouillons</button>:children}
     </div>
     <div className="bs-daily-grid">{cards.map(({profile,row,status})=>{
       const selected=profile.id===account

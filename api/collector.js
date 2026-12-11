@@ -138,15 +138,17 @@ async function handler(req,res) {
     const auth=await authorize(req,res,['admin','stock']);if(!auth)return
     const {db,user,role}=auth
     if(req.method==='GET') {
+      // Les demandes en cours sont lues à part : au-delà des 100 dernières, « En cours » affichait 1 avec une liste vide.
+      const jobColumns='id,input,expected_sku,product_id,status,created_at,started_at,finished_at,message'
       const [devices,jobs,counts,progress]=await Promise.all([
         db.from('catalog_collectors').select('id,name,created_at,last_seen_at,enabled,revoked_at,expires_at').is('revoked_at',null).order('created_at',{ascending:false}),
-        db.from('catalog_collection_jobs').select('id,input,expected_sku,product_id,status,created_at,started_at,finished_at,message').neq('status','excluded').order('created_at',{ascending:false}).limit(100),
-        db.from('catalog_collection_jobs').select('id',{count:'exact',head:true}).in('status',['queued','running']),
+        db.from('catalog_collection_jobs').select(jobColumns).neq('status','excluded').order('created_at',{ascending:false}).limit(100),
+        db.from('catalog_collection_jobs').select(jobColumns,{count:'exact'}).in('status',['queued','running']).order('created_at',{ascending:false}).limit(50),
         db.rpc('catalog_collection_progress')
       ]);[devices,jobs,counts,progress].forEach(x=>check(x.error))
       const statuses=devices.data.length?await db.from('scalency_settings').select('id,value').in('id',devices.data.map(d=>statusKey(d.id))):{data:[]}
       const health=new Map((statuses.data||[]).map(r=>[r.id,r.value]))
-      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null})),jobs:jobs.data,pending:counts.count,progress:progress.data})
+      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null})),jobs:[...jobs.data,...counts.data.filter(a=>!jobs.data.some(j=>j.id===a.id))],pending:counts.count,progress:progress.data})
     }
     if(role!=='admin')throw new AppError('Seul un administrateur peut piloter la récupération.',403)
     const body=req.body

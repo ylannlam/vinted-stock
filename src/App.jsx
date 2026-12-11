@@ -313,8 +313,10 @@ export default function App() {
         setItems(prev => prev.map(i => data.find(d => d.id === i.id) ?? i))
         setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_A_ENVOYER_LOT)
       }
+      return true
     } catch (err) {
       alert('Erreur : ' + err.message)
+      return false
     }
   }
 
@@ -712,7 +714,8 @@ export default function App() {
           count={lotSelected.size}
           onClose={() => setShowLotPdfModal(false)}
           onConfirm={async file => {
-            await handleCreateLot([...lotSelected], file)
+            // Échec : la sélection et la fenêtre restent, pour réessayer sans tout recocher.
+            if (!await handleCreateLot([...lotSelected], file)) return
             setLotSelected(new Set())
             setShowLotPdfModal(false)
           }}

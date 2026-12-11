@@ -304,7 +304,8 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     remove:async r=>{await post('remove-preparation',{account:active,id:r.id,lot:order||null});afterChange(r,(r.sku||'L’article')+' retiré de la file de '+login+'. Il ne lui sera plus proposé.')},
     replace:async r=>{
       const {replacement}=await post('replace-preparation',{account:active,id:r.id,lot:order||null})
-      afterChange(r,replacement?.assigned?(r.sku+' remplacé par un autre article sur '+login+'.'):(r.sku+' retiré, mais aucun article de remplacement n’a été trouvé dans le catalogue.'))
+      // Dans un lot, le remplaçant arrive dans un lot à part : sans lien, il est introuvable depuis l'ancien.
+      afterChange(r,replacement?.assigned?<>{r.sku+' remplacé par un autre article sur '+login+'.'}{order&&replacement.lot&&<> <a href={preparationLink(active,replacement.lot)}>Ouvrir le remplacement</a></>}</>:(r.sku+' retiré, mais aucun article de remplacement n’a été trouvé dans le catalogue.'))
     },
     move:async(r,to,size)=>{
       const moved=await post('move-preparation',{account:active,id:r.id,to,size})

@@ -88,3 +88,6 @@
 .shop-cart .shop-alert a{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 .shop-cart-row .shop-button{text-align:center}
 @media(max-width:640px){.shop-cart-row{grid-template-columns:48px minmax(0,1fr);gap:10px}.shop-cart-row .shop-mini{width:48px}.shop-cart-row>a{grid-column:2;justify-self:start}}
+/* Téléphone : dès qu'une vente est cochée, le bouton d'impression reste en bas de l'écran. */
+.sale-float{display:none}
+@media(max-width:760px){.sale-float{display:flex;position:fixed;left:10px;right:10px;bottom:10px;z-index:30;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:14px;background:#fffefa;border:1px solid var(--line);box-shadow:0 8px 24px #0f2a2233}.sale-float span{font-size:.85rem;color:var(--muted)}}

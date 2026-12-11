@@ -119,6 +119,8 @@ export default function ScalencyBatchStudio({params,focused=false}){
   const blocked=preparationBlock(health,account)
   const login=profiles.find(a=>a.id===account)
   const reload=useCallback(()=>setRevision(n=>n+1),[])
+  const filling=useRef(false),countsAt=useRef(0),lastTotal=useRef(null)
+  const [sendError,setSendError]=useState('')
   useEffect(()=>{
     setTransfers([])
     if(owner)return watchIntake(owner,setTransfers,reload,setError)
@@ -143,9 +145,15 @@ export default function ScalencyBatchStudio({params,focused=false}){
     let live=true
     if(!health.report&&!health.error)return
     if(!requestedAccount&&loadedProfiles===null&&!profileError&&!health.error)return
-    query('batch-drafts',{account,page,withCounts:'1'}).then(r=>{
+    // Le comptage de tous les comptes coûte une requête : pendant un remplissage (lecture toutes les 4,5 s),
+    // il n'est redemandé qu'une fois par minute ou quand le nombre de brouillons a bougé.
+    const counted=!filling.current||Date.now()-countsAt.current>55000
+    query('batch-drafts',{account,page,...(counted?{withCounts:'1'}:{})}).then(r=>{
       if(!live)return
-      setData(r);setDraftCounts(r.draftCounts??null);setError('')
+      setData(r);setError('')
+      if(counted){countsAt.current=Date.now();setDraftCounts(r.draftCounts??null)}
+      else if(r.total!==lastTotal.current){countsAt.current=0;setRevision(n=>n+1)}
+      lastTotal.current=r.total
       setSelected(prev=>Object.fromEntries(Object.entries(prev).filter(([id,row])=>{
         const current=r.rows.find(x=>x.id===id)
         return !current||current.version===row.version&&stage(current)!=='running'
@@ -171,6 +179,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
     return ()=>{live=false}
   },[account,params.account,params.programmer,params.reprogrammer,login?.id,blocked,revision])
   const inProgress=!!Object.keys(local).length||data?.rows.some(r=>stage(r)==='running')
+  filling.current=!!inProgress
   useEffect(()=>{
     const tick=()=>{if(document.visibilityState==='visible')reload()}
     const timer=setInterval(tick,inProgress?4500:45000)
@@ -276,14 +285,15 @@ export default function ScalencyBatchStudio({params,focused=false}){
   }
   async function submit(entries,windowPlan=null){
     if(blocked||lock.current||!review||!entries.length)return
-    lock.current=true;setSending(true);setError('');setNotice('')
+    lock.current=true;setSending(true);setError('');setSendError('');setNotice('')
     try{
       const result=await act('accept-lot',{account,entries:entries.map(({id,version})=>({id,version})),...(windowPlan?{window:windowPlan}:{})})
       const submitted=new Set(entries.map(row=>row.id))
       setSelected(prev=>Object.fromEntries(Object.entries(prev).filter(([id])=>!submitted.has(id))));setReview(false);setScheduled(false)
       setNotice({lotId:result.id,text:lotAcceptedMessage})
 
-    }catch(e){setError(e.message)}
+    // Le motif reste affiché : la relecture des brouillons qui suit n'efface que les erreurs de lecture.
+    }catch(e){setSendError(e.message)}
     finally{lock.current=false;setSending(false);reload();cadence.refresh()}
   }
   const reviewPanel=useRef(null)
@@ -292,9 +302,10 @@ export default function ScalencyBatchStudio({params,focused=false}){
     disabled={sending||!!quickEdit} onQuick={setQuickEdit} quick={quickEdit===row.id} onSave={saveQuickEdit} duplicates={duplicates[row.id]}/>)
   return <main className="sc-work bs-work"><header className="sc-head"><div><p>{focused?'Préparation':'Stock Vinted / Scalency'}</p><h1>Atelier d’annonces</h1></div><a href={focused?'#alicia/suivi':'#publication'}>Suivi des publications</a></header>
     <fieldset className="bs-account" hidden={review} disabled={sending||!!editor||!health.report}>
-      {!editor&&<PublicationAccountPicker profiles={availableProfiles} loadingProfiles={loadedProfiles===null} draftCounts={draftCounts} account={account} onSelect={choose} health={health} cadence={cadence}/>}
-      {!editor&&!account&&<PostAllAccounts profiles={availableProfiles} health={health} cadence={cadence} lotBase={focused?'#alicia/suivi':'#publication'}
-        onDone={()=>{reload();cadence.refresh()}}/>}
+      {!editor&&<PublicationAccountPicker profiles={availableProfiles} loadingProfiles={loadedProfiles===null} draftCounts={draftCounts} account={account} onSelect={choose} health={health} cadence={cadence}>
+        <PostAllAccounts profiles={availableProfiles} health={health} cadence={cadence} lotBase={focused?'#alicia/suivi':'#publication'}
+          onDone={()=>{reload();cadence.refresh()}}/>
+      </PublicationAccountPicker>}
       {login&&<ScalencyQuickAccount fixed readOnly={focused} accounts={availableProfiles} health={health} account={account} onSaved={updateProfile}/>}
     </fieldset>
     {profileError&&<p role="alert" className="sc-error">{profileError} <button onClick={()=>retryProfiles(n=>n+1)}>Recharger les comptes</button></p>}
@@ -304,6 +315,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
     {!review&&!focused&&quota&&!editor&&<CadenceSettings key={'cadence-'+account} row={quota} blocked={blocked} onSaved={cadence.applySaved}/>}
     {!review&&account&&login&&<PhotoAccountPanel key={'photos-'+account} account={account} login={login.login}/>}
     {error&&<p role="alert" className="sc-error">{error} <button onClick={reload}>Réessayer</button></p>}
+    {sendError&&<p role="alert" className="sc-error">Lot non envoyé : {sendError} <button onClick={()=>setSendError('')}>Fermer</button></p>}
     {typeof notice==='string'&&notice&&<p className="bs-notice" role="status">{notice}</p>}
     {notice?.lotId&&<p className="bs-notice" role="status">{notice.text} · <a href={(focused?'#alicia/suivi':'#publication')+'?lot='+notice.lotId}>Suivre le lot</a> · <a href={scalencyQueueUrl} target="_blank" rel="noreferrer">Voir la file API Scalency</a></p>}
     {preparation&&<p className={'bs-preparation-note '+preparation.tone} role={preparation.tone==='error'?'alert':'status'} aria-atomic="true">
@@ -359,6 +371,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
             <span className={'bs-badge '+state}>{state==='running'&&row.batch?.catalog_pending?'Vérification de la catégorie…':labels[state]}</span>
             {state==='catalog'&&<p className="bs-meta">{row.batch.catalog_issue||'Le titre et la description sont enregistrés.'}</p>}
             {state==='ready'&&row.batch?.title_error&&<p className="bs-problem">{row.batch.title_error}</p>}
+            {row.returned&&state!=='running'&&<p className="bs-problem">Dernier retour · {row.returned}</p>}
             {state==='catalog'&&issues&&<p className="bs-problem">Champs à vérifier · {issues}</p>}
             {(state==='review'||state==='error')&&<p className="bs-problem">{failure||issues||'Remplissage interrompu, tu peux le relancer.'}</p>}
             </div><div className="bs-row-tools"><button disabled={state==='running'} className="bs-link" onClick={()=>edit(row.id)}>Modifier</button>

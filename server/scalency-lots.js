@@ -133,7 +133,13 @@ export async function consumeLotTicket(db,{id,ticket,fromConfirmation=false},pre
     .eq('id',id).eq('token',ticket).eq('status','dispatched').gt('lease_until',new Date().toISOString())
     .select('draft_id,reviewed_version,lot_id,attempts,scheduled_for,window_end').maybeSingle())
   if(!entry)return false
-  const schedule=entry.scheduled_for&&(fromConfirmation||Date.parse(entry.scheduled_for)>Date.now())?entry.scheduled_for:null
+  // Heure dépassée de peu alors que le créneau choisi est encore ouvert (« Ce soir » : premier départ à la minute
+  // suivante) : l'annonce part tout de suite au lieu de revenir en brouillon. Créneau fini : refus, comme avant.
+  // Même chose à moins de 90 s de l'heure : elle passerait pendant la vérification de la fiche.
+  const due=entry.scheduled_for&&Date.parse(entry.scheduled_for)<=Date.now()
+  const soon=entry.scheduled_for&&Date.parse(entry.scheduled_for)<=Date.now()+90000
+  const windowOpen=entry.window_end&&Date.parse(entry.window_end)>Date.now()
+  const schedule=entry.scheduled_for&&!(soon&&windowOpen)&&(fromConfirmation||!due)?entry.scheduled_for:null
   function checkWindow(){
     if(entry.window_end&&Date.parse(entry.window_end)<=Date.now())
       throw new ScalencyError('Créneau terminé. Choisis un nouveau créneau pour ce brouillon.')

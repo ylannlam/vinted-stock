@@ -1,3 +1,4 @@
+import {useEffect, useRef} from 'react'
 import {
   TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED,
   TAB_CATALOG, TAB_BUDGET, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS, TAB_ALICIA,
@@ -35,8 +36,14 @@ export default function CategoryTabs({ active, onChange, items = [], commandes =
     [TAB_PARCELS, 'Colis et retours', null],
   ]
 
+  // Sur téléphone le menu défile sur une ligne : l'onglet ouvert reste visible.
+  const row = useRef(null)
+  useEffect(() => {
+    const current = row.current?.querySelector('[aria-current="page"]')
+    if (current && row.current.scrollWidth > row.current.clientWidth) row.current.scrollLeft = current.offsetLeft - (row.current.clientWidth - current.offsetWidth) / 2
+  }, [active])
   return <div className="workspace-navigation sticky top-14 z-20">
-    <nav aria-label="Navigation principale" className="workspace-nav-row">
+    <nav ref={row} aria-label="Navigation principale" className="workspace-nav-row">
       {sections.filter(([, , role]) => !role || role.split('|').includes(userRole)).map(([id, label]) => {
         const selected = id === active || (id === TAB_TOUT && inStock)
         return <button key={id} type="button" aria-current={selected ? 'page' : undefined}

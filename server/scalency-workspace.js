@@ -1,6 +1,7 @@
 import {privateGeminiAvailable,refreshPrivateGeminiTitle,writePrivateGemini} from './listing-gemini-free.js'
 import {saveOrderPage} from './scalency-order-store.js'
 import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
+import {sizeFromLabel} from '../src/lib/soldSize.js'
 import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
 import {readAccountHealth,requireWorkspaceAccount,confirmAccountWorks} from './scalency-account-health.js'
 import {isId} from './dotb.js'
@@ -146,7 +147,7 @@ async function orderDetails(db,id,account){
     const line=entries.find(e=>e.line_id===String(item.id))
     const saved=local.find(e=>e.line_id===String(item.id)),old=oldLines.find(e=>e.id===line?.archive_line)
     const ad=line?.listing&&line.account_id?checked(await db.from('scalency_inventory').select('size,emplacement').eq('remote_id',line.listing).eq('account',line.account_id).maybeSingle()):null
-    return {...item,location:ad?.emplacement||old?.location||item.location,size:ad?.size||line?.size_text,sku:item.sku||line?.sku,notes:saved?.notes??old?.notes,actual_cost:saved?saved.actual_cost:old?.actual_cost,fees:saved?.fees_amount??old?.fees_amount,refund:saved?.refund_amount??old?.refund_amount,confirmed:saved?saved.finance_confirmed:old?.finance_confirmed}
+    return {...item,location:ad?.emplacement||old?.location||item.location,size:sizeFromLabel(item.size)||ad?.size||line?.size_text,sku:item.sku||line?.sku,notes:saved?.notes??old?.notes,actual_cost:saved?saved.actual_cost:old?.actual_cost,fees:saved?.fees_amount??old?.fees_amount,refund:saved?.refund_amount??old?.refund_amount,confirmed:saved?saved.finance_confirmed:old?.finance_confirmed}
   }))
   return {...order,items}
 }
@@ -463,7 +464,8 @@ export async function scalencyHandler(req,res,{db,user,role}){
       const {payload,...draft}=saved
       return res.json({...draft,batch:payload?.batch||null})
     }
-    const row={fields,photos,updated_at:now()}
+    // Une fiche corrigée n'affiche plus le motif de son dernier retour de lot.
+    const row={fields,photos,updated_at:now(),message:null}
     const previous=b.version==null?null:await getDraft(db,user,id)
     const relink=Object.hasOwn(b,'piece')||Object.hasOwn(b,'product')
     const refreshMeasures=fields.description&&(

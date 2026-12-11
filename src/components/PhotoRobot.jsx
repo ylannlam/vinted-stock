@@ -46,15 +46,21 @@ function trackingPrompt(row,resources,count){
     '\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'
 }
 
+// Coupure pendant la lecture de la fiche, avant tout chat : la robe pourra repartir seule un peu plus tard.
+async function early(read,signal){
+  try{return await read()}
+  // Un arrêt demandé par l'utilisateur n'est pas une coupure : la robe ne repart pas toute seule.
+  catch(e){if(!signal.aborted&&(e.transient||/indisponible/i.test(e.message||'')))e.beforeChat=true;throw e}
+}
 async function submit(row,mode,api,signal,update,extension,tabLimit) {
-  const detail=await api.getTask(row.id)
+  const detail=await early(()=>api.getTask(row.id),signal)
   signal.throwIfAborted()
   sameTask(row,detail)
   if(detail.rule_reason)return {state:'blocked',text:detail.rule_warning||'Cette attribution a changé.'}
   const cost=detail.recorded_purchase_price
   const confirmed='Taille '+row.size_label+(Number.isFinite(cost)?' · '+cost.toLocaleString('fr-FR',{style:'currency',currency:'EUR'}):'')
   update({state:'running',text:confirmed+' · préparation du chat…'})
-  const resources=await api.getResources(row.id)
+  const resources=await early(()=>api.getResources(row.id),signal)
   signal.throwIfAborted()
   const photos=mergeGalleryPhotos([detail.product.photo_url],detail.product.photos)
   // The automatic deposit needs the listing's account and product, and the number of views to import.
@@ -188,7 +194,8 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     return ()=>{live.current=false;controller.current?.abort()}
   },[])
   useEffect(()=>{
-    if(!connected||needsUpdate||ids==='[]') return
+    // Compte ouvert vide mais robes en attente ailleurs : l'extension doit quand même répondre, sinon la chaîne ne démarre pas.
+    if(!connected||needsUpdate||ids==='[]'&&!allCount) return
     let current=true,timer
     async function refresh() {
       try {
@@ -199,7 +206,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     }
     refresh()
     return ()=>{current=false;clearTimeout(timer)}
-  },[connected,needsUpdate,request,ids])
+  },[connected,needsUpdate,request,ids,!!allCount])
   const reported=useRef(new Set())
   useEffect(()=>{
     const ids=Object.keys(status).filter(id=>status[id]?.state==='generated'&&!reported.current.has(id))
@@ -272,7 +279,10 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
         let result
         const update=value=>{if(live.current)setLocal(old=>({...old,[row.id]:value}))}
         try {result=await submit(row,mode,api,signal,update,extension,tabLimit)}
-        catch(e){result=e.name==='AbortError'?{state:'cancelled',text:'Attente arrêtée'}:{state:'error',text:e.message||'Transfert interrompu.'}}
+        catch(e){
+          result=e.name==='AbortError'?{state:'cancelled',text:'Attente arrêtée'}:{state:'error',text:e.message||'Transfert interrompu.'}
+          if(e.beforeChat){const id=row.id;setTimeout(()=>chainTried.delete(id),90000)}
+        }
         update(result)
       }
     }))

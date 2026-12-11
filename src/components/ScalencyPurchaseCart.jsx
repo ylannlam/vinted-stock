@@ -36,6 +36,8 @@ export default function ScalencyPurchaseCart({sales,params={}}){
   const available=useMemo(()=>stockError?[]:stock?.filter(p=>!p.sale&&p.physical.status==='en_stock'&&!p.return_stage&&!returnInfo(p,today).due)||[],[stock,stockError,today])
   // Same after a failed read: an old assignment must not hide a sale that may need buying again.
   const outstanding=useMemo(()=>uncoveredSales(sales,stockError?[]:stock||[]),[sales,stock,stockError])
+  // Avant la première lecture du stock, les quantités à acheter sont encore fausses : pas de copie.
+  const checking=stock===null&&!stockError
   const day=chosen||today
   const cart=useMemo(()=>scalencyPurchaseCart(outstanding,day,{only}),[outstanding,day,only])
   const plan=useMemo(()=>cartStock(cart.groups,available),[cart,available])
@@ -59,7 +61,7 @@ export default function ScalencyPurchaseCart({sales,params={}}){
     {params.maj==='sku'&&<p className="shop-alert" role="status">SKU enregistré sur Scalency. Le panier se met à jour à la prochaine synchronisation des ventes.</p>}
     {stockError&&<p className="shop-alert" role="status">Stock physique indisponible. Vérifie les pièces disponibles avant de commander.</p>}
     {cart.groups.length>0?<><div className="shop-selectbar"><strong>{cart.units} article{cart.units>1?'s':''} · {cart.orders} vente{cart.orders>1?'s':''}{cart.late?' dont '+cart.late+' en retard':''}</strong>
-      <button className="shop-button" onClick={copy}>Copier la liste</button><span role="status">{feedback}</span></div>
+      <button className="shop-button" disabled={checking} onClick={copy}>{checking?'Vérification du stock…':'Copier la liste'}</button><span role="status">{feedback}</span></div>
       {cart.groups.map(g=>{const s=plan.get(g.key),mine=params.article===g.key,link=g.product||g.search
         return <article key={g.key} ref={mine?focus:undefined} className="shop-cart-row" style={mine?{outline:'2px solid #2563eb',outlineOffset:2}:undefined}><div className="shop-mini"><ShopCover src={g.photo} title={g.title} small/></div>
         <div><strong>{g.title}</strong>{g.late&&<span className="shop-badge"> En retard ({dayLabel(g.since)})</span>}<p>{[g.size?'Taille '+g.size:'Taille à vérifier',g.color,'Quantité '+g.quantity].filter(Boolean).join(' · ')}</p>

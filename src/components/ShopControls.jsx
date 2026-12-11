@@ -31,8 +31,8 @@ export function PageBar({page,setPage,total,size}){
   if(pages<2)return null
   return <nav className="shop-pages" aria-label="Pages des résultats"><button disabled={!page} onClick={()=>setPage(page-1)}>Précédent</button><span>{page+1} / {pages}</span><button disabled={page+1>=pages} onClick={()=>setPage(page+1)}>Suivant</button></nav>
 }
-export function useShopSelection(){
-  const [keys,setKeys]=useState(()=>new Set())
+export function useShopSelection(initial){
+  const [keys,setKeys]=useState(()=>new Set(initial||[]))
   function toggle(id){setKeys(before=>{const next=new Set(before);if(next.has(id))next.delete(id);else next.add(id);return next})}
   function togglePage(ids){setKeys(before=>{const next=new Set(before),remove=ids.every(id=>before.has(id));for(const id of ids){if(remove)next.delete(id);else next.add(id)}return next})}
   return {keys,toggle,togglePage,clear:()=>setKeys(new Set())}

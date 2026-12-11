@@ -20,12 +20,12 @@ export function planAllAccounts({accounts=[],cadence=[],ready={},duplicates={},e
   const byAccount=new Map(cadence.map(row=>[row.account,row]))
   return accounts.map(a=>{
     const rows=ready[a.id]||[],doubles=duplicates[a.id]||{},seen=new Set()
+    // La variante est notée vue avant le contrôle : la copie d'une fiche signalée en doublon ne part pas à sa place.
     const free=rows.filter(r=>{
-      if((doubles[r.id]||[]).length)return false
       const key=variantOf(r)
       if(key&&seen.has(key))return false
       if(key)seen.add(key)
-      return true
+      return !(doubles[r.id]||[]).length
     })
     const block=blockOf(a.id)||(errors[a.id]?'Lecture impossible : '+errors[a.id]:''),row=byAccount.get(a.id)
     const remaining=Number.isInteger(row?.remaining)?Math.max(0,row.remaining):0

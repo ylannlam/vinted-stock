@@ -36,7 +36,9 @@ export function checkBatchSubmission(row,account){
 }
 export async function batchDrafts(db,user,q){
   const page=Math.max(0,parseInt(q.page,10)||0),readyOnly=q.ready==='1'&&!!q.account,pageSize=readyOnly?100:36
-  let read=db.from('listing_drafts').select('id,version,fields,photos,batch:payload->batch,updated_at',{count:'exact'}).eq('owner_id',user.id).eq('state','draft')
+  // summary=1 (« Poster tous les comptes ») : seuls l'identifiant, le SKU et la taille servent, les couvertures ne sont pas résolues.
+  const summary=readyOnly&&q.summary==='1'
+  let read=db.from('listing_drafts').select('id,version,fields,photos,batch:payload->batch,updated_at,message',{count:'exact'}).eq('owner_id',user.id).eq('state','draft')
   if(q.account)read=read.eq('fields->>account_id',remoteId(q.account))
   // Reprogrammation depuis le suivi des lots : une seule fiche, avec les mêmes contrôles « prête ».
   if(q.draft!=null){if(!readyOnly||!isId(q.draft))throw new ScalencyError('Brouillon invalide.');read=read.eq('id',q.draft)}
@@ -47,7 +49,7 @@ export async function batchDrafts(db,user,q){
     q.withCounts==='1'?db.rpc('scalency_draft_counts',{p_owner:user.id}):null
   ])
   const drafts=checked(result)
-  const covers=await listingCovers(db,user.id,drafts.map(d=>d.photos?.[0]?.path))
-  return {...(counts?{draftCounts:counts.error?null:counts.data}:{}),rows:drafts.map(d=>({id:d.id,version:d.version,fields:d.batch?.status==='ready'?withBioCondition(d.fields):d.fields,updated_at:d.updated_at,
+  const covers=summary?new Map():await listingCovers(db,user.id,drafts.map(d=>d.photos?.[0]?.path))
+  return {...(counts?{draftCounts:counts.error?null:counts.data}:{}),rows:drafts.map(d=>({id:d.id,version:d.version,returned:d.message||null,fields:d.batch?.status==='ready'?withBioCondition(d.fields):d.fields,updated_at:d.updated_at,
     photo: covers.get(d.photos?.[0]?.path)?.preview||covers.get(d.photos?.[0]?.path)?.original||null,count:d.photos?.length||0,batch:d.batch?.status==='ready'?{...d.batch,condition:vintedCondition}:d.batch||null})),page,pageSize,total:result.count}
 }

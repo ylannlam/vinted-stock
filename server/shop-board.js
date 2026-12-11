@@ -89,7 +89,9 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
   const listingUrls=new Map(inventory.map(r=>[identity(login(r.account||r.payload.account_id),r.remote_id||r.payload.id),r.payload.supplier_link]))
   const sales=[...recent.values()].map(r=>{
     const account=login(r.account)
-    const lines=(r.items||[]).map(i=>{
+    // Scalency répète parfois la même ligne dans une commande : une seule robe à préparer et à acheter.
+    const seen=new Set(),unique=(r.items||[]).filter(i=>i.id==null||!seen.has(String(i.id))&&seen.add(String(i.id)))
+    const lines=unique.map(i=>{
       const k=identity(account,r.id,i.id),ref=exactLines.get(k)
       const ad=listings.get(identity(account,i.vinted_id||ref?.listing))
       const sku=saleSku(account,i.id,i.vinted_id||ref?.listing)||i.sku||manualLines.get(k)||soldLines.get(k)||ref?.sku||i.product_sku||ad?.sku

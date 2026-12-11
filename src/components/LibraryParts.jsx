@@ -11,11 +11,13 @@ const field='rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm'
 const euros=v=>`${Number(v).toLocaleString('fr-FR',{maximumFractionDigits:2})} €`
 
 export function CategoryChips({value,onChange,counts}) {
-  const used=CATEGORIES.filter(([k])=>counts[k])
-  if(used.length<2)return null
+  // Une catégorie choisie reste visible (avec « Toutes ») même si la recherche ne trouve rien dedans :
+  // sinon le filtre continue d'agir sans qu'on puisse l'enlever.
+  const used=CATEGORIES.filter(([k])=>counts[k]||k===value)
+  if(used.length<2&&value==='all')return null
   return <div className="library-chips" role="group" aria-label="Catégories">
     <button aria-pressed={value==='all'} onClick={()=>onChange('all')}>Toutes <span>{Object.values(counts).reduce((a,b)=>a+b,0)}</span></button>
-    {used.map(([k,label])=><button key={k} aria-pressed={value===k} onClick={()=>onChange(k)}>{label} <span>{counts[k]}</span></button>)}
+    {used.map(([k,label])=><button key={k} aria-pressed={value===k} onClick={()=>onChange(k)}>{label} <span>{counts[k]||0}</span></button>)}
   </div>
 }
 

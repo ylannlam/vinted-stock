@@ -13,7 +13,8 @@ export async function authenticatedFetch(url, options = {}) {
   const send=async()=>{
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000)
     try{return await fetch(url,{...options,headers,signal:options.signal||controller.signal})}
-    catch(error){throw new Error(error.name==='AbortError'?'Le serveur met trop de temps à répondre. Tes données sont conservées ; réessaie.':'Connexion interrompue. Vérifie ta connexion puis réessaie.')}
+    // transient : coupure ou délai dépassé, la même demande peut réussir un peu plus tard.
+    catch(error){throw Object.assign(new Error(error.name==='AbortError'?'Le serveur met trop de temps à répondre. Tes données sont conservées ; réessaie.':'Connexion interrompue. Vérifie ta connexion puis réessaie.'),{transient:true})}
     finally{clearTimeout(timer)}
   }
   if(method==='GET'&&!options.signal)return reads.read(JSON.stringify([url,headers]),send)

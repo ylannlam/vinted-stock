@@ -9,6 +9,11 @@ export default function useShopBoard(salesOnly=false){
   const generation=useRef(0),working=useRef(false)
   const refresh=useCallback(async(force=false)=>{
     if(working.current)return
+    // Retour sur l'onglet ou sur l'écran dans la minute : le tableau en mémoire est encore frais, aucune relecture.
+    if(!force){
+      const cached=readViewCache(query,'shop-board'),age=cached?Date.now()-Date.parse(salesOnly?cached.salesCheckedAt:cached.checkedAt):NaN
+      if(age>=0&&age<interval){setBoard(old=>old||cached);return}
+    }
     working.current=true
     const ticket=generation.current,epoch=viewCacheEpoch(),live=()=>generation.current===ticket&&epoch===viewCacheEpoch()
     let loaded=false

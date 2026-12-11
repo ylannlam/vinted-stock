@@ -6,6 +6,8 @@ import PublicationLots from './PublicationLots'
 import PublicationPlanning from './PublicationPlanning'
 import MovePublications,{moveSelectionIssue} from './MovePublications'
 import DailyPublicationCount from './DailyPublicationCount'
+import PostAllAccounts from './PostAllAccounts'
+import {useCadence} from './PublicationCadence'
 import {isPublicationProfile,useAccountHealth} from './ScalencyAccountHealth'
 import './PublicationTracker.css'
 
@@ -64,6 +66,11 @@ function Listing({row,login,selected,onSelect,onAction,disabled}){
   </article>
 }
 
+// Planning, tous comptes : un seul bouton met en file les fiches prêtes de chaque compte.
+function PostAll({profiles,health,disabled,onDone}){
+  const cadence=useCadence()
+  return <PostAllAccounts profiles={profiles} health={health} cadence={cadence} disabled={disabled} buttonClass="pub-primary" onDone={()=>{cadence.refresh();onDone()}}/>
+}
 export default function PublicationTracker({params}){
   const tab=params.lot?'lots':tabs.some(([key])=>key===params.tab&&key!=='planning')?params.tab:params.job||params.draft||params.stage?'queue':'planning'
   const account=params.account||'',job=params.job||'',draft=params.draft||''
@@ -111,7 +118,7 @@ export default function PublicationTracker({params}){
   }
   async function apply(){
     if(lock.current||!choice)return
-    lock.current=true;setBusy(true);const results=[]
+    lock.current=true;setBusy(true);const results=[],failed=new Set()
     try{
       if(choice.action==='launch'){
         const groups=new Map()
@@ -122,14 +129,15 @@ export default function PublicationTracker({params}){
             const lot=await act('accept-lot',{account:acct,entries:rs.map(({id,version})=>({id,version}))})
             href='#publication?lot='+lot.id
             results.push({ok:true,text:'Transmission automatique à Scalency en cours.',href})
-          }catch(e){results.push({ok:false,text:(logins.get(acct)||acct)+' · '+e.message,href})}
+          }catch(e){results.push({ok:false,text:(logins.get(acct)||acct)+' · '+e.message,href});for(const r of rs)failed.add(keyOf(r))}
         }
       }else for(const row of choice.rows){
         const operation=choice.action==='cancel'&&row.kind==='draft'?'stop-local':choice.action
         try{const r=await act('manage-publication',{operation,id:row.id,version:row.version,account:row.account});results.push({ok:true,text:titleOf(row)+' · '+r.message})}
-        catch(e){results.push({ok:false,text:titleOf(row)+' · '+e.message})}
+        catch(e){results.push({ok:false,text:titleOf(row)+' · '+e.message});failed.add(keyOf(row))}
       }
-      setReceipt(results);setSelection({});setChoice(null);setRevision(n=>n+1)
+      // Les annonces en échec restent cochées : pas besoin de les retrouver une à une pour réessayer.
+      setReceipt(results);setSelection(old=>Object.fromEntries(Object.entries(old).filter(([k,on])=>on&&failed.has(k))));setChoice(null);setRevision(n=>n+1)
     }finally{lock.current=false;setBusy(false)}
   }
   const allSelected=eligible.length>0&&picked.length===eligible.length
@@ -137,7 +145,7 @@ export default function PublicationTracker({params}){
   const groupFor=a=>picked.filter(r=>r.actions.includes(a)||(a==='cancel'&&r.actions.includes('stop-local')))
   const pageCount=Math.ceil((data?.draftTotal||0)/(data?.pageSize||20))
   return <main className="sc-work pt-work pub-console">
-    <header className="pub-header"><div><h1>Publications</h1><p>Suivi des annonces sur Stock Vinted et Scalency</p></div><a className="pub-primary" href="#annonces?nouvelle=1">+ Nouvelle annonce</a></header>
+    <header className="pub-header"><div><h1>Publications</h1><p>Suivi des annonces sur Stock Vinted et Scalency</p></div><a className="pub-primary" href={'#annonces?nouvelle=1'+(account?'&account='+encodeURIComponent(account):'')}>+ Nouvelle annonce</a></header>
     {tab!=='planning'&&<DailyPublicationCount/>}
     <nav className="pub-tabs" aria-label="Étapes de publication">{tabs.map(([value,label])=><a key={value} aria-current={!job&&tab===value?'page':undefined} href={pageLink(value,account)}>{label}</a>)}</nav>
     <div className="pub-filters">{!job&&!draft&&tab!=='lots'&&tab!=='planning'&&<label>Rechercher<input type="search" placeholder="Titre ou SKU" maxLength={120} value={input} onChange={e=>{setInput(e.target.value);setSelection({})}}/></label>}
@@ -150,7 +158,9 @@ export default function PublicationTracker({params}){
         }
         window.location.hash=url
       }}><option value="">{directoryReady?'Tous les comptes':directory.error?'Comptes indisponibles':'Chargement des comptes…'}</option>{linkedAccounts.map(a=><option key={a.id} value={a.id}>{a.login}</option>)}</select></label>}
-      <button disabled={loading||busy} onClick={()=>{setRevision(n=>n+1);if(showAccountFilter)directory.refresh()}}>{loading?'Actualisation…':'Actualiser'}</button></div>
+      <button disabled={loading||busy} onClick={()=>{setRevision(n=>n+1);if(showAccountFilter)directory.refresh()}}>{loading?'Actualisation…':'Actualiser'}</button>
+      {/* Reste monté pendant un envoi : une lecture des comptes en échec ne doit pas fermer le bilan en cours. */}
+      {tab==='planning'&&!account&&<PostAll profiles={linkedAccounts} health={directory} disabled={!directoryReady} onDone={()=>setRevision(n=>n+1)}/>}</div>
     {tab==='queue'&&!job&&!draft&&<nav className="pub-stages" aria-label="Étape d’envoi">{[['','Toutes'],['local','À transmettre'],['site','Envoyées par Stock Vinted'],['scalency','Toute la file Scalency']].map(([key,label])=><a key={key} aria-current={key===stage?'page':undefined} href={pageLink(tab,account,key)}>{label}</a>)}</nav>}
     {showAccountFilter&&directory.error&&<p className="sc-error" role="alert">La liste des comptes reliés à Scalency est indisponible. Clique sur Actualiser pour réessayer.</p>}
     {error&&<p className="sc-error" role="alert">{error}</p>}

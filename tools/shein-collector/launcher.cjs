@@ -90,15 +90,27 @@ async function stage(root,m){
     const marker=path.join(updates,'active-'+randomUUID()+'.tmp')
     await fs.writeFile(marker,m.version)
     await fs.rename(marker,path.join(updates,'active'))
-    const nextLauncher=path.join(updates,'launcher-'+randomUUID()+'.tmp')
-    try{
-      await fs.copyFile(path.join(dest,'launcher.cjs'),nextLauncher)
-      await fs.rename(nextLauncher,path.join(root,'launcher.cjs'))
-    }catch{await fs.rm(nextLauncher,{force:true}).catch(()=>{})}
+    await syncLauncher(dest,root)
     return dest
   }finally{
     const resolved=path.resolve(temp)
     if(path.dirname(resolved)===path.resolve(updates)&&path.basename(resolved).startsWith('stage-'))await fs.rm(resolved,{recursive:true,force:true})
+  }
+}
+// Le lanceur suit la version active. Si Windows refuse la copie, elle est retentée à chaque démarrage
+// (avant : l'erreur était avalée et le lanceur restait ancien sans rien dire).
+async function syncLauncher(from,root){
+  const next=path.join(root,'.updates','launcher-'+randomUUID()+'.tmp')
+  try{
+    const [wanted,current]=await Promise.all([fs.readFile(path.join(from,'launcher.cjs')),fs.readFile(path.join(root,'launcher.cjs')).catch(()=>null)])
+    if(current&&wanted.equals(current))return true
+    await fs.writeFile(next,wanted)
+    await fs.rename(next,path.join(root,'launcher.cjs'))
+    return true
+  }catch{
+    await fs.rm(next,{force:true}).catch(()=>{})
+    console.log('Lanceur du robot non remplacé pour l’instant. Nouvel essai au prochain démarrage.')
+    return false
   }
 }
 async function main(){
@@ -110,7 +122,7 @@ async function main(){
     const active=(await fs.readFile(path.join(root,'.updates','active'),'utf8').catch(()=>'' )).trim()
     if(versionPattern.test(active)&&compare(active,base)>0){
       const cached=path.join(root,'.updates',active)
-      if(await fs.stat(path.join(cached,'collector.mjs')).then(f=>f.isFile(),()=>false)){dir=cached;version=active}
+      if(await fs.stat(path.join(cached,'collector.mjs')).then(f=>f.isFile(),()=>false)){dir=cached;version=active;await syncLauncher(cached,root)}
     }
     try{
       const m=await release()
