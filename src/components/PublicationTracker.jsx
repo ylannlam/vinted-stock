@@ -2,6 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import {act,query} from '../lib/scalency'
 import {scalencyQueueUrl} from '../lib/lotTransfer'
 import {publicationDate,publicationProgress} from '../lib/publicationTracking'
+import {parisDay} from '../lib/publications'
+import {launchPlan,launchTitle} from '../lib/batchSelection'
 import PublicationLots from './PublicationLots'
 import PublicationPlanning from './PublicationPlanning'
 import MovePublications,{moveSelectionIssue} from './MovePublications'
@@ -42,10 +44,11 @@ function pageLink(tab,account,stage=''){
 function Confirm({choice,onClose,onApply,busy}){
   const dialog=useRef(null)
   useEffect(()=>{dialog.current?.showModal()},[])
-  const action=operations[choice.action],n=choice.rows.length
+  const action=operations[choice.action],n=choice.rows.length,kept=choice.kept?.length||0
   return <dialog className="pub-dialog" ref={dialog} aria-labelledby="pub-confirm" onCancel={e=>{if(busy)e.preventDefault();else onClose()}}>
-    <h2 id="pub-confirm">{action.plural&&n>1?action.plural:action.label} · {n} annonce{n>1?'s':''}</h2>
-    <p>{action.description}</p><ul>{choice.rows.map(r=><li key={keyOf(r)}>{titleOf(r)}{r.size&&' · '+r.size}</li>)}</ul>
+    <h2 id="pub-confirm">{choice.action==='launch'?launchTitle(n,kept):<>{action.plural&&n>1?action.plural:action.label} · {n} annonce{n>1?'s':''}</>}</h2>
+    <p>{action.description}</p>
+    {kept>0&&<p role="status">Le plafond du jour ne laisse partir que {n===1?'cette annonce':'ces '+n+' annonces'}. {kept===1?'L’autre reste':'Les '+kept+' autres restent'} en brouillon, toujours cochée{kept>1?'s':''}.</p>}<ul>{choice.rows.map(r=><li key={keyOf(r)}>{titleOf(r)}{r.size&&' · '+r.size}</li>)}</ul>
     <footer><button autoFocus disabled={busy} onClick={onClose}>Revenir</button><button className={choice.action==='launch'?'pub-primary':'pub-danger'} disabled={busy} onClick={onApply}>{busy?'Traitement…':'Confirmer'}</button></footer>
   </dialog>
 }
@@ -111,11 +114,25 @@ export default function PublicationTracker({params}){
   const rows=[...(data?.drafts||[]),...(data?.jobs||[])],eligible=rows.filter(r=>r.actions.length)
   const picked=eligible.filter(r=>selection[keyOf(r)])
   function toggle(row){setSelection(old=>({...old,[keyOf(row)]:!old[keyOf(row)]}))}
-  function ask(action,items){
+  async function ask(action,items){
     if(!items.length)return
     const issue=action==='move'&&moveSelectionIssue(items)
     if(issue){setReceipt([{ok:false,text:issue}]);return}
-    setChoice({action,rows:items})
+    if(action!=='launch'){setChoice({action,rows:items});return}
+    // Mettre en file : les places du jour sont lues avant la confirmation. Le serveur refuse un lot entier dès qu'il
+    // dépasse le plafond ; on ne propose donc que les annonces qui tiennent, les autres restent cochées.
+    if(lock.current)return
+    lock.current=true;setBusy(true)
+    try{
+      const places=new Map()
+      await Promise.all([...new Set(items.map(r=>r.account))].map(async acct=>{
+        try{places.set(acct,(await query('lot-capacity',{account:acct,day:parisDay()})).remaining)}
+        catch{/* Plafond illisible : le serveur tranchera à l'envoi. */}
+      }))
+      const plan=launchPlan(items,places)
+      if(plan.send.length)setChoice({action,rows:plan.send,kept:plan.keep})
+      else setReceipt([{ok:false,text:'Plus de place aujourd’hui sur '+[...new Set(items.map(r=>logins.get(r.account)||r.account))].join(', ')+' : aucune annonce ne part. La sélection est conservée.'}])
+    }finally{lock.current=false;setBusy(false)}
   }
   async function apply(){
     if(lock.current||!choice)return
@@ -138,7 +155,10 @@ export default function PublicationTracker({params}){
         catch(e){results.push({ok:false,text:titleOf(row)+' · '+e.message});failed.add(keyOf(row))}
       }
       // Les annonces en échec restent cochées : pas besoin de les retrouver une à une pour réessayer.
-      setReceipt(results);setSelection(old=>Object.fromEntries(Object.entries(old).filter(([k,on])=>on&&failed.has(k))));setChoice(null);setRevision(n=>n+1)
+      // Celles gardées faute de place aussi : elles partiront à la prochaine place libre.
+      const held=new Set((choice.kept||[]).map(keyOf))
+      if(held.size)results.push({ok:true,text:held.size+(held.size>1?' annonces gardées en brouillon, toujours cochées':' annonce gardée en brouillon, toujours cochée')+' : plafond du jour atteint.'})
+      setReceipt(results);setSelection(old=>Object.fromEntries(Object.entries(old).filter(([k,on])=>on&&(failed.has(k)||held.has(k)))));setChoice(null);setRevision(n=>n+1)
     }finally{lock.current=false;setBusy(false)}
   }
   const allSelected=eligible.length>0&&picked.length===eligible.length

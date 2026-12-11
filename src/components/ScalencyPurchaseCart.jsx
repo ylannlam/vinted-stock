@@ -23,10 +23,11 @@ export default function ScalencyPurchaseCart({sales,params={}}){
     document.addEventListener('visibilitychange',update)
     return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',update)}
   },[])
-  const [stock,setStock]=useState(null),[stockError,setStockError]=useState(false)
+  // transit : achats SHEIN payés et liés à une vente, pas encore réceptionnés (null = lecture impossible côté serveur).
+  const [stock,setStock]=useState(null),[transit,setTransit]=useState([]),[stockError,setStockError]=useState(false)
   useEffect(()=>{
     let live=true,latest=0
-    const refresh=async()=>{const id=++latest;try{const r=await logisticsRequest({view:'stock'},null,new AbortController().signal);if(live&&id===latest){setStock(r.pieces);setStockError(false)}}
+    const refresh=async()=>{const id=++latest;try{const r=await logisticsRequest({view:'stock'},null,new AbortController().signal);if(live&&id===latest){setStock(r.pieces);setTransit(r.transit);setStockError(false)}}
       catch{if(live&&id===latest)setStockError(true)}}
     refresh()
     window.addEventListener('focus',refresh);const timer=setInterval(()=>{if(document.visibilityState==='visible')refresh()},60000)
@@ -35,11 +36,14 @@ export default function ScalencyPurchaseCart({sales,params={}}){
   // After a failed read, the old stock is not deducted: a piece may have been used elsewhere meanwhile.
   const available=useMemo(()=>stockError?[]:stock?.filter(p=>!p.sale&&p.physical.status==='en_stock'&&!p.return_stage&&!returnInfo(p,today).due)||[],[stock,stockError,today])
   // Same after a failed read: an old assignment must not hide a sale that may need buying again.
-  const outstanding=useMemo(()=>uncoveredSales(sales,stockError?[]:stock||[]),[sales,stock,stockError])
+  const received=useMemo(()=>uncoveredSales(sales,stockError?[]:stock||[]),[sales,stock,stockError])
+  // Une robe déjà payée chez SHEIN pour cette vente et encore en transit ne se rachète pas.
+  const outstanding=useMemo(()=>stockError||!transit?.length?received:uncoveredSales(sales,stock||[],transit),[sales,stock,transit,stockError,received])
   // Avant la première lecture du stock, les quantités à acheter sont encore fausses : pas de copie.
   const checking=stock===null&&!stockError
   const day=chosen||today
   const cart=useMemo(()=>scalencyPurchaseCart(outstanding,day,{only}),[outstanding,day,only])
+  const coming=useMemo(()=>outstanding===received?0:scalencyPurchaseCart(received,day,{only}).units-cart.units,[outstanding,received,cart,day,only])
   const plan=useMemo(()=>cartStock(cart.groups,available),[cart,available])
   const back=key=>({jour:day,...(only&&{seul:'1'}),...(key&&{article:key})})
   useEffect(()=>setFeedback(''),[cart])
@@ -60,6 +64,8 @@ export default function ScalencyPurchaseCart({sales,params={}}){
       <label><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/> Ce jour uniquement</label></div></div>
     {params.maj==='sku'&&<p className="shop-alert" role="status">SKU enregistré sur Scalency. Le panier se met à jour à la prochaine synchronisation des ventes.</p>}
     {stockError&&<p className="shop-alert" role="status">Stock physique indisponible. Vérifie les pièces disponibles avant de commander.</p>}
+    {!stockError&&stock!==null&&transit===null&&<p className="shop-alert" role="status">Achats SHEIN en transit non vérifiés. Regarde tes commandes SHEIN avant de racheter un article.</p>}
+    {coming>0&&<p className="shop-alert" role="status">{coming} article{coming>1?'s':''} déjà payé{coming>1?'s':''} sur SHEIN pour {coming>1?'ces ventes':'cette vente'} et encore en transit : non repris dans le panier.</p>}
     {cart.groups.length>0?<><div className="shop-selectbar"><strong>{cart.units} article{cart.units>1?'s':''} · {cart.orders} vente{cart.orders>1?'s':''}{cart.late?' dont '+cart.late+' en retard':''}</strong>
       <button className="shop-button" disabled={checking} onClick={copy}>{checking?'Vérification du stock…':'Copier la liste'}</button><span role="status">{feedback}</span></div>
       {cart.groups.map(g=>{const s=plan.get(g.key),mine=params.article===g.key,link=g.product||g.search

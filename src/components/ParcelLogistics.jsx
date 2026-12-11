@@ -20,9 +20,9 @@ function group(piece,today){
 function Photo({article}){
   return article.photo?<img className="log-photo" loading="lazy" src={article.photo} alt=""/>:null
 }
-function Choices({choices=[],value,onChange}){
-  return <label>Vente Vinted<select value={value} onChange={e=>onChange(e.target.value)}>
-    <option value="">Garder en stock</option>{choices.map(c=><option key={c.key} value={c.key}>
+function Choices({choices=[],value,onChange,required=false}){
+  return <label>Vente Vinted<select required={required} value={value} onChange={e=>onChange(e.target.value)}>
+    <option value="">{required?'Choisir la vente':'Garder en stock'}</option>{choices.map(c=><option key={c.key} value={c.key}>
       {c.login} · commande {c.sale} · {c.size||'taille à vérifier'} · {c.color||'couleur à vérifier'}
     </option>)}</select></label>
 }
@@ -35,9 +35,12 @@ function ReceiveLine({order,article,pieces,choices,associated=[],today,save,busy
   const legacy=order.legacy.filter(s=>(!s.sku||clean(s.sku)===clean(article.sku))&&purchaseSize(s.size)===purchaseSize(article.size))
   const unit=free.includes(Number(slot))?Number(slot):free[0]
   const choice=chosen===null?(known.length===1?known[0]:null):choices.find(c=>c.key===chosen),matched=legacy.find(l=>l.id===existing)
+  // Pièce existante déjà « vendu » dans Stock physique : sans sa vente elle resterait bloquée dans « À réexpédier ».
+  const sold=matched?.status==='vendu'
   if(!free.length)return <div className="log-row"><Photo article={article}/><div><strong>{article.title}</strong><p>{article.sku} · {article.size} · {article.color} · {received.length} reçu(s)</p></div></div>
   async function submit(e){
     e.preventDefault()
+    if(sold&&!choice)return
     const ok=await save({op:'receive',supplier_line:article.id,unit,tracking:order.parcel.tracking_number,
       delivered_on:deliveryDay(order.parcel)||date,location:location.trim()||matched?.location||'',legacy:matched?.id,
       separate:existing==='separate',verified,...(choice&&{account:choice.account,sale:choice.sale,sale_line:choice.sale_line})})
@@ -51,16 +54,20 @@ function ReceiveLine({order,article,pieces,choices,associated=[],today,save,busy
     {article.quantity>1&&<label>Exemplaire<select value={unit} onChange={e=>setSlot(e.target.value)}>{free.map(n=><option key={n}>{n}</option>)}</select></label>}
     <label>Livraison du colis<input type="date" required min={order.order_date} max={today} value={deliveryDay(order.parcel)||date} readOnly={!!deliveryDay(order.parcel)} onChange={e=>setDate(e.target.value)}/></label>
     {!!legacy.length&&<label>Pièce dans Stock physique<select required value={existing} onChange={e=>setExisting(e.target.value)}>
-      <option value="">Choisir la pièce</option>{legacy.map(l=><option key={l.id} value={l.id}>{l.title||l.sku||'Pièce'} · {l.location||l.id.slice(0,8)}</option>)}
+      <option value="">Choisir la pièce</option>{legacy.map(l=><option key={l.id} value={l.id}>{l.title||l.sku||'Pièce'} · {l.location||l.id.slice(0,8)}{l.status==='vendu'?' · déjà vendue':''}</option>)}
       <option value="separate">J’ai reçu un exemplaire supplémentaire</option></select></label>}
     <label>Emplacement<input required maxLength={40} value={location||matched?.location||''} placeholder="Ex. B3" onChange={e=>setLocation(e.target.value)}/></label>
-    <Choices choices={choices} value={choice?.key||''} onChange={setChosen}/>
-  </div>{order.parcel_count>1&&<label className="log-check"><input type="checkbox" required checked={verified} onChange={e=>setVerified(e.target.checked)}/>J’ai vérifié la référence et la variante sur le sachet de ce colis.</label>}
-    <button className="log-primary">Confirmer la réception</button></fieldset></form>
+    <Choices choices={choices} value={choice?.key||''} onChange={setChosen} required={sold}/>
+  </div>{sold&&<p role="status">{choices.length?'Cette pièce est déjà marquée vendue dans Stock physique : choisis la vente Vinted à laquelle elle part.':
+    'Cette pièce est déjà marquée vendue dans Stock physique et aucune vente à envoyer ne lui correspond. Remets-la en stock dans Stock physique, ou choisis « J’ai reçu un exemplaire supplémentaire ».'}</p>}
+  {order.parcel_count>1&&<label className="log-check"><input type="checkbox" required checked={verified} onChange={e=>setVerified(e.target.checked)}/>J’ai vérifié la référence et la variante sur le sachet de ce colis.</label>}
+    <button className="log-primary" disabled={sold&&!choices.length}>Confirmer la réception</button></fieldset></form>
 }
 function Piece({piece:p,tab,today,choices,linked,save,busy,onLabel,focused}){
   const [chosen,setChosen]=useState(''),[terms,setTerms]=useState(false),[eligible,setEligible]=useState(''),[by,setBy]=useState('')
   const info=returnInfo(p,today),article=p.article,choice=choices.find(c=>c.key===chosen)
+  // Pièce « vendu » reprise à la réception sans vente : elle sort d’ici par une affectation ou par un envoi confirmé.
+  const stuck=tab==='send'&&!p.sale
   const change=(op,fields={})=>save({op,id:p.stock_id,revision:p.revision,...fields})
   function editTerms(){setBy(info.estimated?'':info.deadline);setEligible(info.eligible==null?'':String(info.eligible));setTerms(true)}
   const shown=useRef(false)
@@ -69,7 +76,11 @@ function Piece({piece:p,tab,today,choices,linked,save,busy,onLabel,focused}){
     <p>{[article.sku,article.size,article.color,p.physical.emplacement&&'Emplacement '+p.physical.emplacement].filter(Boolean).join(' · ')}</p>
     <p>Commande SHEIN {article.order_ref} · exemplaire {p.unit_no} · livré le {day(p.delivered_on)}</p></div></div>
     {p.sale&&<p>{linked?.login||p.account} · vente Vinted {p.sale}</p>}
-    {tab==='send'&&<div className="log-actions">{linked?.hasLabel&&<button onClick={()=>onLabel(p)}>Ouvrir le bordereau</button>}
+    {stuck&&<><p>Pièce marquée vendue dans Stock physique, sans vente Vinted associée. Associe-la à sa vente, ou confirme son envoi si elle est déjà partie. Si elle n’est finalement pas vendue, remets-la en stock depuis Stock physique.</p>
+      <div className="log-fields">{!!choices.length&&<><Choices choices={choices} value={choice?.key||''} onChange={setChosen} required/>
+        <button disabled={busy||!choice} onClick={()=>change('assign',{account:choice.account,sale:choice.sale,sale_line:choice.sale_line})}>Affecter cette pièce à la vente</button></>}
+        <button disabled={busy} onClick={()=>change('send',{unlinked:true})}>Confirmer l’envoi sans vente associée</button></div></>}
+    {tab==='send'&&!stuck&&<div className="log-actions">{linked?.hasLabel&&<button onClick={()=>onLabel(p)}>Ouvrir le bordereau</button>}
       {!linked?.hasLabel&&<span>Bordereau indisponible</span>}
       {p.sale&&<button disabled={busy} onClick={()=>change('send')}>Confirmer la réexpédition</button>}</div>}
     {p.return_stage?<p>Retour SHEIN · <strong>{statuses[p.return_stage]}</strong></p>:null}

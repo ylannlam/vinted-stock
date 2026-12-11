@@ -22,7 +22,7 @@ import {reschedulePublications} from './scalency-reschedule.js'
 import {activePublicationCounts,publicationTracking} from './scalency-publications.js'
 import {guardSupplierSend} from './shein-publication-guard.js'
 import {batchImages,batchDrafts,checkBatchSubmission,reviewEditedDraft,reviewMetadata} from './scalency-batch.js'
-import {acceptPublicationLot,publicationLots,retryLotEntry,reviewDuplicates,transmitPublicationLot} from './scalency-lots.js'
+import {acceptPublicationLot,publicationLots,resumeFailedEntry,retryLotEntry,reviewDuplicates,transmitPublicationLot} from './scalency-lots.js'
 import {catalogProduct,connectedRecords,draftSource} from './scalency-relations.js'
 import {skuFeed,skuReferences,linkSku} from './scalency-sku.js'
 import {parisDay,validDay} from '../src/lib/publications.js'
@@ -359,6 +359,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='accept-lot')return res.json(await acceptPublicationLot(db,user,b))
   if(action==='transmit-lot')return res.json(await transmitPublicationLot(db,user,b.lot,prepareScalencyPublication,saveRecords))
   if(action==='retry-lot-entry')return res.json(await retryLotEntry(db,user,b))
+  if(action==='resume-lot-entry')return res.json(await resumeFailedEntry(db,user,b))
   if(action==='lot-duplicates')return res.json(await reviewDuplicates(db,user,b))
   if(action==='lot-review-edit'){
     const row=await getDraft(db,user,b.id)
@@ -556,7 +557,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
         throw error
       }
     })
-    checked(await db.from('listing_drafts').update({state:'scheduled',message:'En file Scalency',payload:{scalency_job_id:result.job?.id},scheduled_at:at?.toISOString()||now(),version:row.version+1}).eq('id',row.id).eq('version',row.version))
+    checked(await db.from('listing_drafts').update({state:'scheduled',message:'En file Scalency',payload:{scalency_job_id:result.job?.id,...(row.payload?.resumed_job?{resumed_job:row.payload.resumed_job}:{})},scheduled_at:at?.toISOString()||now(),version:row.version+1}).eq('id',row.id).eq('version',row.version))
     if(result.job)await saveRecords(db,'jobs',[result.job])
     return res.json(result)
   }

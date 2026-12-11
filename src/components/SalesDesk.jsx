@@ -36,7 +36,9 @@ function SalesGrid({board,params,refresh}){
   const selection=useShopSelection(back.keys)
   useEffect(()=>{Object.assign(kept,{at:Date.now(),account,search,sort,page,keys:selection.keys})},[account,search,sort,page,selection.keys])
   const update=setter=>value=>{setter(value);setPage(0);selection.clear()}
-  const match=board.sales.filter(r=>(!account||account===r.account)&&textMatch(r,search))
+  // Commande sans lignes : l'annonce retrouvée (r.article) sert à l'affichage et à la recherche, jamais aux quantités.
+  const shown=r=>r.lines.length?r.lines:[r.article||{title:r.title}]
+  const match=board.sales.filter(r=>(!account||account===r.account)&&textMatch(r.article?{...r,lines:shown(r)}:r,search))
   const counts={all:match.filter(r=>saleBucket(r)!=='closed').length}
   for(const r of match){const stage=saleBucket(r);counts[stage]=(counts[stage]||0)+1}
   const rows=sortSales(match.filter(r=>tab==='all'?saleBucket(r)!=='closed':saleBucket(r)===tab),sort)
@@ -47,10 +49,10 @@ function SalesGrid({board,params,refresh}){
   const eligible=rows.filter(r=>printableLabel(r)&&!r.printed&&!r.packed&&!r.localPacked).map(key)
   function printSheets(){
     // Une ligne annulée d'un lot ne va pas dans le colis : elle n'est pas imprimée.
-    setSheets(picked.flatMap(r=>(r.lines.length?r.lines.filter(line=>!closedLine(line)):[{title:r.title}]).map(line=>({...line,account:r.account,reference:'Commande '+r.id}))))
+    setSheets(picked.flatMap(r=>shown(r).filter(line=>!closedLine(line)).map(line=>({...line,account:r.account,reference:'Commande '+r.id}))))
   }
   function chooseLabels(){
-    setLabels(available.map(r=>({id:r.id,order_id:r.id,account_login:r.account,source:{title:r.title||r.lines[0]?.title}})))
+    setLabels(available.map(r=>({id:r.id,order_id:r.id,account_login:r.account,source:{title:r.title||shown(r)[0].title}})))
   }
   return <><ShopFilters search={search} setSearch={update(setSearch)} hint="Titre, SKU, compte ou n° de commande" account={account} setAccount={update(setAccount)} accounts={accounts}
       sort={sort} setSort={value=>{setSort(value);setPage(0)}} options={[[ 'recent','Ventes récentes'],['due','Échéance la plus proche'],['amount','Montant décroissant']]}/>
@@ -63,11 +65,11 @@ function SalesGrid({board,params,refresh}){
     {rows.length?<div className="shop-sales-scroll"><table className="shop-sales"><caption className="sr-only">Ventes et expéditions depuis le 1er octobre 2026</caption>
       <thead><tr><th aria-label="Sélection"></th><th>Articles et SKU</th><th>Compte et vente</th><th>Expédition</th><th>Montant</th></tr></thead>
       <tbody>{displayed.map(r=>{
-        const checked=selection.keys.has(key(r)),lines=r.lines.length?r.lines:[{title:r.title}],bucket=saleBucket(r)
+        const checked=selection.keys.has(key(r)),lines=shown(r),bucket=saleBucket(r)
         return <tr key={key(r)} className={checked?'picked':''}><td className="sale-tick"><input type="checkbox" checked={checked} aria-label={'Sélectionner la commande '+r.id} onChange={()=>selection.toggle(key(r))}/></td>
           <td className="sale-products">{lines.map((line,i)=><div className="sale-product" key={line.id||i}><div className="shop-mini"><ShopCover src={line.photo} title={line.title} small/></div><div>
             <a href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{line.title||r.title||'Commande'}</a>
-            <small>{[closedLine(line)&&'Annulée · ne pas mettre dans le colis',line.sku?'SKU '+line.sku:'SKU à identifier',line.size&&'Taille '+line.size,line.quantity>1&&'× '+line.quantity,line.location&&'Emplacement '+line.location].filter(Boolean).join(' · ')}<CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>)}</td>
+            <small>{[closedLine(line)&&'Annulée · ne pas mettre dans le colis',line.sku?'SKU '+line.sku:'SKU à identifier',line.size&&'Taille '+line.size,line.quantity>1&&'× '+line.quantity,line.quantity===null&&'Quantité à vérifier',line.location&&'Emplacement '+line.location].filter(Boolean).join(' · ')}<CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>)}</td>
           <td className="sale-account"><b>{r.account}</b><small>{displaySaleDate(r)}</small></td>
           <td className="sale-state"><span className={'shop-badge '+bucket}>{r.label||salesLabels[bucket]}</span>{(r.packed||r.localPacked)&&<span className="shop-badge complete">Emballée</span>}
             {bucket==='dispatch'&&<small>{r.deadline?'À envoyer avant le '+calendar(r.deadline):'Échéance inconnue'}</small>}

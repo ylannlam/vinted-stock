@@ -7,6 +7,7 @@ import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-heal
 import {variantForSize,productCategory,CATEGORIES,letterSize} from '../src/lib/library.js'
 import {byPerformance,ensurePerformance} from './allocation-performance.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
+import {notifyCollector} from './collector-wake.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
@@ -137,7 +138,7 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   const usedSkus=new Set(blocking.map(p=>normalize(p.sku)).filter(Boolean))
   // The scope decides what is examined (and explained); the plan only narrows what is finally given.
   const wanted=scope?.product_ids?new Set(scope.product_ids):null
-  const pool=[],skipped={},reasons={}
+  const pool=[],skipped={},reasons={},recheck=[]
   function skip(reason,p,detail){
     skipped[reason]=(skipped[reason]||0)+1
     const group=reasons[reason]||=[]
@@ -155,7 +156,12 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
     const reason=priceReason(p,variant,filters)
     if(reason){skip(reason,p);continue}
     const blocked=policyReason(p,variant,policy)
-    if(blocked){skip(blocked.reason,p,blocked.detail);continue}
+    if(blocked){
+      skip(blocked.reason,p,blocked.detail)
+      // recheck: nothing proves the refusal (prices too old to compare). The run asks the robot to read the fiche again.
+      if(blocked.recheck)recheck.push(p)
+      continue
+    }
     const literal=String(variant?.size||size).trim(),key=size.toUpperCase()
     // « 48 (2XL) » is the account's XXL: the account size is kept, never Shein's spelling.
     const simple=(literal.toUpperCase().split(/[^A-Z0-9]+/).includes(key)&&(!/^\d+$/.test(key)||!/(US|UK|IT|DE)/i.test(literal)))
@@ -172,14 +178,33 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   if(plan){
     const rank=new Map(plan.map((id,i)=>[id,i]))
     const kept=pool.filter(item=>rank.has(item.product.id)).sort((a,b)=>rank.get(a.product.id)-rank.get(b.product.id))
-    return {pool:kept,skipped,reasons}
+    return {pool:kept,skipped,reasons,recheck}
   }
   const order=orderings[scope?.order]||byDate
   // Within one run, articles already handed to another account go last: each account starts with different ones.
   const shared=item=>taken?.get(item.product.id)||0
   const again=item=>Number(isResold(item.product))
   pool.sort((a,b)=>again(b)-again(a)||shared(a)-shared(b)||order(a,b))
-  return {pool,skipped,reasons}
+  return {pool,skipped,reasons,recheck}
+}
+// A dress set aside on prices too old to be compared is read again by the SHEIN robot: at most once per fiche in a run
+// and per ten minutes overall, in one request for the whole account. A failure never stops the distribution.
+export async function rereadStale(db,catalog,products,user){
+  const seen=catalog.rechecked||=new Set()
+  const wanted=products.filter(p=>/^\d+$/.test(p.supplier_id||'')&&!seen.has(p.id)).slice(0,100)
+  if(!wanted.length)return 0
+  for(const p of wanted)seen.add(p.id)
+  const key=p=>'product:'+p.supplier_id
+  try{
+    const recent=new Set(check(await db.from('catalog_collection_jobs').select('reference_key').in('reference_key',wanted.map(key))
+      .gte('manual_requested_at',new Date(Date.now()-600000).toISOString())).map(j=>j.reference_key))
+    const refs=wanted.filter(p=>!recent.has(key(p))).map(p=>({reference_key:key(p),expected_supplier_id:p.supplier_id,expected_sku:p.supplier_sku,
+      input:p.supplier_url||'https://fr.shein.com/product-p-'+p.supplier_id+'.html'}))
+    if(!refs.length)return 0
+    check(await db.rpc('library_add_references',{p_source:'manual',p_user:user||null,p_refs:refs}))
+    await notifyCollector(db)
+    return refs.length
+  }catch(error){console.error('allocation_reread_failed',{code:error?.code||null});return 0}
 }
 
 function orderSlots(command,key,count,byId){
@@ -213,7 +238,8 @@ async function fill(db,command,key,catalog,budget=command.quantity){
   const slots=Array.from({length:quantity},(_,i)=>allocationSlot(key,i))
   const occupied=new Set(previous.map(r=>r.id))
   const free=slots.filter(id=>!occupied.has(id)).slice(0,budget)
-  const {pool,skipped,reasons}=allocationPool(catalog.products,previous,size,catalog.filters,{scope:command.scope||null,plan:command.plan||null,policy:catalog.policy,taken:catalog.taken})
+  const {pool,skipped,reasons,recheck}=allocationPool(catalog.products,previous,size,catalog.filters,{scope:command.scope||null,plan:command.plan||null,policy:catalog.policy,taken:catalog.taken})
+  if(recheck.length)await rereadStale(db,catalog,recheck,owner)
   const take=row=>catalog.taken?.set(row.product_id,(catalog.taken.get(row.product_id)||0)+1)
   while(free.length&&pool.length){
     const choices=pool.splice(0,Math.min(free.length,pool.length,32))
@@ -232,9 +258,11 @@ async function fill(db,command,key,catalog,budget=command.quantity){
       else if(result.error.code!=='23505')throw result.error
     }
   }
-  const actual=new Set((await pages(()=>db.from('shein_preparations').select('id').eq('account',account).order('id'))).map(t=>t.id))
+  const actual=new Map((await pages(()=>db.from('shein_preparations').select('id,product_id').eq('account',account).order('id'))).map(t=>[t.id,t.product_id]))
   const slot_indices=slots.flatMap((id,i)=>actual.has(id)?[i]:[])
-  return {account,quantity,size,assigned:slot_indices.length,missing:quantity-slot_indices.length,slot_indices,skipped,reasons}
+  // product_ids: what this order gave. The screen sends their counters to the next group of accounts (see runTaken).
+  const product_ids=slot_indices.map(i=>actual.get(slots[i])).filter(Boolean)
+  return {account,quantity,size,assigned:slot_indices.length,missing:quantity-slot_indices.length,slot_indices,product_ids,skipped,reasons}
 }
 
 async function runOrder(db,entry,catalog){
@@ -285,7 +313,17 @@ function dayRows(body){
     ||a.cap!=null&&(!Number.isInteger(a.cap)||a.cap<1||a.cap>250)
     ||a.plan!=null&&(!Array.isArray(a.plan)||a.plan.length>250||!a.plan.every(isId)||new Set(a.plan).size!==a.plan.length))
     ||new Set(accounts.map(a=>a.account)).size!==accounts.length||new Set(accounts.map(a=>a.request_id)).size!==accounts.length)throw new AppError('Sélection de comptes invalide.')
-  return {day,accounts,scope:allocationScope(body.scope)}
+  return {day,accounts,scope:allocationScope(body.scope),taken:runTaken(body.taken)}
+}
+// « Répartir pour tous » sends the accounts three at a time. Each call receives how many times every article was
+// already given earlier in the same click, so the fourth account does not start again with the first one's dress.
+export function runTaken(raw){
+  const taken=new Map()
+  if(raw==null)return taken
+  const entries=typeof raw==='object'&&!Array.isArray(raw)?Object.entries(raw):null
+  if(!entries||entries.length>40000||entries.some(([id,n])=>!isId(id)||!Number.isInteger(n)||n<1||n>1000))throw new AppError('Compteurs de répartition invalides.')
+  for(const [id,n] of entries)taken.set(id,n)
+  return taken
 }
 const sizeOf=(plan,row)=>String(row.size||'').trim()||plan.size
 const badSize=size=>!size||size.length>80||/[\x00-\x1f]/.test(size)
@@ -329,7 +367,7 @@ export async function previewToday(db,body){
 }
 
 export async function distributeToday(db,user,body){
-  const {day,accounts,scope}=dayRows(body)
+  const {day,accounts,scope,taken}=dayRows(body)
   const [inputs,health]=await Promise.all([dayInputs(db,day),readAccountHealth(db)])
   const allowed=new Set(health.accounts.filter(a=>a.linked&&!a.block).map(a=>a.id))
   const known=new Map(inputs.orders.map(o=>[o.id,o])),commands=[],results=new Map()
@@ -380,7 +418,7 @@ export async function distributeToday(db,user,body){
       if(!entry||entry.value.day!==day||entry.value.account!==account){results.set(account,{account,error:'Le planning a changé. Actualise les quantités.'});continue}
       // Two tabs validating at the same time: only one order is written. The other must have previewed the same articles.
       if(allocationIntent(entry.value)!==allocationIntent(wanted)||JSON.stringify(entry.value.plan||null)!==JSON.stringify(wanted.plan||null)){results.set(account,{account,...otherIntent});continue}
-      if(!catalog&&entry.value.status==='allocating')catalog={...await allocationCatalog(db),taken:new Map()}
+      if(!catalog&&entry.value.status==='allocating')catalog={...await allocationCatalog(db),taken}
       try{results.set(account,{...await runOrder(db,entry,catalog),account,lot})}
       catch(e){results.set(account,{account,error:e instanceof AppError?e.message:'La répartition a été interrompue. Clique sur Répartir pour la reprendre.'})}
     }

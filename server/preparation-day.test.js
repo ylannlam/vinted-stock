@@ -68,3 +68,29 @@ test('un brouillon en erreur ne couvre plus une place du jour et le détail est 
   assert.equal(plan.shortage.length,1)
   assert.deepEqual([plan.shortage[0].lot,plan.shortage[0].missing,plan.shortage[0].quantity],['lot-1',7,10])
 })
+
+test('une rédaction interrompue ne couvre plus une place du jour : après 210 s pour une préparation, 10 minutes pour l’atelier',async()=>{
+  const day=todayInParis(),account='acc',ago=seconds=>new Date(Date.now()-seconds*1000).toISOString()
+  const id=n=>'11111111-2222-4333-8444-'+String(n).padStart(12,'0'),inside=v=>(v||'').slice(4,-1).split(',')
+  const drafts=[
+    {id:id(1),account,batch_status:'running',batch_started:ago(5)},   // preparation, still being written
+    {id:id(2),account,batch_status:'running',batch_started:ago(400)}, // preparation, cut short
+    {id:id(3),account,batch_status:'running',batch_started:ago(400)}, // atelier, may still be filling
+    {id:id(4),account,batch_status:'running',batch_started:ago(700)}, // atelier, cut short
+    {id:id(5),account,batch_status:'running'},                        // no start time: cut short
+    {id:id(6),account,batch_status:'review'},{id:id(7),account,batch_status:'error'}]
+  const prepared=[id(1),id(2)],asked=[]
+  const db=createClient('https://fixture.test','fixture',{global:{fetch:async url=>{
+    const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop()
+    if(table==='listing_drafts'){assert.match(q.get('select'),/batch_started:payload->batch->>started/);return Response.json(drafts)}
+    if(table==='shein_preparations'&&q.has('id')){asked.push(inside(q.get('id')));return Response.json(prepared.filter(p=>inside(q.get('id')).includes(p)).map(p=>({id:p})))}
+    return Response.json([])
+  }}})
+  const inputs=await dayInputs(db,day,account)
+  assert.deepEqual(inputs.draftDetail.get(account),{ready:0,todo:3,error:4,owners:{}})
+  assert.equal(inputs.draftCounts.get(account),3)
+  // One extra read, and only for the drafts "running" past 210 s.
+  assert.deepEqual(asked,[[id(2),id(3),id(4),id(5)]])
+  const plan=await accountDay({rpc:async()=>({data:{day,remaining:10,day_limit:10},error:null})},inputs,account)
+  assert.deepEqual([plan.drafts,plan.drafts_error,plan.needed],[3,4,7])
+})

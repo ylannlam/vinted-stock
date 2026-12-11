@@ -3,7 +3,7 @@ import {AppError} from './dotb.js'
 import {manualProductIds} from './manual-catalog.js'
 import {pages} from './preparation-eligibility.js'
 import {productCategory,variantForSize} from '../src/lib/library.js'
-import {norm,dressPurchaseLimit,moneyCents} from '../src/lib/sheinRules.js'
+import {norm,dressPurchaseLimit,moneyCents,priceWindows} from '../src/lib/sheinRules.js'
 import {parisDay} from '../src/lib/publications.js'
 import {readRules} from './shein-rule-store.js'
 
@@ -61,7 +61,7 @@ export function priceReason(product,variant,filters=noPriceFilters){
 
 // Publication refuses these cases anyway (sheinRules.checkVariant). Refusing them at allocation spares the photos and the text.
 const otherRange=/(?:^|[^a-z])(tall|curvy?|curve|petite|maternity|plus size)(?:$|[^a-z])/i
-export function policyReason(product,variant,policy){
+export function policyReason(product,variant,policy,now=Date.now()){
   if(!policy)return null
   const sku=norm(product.supplier_sku),color=norm(product.color),day=parisDay()
   if((policy.exclusions||[]).some(e=>norm(e.sku)===sku&&(!e.color||norm(e.color)===color)&&(!e.until||e.until>=day)))return {reason:'excluded',detail:'Exclusion manuelle.'}
@@ -78,9 +78,18 @@ export function policyReason(product,variant,policy){
   // Compared on the sizes' own prices, as publication does: a product-wide price is not a size gap.
   const own=s=>s?.currency==='EUR'?cents(s.price):null
   if(own(variant)){
-    const others=usableSizes(product).filter(s=>s.availability==='available'&&s!==variant).map(s=>({size:s.size,cost:own(s)})).filter(s=>s.cost)
-    const cheapest=others.reduce((a,b)=>!a||b.cost<a.cost?b:a,null)
+    // A gap is a verdict only between two prices read within the configured window (as publication does). M read today
+    // against S read yesterday proves nothing: the fiche is to be read again (recheck) instead of refusing the dress for its gap.
+    const ttl=priceWindows(rules).allocationHours*3600000,fresh=s=>{const at=Date.parse(s.price_observed_at);return now-at<=ttl&&at<=now+60000}
+    const others=usableSizes(product).filter(s=>s.availability==='available'&&s!==variant).map(s=>({size:s.size,cost:own(s),fresh:fresh(s)})).filter(s=>s.cost)
+    const lowest=list=>list.reduce((a,b)=>!a||b.cost<a.cost?b:a,null)
+    const cheapest=fresh(variant)?lowest(others.filter(s=>s.fresh)):null
     if(cheapest&&own(variant)-cheapest.cost>500)return {reason:'spread',detail:variant.size+' à '+euro(own(variant))+' · '+cheapest.size+' à '+euro(cheapest.cost)+' : écart supérieur à 5 €.'}
+    const doubt=lowest(others)
+    if(doubt&&own(variant)-doubt.cost>500){
+      const old=[!fresh(variant)&&variant.size,!doubt.fresh&&doubt.size].filter(Boolean)
+      return {reason:'unverified',recheck:true,detail:'Écart entre '+variant.size+' et '+doubt.size+' à confirmer : prix de '+old.join(' et ')+' trop ancien, fiche SHEIN à relire.'}
+    }
   }
   return null
 }

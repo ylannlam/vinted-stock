@@ -52,14 +52,18 @@ const getTask=async(db,id)=>{
 }
 // Robes that need a person: photos kept aside on the fiche (count differs, no price, rule), or a listing whose
 // automatic writing failed. They leave "À préparer" so the generation chain never stops on them.
-export async function needsFixing(db,ready){
-  const staged=new Set()
-  for(let i=0;i<ready.length;i+=75){
-    const keys=ready.slice(i,i+75).map(r=>stagingKey(r.id))
+async function stagedAmong(db,rows,staged=new Set()){
+  for(let i=0;i<rows.length;i+=75){
+    const keys=rows.slice(i,i+75).map(r=>stagingKey(r.id))
     for(const row of check(await db.from('scalency_settings').select('id').in('id',keys)))staged.add(row.id.slice(stagingKey('').length))
   }
-  const failed=check(await db.from('listing_drafts').select('id,account:fields->>account_id,missing:payload->batch->missing')
-    .eq('state','draft').eq('payload->batch->>status','error').limit(500))
+  return staged
+}
+export async function needsFixing(db,ready){
+  const staged=await stagedAmong(db,ready)
+  // A writing still "running" after its 210 s was cut short: it is to be resumed like a failed one (same rule as the fiche).
+  const failed=check(await db.from('listing_drafts').select('id,account:fields->>account_id,missing:payload->batch->missing,status:payload->batch->>status,started:payload->batch->>started')
+    .eq('state','draft').in('payload->batch->>status',['error','running']).limit(500)).filter(d=>writingFailed(d.status,d.started))
   const ids=failed.length?new Set(check(await db.from('shein_preparations').select('id').in('id',failed.map(d=>d.id))).map(r=>r.id)):new Set()
   const listings=failed.filter(d=>ids.has(d.id))
   const fix=new Map()
@@ -84,12 +88,21 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   const unavailable=account&&!found?account:null
   const selected=found||groups[0]?.remote_id
   if(!selected)return {groups,rows:[],total:0,submitted:0,blocked:0,account:null,unavailable}
+  // Photos kept aside are looked up on this account's blocked robes too: a dress that passed the ceiling during the
+  // generation keeps its photos, and must show up in "À corriger" instead of hiding among the discarded articles.
+  // Only the open account: one small read, whatever the number of robes blocked elsewhere.
+  const before=flagged.staged.size
+  await stagedAmong(db,queue.blocked.filter(r=>r.account===selected),flagged.staged)
+  const own=groups.find(g=>g.remote_id===selected)
+  if(own)own.fix+=flagged.staged.size-before
   const lot=orderId&&selected===account?await allocationDetail(db,selected,orderId):null
   const ids=lot?.ids
   const waitingLots=[]
   const allowed=new Set(ids),scoped=r=>r.account===selected&&(!ids||allowed.has(r.id))
-  const pending=queue.ready.filter(r=>scoped(r)&&!flagged.staged.has(r.id)),excluded=queue.blocked.filter(scoped),blocked=excluded.length
+  const pending=queue.ready.filter(r=>scoped(r)&&!flagged.staged.has(r.id)),excluded=queue.blocked.filter(r=>scoped(r)&&!flagged.staged.has(r.id)),blocked=excluded.length
+  // blocked: why the robe is refused. Its photos are shown with that reason; the deposit still checks the price.
   const toFix=[...queue.ready.filter(r=>scoped(r)&&flagged.staged.has(r.id)).map(r=>({id:r.id,problem:'staged'})),
+    ...queue.blocked.filter(r=>scoped(r)&&flagged.staged.has(r.id)).map(r=>({id:r.id,problem:'staged',blocked:r.detail||'Robe écartée par les filtres de répartition.'})),
     ...flagged.listings.filter(d=>d.account===selected).map(d=>({id:d.id,problem:'listing',missing:Array.isArray(d.missing)?d.missing.slice(0,3):[]}))]
   if(ids){
     const positions=new Map(ids.map((id,i)=>[id,i]))
@@ -119,7 +132,7 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     const pageRows=toFix.slice(page*24,page*24+24)
     const details=pageRows.length?check(await db.from('shein_preparations').select(queueColumns).eq('account',selected).in('id',pageRows.map(r=>r.id))):[]
     const byId=new Map(details.map(r=>[r.id,r]))
-    rows=pageRows.filter(r=>byId.has(r.id)).map(r=>({...byId.get(r.id),problem:r.problem,...(r.missing?{missing:r.missing}:{})}))
+    rows=pageRows.filter(r=>byId.has(r.id)).map(r=>({...byId.get(r.id),problem:r.problem,...(r.missing?{missing:r.missing}:{}),...(r.blocked?{blocked:r.blocked}:{})}))
   }else if(!submitted){
     const pageIds=pending.slice(page*24,page*24+24).map(t=>t.id)
     const details=pageIds.length?check(await db.from('shein_preparations').select(queueColumns).eq('account',selected).is('submitted_at',null).in('id',pageIds)):[]
@@ -127,11 +140,11 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     rows=await addGenerationStatus(db,pageIds.map(id=>byId.get(id)).filter(Boolean))
   }
   if((submitted||fixing)&&rows.some(r=>r.submitted_at)){
-    const drafts=check(await db.from('listing_drafts').select('id,owner_id,state,batch_status:payload->batch->>status').in('id',rows.filter(r=>r.submitted_at).map(r=>r.id)))
+    const drafts=check(await db.from('listing_drafts').select('id,owner_id,state,batch_status:payload->batch->>status,batch_started:payload->batch->>started').in('id',rows.filter(r=>r.submitted_at).map(r=>r.id)))
     const byId=new Map(drafts.map(d=>[d.id,d]))
     for(const row of rows.filter(r=>r.submitted_at)){
       const draft=byId.get(row.id)
-      row.draft_status=draft?.state==='draft'?draft.batch_status:null
+      row.draft_status=draft?.state!=='draft'?null:draft.batch_status==='running'&&writingFailed('running',draft.batch_started)?'interrupted':draft.batch_status
       row.can_open_draft=!!editorId&&draft?.state==='draft'&&draft.owner_id===editorId
     }
   }
@@ -277,7 +290,7 @@ export async function movePreparation(db,{account,id,to,size}){
 }
 const taskProduct=(db,task)=>db.from('catalog_product_summary').select('*').eq('id',task.product_id).single().then(check)
 const draftByTask=(db,task)=>db.from('listing_drafts').select('*').eq('id',task.id).eq('owner_id',task.owner_id).maybeSingle().then(check)
-const runningFresh=batch=>batch?.status==='running'&&Date.now()-Date.parse(batch.started)<210000
+import {runningFresh,writingFailed} from './preparation-day.js'
 function receipt(draft){
   if(!draft)return {saved:true,status:'absent',title:'',description:'',missing:[]}
   const batch=draft.payload?.batch||{}

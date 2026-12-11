@@ -366,3 +366,40 @@ test('la reprise reste demandée si Stock Vinted ferme entre le clic et l’accu
   const poll=await app.send(status([1]),{...source,documentId:'site-c',tab:{id:13,windowId:9}})
   assert.equal(poll.value[id].needsDepositRecovery,true)
 })
+
+test('un chat envoyé sans résultat depuis 30 minutes garde son suivi mais libère sa place, une seule série en plus',async()=>{
+  const app=browser()
+  const launch=n=>{const job=run(n);job.request.tabLimit=2;return app.send(job)}
+  async function submit(n,tab){
+    const from=dest(tab)
+    assert.equal((await app.send(chat('claim'),from)).value.id,uid(n))
+    assert.ok((await app.send(chat('before-send'),from)).ok)
+    return (await app.send(chat('photo-clicked',{generationActive:true}),from)).value.attemptId
+  }
+  for(const n of [1,2,3,4,5,6])await launch(n)
+  const first=await submit(1,100)
+  await submit(2,101)
+  let poll=await app.send(status([1,2,3,4,5,6]))
+  assert.deepEqual(app.opened,[100,101],'les deux places sont prises')
+  assert.equal(poll.value[uid(1)].stalled,undefined)
+  assert.ok(app.state.stockVintedPhotoJobs[uid(1)].watchSince,'le suivi est daté à la première lecture')
+  // 31 minutes sans résultat sur les deux chats.
+  for(const n of [1,2])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-1860000
+  app.restart()
+  poll=await app.send(status([1,2,3,4,5,6]))
+  assert.equal(poll.value[uid(1)].stalled,true)
+  assert.equal(poll.value[uid(1)].state,'submitted','le chat reste suivi')
+  assert.deepEqual(app.opened,[100,101,102],'une place libérée : la robe suivante part')
+  await submit(3,102)
+  await app.send(status([1,2,3,4,5,6]))
+  await submit(4,103)
+  // Les deux nouveaux chats bloquent à leur tour : pas de troisième série d'onglets.
+  for(const n of [3,4])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-1860000
+  app.restart()
+  await app.send(status([1,2,3,4,5,6]))
+  assert.deepEqual(app.opened,[100,101,102,103],'au plus une série d’onglets en plus')
+  // Un résultat tardif du premier chat est encore accepté et libère une place.
+  assert.ok((await app.send(chat('photo-result',{id:uid(1),attemptId:first,stage:'generated',path:'/c/one',matched:true,reason:'image_ready'}),dest(100))).ok)
+  assert.equal((await app.send(status([1]))).value[uid(1)].state,'generated')
+  assert.deepEqual(app.opened,[100,101,102,103,104])
+})

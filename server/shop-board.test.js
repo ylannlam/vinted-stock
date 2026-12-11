@@ -236,3 +236,21 @@ test('les références d’une seule ligne de vente et celles de l’annonce res
   postedRefs[0].updatedAt='2026-11-12'
   assert.deepEqual(shopBoard({...input,postedRefs}).sales[0].lines.map(l=>l.sku),['ARTICLE','ARTICLE'])
 })
+
+test('une commande sans lignes reprend le titre, la photo et le SKU de la seule annonce reliée à sa transaction',async()=>{
+  const {scalencyPurchaseCart}=await import('../src/lib/scalencyPurchaseCart.js')
+  const sold=(id,tx,options={})=>({...item(id,{title:'Robe verte',sku:'REF-V',sale:{transaction_id:tx,state:'en_cours',sold_at:recent},...options}),listed_size:'M',emplacement:'B3'})
+  const open=(id,tx)=>example(id,{vinted_transaction_id:tx,title:'Commande Vinted',normalized_status:'payment_received',state:'to_order'})
+  const board=shopBoard({accounts:[{id:'a',login:'test-shop'},{id:'b',login:'autre'}],jobs:[],drafts:[],references,
+    inventory:[sold('555','tx-1'),sold('601','tx-2'),sold('602','tx-2'),{account:'b',payload:{id:'700',account_id:'b',title:'Autre compte',sku:'REF-X',sale:{transaction_id:'tx-3',state:'en_cours'}}}],
+    orders:[open('seule','tx-1'),open('deux','tx-2'),open('ailleurs','tx-3')]})
+  const [one,two,other]=['seule','deux','ailleurs'].map(id=>board.sales.find(s=>s.id===id))
+  assert.deepEqual(one.lines,[])
+  assert.deepEqual(one.article,{listing:'555',title:'Robe verte',sku:'REF-V',photo:'https://example.org/image.jpg',size:'M',location:'B3',quantity:null})
+  // Deux annonces sur la transaction, ou annonce d’un autre compte : rien n’est deviné.
+  assert.equal(two.article,undefined);assert.equal(other.article,undefined)
+  // La quantité reste à vérifier : le panier ne compte pas cette vente, il la signale.
+  const cart=scalencyPurchaseCart(board.sales,'2026-10-21')
+  assert.equal(cart.units,0);assert.deepEqual(cart.incomplete.map(s=>s.id).sort(),['ailleurs','deux','seule'])
+  assert.equal(board.groups.find(g=>g.sku==='REF-V').pending,3)
+})

@@ -6,6 +6,11 @@ import {AppError} from './dotb.js'
 const check=r=>{if(r.error)throw r.error;return r.data}
 export const todayInParis=parisDay
 export const dayOrderPrefix='shein-allocation:'
+// A writing marked "running" for longer than its window was cut short (the server stopped): it is to be resumed.
+// The writing of a preparation is cut after 210 s; the filling started from the atelier may last 10 minutes.
+export const runningFresh=(batch,window=210000)=>batch?.status==='running'&&Date.now()-Date.parse(batch.started)<window
+// status, started: the two values of payload.batch as the lists read them.
+export const writingFailed=(status,started,window)=>status==='error'||status==='running'&&!runningFresh({status,started},window)
 
 async function all(query){
   const rows=[]
@@ -26,7 +31,7 @@ export async function dayInputs(db,day,account){
       return account?q.eq('account',account):q
     }),
     all(()=>{
-      let q=db.from('listing_drafts').select('id,owner_id,batch_status:payload->batch->>status,account:fields->>account_id,product_id:catalog_product_id,size_label:fields->>size_text,sku:fields->>sku,price:fields->>price,stock_item_id').eq('state','draft').is('published_at',null).is('vinted_id',null)
+      let q=db.from('listing_drafts').select('id,owner_id,batch_status:payload->batch->>status,batch_started:payload->batch->>started,account:fields->>account_id,product_id:catalog_product_id,size_label:fields->>size_text,sku:fields->>sku,price:fields->>price,stock_item_id').eq('state','draft').is('published_at',null).is('vinted_id',null)
         .is('payload->>scalency_job_id',null).is('publication_task_id',null).is('dotb_item_id',null).is('inflight',null)
       return account?q.eq('fields->>account_id',account):q
     }),
@@ -44,10 +49,14 @@ export async function dayInputs(db,day,account){
   const {ready:pending}=await priceEligibleTasks(db,active)
   const counts=Object.create(null),draftCounts=new Map(),draftDetail=new Map()
   for(const task of pending)counts[task.account]=(counts[task.account]||0)+1
+  // An interrupted writing counts as an error. Only the rare "running" drafts older than 210 s are looked up:
+  // those born from a preparation are cut by then, the others keep the atelier's 10 minutes.
+  const stale=drafts.filter(d=>d.id&&writingFailed(d.batch_status,d.batch_started)&&d.batch_status!=='error').map(d=>d.id),prepared=new Set()
+  for(let i=0;i<stale.length;i+=75)for(const row of check(await db.from('shein_preparations').select('id').in('id',stale.slice(i,i+75))))prepared.add(row.id)
   // A draft in error cannot be published as is: it no longer covers a slot of the day, but stays listed so it gets fixed.
   for(const draft of drafts){
     const detail=draftDetail.get(draft.account)||{ready:0,todo:0,error:0,owners:{}}
-    const kind=draft.batch_status==='ready'?'ready':draft.batch_status==='error'?'error':'todo'
+    const kind=draft.batch_status==='ready'?'ready':writingFailed(draft.batch_status,draft.batch_started,prepared.has(draft.id)?210000:600000)?'error':'todo'
     detail[kind]++
     if(draft.owner_id)detail.owners[draft.owner_id]=(detail.owners[draft.owner_id]||0)+1
     draftDetail.set(draft.account,detail)

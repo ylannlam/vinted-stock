@@ -73,11 +73,15 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     running.current=true;revision.current++;setRefreshing(false)
     setActive(entries.length===1?entries[0].account:'all')
     setError('');setErrors({})
+    // The accounts leave three at a time: each group tells the server what the previous ones received,
+    // so the fourth account does not get the first one's dress again.
+    const taken={}
     try{
       for(let offset=0;offset<entries.length;offset+=3){
         const part=entries.slice(offset,offset+3)
         try{
-          const report=await catalogRequest('POST',{action:'distribute-today',day:plan.day,accounts:part,scope:chosen})
+          const report=await catalogRequest('POST',{action:'distribute-today',day:plan.day,accounts:part,scope:chosen,...(Object.keys(taken).length?{taken}:{})})
+          for(const result of report)for(const id of result?.product_ids||[])taken[id]=(taken[id]||0)+1
           if(!mounted.current)return
           const byId=new Map(rows.map(row=>[row.account,row]))
           const saved={},failed={}

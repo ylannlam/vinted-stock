@@ -52,22 +52,64 @@ test('« À corriger » sort de la file les photos mises de côté et les annonc
  t.mock.method(globalThis,'fetch',async()=>Response.json({data:[{id:'a',login:'Alpha',linked:true,agent:{paused:false}}]}))
  const ready=[{id:'11111111-1111-4111-8111-111111111111',account:'a',sku:'S1',size_label:'M',created_at:'2026-12-01'},
    {id:'22222222-2222-4222-8222-222222222222',account:'a',sku:'S2',size_label:'M',created_at:'2026-12-02'}]
- const failed='33333333-3333-4333-8333-333333333333'
+ const failed='33333333-3333-4333-8333-333333333333',cut='44444444-4444-4444-8444-444444444444',live='55555555-5555-4555-8555-555555555555'
+ // cut: writing "running" for 10 minutes (the server stopped). live: writing started just now.
+ const drafts=[{id:failed,account:'a',missing:['Bio refusée'],status:'error',started:null},
+   {id:cut,account:'a',missing:null,status:'running',started:new Date(Date.now()-600000).toISOString()},
+   {id:live,account:'a',missing:null,status:'running',started:new Date().toISOString()}]
  const db=createClient('https://example.test','anon',{global:{fetch:async url=>{
    const u=new URL(url),q=u.searchParams
    if(u.pathname.endsWith('/vinted_accounts'))return Response.json([],{headers:{'content-range':'*/0'}})
    if(u.pathname.endsWith('/scalency_settings'))return Response.json(q.get('id')?.startsWith('in.')?[{id:'preparation-photos:'+ready[0].id}]:[])
-   if(u.pathname.endsWith('/listing_drafts'))return Response.json(q.has('payload->batch->>status')?[{id:failed,account:'a',missing:['Bio refusée']}]:[])
+   if(u.pathname.endsWith('/listing_drafts')){
+     if(q.has('payload->batch->>status'))assert.equal(q.get('payload->batch->>status'),'in.(error,running)')
+     return Response.json(q.has('payload->batch->>status')?drafts:[])
+   }
    if(u.pathname.endsWith('/shein_preparations')&&q.get('submitted_at')==='is.null'&&!q.has('account'))return Response.json(ready)
-   if(u.pathname.endsWith('/shein_preparations')&&q.get('select')==='id')return Response.json([{id:failed}])
+   if(u.pathname.endsWith('/shein_preparations')&&q.get('select')==='id')return Response.json(drafts.filter(d=>q.get('id').includes(d.id)).map(({id})=>({id})))
    if(u.pathname.endsWith('/shein_preparations')&&q.has('id'))return Response.json([...ready,{id:failed,account:'a',sku:'S3',size_label:'M',submitted_at:'2026-12-03'}].filter(r=>q.get('id').includes(r.id)))
    return Response.json([],{headers:{'content-range':'*/0'}})
  }}})
  const flagged=await needsFixing(db,ready)
  assert.deepEqual([...flagged.staged],[ready[0].id])
- assert.deepEqual(flagged.listings.map(d=>[d.id,d.missing]),[[failed,['Bio refusée']]])
- assert.equal(flagged.fix.get('a'),2)
- assert.equal((await needsFixing(db,[])).fix.get('a'),1)
+ // The interrupted writing is to be resumed like the failed one; the one still within its 210 s is left alone.
+ assert.deepEqual(flagged.listings.map(d=>[d.id,d.missing]),[[failed,['Bio refusée']],[cut,null]])
+ assert.equal(flagged.fix.get('a'),3)
+ assert.equal((await needsFixing(db,[])).fix.get('a'),2)
+})
+
+test('une robe bloquée après la génération garde ses photos : elle passe dans « À corriger » avec le motif, pas parmi les écartées',async t=>{
+ const oldKey=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='fixture'
+ t.after(()=>{if(oldKey===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=oldKey})
+ t.mock.method(globalThis,'fetch',async()=>Response.json({data:[{id:'a',login:'Alpha',linked:true,agent:{paused:false}}]}))
+ const now=new Date().toISOString(),id=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-4'+String(n).repeat(3)+'-8'+String(n).repeat(3)+'-'+String(n).repeat(12)
+ // Robe 1 is fine. Robes 2 and 3 now cost 29 € (ceiling 25 €); only robe 2 had its generated photos kept aside.
+ const product=(n,price)=>({id:id(n+5),supplier_id:String(n),supplier_sku:'S'+n,title:'Robe '+n,category:'robe',color:'Noir',collection_status:'completed',created_at:now,
+   sizes:[{size:'M',availability:'available',price,currency:'EUR',price_observed_at:now}]})
+ const products=[product(1,18),product(2,29),product(3,29)]
+ const tasks=products.map((p,i)=>({id:id(i+1),account:'a',product_id:p.id,sku:p.supplier_sku,size_label:'M',created_at:'2026-12-0'+(i+1)}))
+ const inside=v=>(v||'').slice(4,-1).split(',')
+ const db=createClient('https://example.test','anon',{global:{fetch:async(url,init)=>{
+   const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop()
+   if(table==='vinted_accounts')return Response.json([],{headers:{'content-range':'*/0'}})
+   if(table==='scalency_settings')return Response.json((q.get('id')||'').includes('preparation-photos:'+tasks[1].id)?[{id:'preparation-photos:'+tasks[1].id}]:[])
+   if(table==='scalency_product_library')return Response.json(products.filter(p=>inside(q.get('id')).includes(p.id)))
+   if(table==='shein_preparations'){
+     if(init.method==='HEAD'||q.get('submitted_at')==='not.is.null')return new Response(null,{headers:{'content-range':'*/0'}})
+     if(q.get('select')==='id')return Response.json([])
+     return Response.json(q.has('id')?tasks.filter(r=>inside(q.get('id')).includes(r.id)):tasks)
+   }
+   return Response.json([])
+ }}})
+ const pending=await preparationList(db,'a',0)
+ assert.deepEqual(pending.rows.map(r=>r.sku),['S1'])
+ // The robe with photos is no longer hidden among the discarded ones; the one without photos still is.
+ assert.deepEqual([pending.fix,pending.blocked,pending.excluded.map(e=>e.sku)],[1,1,['S3']])
+ assert.equal(pending.groups[0].fix,1)
+ const fix=await preparationList(db,'a',0,'fix')
+ assert.deepEqual(fix.rows.map(r=>[r.sku,r.problem]),[['S2','staged']])
+ assert.match(fix.rows[0].blocked,/29,00.*25,00/)
+ assert.equal(fix.total,1)
 })
 
 test('250 inputs are accepted only in the library and legacy body measurements are omitted',()=>{

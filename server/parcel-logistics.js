@@ -1,15 +1,17 @@
 import {readBoardRows} from './team-board.js'
 import {readShopBoard} from './shop-board.js'
 import {AppError} from './dotb.js'
-import {saleChoices,deliveryDay} from '../src/lib/parcelLogistics.js'
+import {saleChoices,deliveryDay,transitUnits} from '../src/lib/parcelLogistics.js'
 import {purchaseDay} from '../src/lib/dailyPurchases.js'
+import {salesStart} from '../src/lib/shopPeriod.js'
 
 const messages={piece_deja_recue:'Cet exemplaire a déjà été reçu dans un autre colis.',quantite_invalide:'Vérifie le numéro de l’exemplaire.',
   date_livraison_invalide:'Vérifie la date de livraison réelle du colis.',emplacement_requis:'Indique un emplacement (40 caractères maximum).',
   emplacement_occupe:'Cet emplacement est déjà utilisé.',stock_existant:'Choisis la pièce existante ou confirme que tu as reçu un exemplaire supplémentaire.',
   mauvais_colis:'Cet article appartient à un autre colis.',contenu_a_confirmer:'Vérifie le SKU sur le sachet pour ce colis fractionné.',
   piece_modifiee:'La pièce a changé. Actualise la liste.',vente_indisponible:'Cette vente ne peut plus recevoir cette pièce.',
-  vente_deja_affectee:'Tous les exemplaires de cette vente sont déjà affectés.',date_retour_invalide:'Vérifie la date limite indiquée par SHEIN.'}
+  vente_deja_affectee:'Tous les exemplaires de cette vente sont déjà affectés.',date_retour_invalide:'Vérifie la date limite indiquée par SHEIN.',
+  vente_requise:'Cette pièce est déjà marquée vendue dans Stock physique. Choisis la vente Vinted à laquelle elle part avant de confirmer la réception.'}
 function checked({data,error}){
   if(!error)return data
   if(messages[error.message])throw new AppError(messages[error.message],409)
@@ -25,7 +27,21 @@ async function receipts(db){
 async function lookup(db,tracking){
   tracking=String(tracking||'').trim()
   if(!/^[a-z\d-]{6,40}$/i.test(tracking))throw new AppError('Saisis le numéro de suivi complet du colis.')
-  return checked(await db.rpc('shein_lookup_tracking',{p_tracking:tracking}))
+  const orders=checked(await db.rpc('shein_lookup_tracking',{p_tracking:tracking}))
+  // The SQL lookup lists existing pieces without their status: a piece already « vendu » needs its sale at reception.
+  const ids=[...new Set(orders.flatMap(o=>(o.legacy||[]).map(l=>l.id)))],status=new Map()
+  for(let start=0;start<ids.length;start+=100)
+    for(const row of checked(await db.from('items').select('id,status').in('id',ids.slice(start,start+100))))status.set(row.id,row.status)
+  for(const o of orders)for(const l of o.legacy||[])l.status=status.get(l.id)
+  return orders
+}
+// Pièce reprise à la réception alors qu’elle était déjà « vendu », sans vente : la fonction de base ne sait ni l’affecter ni
+// confirmer son envoi (elle resterait bloquée dans « À réexpédier »). Ces deux sorties se font ici, sans migration.
+const stuck=p=>p?.physical?.status==='vendu'&&!p.sale&&!p.return_stage
+const changed=()=>new AppError(messages.piece_modifiee,409)
+async function moveStuck(db,id,values){
+  const rows=checked(await db.from('items').update(values).eq('id',id).eq('status','vendu').is('deleted_at',null).select('id'))
+  if(!rows.length)throw changed()
 }
 async function linkedOrderLines(db,ids){
   const result={}
@@ -46,16 +62,39 @@ async function linkedOrderLines(db,ids){
   }
   return result
 }
+// Panier SHEIN : achats payés, liés à une ligne de vente Scalency encore à envoyer (shein_order_links → ligne archivée → ligne Scalency)
+// et pas encore réceptionnés. Deux lectures : les lignes des ventes ouvertes, puis leurs achats avec les réceptions déjà faites.
+const paid=['processing','shipped','delivered'],done='cancelled,refunded,returning,returned,expired,suspended,completed,shipped,delivered,ready_for_pickup'
+async function paidTransit(db){
+  const entries=await readBoardRows(()=>db.from('scalency_order_entries').select('order_id,account_id,login,line_id,archive_line',{count:'exact'})
+    .not('archive_line','is',null).gte('order_date',salesStart).or('order_status.is.null,order_status.not.in.('+done+')').order('order_id').order('login').order('line_id'))
+  const sales=new Map()
+  for(const e of entries){
+    const list=sales.get(e.archive_line)||[],sale=String(e.order_id),sale_line=String(e.line_id)
+    // The same order can be stored under the account id and under the login: one target per order line.
+    if(!list.some(t=>t.sale===sale&&t.sale_line===sale_line))list.push({account:e.account_id,login:e.login,sale,sale_line})
+    sales.set(e.archive_line,list)
+  }
+  const ids=[...sales.keys()],links=[]
+  for(let start=0;start<ids.length;start+=40){
+    const rows=checked(await db.from('shein_order_links').select('line_id,item:shein_order_items!inner(id,quantity,receipts:shein_receipts(account,sale,sale_line))')
+      .in('line_id',ids.slice(start,start+40)).eq('item.present',true).in('item.status',paid))
+    for(const row of rows)links.push({item:row.item.id,quantity:row.item.quantity,receipts:row.item.receipts||[],sales:sales.get(row.line_id)||[]})
+  }
+  return transitUnits(links)
+}
 export async function parcelLogistics(req,res,{db,user}){
   res.setHeader('Cache-Control','private, no-store')
   if(req.method==='GET'){
     const cart=req.query.view==='stock'
-    const [pieces,board,orders]=await Promise.all([receipts(db),cart?null:readShopBoard(db,user,false),
-      !cart&&req.query.tracking?lookup(db,req.query.tracking):[]])
-    if(cart)return res.json({pieces:pieces.filter(p=>!p.return_stage)})
+    // A failed read of the purchases must not hide the stock: `transit:null` makes the cart warn instead of deducting.
+    const [pieces,board,orders,transit]=await Promise.all([receipts(db),cart?null:readShopBoard(db,user,false),
+      !cart&&req.query.tracking?lookup(db,req.query.tracking):[],
+      cart?paidTransit(db).catch(error=>{console.warn('logistics_transit_failed',{code:error.code||'unknown'});return null}):null])
+    if(cart)return res.json({pieces:pieces.filter(p=>!p.return_stage),transit})
     const associated=await linkedOrderLines(db,[...new Set(orders.flatMap(o=>o.articles.map(i=>i.id)))])
     const choices=new Map()
-    for(const article of [...pieces.filter(p=>p.physical.status==='en_stock').map(p=>p.article),...orders.flatMap(o=>o.articles)]){
+    for(const article of [...pieces.filter(p=>p.physical.status==='en_stock'||stuck(p)).map(p=>p.article),...orders.flatMap(o=>o.articles)]){
       if(!choices.has(article.id))choices.set(article.id,saleChoices(article,board.sales))
     }
     const linked=pieces.filter(p=>p.sale).map(p=>{const s=board.sales.find(s=>String(s.id)===p.sale&&String(s.accountId||s.account)===p.account)
@@ -76,13 +115,42 @@ export async function parcelLogistics(req,res,{db,user}){
     if(!order)throw new AppError('Cette ligne ne figure plus dans cette commande.',409)
     const day=deliveryDay(order.parcel)
     if(day)params.delivered_on=day
+    // Same rule as the screen, checked before the SQL function: no reception of a sold piece without its sale.
+    if(params.legacy&&!params.sale&&order.legacy?.find(l=>l.id===params.legacy)?.status==='vendu')throw new AppError(messages.vente_requise,409)
+  }
+  const stockId=typeof params.id==='string'&&/^[0-9a-f-]{36}$/i.test(params.id)
+  if(op==='send'&&params.unlinked){
+    // Envoi confirmé d’une pièce bloquée : la révision sert de verrou, puis la pièce part comme avec « Confirmer la réexpédition ».
+    const row=stockId?checked(await db.from('shein_receipts').select('revision,sale,return_stage,physical:items!inner(status)').eq('stock_id',params.id).maybeSingle()):null
+    if(!stuck(row)||row.revision!==Number(params.revision))throw changed()
+    const now=new Date().toISOString()
+    const held=checked(await db.from('shein_receipts').update({revision:row.revision+1,updated_at:now}).eq('stock_id',params.id).eq('revision',row.revision).is('sale',null).is('return_stage',null).select('stock_id'))
+    if(!held.length)throw changed()
+    await moveStuck(db,params.id,{status:'envoye',sent_at:now,emplacement:null})
+    return res.json({id:params.id})
   }
   if(op==='assign'||(op==='receive'&&params.sale)){
     const article=checked(await (op==='receive'?db.from('shein_order_items').select('sku,size,color').eq('id',params.supplier_line):
-      db.from('shein_receipts').select('article:shein_order_items(sku,size,color)').eq('stock_id',params.id)).single())
+      db.from('shein_receipts').select('revision,sale,return_stage,physical:items(status),article:shein_order_items(sku,size,color)').eq('stock_id',params.id)).single())
     const board=await readShopBoard(db,user,false)
     if(!saleChoices(article.article||article,board.sales).some(c=>c.sale===params.sale&&c.account===params.account&&c.sale_line===params.sale_line))
       throw new AppError('La variante ou la vente a changé. Vérifie le SKU, la taille et la couleur.',409)
+    if(op==='assign'&&stuck(article)){
+      // Affectation d’une pièce bloquée : remise « en stock » le temps de l’appel, puis la fonction de base l’affecte et la repasse « vendu ».
+      if(!stockId||article.revision!==Number(params.revision))throw changed()
+      // Verrou d’abord : une seule reprise par révision atteint le stock. Sans lui, deux personnes sur la même pièce :
+      // la seconde la repasserait « en stock » et le déclencheur effacerait la vente que la première vient d’affecter.
+      const held=checked(await db.from('shein_receipts').update({revision:article.revision+1,updated_at:new Date().toISOString()})
+        .eq('stock_id',params.id).eq('revision',article.revision).is('sale',null).is('return_stage',null).select('stock_id'))
+      if(!held.length)throw changed()
+      await moveStuck(db,params.id,{status:'en_stock'})
+      try{return res.json({id:checked(await db.rpc('shein_logistics_change',{p_op:op,p_data:{...params,revision:article.revision+1}}))})}
+      catch(error){
+        // Refus de la base : la pièce retrouve son état, rien n’a changé.
+        await db.from('items').update({status:'vendu'}).eq('id',params.id).eq('status','en_stock').then(()=>{},()=>{})
+        throw error
+      }
+    }
   }
   return res.json({id:checked(await db.rpc('shein_logistics_change',{p_op:op,p_data:params}))})
 }

@@ -75,7 +75,14 @@ export async function reviewDuplicates(db,user,{account,ids}){
     if(!entries.some(e=>e.url===notice.url&&e.label===notice.label))entries.push(notice)
     known.set(key,entries)
   }
-  for(const d of checked(history)){
+  const past=checked(history)
+  // Une publication que Scalency a déclarée en échec, sans annonce Vinted, n'est pas un doublon : sa reprise en
+  // brouillon doit pouvoir partir. Une annonce réellement en ligne reste signalée par le dressing ci-dessous.
+  const receipts=past.filter(d=>d.state==='attention'&&d.payload?.scalency_job_id).map(d=>String(d.payload.scalency_job_id))
+  const lost=new Set(receipts.length?checked(await db.from('scalency_records').select('remote_id,payload').eq('kind','jobs').eq('account',account).in('remote_id',receipts))
+    .filter(r=>failedJob(r.payload)).map(r=>String(r.remote_id)):[])
+  for(const d of past){
+    if(d.state==='attention'&&lost.has(String(d.payload?.scalency_job_id)))continue
     const link=d.vinted_id&&/^\d+$/.test(d.vinted_id)?'https://www.vinted.fr/items/'+d.vinted_id:
       d.payload?.scalency_job_id?'#publication?job='+encodeURIComponent(d.payload.scalency_job_id):'#publication?account='+encodeURIComponent(account)
     add(variantKey(d.fields.sku,d.fields.size_text),{label:d.state==='published'?'Déjà publiée depuis ce compte (même SKU et taille).':'Autre envoi enregistré pour ce SKU et cette taille.',url:link})
@@ -95,6 +102,10 @@ export async function reviewDuplicates(db,user,{account,ids}){
 }
 
 export const priceWaitMessage='Relevé SHEIN demandé : nouvel essai dans 5 min.'
+// Refus qui porte sur la fiche elle-même (taille, mesures, photo, texte refusé par Scalency) : à corriger avant tout nouvel envoi.
+// Compte bloqué, accès refusé, cadence, relevé SHEIN attendu, créneau dépassé ou panne : la fiche n'a rien à corriger.
+export const needsCorrection=error=>error instanceof ScalencyError&&error.status>=400&&error.status<500
+  &&![401,403,408,423,429].includes(error.status)&&!error.priceCheck&&!error.keepReady
 export async function runLotEntry({prepare,authorizeSend,publish,finish,attempt=1,waitable=true}){
   let payload
   try{
@@ -103,7 +114,7 @@ export async function runLotEntry({prepare,authorizeSend,publish,finish,attempt=
     if(error.priceCheck&&waitable&&attempt<6)return finish('pending',priceWaitMessage,300)
     if(error.retryAfterSeconds||((!error.status||error.status>=500)&&attempt<5))
       return finish('pending',error.retryAfterSeconds?'Scalency demande une pause.':'Vérification temporairement indisponible.',error.retryAfterSeconds||60)
-    return finish('failed',error instanceof ScalencyError?error.message:'Impossible de vérifier la fiche après plusieurs essais.')
+    return finish('failed',error instanceof ScalencyError?error.message:'Impossible de vérifier la fiche après plusieurs essais.',60,null,needsCorrection(error))
   }
   if(!await authorizeSend())return
   let result
@@ -112,7 +123,7 @@ export async function runLotEntry({prepare,authorizeSend,publish,finish,attempt=
   }catch(error){
     if(error.retryAfterSeconds)return finish('pending','Scalency demande une pause.',error.retryAfterSeconds)
     if(error instanceof ScalencyError&&error.status>=400&&error.status<500&&![408,409].includes(error.status))
-      return finish('failed',error.message)
+      return finish('failed',error.message,60,null,needsCorrection(error))
     return finish('uncertain',waitMessage)
   }
   if(!result?.job?.id)return finish('uncertain',waitMessage)
@@ -140,13 +151,17 @@ export async function consumeLotTicket(db,{id,ticket,fromConfirmation=false},pre
   const soon=entry.scheduled_for&&Date.parse(entry.scheduled_for)<=Date.now()+90000
   const windowOpen=entry.window_end&&Date.parse(entry.window_end)>Date.now()
   const schedule=entry.scheduled_for&&!(soon&&windowOpen)&&(fromConfirmation||!due)?entry.scheduled_for:null
+  // Un créneau dépassé se reprogramme : la fiche reste prête.
+  const late=message=>Object.assign(new ScalencyError(message),{keepReady:true})
   function checkWindow(){
     if(entry.window_end&&Date.parse(entry.window_end)<=Date.now())
-      throw new ScalencyError('Créneau terminé. Choisis un nouveau créneau pour ce brouillon.')
+      throw late('Créneau terminé. Choisis un nouveau créneau pour ce brouillon.')
     if(schedule&&Date.parse(schedule)<=Date.now())
-      throw new ScalencyError('L’heure prévue est passée. Choisis un nouvel horaire pour ce brouillon.')
+      throw late('L’heure prévue est passée. Choisis un nouvel horaire pour ce brouillon.')
   }
-  const finish=async(status,message,delay=60,job=null)=>{
+  // Fiche relue par ce ticket, connue dès que ses contrôles commencent.
+  let fiche=null
+  const finish=async(status,message,delay=60,job=null,fix=false)=>{
     const saved=checked(await db.rpc('scalency_finish_lot_entry',{p_id:id,p_token:ticket,p_status:status,p_message:message,p_delay:delay,p_job:job}))
     if(!saved){
       // The receipt may already be written by a first call whose answer was lost.
@@ -155,6 +170,16 @@ export async function consumeLotTicket(db,{id,ticket,fromConfirmation=false},pre
         if(kept?.status==='queued'&&String(kept.job_id)===String(job))return
       }
       throw new Error('lot_lease_expired')
+    }
+    // La base rend la fiche refusée au brouillon en la laissant « prête » : elle repartirait au prochain
+    // « Poster tous les comptes ». Si le refus porte sur la fiche, elle passe « À compléter » avec son motif.
+    // L'enregistrement de la fiche corrigée la revalide ; rien d'autre ne la remet dans cet état.
+    if(status==='failed'&&fix&&fiche?.payload?.batch){
+      try{
+        checked(await db.from('listing_drafts').update({version:entry.reviewed_version+3,
+          payload:{...fiche.payload,batch:{...fiche.payload.batch,status:'review',missing:[String(message).slice(0,1000)]}}})
+          .eq('id',entry.draft_id).eq('state','draft').eq('version',entry.reviewed_version+2))
+      }catch{/* Le retour en brouillon est déjà enregistré ; le motif reste affiché sur la fiche. */}
     }
   }
   const job=await runLotEntry({
@@ -169,6 +194,7 @@ export async function consumeLotTicket(db,{id,ticket,fromConfirmation=false},pre
         .eq('id',entry.draft_id).eq('owner_id',lot.owner_id).maybeSingle())
       if(!row||row.state!=='preparing'||row.version!==entry.reviewed_version+1||row.fields.account_id!==lot.account||row.payload?.batch?.status!=='ready')
         throw new ScalencyError('La fiche a changé depuis la validation du lot.',409)
+      fiche=row
       if(!row.photos?.length)throw new ScalencyError('Ajoute une photo avant de relancer cette annonce.')
       return (await preparePublication(db,row,{quick:true,schedule})).payload
     },
@@ -265,12 +291,18 @@ export async function publicationLots(db,user,q,saveRecords){
   }).sort((a,b)=>String(byJob.get(a)?.seen_at||'').localeCompare(String(byJob.get(b)?.seen_at||'')))
   // Bound remote reads on busy accounts. Least recently checked jobs are refreshed first.
   const batch=stale.slice(0,100)
-  let jobs=[]
+  let jobs=[],syncDelayed=false,syncedAt=null
   if(batch.length){
     try{
       const page=await remote('jobs',{query:{ids:batch.join(','),limit:batch.length}})
       jobs=(page.data||[]).filter(j=>j.type==='publish'&&String(j.account_id)===jobAccounts.get(String(j.id))&&batch.includes(String(j.id)))
-    }catch{/* Keep the last known receipt when Scalency is unavailable. */}
+    }catch{
+      // Keep the last known receipt when Scalency is unavailable, and say so: the statuses shown date from
+      // the last successful reading (the oldest one among the publications that could not be read again).
+      syncDelayed=true
+      const seen=batch.map(id=>Date.parse(byJob.get(id)?.seen_at)).filter(Number.isFinite)
+      if(seen.length)syncedAt=new Date(Math.min(...seen)).toISOString()
+    }
   }
   const ended=job=>['done','failed','cancelled','skipped'].includes(job?.status)
   if(jobs.length){
@@ -286,9 +318,63 @@ export async function publicationLots(db,user,q,saveRecords){
   const byDraft=new Map(drafts.map(d=>[d.id,d]))
   const accounts=lots.length?checked(await db.from('scalency_records').select('remote_id,payload').eq('kind','accounts').in('remote_id',[...new Set(lots.map(l=>l.account))])):[]
   const logins=new Map(accounts.map(a=>[a.remote_id,a.payload.login]))
+  // Publication acceptée puis déclarée en échec par Scalency : reprise possible en brouillon, une seule fois par reçu.
+  const lostItems=items.filter(e=>e.status==='queued'&&failedJob(byJob.get(String(e.job_id))?.payload)),lost=lostItems.map(e=>String(e.job_id))
+  // The copy is found by its receipt, or by its identifier once a send has rewritten its payload.
+  const guessed=new Map(lostItems.map(e=>[resumeDraftId(e.draft_id,String(e.job_id)),String(e.job_id)]))
+  const copies=lost.length?[
+    ...checked(await db.from('listing_drafts').select('id,state').eq('owner_id',user.id).in('id',[...guessed.keys()])).map(c=>({...c,job:guessed.get(c.id)})),
+    ...checked(await db.from('listing_drafts').select('id,state,job:payload->>resumed_job').eq('owner_id',user.id).in('payload->>resumed_job',lost))]:[]
+  const byReceipt=new Map(copies.map(c=>[String(c.job),c]))
   return {lots:lots.map(l=>({...l,login:logins.get(l.account)||l.account,entries:l.entries.sort((a,b)=>a.position-b.position).map(e=>{
-    const {cover_path,reviewed_version,...row}=e,d=byDraft.get(e.draft_id)
+    const {cover_path,reviewed_version,...row}=e,d=byDraft.get(e.draft_id),copy=byReceipt.get(String(e.job_id))
     return {...row,photo:photos.get(cover_path)||null,job:byJob.get(String(e.job_id))?.payload,
-      ...lotEntryActions(e,d,reviewed_version)}
-  })})),total:result.count,pageSize}
+      ...lotEntryActions(e,d,reviewed_version),
+      ...(!lost.includes(String(e.job_id))?{}:copy?{resumed:{id:copy.id,draft:copy.state==='draft'}}:{resumable:true})}
+  })})),total:result.count,pageSize,syncDelayed,...(syncDelayed?{syncedAt}:{})}
+}
+
+// Scalency a accepté l'annonce puis déclaré la publication en échec, sans annonce Vinted : la fiche d'origine garde
+// son reçu et ne peut plus repartir. La reprise en fait une copie (champs et photos) à corriger dans l'atelier.
+// Elle n'écrit qu'un brouillon sur Stock Vinted : rien n'est envoyé à Scalency.
+export const failedJob=job=>job?.status==='failed'&&!job.new_item_id
+export function resumeDraftId(draft,job,turn=0){
+  const h=createHash('sha256').update(['reprise',draft,job,turn].join(':')).digest('hex')
+  return [h.slice(0,8),h.slice(8,12),'4'+h.slice(13,16),'8'+h.slice(17,20),h.slice(20,32)].join('-')
+}
+export async function resumeFailedEntry(db,user,{id}){
+  if(!isId(id))throw new ScalencyError('Annonce inconnue.')
+  const refuse=()=>{throw new ScalencyError('Cette annonce n’est pas en échec chez Scalency. Actualise le suivi du lot.',409)}
+  const item=checked(await db.from('scalency_lot_entries').select('draft_id,status,job_id,lot:scalency_publication_lots!inner(owner_id,account)')
+    .eq('id',id).eq('lot.owner_id',user.id).maybeSingle())
+  if(!item||item.status!=='queued'||!item.job_id)refuse()
+  const receipt=String(item.job_id)
+  const records=checked(await db.from('scalency_records').select('payload').eq('kind','jobs').eq('remote_id',receipt))
+  const job=records.find(r=>String(r.payload?.account_id)===String(item.lot.account))?.payload
+  if(!failedJob(job))refuse()
+  const source=checked(await db.from('listing_drafts').select('id,state,fields,photos,payload,stock_item_id,catalog_product_id,vinted_id')
+    .eq('id',item.draft_id).eq('owner_id',user.id).maybeSingle())
+  if(!source||String(source.payload?.scalency_job_id)!==receipt||source.state==='published'||source.vinted_id
+    ||source.fields?.account_id!==item.lot.account)refuse()
+  const existing=checked(await db.from('listing_drafts').select('id,state').eq('owner_id',user.id).eq('payload->>resumed_job',receipt))[0]
+  if(existing)return {id:existing.id,state:existing.state}
+  // L'identifiant découle du reçu : deux clics ne créent qu'un brouillon. Un brouillon de reprise supprimé garde
+  // son reçu de suppression, la reprise suivante prend donc l'identifiant suivant.
+  let copy
+  for(let turn=0;turn<20;turn++){
+    copy=resumeDraftId(source.id,receipt,turn)
+    if(!checked(await db.from('scalency_commands').select('request_id').eq('request_id','discard-draft-'+copy).maybeSingle()))break
+  }
+  const reason='Échec chez Scalency · '+String(job.reason||'publication non confirmée').slice(0,900)
+  // « À compléter » : la reprise attend une relecture de la fiche avant de pouvoir repartir dans un lot.
+  const created=await db.from('listing_drafts').insert({id:copy,owner_id:user.id,fields:source.fields,photos:source.photos,
+    stock_item_id:source.stock_item_id||null,catalog_product_id:source.catalog_product_id||null,message:reason,
+    payload:{scalency_source:'stock-vinted',resumed_job:receipt,batch:{...source.payload.batch,status:'review',missing:[reason]}}})
+  if(created.error){
+    if(created.error.code!=='23505')throw created.error
+    // Already created (second click, or a copy sent since): answer with its real state.
+    const kept=checked(await db.from('listing_drafts').select('state').eq('id',copy).eq('owner_id',user.id).maybeSingle())
+    return {id:copy,state:kept?.state||'draft'}
+  }
+  return {id:copy,state:'draft'}
 }

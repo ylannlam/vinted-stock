@@ -71,12 +71,14 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
   }
   const manual=references.manual.map(ref=>({...ref,account:login(ref.account)}))
   const report=buildSkuActivity(feeds,{...references,manual,saleSku,listingSku:(account,id)=>posted('listing',account,id)},'',true)
-  const listings=new Map(),soldLines=new Map()
+  const listings=new Map(),soldLines=new Map(),lineless=new Map()
   for(const g of report.rows){
     for(const ad of g.listings){ad.photo=safePhoto(ad.photo);listings.set(identity(ad.account,ad.id),{...ad,sku:g.sku})}
     for(const sale of g.sales){
       sale.photo=safePhoto(sale.photo)
       if(sale.lineId)soldLines.set(identity(sale.account,sale.id,sale.lineId),g.sku)
+      // Commande sans lignes : annonces retrouvées par compte + transaction.
+      else if(sale.id&&sale.listingId){const k=identity(sale.account,sale.id);lineless.set(k,[...(lineless.get(k)||[]),{...sale,sku:g.sku}])}
     }
   }
   const exactLines=new Map(references.lines.map(r=>[identity(login(r.account),r.order,r.id),r]))
@@ -100,9 +102,14 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
       return {id:i.id,title:i.title||r.title,sku,supplierUrl:url,state:i.state,color:typeof i.color==='string'?i.color:null,
         photo:safePhoto(i.thumbnail)||ad?.photo,size:sizeFromLabel(i.size)||ad?.size||sizeFromTitle(i.title||r.title),quantity:i.quantity??1,location:i.location||ad?.location}
     })
+    // Scalency renvoie la commande sans lignes : une seule annonce reliée à la transaction donne titre, photo et SKU.
+    // Affichage seul : `lines` reste vide, la quantité reste à vérifier (panier et affectations inchangés).
+    const found=lines.length?[]:lineless.get(identity(account,r.id))||[],ad=found.length===1&&listings.get(identity(account,found[0].listingId))
+    const article=ad?{article:{listing:ad.id,title:found[0].title||ad.title||r.title,sku:found[0].sku||ad.sku,photo:found[0].photo||ad.photo,
+      size:ad.size||sizeFromTitle(ad.title||r.title),location:ad.location,quantity:null}}:{}
     return {id:r.id,accountId:r.account,account,title:r.title,date:r.order_date,estimated:!!r.order_date_estimated,status:orderClosure(r)||r.normalized_status,state:r.state,
       label:orderLabel(r),deadline:r.deadline,hasLabel:r.has_label===true,printed:r.printed_at,packed:r.packed_at,
-      amount:r.subtotal,currency:r.currency,carrier:r.carrier,lines}
+      amount:r.subtotal,currency:r.currency,carrier:r.carrier,lines,...article}
   })
   return {groups:report.rows,emptyOrders:report.emptyOrders,sales,drafts:drafts.map(d=>({...d,accountId:d.account,account:login(d.account)}))}
 }

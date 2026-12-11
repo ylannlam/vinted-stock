@@ -318,7 +318,8 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     const timer=setInterval(check,20000)
     return ()=>{current=false;clearInterval(timer)}
   },[extension,chain,loadAllRows,leader])
-  const inFlight=batchIds.some(id=>['running','sent','prepared'].includes(state(id).state))
+  // A chat the extension reports stalled (no result for 30 min) no longer holds the chain: the other robes go on.
+  const inFlight=batchIds.some(id=>{const s=state(id);return ['running','sent','prepared'].includes(s.state)&&!s.stalled})
   const quietUntil=useRef(0),seenCount=useRef(allCount)
   useEffect(()=>{
     // New robes to prepare: no need to wait for the end of the pause.
@@ -434,6 +435,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
         <div className="sh-robot-card-foot"><span className="sh-photo-state">{sorting[row.id]?'À trier sur la fiche':listing[row.id]?listingLabel[listing[row.id].state]:s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
           {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}</div>
         {details&&s.text&&<small className="sh-robot-detail">{s.text}</small>}
+        {s.stalled&&!s.deposited&&<small className="sh-robot-detail">Pas de résultat depuis 30 min : la génération continue avec les autres robes. Ouvre ce chat pour voir où il en est.</small>}
         {listing[row.id]?.state==='review'&&<small className="sh-robot-detail">À compléter dans Annonces : {listing[row.id].missing.join(', ')||'vérifie la fiche'}.</small>}
         {listing[row.id]?.state==='error'&&<small className="sh-robot-detail">{listing[row.id].text} L’annonce reste à rédiger dans Annonces.</small>}
         {sorting[row.id]&&<small className="sh-robot-detail">ChatGPT a livré {sorting[row.id].count} images pour {sorting[row.id].expected} demandées. Elles attendent sur la fiche : retire celles en trop avant d’enregistrer.</small>}

@@ -383,7 +383,8 @@ export default function ScalencyBatchStudio({params,focused=false}){
             <span className={'bs-badge '+state}>{state==='running'&&row.batch?.catalog_pending?'Vérification de la catégorie…':labels[state]}</span>
             {state==='catalog'&&<p className="bs-meta">{row.batch.catalog_issue||'Le titre et la description sont enregistrés.'}</p>}
             {state==='ready'&&row.batch?.title_error&&<p className="bs-problem">{row.batch.title_error}</p>}
-            {row.returned&&state!=='running'&&<p className="bs-problem">Dernier retour · {row.returned}</p>}
+            {/* Un refus à corriger est déjà affiché comme motif « À compléter » : pas deux fois le même texte. */}
+            {row.returned&&state!=='running'&&!(issues||'').includes(row.returned)&&<p className="bs-problem">Dernier retour · {row.returned}</p>}
             {state==='catalog'&&issues&&<p className="bs-problem">Champs à vérifier · {issues}</p>}
             {(state==='review'||state==='error')&&<p className="bs-problem">{failure||issues||'Remplissage interrompu, tu peux le relancer.'}</p>}
             </div><div className="bs-row-tools"><button disabled={state==='running'} className="bs-link" onClick={()=>edit(row.id)}>Modifier</button>

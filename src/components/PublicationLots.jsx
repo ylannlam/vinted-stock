@@ -7,7 +7,7 @@ import './PublicationLots.css'
 
 const groups={waiting:'en préparation',queue:'en file ou en cours',live:'publiée',problem:'à corriger',check:'à vérifier',stopped:'arrêtée(s)'}
 
-function Lot({lot,open,onRetry,onResume,busy,focused}){
+function Lot({lot,open,onRetry,onResume,onCopy,busy,focused}){
   const [expanded,setExpanded]=useState(open),[filter,setFilter]=useState('')
   const entries=lot.entries.map(e=>({...e,progress:lotProgress(e)}))
   const counts=entries.reduce((acc,e)=>{const k=e.progress.group;acc[k]=(acc[k]||0)+1;return acc},{})
@@ -26,6 +26,9 @@ function Lot({lot,open,onRetry,onResume,busy,focused}){
       <div className="lot-links">{e.editable&&<a href={(focused?'#alicia/annonces':'#annonces')+'?draft='+e.draft_id}>Corriger la fiche</a>}
         {e.retryable&&<button disabled={busy} onClick={()=>onRetry(e.id)}>Relancer cette annonce</button>}
         {e.reschedulable&&<a href={(focused?'#alicia/annonces?':'#annonces?')+new URLSearchParams({account:lot.account,reprogrammer:e.draft_id})}>Reprogrammer cette annonce</a>}
+        {/* Échec déclaré par Scalency après réception : copie en brouillon, sans aucun nouvel envoi. */}
+        {e.resumable&&<button disabled={busy} title="Crée un brouillon avec les champs et les photos de cette annonce. Rien n’est envoyé à Scalency." onClick={()=>onCopy(e.id)}>Reprendre en brouillon</button>}
+        {e.resumed&&(e.resumed.draft?<a href={(focused?'#alicia/annonces':'#annonces')+'?draft='+e.resumed.id}>Ouvrir le brouillon de reprise</a>:<span>Reprise déjà renvoyée</span>)}
         {!focused&&['pending','working','dispatched'].includes(e.status)&&<a href={'#publication?tab=queue&account='+encodeURIComponent(lot.account)+'&draft='+encodeURIComponent(e.draft_id)}>Gérer la mise en ligne</a>}
         {!focused&&e.job_id&&<a href={'#publication?job='+e.job_id}>Gérer la publication</a>}
         {e.job?.status==='done'&&/^\d+$/.test(String(e.job.new_item_id))&&<a href={'https://www.vinted.fr/items/'+e.job.new_item_id} target="_blank" rel="noreferrer">Voir sur Vinted</a>}</div>
@@ -56,6 +59,14 @@ export default function PublicationLots({account,lotId,focused=false}){
     try{const lot=await act('retry-lot-entry',{id});window.location.hash=(focused?'alicia/suivi':'publication')+'?lot='+lot.id}
     catch(e){setError(e.message)}finally{setBusy(false)}
   }
+  async function copy(id){
+    setBusy(true);setError('')
+    try{
+      const draft=await act('resume-lot-entry',{id})
+      if(draft.state==='draft')window.location.hash=(focused?'alicia/annonces':'annonces')+'?draft='+draft.id
+      else setRevision(r=>r+1)
+    }catch(e){setError(e.message)}finally{setBusy(false)}
+  }
   async function resume(lot){
     setBusy(true);setError('');setTransfer('Vérification des réceptions Scalency…')
     try{await transferConfirmedLot(lot,act,progress=>setTransfer(transferMessage(progress)))}
@@ -67,9 +78,10 @@ export default function PublicationLots({account,lotId,focused=false}){
     <a href={scalencyQueueUrl} target="_blank" rel="noreferrer">Voir la file API Scalency</a>
     {transfer&&<p role="status">{transfer}</p>}
     {error&&<p role="alert" className="sc-error">{error}</p>}
+    {data?.syncDelayed&&<p role="status" className="sc-error">Dernier statut connu · Scalency indisponible{data.syncedAt?' · dernière lecture réussie le '+publicationDate(data.syncedAt)+' (Paris)':''}. Une annonce affichée « en file » a pu avancer depuis : actualise dans un instant.</p>}
     {!data&&!error&&<p>Chargement des lots…</p>}
     {data&&!data.lots.length&&<p className="sc-muted">{lotId?'Lot introuvable.':'Les prochains lots validés dans l’atelier apparaîtront ici.'}</p>}
-    {data?.lots.map(l=><Lot focused={focused} key={l.id} lot={l} open={!!lotId} onRetry={retry} onResume={resume} busy={busy}/>)}
+    {data?.lots.map(l=><Lot focused={focused} key={l.id} lot={l} open={!!lotId} onRetry={retry} onResume={resume} onCopy={copy} busy={busy}/>)}
     {lotId&&<a href={focused?'#alicia/suivi':'#publication?tab=lots'}>Voir tous les lots</a>}
     {data&&data.total>data.pageSize&&<div className="sc-tools"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Précédent</button><button disabled={(page+1)*data.pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>}
   </section>

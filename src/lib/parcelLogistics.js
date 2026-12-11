@@ -40,7 +40,31 @@ export function returnInfo(r,today=purchaseDay()){
 }
 export const orderPage=ref=>'https://fr.shein.com/user/orders/detail/'+encodeURIComponent(ref)
 
-export function uncoveredSales(sales,pieces){
+// Même ligne de vente : le compte est reconnu par son identifiant Scalency ou par son pseudo.
+const sameLine=(a,b)=>String(a.sale)===String(b.sale)&&String(a.sale_line)===String(b.sale_line)&&
+  [a.account,a.login].some(x=>x!=null&&x!==''&&[b.account,b.login].some(y=>y!=null&&norm(x)===norm(y)))
+// Exemplaires payés chez SHEIN, liés à une ligne de vente précise et pas encore réceptionnés.
+// links : un par association shein_order_links, {item,quantity,receipts:[{account,sale,sale_line}],sales:[{account,login,sale,sale_line}]}.
+// Une réception consomme un exemplaire de sa ligne SHEIN : celui de sa propre vente si la pièce y est affectée, sinon le dernier lié.
+export function transitUnits(links){
+  const items=new Map()
+  for(const l of links){
+    const row=items.get(l.item)||{quantity:Number(l.quantity||1),receipts:l.receipts||[],links:[]}
+    row.links.push(l);items.set(l.item,row)
+  }
+  const units=[]
+  for(const {quantity,receipts,links:open} of items.values()){
+    for(const r of receipts)if(r.sale){
+      const at=open.findIndex(l=>l.sales.some(t=>sameLine(t,r)))
+      if(at>=0)open.splice(at,1)
+    }
+    // Un lien = un exemplaire. S’il mène à plusieurs lignes de vente, on ne sait pas laquelle il couvre : rien n’est déduit.
+    units.push(...open.slice(0,Math.max(0,quantity-receipts.length)).flatMap(l=>l.sales.length===1?l.sales:[]))
+  }
+  return units
+}
+// transit : exemplaires de transitUnits ; ils couvrent leur ligne comme une pièce déjà affectée.
+export function uncoveredSales(sales,pieces,transit=[]){
   const assigned=new Map()
   for(const p of pieces)if(p.sale){
     const key=saleKey(p.account,p.sale,p.sale_line)
@@ -48,7 +72,8 @@ export function uncoveredSales(sales,pieces){
   }
   return sales.flatMap(s=>{
     const lines=s.lines.flatMap(l=>{
-      const count=assigned.get(saleKey(s.accountId||s.account,s.id,l.id))||0
+      const on={account:s.accountId,login:s.account,sale:s.id,sale_line:l.id}
+      const count=(assigned.get(saleKey(s.accountId||s.account,s.id,l.id))||0)+transit.filter(t=>sameLine(t,on)).length
       const quantity=Number(l.quantity??1)-count
       return quantity<=0?[]:[{...l,quantity}]
     })

@@ -289,6 +289,16 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   useEffect(()=>{
     if(loaded && stage==='pending' && list.rows.length && !rows.length && (page+1)*24<list.total)setPage(page+1)
   },[loaded,stage,list,rows.length,page])
+  // Opening a lot asks the SHEIN robot, once, to read again the prices about to expire: the pause is not discovered
+  // at publication. One request per opening (the ref), never per render or per refresh of the list.
+  const lotAsked=useRef({key:'',done:false}),lotKey=order&&account?account+'/'+order:'',lotOpen=!!(lotKey&&loaded&&active===account&&(list.order?.pending>0||list.blocked>0))
+  useEffect(()=>{
+    // Another lot, or the lot closed: the next opening may ask again.
+    if(lotAsked.current.key!==lotKey)lotAsked.current={key:lotKey,done:false}
+    if(!lotOpen||lotAsked.current.done)return
+    lotAsked.current.done=true
+    post('refresh-preparation-lot',{account,lot:order}).catch(()=>{})
+  },[lotKey,lotOpen,account,order])
   const scope=JSON.stringify([active,account,order,stage,page])
   const last=focus.current?.scope===scope?focus.current.row:null,previousTray=last&&trays.current.get(trayKey(last))
   const retained=!!(loaded&&stage==='pending'&&previousTray&&!hidden.has(last.id)&&(busy||previousTray.files.length||previousTray.price!=null)&&
@@ -407,7 +417,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       <div className="sh-queue-body">{rows.map(r=><button type="button" key={r.id} disabled={busy} className="sh-queue-item" aria-pressed={r.id===row.id}
         onClick={()=>{advanceFocus.current=false;focus.current=null;setId(r.id);setMobileList(false);setNotice('')}}>
         {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
-        <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{!r.submitted_at&&r.images_generated&&<em>Images générées</em>}{r.problem?<em>{r.problem==='staged'?'Photos à trier':'Annonce à reprendre'}</em>:r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
+        <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{!r.submitted_at&&r.images_generated&&<em>Images générées</em>}{r.problem?<em title={r.blocked||undefined}>{r.problem==='staged'?(r.blocked?'Robe bloquée · photos gardées':'Photos à trier'):'Annonce à reprendre'}</em>:r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
     </aside><Task key={trayKey(row)} row={row} login={login} priceRevision={revision} focusDrop={advanceFocus.current&&stage==='pending'}
       tray={trays.current.get(trayKey(row))} retained={retained} actions={stage!=='submitted'?taskActions:null} onQueue={enqueue} onLock={setBusy} onSaved={saved} onNext={()=>chooseStage('pending')}/></div>}

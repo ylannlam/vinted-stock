@@ -331,3 +331,46 @@ test('une annonce encore sur le compte bloque son article, même masquée ; vend
   assert.deepEqual(inventory.filters,[['eq','account','acc-1'],['neq','payload->>status','deleted'],['eq','payload->>sold','false']])
   assert.ok(!queries.some(q=>q.table==='scalency_posted_catalog'))
 })
+
+test('un écart entre tailles n’est retenu que sur deux prix récents : sinon la fiche est à relire, la robe n’est pas écartée pour écart',async()=>{
+ const {policyReason}=await import('./catalog-allocation-filters.js')
+ const {rereadStale}=await import('./preparation-allocation.js')
+ const at=Date.parse('2026-12-10T12:00:00Z'),ago=hours=>new Date(at-hours*3600000).toISOString(),policy={rules:{},exclusions:[]}
+ // M at 22 €, S at 12 €: each price with its own reading date.
+ const dress=(mAt,sAt)=>({...makeProduct(1),category:'top',sizes:[{size:'36 (S)',availability:'available',price:12,currency:'EUR',price_observed_at:sAt},
+   {size:'38 (M)',availability:'available',price:22,currency:'EUR',price_observed_at:mAt}]})
+ const verdict=(mAt,sAt,rules=policy)=>{const p=dress(mAt,sAt);return policyReason(p,p.sizes[1],rules,at)}
+ // Both read within the 4 h window: the gap is a fact.
+ assert.equal(verdict(ago(1),ago(2)).reason,'spread')
+ // M read today, S read yesterday: nothing proves the gap any more.
+ const doubt=verdict(ago(1),ago(24))
+ assert.deepEqual([doubt.reason,doubt.recheck],['unverified',true])
+ assert.match(doubt.detail,/prix de 36 \(S\) trop ancien, fiche SHEIN à relire/)
+ assert.doesNotMatch(doubt.detail,/supérieur à 5 €/)
+ assert.match(verdict(ago(30),ago(1)).detail,/prix de 38 \(M\) trop ancien/)
+ assert.match(verdict(ago(30),ago(30)).detail,/prix de 38 \(M\) et 36 \(S\) trop ancien/)
+ assert.equal(verdict(ago(1),undefined).reason,'unverified')
+ // The configured window decides what is recent.
+ assert.equal(verdict(ago(1),ago(3)).reason,'spread')
+ assert.equal(verdict(ago(1),ago(3),{rules:{allocationHours:2},exclusions:[]}).reason,'unverified')
+ // An old price without a gap asks for nothing; a proven gap with another recent size stays a gap.
+ const near=dress(ago(1),ago(24));near.sizes[0].price=18
+ assert.equal(policyReason(near,near.sizes[1],policy,at),null)
+ const three=dress(ago(1),ago(24));three.sizes.push({size:'34 (XS)',availability:'available',price:14,currency:'EUR',price_observed_at:ago(1)})
+ assert.equal(policyReason(three,three.sizes[1],policy,at).reason,'spread')
+ // The distribution sets the dress aside as "to be checked" and names it for a new reading.
+ const stale=dress(new Date().toISOString(),new Date(Date.now()-86400000).toISOString())
+ const checked=allocationPool([stale,{...makeProduct(2),category:'top'}],[],'M',noPriceFilters,{policy})
+ assert.deepEqual([checked.pool.map(x=>x.product.supplier_sku),checked.skipped,checked.recheck.map(p=>p.id)],[[],{unverified:1,size:1},[stale.id]])
+ // One request for the run; a fiche already asked (in this run or in the last ten minutes) is not asked again.
+ const calls=[],recent=[]
+ const db={from(table){assert.equal(table,'catalog_collection_jobs');const q={select(){return q},in(k,v){calls.push(['read',v]);return q},gte(){return Promise.resolve({data:recent.map(reference_key=>({reference_key})),error:null})}};return q},
+   rpc(name,args){calls.push([name,args.p_refs.map(r=>r.reference_key),args.p_user]);return Promise.resolve({data:args.p_refs.length,error:null})},
+   channel(){throw Error('no realtime in tests')}}
+ const catalog={},other={...makeProduct(3)}
+ assert.equal(await rereadStale(db,catalog,[stale],'owner'),1)
+ assert.equal(await rereadStale(db,catalog,[stale],'owner'),0)
+ recent.push('product:3')
+ assert.equal(await rereadStale(db,catalog,[other,{...makeProduct(4),supplier_id:'sku-only'}],'owner'),0)
+ assert.deepEqual(calls,[['read',['product:1']],['library_add_references',['product:1'],'owner'],['read',['product:3']]])
+})

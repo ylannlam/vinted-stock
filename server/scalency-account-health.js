@@ -211,7 +211,8 @@ export async function requireListingAccount(value,read){
   // Before preparing or publishing, never an answer older than the fresh minute.
   const report=await read({maxStale:0})
   const account=report.accounts.find(a=>a.id===id)
-  if(!account)throw new ScalencyError('Compte introuvable dans Scalency. Préparation suspendue.',409)
+  // keepReady: an account incident is not a fault of the listing, which stays ready for the next lot.
+  if(!account)throw Object.assign(new ScalencyError('Compte introuvable dans Scalency. Préparation suspendue.',409),{keepReady:true})
   if(account.block){
     if(account.block.kind==='unknown')throw new ScalencyError(unavailable,503)
     throw new ScalencyError(account.login+' · '+account.block.label+'. Préparation et mise en file bloquées.',423)

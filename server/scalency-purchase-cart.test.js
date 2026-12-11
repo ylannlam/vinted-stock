@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {scalencyPurchaseCart,cartStock} from '../src/lib/scalencyPurchaseCart.js'
 import {shopBoard} from './shop-board.js'
+import {transitUnits,uncoveredSales} from '../src/lib/parcelLogistics.js'
 
 const day='2026-11-26'
 const base={accountId:'seller',account:'vendeur',date:'2026-11-25T23:05:00Z',state:'to_order',status:'payment_received'}
@@ -61,4 +62,18 @@ test('une pièce en stock couvre un exemplaire, le solde reste à acheter et une
   assert.equal(single.pieces.length,1);assert.equal(single.buy,2)
   const unsure=cartStock([groups[1]],[piece('p1')]).get('b')
   assert.deepEqual([unsure.pieces[0].sure,unsure.pieces[0].missing,unsure.buy,unsure.unsure],[false,['couleur'],1,1])
+})
+
+test('une vente emballée ici mais « à commander » chez Scalency reste au panier jusqu’à l’achat SHEIN payé qui lui est lié',()=>{
+  const sales=[sale('local',[{...line,quantity:2}],{localPacked:'2026-11-25T23:30:00Z'}),sale('autre'),sale('scalency',[line],{packed:'2026-11-25T23:40:00Z'})]
+  const cart=links=>scalencyPurchaseCart(uncoveredSales(sales,[],transitUnits(links)),day)
+  assert.equal(cart([]).units,3)
+  const bought={item:'shein-1',quantity:1,receipts:[],sales:[{account:'seller',login:'vendeur',sale:'local',sale_line:'line'}]}
+  // Un exemplaire payé en transit : il reste réellement 1 + 1 robes à acheter.
+  assert.deepEqual([cart([bought]).units,cart([bought]).groups[0].quantity,cart([bought]).orders],[2,2,2])
+  // Réceptionné sans affectation : l’achat n’est plus déduit, la pièce en stock est proposée à la place.
+  const stocked={stock_id:'p1',physical:{emplacement:'B3'},article:{sku:'SZ123',size:'XL',color:''}}
+  const after=cart([{...bought,receipts:[{account:null,sale:null,sale_line:null}]}])
+  assert.equal(after.units,3)
+  assert.deepEqual(cartStock(after.groups,[stocked]).get(after.groups[0].key).pieces.map(x=>x.piece.stock_id),['p1'])
 })

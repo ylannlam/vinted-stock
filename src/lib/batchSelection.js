@@ -40,3 +40,18 @@ export function allAccountsSummary(plan){
   if(!n)return 'Aucune fiche ne peut partir maintenant.'
   return (n===1?'1 annonce':n+' annonces')+' sur '+(accounts===1?'1 compte':accounts+' comptes')+' partiront dans la file Scalency.'
 }
+
+// Suivi des publications, « Mettre en file » : le serveur refuse un lot entier dès qu'il dépasse les places du jour.
+// Seules les annonces qui tiennent dans les places de leur compte sont proposées, dans l'ordre de la liste ; les autres
+// restent cochées. places : compte → places libres ; compte absent (plafond illisible) : le serveur tranchera.
+export function launchPlan(rows,places=new Map()){
+  const used=new Map(),send=[],keep=[]
+  for(const row of rows){
+    const free=places.get(row.account),n=used.get(row.account)||0
+    if(Number.isInteger(free)&&n>=Math.max(0,free))keep.push(row)
+    else{send.push(row);used.set(row.account,n+1)}
+  }
+  return {send,keep}
+}
+export const launchTitle=(send,keep=0)=>keep?'Mettre '+send+' annonce'+(send>1?'s':'')+' en file, en garder '+keep
+  :'Mettre en file · '+send+' annonce'+(send>1?'s':'')

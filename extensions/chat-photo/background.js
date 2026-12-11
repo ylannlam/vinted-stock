@@ -17,6 +17,10 @@ let jobs, tabLimit
 const validTabLimit=n=>Number.isInteger(n)&&n>=1&&n<=10
 const probeRetries=new Map()
 const editorTimeout=300000
+// A sent chat with no result after 30 minutes keeps its tab and its watcher (a late result is still deposited)
+// but stops holding a slot: one chat that never ends must not freeze every other robe.
+const stallAfter=1800000
+const stalled=job=>!!(job?.watching&&job.watchSince&&Date.now()-job.watchSince>stallAfter)
 let pending = Promise.resolve(), nextProbe = 0
 
 // Tab creation, claims and state changes must stay ordered, when several articles start together.
@@ -42,7 +46,7 @@ async function save(id, job) {
 }
 
 function publicStatus(job) {
-  return job ? {state: job.state, text: job.text, ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...((job.detached||job.sourceLost)&&!job.deposited ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{})} : idle
+  return job ? {state: job.state, text: job.text, ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...((job.detached||job.sourceLost)&&!job.deposited ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{}), ...(stalled(job)?{stalled:true}:{})} : idle
 }
 
 function messageSource(job, message) {
@@ -96,7 +100,9 @@ async function reconcile(id, receipt) {
 // Open the destination only when this job can prepare it. Background tabs that
 // have never loaded ChatGPT cannot restore or write another job's shared draft.
 async function advanceWindow(windowId) {
-  const occupied=Object.values(jobs).filter(job=>Number.isInteger(job.tab)&&(job.watching||job.state==='running')).length
+  const held=Object.values(jobs).filter(job=>Number.isInteger(job.tab)&&(job.watching||job.state==='running'))
+  // Stalled chats free their slots, at most one extra round of tabs: a general outage does not open tabs without end.
+  const occupied=held.length-Math.min(held.filter(stalled).length,tabLimit)
   if(occupied>=tabLimit)return
   const running = Object.entries(jobs).filter(([,job]) => job.state === 'running' && job.windowId === windowId)
   if (running.some(([,job]) => Number.isInteger(job.tab))) return
@@ -191,6 +197,7 @@ async function recoverDeposit(req,sender){
 async function expireStale() {
   let changed = false
   for (const [id, job] of Object.entries(jobs)) {
+    if (job.watching && !job.watchSince) {await save(id, {...job, watchSince: Date.now()}); continue}
     if (job.state !== 'running') continue
     if (Number.isInteger(job.tab) && !job.claimedBy && job.tabOpened && Date.now() - job.tabOpened > editorTimeout) {
       // A sign-in or verification page never shows the composer. Free the slot for the next robe.
@@ -206,7 +213,8 @@ async function expireStale() {
 chrome.alarms?.create('photo-watchdog', {periodInMinutes: 1})
 chrome.alarms?.onAlarm.addListener(alarm => {
   if (alarm.name !== 'photo-watchdog') return
-  transaction(async () => {if (await expireStale()) await advanceQueues()}).catch(() => {})
+  // Always advance: a chat turning stalled frees a slot without changing any job.
+  transaction(async () => {await expireStale(); await advanceQueues()}).catch(() => {})
 })
 
 async function stockRequest(req, sender) {
@@ -338,7 +346,7 @@ async function resultRequest(req, sender, path) {
     await writeReceipt(id,'check',job.path,job.attemptId)
     await trace(job,'generation','check',{reason},'check')
     const next={state:'check',text,attemptId:job.attemptId,path:job.path}
-    if(!stopped)Object.assign(next,{...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
+    if(!stopped)Object.assign(next,{...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),...(job.watchSince?{watchSince:job.watchSince}:{}),watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
       sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,sku:info.sku,verified:job.verified,messageId:job.messageId,generationActive:job.generationActive})
     await save(id,next)
     if(!job.watching)release(job)
@@ -348,7 +356,7 @@ async function resultRequest(req, sender, path) {
   if(job.verified && job.path && stockPhotoThread.id(job.path)!==stockPhotoThread.id(path))throw Error('La conversation a changé.')
   const stage=req.action==='photo-clicked'?'submitted':req.stage
   if ((stage==='submitted' && job.watching) || (stage==='check' && job.state==='sent')) return info
-  const next={...(job.candidatePath?{candidatePath:job.candidatePath}:{}),...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
+  const next={...(job.candidatePath?{candidatePath:job.candidatePath}:{}),...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),...(job.watchSince?{watchSince:job.watchSince}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
     messageId:req.matched&&path&&uuid(req.messageId)?req.messageId:job.messageId,
     sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:(stage==='submitted'?'':path)||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
     verified:!!job.verified || (stage!=='submitted' && !!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
