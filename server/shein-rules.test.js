@@ -67,22 +67,22 @@ test('une robe à 25 € passe, sa taille à 25,01 € reste exclue du catalogue
  settings.set('shein-distribution-rules-v1',{id:'shein-distribution-rules-v1',value:{allocationHours:10,publicationHours:8,maxCost:80,categories:{robe:{maxCost:40}}}})
  assert.equal((await inspectSupplier(db,p,'L',70,'allocation')).reason,'ceiling')
  const rules=(await readRules(db)).rules
- assert.equal(rules.allocationHours,4);assert.equal(rules.publicationHours,4)
+ assert.equal(rules.allocationHours,10);assert.equal(rules.publicationHours,8)
  assert.equal(checkVariant({...p,category:'robe'},'M',{rules:{...rules,maxCost:24.50},now}).reason,'ceiling')
  assert.equal(checkVariant({...p,category:'robe'},'M',{rules:{...rules,categories:{robe:{maxCost:24}}},now}).reason,'ceiling')
  assert.equal(checkVariant({...p,title:'Robe du soir'},'L',{now}).reason,'ceiling')
  categories.set(p.id,'jupe');await guardSupplierSend(db,row,{product:p})
 })
-test('une sélection de taille doit disposer d’un relevé de quatre heures au plus même sous un ancien réglage',()=>{
+test('une sélection de taille doit disposer d’un relevé de douze heures au plus même sous un ancien réglage',()=>{
  const before=hours=>new Date(now-hours*3600000).toISOString()
  const p=product([size('M',21,before(4)),size('L',25,before(4))],{last_checked_at:before(4)})
  const rules={...ruleDefaults,allocationHours:10,publicationHours:2}
  assert.equal(checkVariant(p,'L',{now,rules}).price,25)
  assert.equal(checkVariant(p,'L',{now,rules,stage:'publication'}).reason,'unverified')
- p.sizes[0].price_observed_at=new Date(now-4*3600000-1).toISOString()
+ p.sizes[0].price_observed_at=new Date(now-10*3600000-1).toISOString()
  assert.equal(checkVariant(p,'L',{now,rules}).reason,'unverified')
- assert.equal(normalizeRules({}).allocationHours,4)
- assert.equal(normalizeRules({...ruleDefaults,allocationHours:10}).allocationHours,4)
+ assert.equal(normalizeRules({}).allocationHours,12)
+ assert.equal(normalizeRules({...ruleDefaults,allocationHours:14}).allocationHours,12)
  assert.throws(()=>normalizeRules({...ruleDefaults,allocationHours:25}),/Valeur de règle invalide/)
 })
 test('5 € exactement passe, un centime au-delà bloque indépendamment la hausse et le surcoût de taille',()=>{

@@ -9,14 +9,14 @@ const now=Date.parse('2026-12-03T10:00:00Z')
 const at=hours=>new Date(now-hours*3600000).toISOString()
 const p=(id,n,age)=>({id,supplier_id:String(n),supplier_sku:'SZ'+n,supplier_url:'https://fr.shein.com/test-p-'+n+'.html',last_checked_at:at(age)})
 
-test('un passage à quatre heures rattrape une coupure, déduplique les alias et respecte les vérifications en cours ou en échec',()=>{
-  const products=[p('a',100,4),p('b',200,3.999),p('c',300,14),p('d',400,7),p('e',500,5),p('f',600,18),p('archive',700,24)]
+test('un passage à douze heures rattrape une coupure, déduplique les alias et respecte les vérifications en cours ou en échec',()=>{
+  const products=[p('a',100,12),p('b',200,11.999),p('c',300,42),p('d',400,21),p('e',500,15),p('f',600,54),p('archive',700,72)]
   const refs=new Map([['product:100','a'],['sku:sz100','a'],['sku:sz200','b'],['sku:sz300','c'],['product:400','d'],['sku:alias400','d'],['sku:sz500','e'],['sku:sz600','f'],['sku:unresolved',null]])
   const jobs=[
-    {reference_key:'sku:alias400',status:'running',created_at:at(6)},
-    {product_id:'e',status:'blocked',finished_at:at(3.99)},
-    {product_id:'c',status:'failed',finished_at:at(4)},
-    {reference_key:'sku:unresolved',status:'failed',finished_at:at(5)},
+    {reference_key:'sku:alias400',status:'running',created_at:at(18)},
+    {product_id:'e',status:'blocked',finished_at:at(11.99)},
+    {product_id:'c',status:'failed',finished_at:at(12)},
+    {reference_key:'sku:unresolved',status:'failed',finished_at:at(15)},
   ]
   const r=duePriceReferences({refs,products,jobs},now)
   assert.deepEqual(r.map(x=>x.reference_key),['sku:unresolved','product:600','product:300','product:100'])
@@ -24,7 +24,7 @@ test('un passage à quatre heures rattrape une coupure, déduplique les alias et
 })
 
 test('le passage API relit le catalogue manuel, ignore les anciennes échéances et laisse les prêts déjà accordés au PC',async()=>{
-  const products=[p('a',100,4.2),p('b',200,18),p('c',300,1)]
+  const products=[p('a',100,12.2),p('b',200,54),p('c',300,1)]
   const registered=['product:100','sku:sz100','sku:sz200','product:300']
   let queued=[],writes=[]
   const db=createClient('https://fixture.test','fixture',{global:{fetch:async(url,init)=>{
@@ -47,7 +47,7 @@ test('le passage API relit le catalogue manuel, ignore les anciennes échéances
   assert.equal(await queueDuePriceChecks(db,now),0)
   assert.deepEqual(queued.map(x=>x.expected_sku),['SZ100'])
   await recordNextPriceCheck(db,'a',at(2))
-  assert.deepEqual(writes,[{id:'eq.a',observed:'eq.'+at(2),state:'eq.completed',next:at(-2)}])
+  assert.deepEqual(writes,[{id:'eq.a',observed:'eq.'+at(2),state:'eq.completed',next:at(-10)}])
 })
 
 test('la migration ramène les échéances déjà enregistrées à quatre heures depuis le dernier relevé',async()=>{
@@ -57,6 +57,17 @@ test('la migration ramène les échéances déjà enregistrées à quatre heures
     const sql=await readFile(new URL('../supabase/migrations/20261203104500_shein_four_hour_prices.sql',import.meta.url),'utf8')
     await db.exec(sql);await db.exec(sql)
     const result=await db.query("select next_check_at=last_checked_at+interval '4 hours' as ok from catalog_products")
+    assert.equal(result.rows[0].ok,true)
+  }finally{await db.close()}
+})
+
+test('la migration de 12 h repousse les échéances à douze heures après le dernier relevé',async()=>{
+  const db=new PGlite()
+  try{
+    await db.exec("create table catalog_products(id uuid primary key,collection_status text,last_checked_at timestamptz,next_check_at timestamptz);insert into catalog_products values ('00000000-0000-0000-0000-000000000001','completed','2026-12-03 02:00:00Z','2026-12-03 06:00:00Z');")
+    const sql=await readFile(new URL('../supabase/migrations/20261211150000_shein_twelve_hour_prices.sql',import.meta.url),'utf8')
+    await db.exec(sql);await db.exec(sql)
+    const result=await db.query("select next_check_at=last_checked_at+interval '12 hours' as ok from catalog_products")
     assert.equal(result.rows[0].ok,true)
   }finally{await db.close()}
 })
