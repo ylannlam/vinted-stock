@@ -8,9 +8,31 @@ import {variantForSize,productCategory,CATEGORIES,letterSize} from '../src/lib/l
 import {byPerformance,ensurePerformance} from './allocation-performance.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
 import {notifyCollector} from './collector-wake.js'
+import {parisToUtc} from '../src/lib/publicationPlan.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
+// One dress (same catalogue article or same SKU) goes to two accounts at most per day, Paris time.
+// spread: article key → accounts that received it today (every distribution of the day, this run included).
+export const dailyAccountLimit=2
+const spreadKeys=(id,sku)=>[id&&'p:'+id,normalize(sku)&&'s:'+normalize(sku)].filter(Boolean)
+export function noteSpread(spread,{account,product_id,sku}){
+  if(!spread||!account)return
+  for(const key of spreadKeys(product_id,sku)){const set=spread.get(key)||new Set();set.add(account);spread.set(key,set)}
+}
+export function spreadFull(spread,account,product){
+  if(!spread)return false
+  const others=new Set()
+  for(const key of spreadKeys(product.id,product.supplier_sku))for(const a of spread.get(key)||[])if(a!==account)others.add(a)
+  return others.size>=dailyAccountLimit
+}
+export async function dailySpread(db,day=todayInParis()){
+  const since=new Date(parisToUtc(day,0)).toISOString()
+  const rows=await pages(()=>db.from('shein_preparations').select('id,account,product_id,sku').gte('created_at',since).order('id'))
+  const spread=new Map()
+  for(const row of rows)noteSpread(spread,row)
+  return spread
+}
 const prefix=dayOrderPrefix
 const activeJobs=['queued','pending','waiting','scheduled','planned','running','sent','retry']
 
@@ -121,7 +143,7 @@ const byDate=(a,b)=>String(a.product.created_at).localeCompare(String(b.product.
 const orderings={oldest:byDate,newest:(a,b)=>-byDate(a,b),sold:(a,b)=>Number(!!b.product.sold)-Number(!!a.product.sold)||byDate(a,b),performance:byPerformance(byDate)}
 
 // plan: the exact articles shown in the preview, in their order. Validation then gives what was previewed, or less if one became ineligible.
-export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null}={}){
+export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null,spread=null,account=null}={}){
   // A dress sold on this account comes back: its finished history no longer blocks it, only what is still
   // live (listing online, publication or preparation in progress) or a refusal does.
   // A sale linked to a catalog article frees that article only, never another one sharing its SKU; a sale known
@@ -151,6 +173,7 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
     const sku=normalize(p.supplier_sku)
     if(!sku){skip('identity',p);continue}
     if(usedProducts.has(p.id)||usedSkus.has(sku)){skip('already',p);continue}
+    if(spreadFull(spread,account,p)){skip('daily',p);continue}
     const variant=variantForSize({sizes:usableSizes(p)},size)
     if((p.sizes?.length&&!variant)||variant?.availability==='unavailable'){skip('size',p);continue}
     const reason=priceReason(p,variant,filters)
@@ -238,9 +261,11 @@ async function fill(db,command,key,catalog,budget=command.quantity){
   const slots=Array.from({length:quantity},(_,i)=>allocationSlot(key,i))
   const occupied=new Set(previous.map(r=>r.id))
   const free=slots.filter(id=>!occupied.has(id)).slice(0,budget)
-  const {pool,skipped,reasons,recheck}=allocationPool(catalog.products,previous,size,catalog.filters,{scope:command.scope||null,plan:command.plan||null,policy:catalog.policy,taken:catalog.taken})
+  // Read once per run: the next accounts of the same run see what this one received (noted by take).
+  catalog.spread??=await dailySpread(db)
+  const {pool,skipped,reasons,recheck}=allocationPool(catalog.products,previous,size,catalog.filters,{scope:command.scope||null,plan:command.plan||null,policy:catalog.policy,taken:catalog.taken,spread:catalog.spread,account})
   if(recheck.length)await rereadStale(db,catalog,recheck,owner)
-  const take=row=>catalog.taken?.set(row.product_id,(catalog.taken.get(row.product_id)||0)+1)
+  const take=row=>{catalog.taken?.set(row.product_id,(catalog.taken.get(row.product_id)||0)+1);noteSpread(catalog.spread,row)}
   while(free.length&&pool.length){
     const choices=pool.splice(0,Math.min(free.length,pool.length,32))
     const stale=choices.flatMap(c=>c.stale||[])
@@ -337,9 +362,10 @@ const otherIntent={error:'Une autre répartition vient d’être lancée pour ce
 // Same choice as the real run, without writing anything. The real run re-reads the catalogue and can differ if it changed meanwhile.
 export async function previewToday(db,body){
   const {day,accounts,scope}=dayRows(body)
-  const [inputs,health,catalog]=await Promise.all([dayInputs(db,day),readAccountHealth(db),allocationCatalog(db,scope)])
+  const [inputs,health,catalog,spread]=await Promise.all([dayInputs(db,day),readAccountHealth(db),allocationCatalog(db,scope),dailySpread(db,day)])
   const allowed=new Map(health.accounts.filter(a=>a.linked&&!a.block).map(a=>[a.id,a]))
   const taken=new Map(),report=[]
+  const pick=(account,product)=>{taken.set(product.id,(taken.get(product.id)||0)+1);noteSpread(spread,{account,product_id:product.id,sku:product.supplier_sku})}
   for(const row of accounts){
     const {account}=row
     if(!allowed.has(account)){report.push({account,error:'Ce compte est suspendu ou indisponible.'});continue}
@@ -352,15 +378,15 @@ export async function previewToday(db,body){
       const previous=await priorWork(db,account),owned=new Set(previous.map(r=>r.id))
       const free=Array.from({length:interrupted.quantity},(_,i)=>allocationSlot(prefix+row.request_id,i)).filter(id=>!owned.has(id)).length
       const left=Math.min(250,plan.needed,free)
-      const {pool,skipped,reasons}=allocationPool(source.products,previous,interrupted.size,source.filters,{scope:interrupted.scope||null,plan:interrupted.plan||null,policy:source.policy,taken})
-      const items=pool.slice(0,left).map(({product,size})=>{taken.set(product.id,(taken.get(product.id)||0)+1);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
+      const {pool,skipped,reasons}=allocationPool(source.products,previous,interrupted.size,source.filters,{scope:interrupted.scope||null,plan:interrupted.plan||null,policy:source.policy,taken,spread,account})
+      const items=pool.slice(0,left).map(({product,size})=>{pick(account,product);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
       report.push({account,size:interrupted.size,quantity:left,category:interrupted.scope?.category||null,resume:true,items,missing:left-items.length,skipped,reasons})
       continue
     }
     const quantity=Math.min(250,plan.needed,row.quantity??250)
     const own=accountScope(scope,plan.category)
-    const {pool,skipped,reasons}=allocationPool(catalog.products,await priorWork(db,account),size,catalog.filters,{scope:own,policy:catalog.policy,taken})
-    const items=pool.slice(0,quantity).map(({product,size})=>{taken.set(product.id,(taken.get(product.id)||0)+1);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
+    const {pool,skipped,reasons}=allocationPool(catalog.products,await priorWork(db,account),size,catalog.filters,{scope:own,policy:catalog.policy,taken,spread,account})
+    const items=pool.slice(0,quantity).map(({product,size})=>{pick(account,product);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
     report.push({account,size,quantity,category:own?.category||null,items,missing:quantity-items.length,skipped,reasons})
   }
   return report
