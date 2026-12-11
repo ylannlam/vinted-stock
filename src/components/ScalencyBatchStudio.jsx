@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
+import {useBackCloses} from '../lib/backCloses'
 import {useCachedState} from '../lib/useCachedState'
 import {readViewCache,viewCacheEpoch,writeViewCache} from '../lib/viewCache'
 import {act,query,formatMoney} from '../lib/scalency'
@@ -188,7 +189,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
     const reason=preparationBlock(health,row.fields.account_id)
     if(reason){setError(reason);return}
     if(pending.current.has(row.id))return
-    pending.current.add(row.id);setLocal(all=>({...all,[row.id]:row}));setEditor('');setPage(0)
+    pending.current.add(row.id);setLocal(all=>({...all,[row.id]:row}));if(editor)panel.closed();setEditor('');setPage(0)
     setNotice({id:row.id,label:row.fields.sku||row.fields.title||'Brouillon',before:row.version})
     setRequestErrors(all=>{const next={...all};delete next[row.id];return next})
     reload()
@@ -198,8 +199,10 @@ export default function ScalencyBatchStudio({params,focused=false}){
       .finally(()=>{pending.current.delete(row.id);if(active.current){setLocal(all=>{const next={...all};delete next[row.id];return next});reload()}})
   }
   function toggle(row){setSelected(prev=>{const next={...prev};if(next[row.id])delete next[row.id];else next[row.id]=row;return next})}
-  function edit(id){returnToReview.current=review;setEditor(id);setReview(false)}
-  function closeEditor(){setEditor('');setReview(returnToReview.current);returnToReview.current=false;reload()}
+  function shutEditor(){setEditor('');setReview(returnToReview.current);returnToReview.current=false;reload()}
+  const panel=useBackCloses(!!editor,shutEditor)
+  function edit(id){returnToReview.current=review;setEditor(id);setReview(false);panel.opened()}
+  function closeEditor(){shutEditor();panel.closed()}
   function draftIssues(row){
     const brand=profiles.find(profile=>profile.id===row.fields.account_id)?.brand
     const pendingIssue=row.batch?.catalog_pending&&(row.batch.catalog_issue||pendingCatalogMessage)
