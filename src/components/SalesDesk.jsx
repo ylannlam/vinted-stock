@@ -61,7 +61,7 @@ function SalesGrid({board,params,refresh}){
             <a href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{line.title||r.title||'Commande'}</a>
             <small>{[line.sku?'SKU '+line.sku:'SKU à identifier',line.size&&'Taille '+line.size,line.quantity>1&&'× '+line.quantity].filter(Boolean).join(' · ')}<CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>)}</td>
           <td className="sale-account"><b>{r.account}</b><small>{displaySaleDate(r)}</small></td>
-          <td className="sale-state"><span className={'shop-badge '+bucket}>{r.label||salesLabels[bucket]}</span>{r.packed&&<span className="shop-badge complete">Emballée</span>}
+          <td className="sale-state"><span className={'shop-badge '+bucket}>{r.label||salesLabels[bucket]}</span>{(r.packed||r.localPacked)&&<span className="shop-badge complete">Emballée</span>}
             {bucket==='dispatch'&&<small>{r.deadline?'À envoyer avant le '+calendar(r.deadline):'Échéance inconnue'}</small>}
             {bucket==='dispatch'&&<small>{r.printed?'Bordereau déjà imprimé':r.hasLabel?'Bordereau disponible':'Bordereau indisponible'}</small>}</td>
           <td className="sale-price">{price(r.amount,r.currency)}</td></tr>

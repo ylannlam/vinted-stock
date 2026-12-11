@@ -105,8 +105,22 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
   return {groups:report.rows,emptyOrders:report.emptyOrders,sales,drafts:drafts.map(d=>({...d,accountId:d.account,account:login(d.account)}))}
 }
 
+// Scalency n'emballe que les articles reçus dans son stock. Depuis Ventes, un bordereau imprimé
+// vaut emballage : la vente est alors notée « Emballée » ici (scalency_settings local-packed:<vente>).
+export const localPackPrefix='local-packed:'
+// `packed` reste l'emballage confirmé par Scalency (le panier SHEIN s'en sert) ; `localPacked` n'alimente que le badge.
+// Renvoie les marques devenues inutiles : vente sortie de la période ou emballée depuis sur Scalency.
+export function applyLocalPacks(sales,rows){
+  const byId=new Map(sales.map(s=>[String(s.id),s])),stale=[]
+  for(const row of rows){
+    const sale=byId.get(row.id.slice(localPackPrefix.length))
+    if(!sale||sale.packed)stale.push(row.id)
+    else if(row.value?.at)sale.localPacked=row.value.at
+  }
+  return stale
+}
 export async function readShopBoard(db,user,admin){
-  const [accts,inventory,jobRows,orderRows,references,drafts,sync,posted,media,publicationAccounts]=await Promise.all([
+  const [accts,inventory,jobRows,orderRows,references,drafts,sync,posted,media,publicationAccounts,localPacks]=await Promise.all([
     all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id']),
     all(db,'scalency_catalog_inventory','remote_id,account,payload,photo,seen_at,listed_size,size,emplacement',q=>q,['account','remote_id']),
     all(db,'scalency_records','payload',q=>q.eq('kind','jobs').eq('payload->>status','done').in('payload->>type',['publish','relist','hide','unhide']),['account','remote_id']),
@@ -116,12 +130,15 @@ export async function readShopBoard(db,user,admin){
     db.from('scalency_settings').select('id,value').like('id','dressing-read-v1:%'),
     all(db,'scalency_settings','id,value',q=>q.like('id','dressing-ref:%'),['id']),
     all(db,'scalency_settings','id,value',q=>q.like('id','dressing-cover:%'),['id']),
-    all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id'])
+    all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id']),
+    all(db,'scalency_settings','id,value',q=>q.like('id',localPackPrefix+'%'),['id'])
   ])
   const covers=await listingCovers(db,user.id,drafts.map(r=>r.photo)).catch(()=>new Map())
   const dataset=shopBoard({publicationAccounts,accounts:accts.map(r=>({id:r.remote_id,login:r.login})),inventory,jobs:jobRows.map(r=>r.payload),
     orders:orderRows.map(r=>r.payload),references,listingCovers:media.map(r=>r.value),postedRefs:posted.map(r=>r.value),drafts:drafts.map(d=>({id:d.id,account:d.fields.account_id,sku:d.fields.sku,title:d.fields.title,
       size:d.fields.size_text,price:d.fields.price,photo:covers.get(d.photo)?.original,thumbnail:covers.get(d.photo)?.preview,status:'brouillon',seen:d.updated_at,isDraft:true}))})
+  const stale=applyLocalPacks(dataset.sales,localPacks)
+  if(stale.length)await db.from('scalency_settings').delete().in('id',stale.slice(0,50)).then(()=>{},()=>{})
   const stamps=check(sync).map(r=>r.value?.at).filter(Boolean).sort()
   const saleDates=check(sync).filter(r=>['dressing-read-v1:ventes','dressing-read-v1:annulations'].includes(r.id)).map(r=>r.value?.at).filter(Boolean).sort()
   return {...dataset,salesCheckedAt:saleDates.length===2?saleDates[0]:null,checkedAt:stamps.length===6?stamps[0]:null}

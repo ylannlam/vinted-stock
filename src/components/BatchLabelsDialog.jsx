@@ -7,7 +7,7 @@ import {labelTargets,mergeLabels} from '../lib/batchLabels'
 export default function BatchLabelsDialog({lines,request,onClose,onPacked,original=false,autoPack=false}){
  const targets=labelTargets(lines)
  const [states,setStates]=useState(()=>Object.fromEntries(targets.map(l=>[l.id,{state:'waiting'}])))
- const [file,setFile]=useState(null),[ready,setReady]=useState(false),[packing,setPacking]=useState(false),[packed,setPacked]=useState(false),[error,setError]=useState('')
+ const [file,setFile]=useState(null),[ready,setReady]=useState(false),[packing,setPacking]=useState(false),[packed,setPacked]=useState(false),[localPacks,setLocalPacks]=useState(0),[error,setError]=useState('')
  const frame=useRef(null)
  useEffect(()=>{
   let stopped=false,url
@@ -41,7 +41,11 @@ export default function BatchLabelsDialog({lines,request,onClose,onPacked,origin
  }
  async function packAll(){
   setPacking(true);setError('')
-  try{for(const l of targets.filter(l=>states[l.id]?.state==='done'))await request('PATCH',{action:'pack',order_id:l.order_id});setPacked(true);onPacked?.()}
+  try{
+   let local=0
+   for(const l of targets.filter(l=>states[l.id]?.state==='done'))if((await request('PATCH',{action:'pack',order_id:l.order_id}))?.local)local++
+   setLocalPacks(local);setPacked(true);onPacked?.()
+  }
   catch(e){setError(e.message)}finally{setPacking(false)}
  }
  return <ResourceDialog title={`${targets.length} bordereau${targets.length>1?'x':''} à imprimer`} onClose={onClose}>
@@ -57,7 +61,7 @@ export default function BatchLabelsDialog({lines,request,onClose,onPacked,origin
     <div className="rounded-xl bg-teal-50 p-4 text-teal-900"><p className="font-semibold">{file.count} bordereau{file.count>1?'x':''} dans un seul PDF{original?'':' · 100 × 150 mm'}</p><p className="text-sm mt-1">{original?'Les bordereaux Scalency conservent leur format d’origine dans l’ordre affiché.':'Un bordereau par page, dans l’ordre de la liste, avec le titre de l’article en bas.'}</p></div>
     <div className="flex flex-wrap gap-2"><button className={primaryClass} onClick={print}>Imprimer les {file.count} bordereaux</button><a className={buttonClass} href={file.url} download={file.name} onClick={()=>{if(autoPack&&!packed&&!packing)packAll()}}>Télécharger le PDF</a></div>
     {!original&&<p className="text-xs text-slate-500">À l’impression : papier 100 × 150 mm, taille réelle (100 %), sans marges.</p>}
-    {onPacked&&(packed?<p className="text-sm text-teal-800">{autoPack?'Ventes marquées « Emballée ».':'Colis marqués emballés : pose-les dans « À déposer ».'}</p>:<button className={buttonClass} disabled={packing} onClick={packAll}>{packing?'Enregistrement…':`Tout marquer emballé (${file.count})`}</button>)}
+    {onPacked&&(packed?<p className="text-sm text-teal-800">{autoPack?'Ventes marquées « Emballée ».':'Colis marqués emballés : pose-les dans « À déposer ».'}{localPacks>0&&' '+(localPacks===1?'1 vente est notée emballée':localPacks+' ventes sont notées emballées')+' sur Stock Vinted seulement : Scalency attend que l’article soit reçu dans son stock.'}</p>:<button className={buttonClass} disabled={packing} onClick={packAll}>{packing?'Enregistrement…':`Tout marquer emballé (${file.count})`}</button>)}
     <iframe ref={frame} title="Bordereaux à imprimer" src={file.url} onLoad={()=>setReady(true)} className="sr-only" tabIndex={-1} aria-hidden="true"/>
    </>}
   </div>

@@ -25,7 +25,7 @@ import {acceptPublicationLot,publicationLots,retryLotEntry,reviewDuplicates,tran
 import {catalogProduct,connectedRecords,draftSource} from './scalency-relations.js'
 import {skuFeed,skuReferences,linkSku} from './scalency-sku.js'
 import {parisDay,validDay} from '../src/lib/publications.js'
-import {readShopBoard} from './shop-board.js'
+import {localPackPrefix,readShopBoard} from './shop-board.js'
 import {refreshShopPage,saveListingSku} from './shop-refresh.js'
 import {salesStart,restrictOrderPage} from '../src/lib/shopPeriod.js'
 const fail=(message,status)=>{throw new ScalencyError(message,status)}
@@ -412,9 +412,22 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(orderClosure(order))fail('Cette vente est annulée ou en incident. Actualise les ventes.',409)
     // Printing the label from Ventes is the confirmation: the sale is packed without the per-item check.
     if(!order.packed_at&&!b.label&&(!Array.isArray(order.items)||!order.items.length||!order.items.every(i=>b.checks?.[i.id]==='visual')))fail('Vérifie chaque pièce avant de confirmer.')
-    if(!order.packed_at)await remote('orders/'+id+'/pack',{method:'POST',body:{checks:Object.fromEntries((order.items||[]).map(i=>[i.id,'visual']))}})
+    let local=false
+    if(!order.packed_at){
+      try{await remote('orders/'+id+'/pack',{method:'POST',body:{checks:Object.fromEntries((order.items||[]).map(i=>[i.id,'visual']))}})}
+      catch(error){
+        // Scalency refuse tant que l'article n'est pas reçu dans son stock (« pas réservés en stock »).
+        // Depuis Ventes, le bordereau imprimé suffit : la vente est notée emballée sur Stock Vinted.
+        const refusal=String(error.message||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+        if(b.label!==true||!(error instanceof ScalencyError)||error.status<400||error.status>=500||error.status===429||!/pas reserves? en stock/.test(refusal))throw error
+        checked(await db.from('scalency_settings').upsert({id:localPackPrefix+id,value:{at:new Date().toISOString(),reason:String(error.message).slice(0,200)}},{onConflict:'id'}))
+        local=true
+        // Le bordereau est noté imprimé chez Scalency ; une limite ou une panne se réessaie, un refus métier est ignoré.
+        if(!order.printed_at)await remote('orders/'+id+'/label/printed',{method:'POST',body:{}}).catch(e=>{if(!(e instanceof ScalencyError)||e.status===429||e.status>=500)throw e})
+      }
+    }
     await saveRecords(db,'orders',[await remote('orders/'+id)])
-    return res.json({packed:true})
+    return res.json({packed:true,...(local?{local:true}:{})})
   }
   if(action==='webhook'){
     const {enableWebhook}=await import('./scalency-webhook.js')
