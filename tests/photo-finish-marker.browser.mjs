@@ -7,29 +7,41 @@ import {fileURLToPath} from 'node:url'
 const require=createRequire(new URL('../tools/shein-collector/package.json',import.meta.url))
 const {chromium}=require('playwright-core')
 
-async function openTranscript(t){
+const classicBody='<meta charset="utf-8"><main hidden>Autre conversation</main><main><section id="user"><h3>Vous avez dit :</h3><p></p></section><section id="answer"><h3>ChatGPT a dit :</h3><div id="photos"></div><p id="end"></p></section></main>'
+// Page ChatGPT du 11/12/2026 : plus aucun attribut de rôle, question et réponse dans le même bloc, la barre des vues
+// à côté de la galerie (hors de son bloc) et le texte final dans un bloc voisin.
+const shellBody='<meta charset="utf-8"><style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden}</style><main><div data-turn-key="k"><div data-content-search-turn-key="k"><div class="group" data-talvt-turn-state="complete">'+
+  '<div data-spacing="activity"><h4 class="sr-only" data-conversation-role="user"><span>Vous avez dit :</span><span aria-hidden="true">Vous</span></h4>'+
+  '<div class="group/user-message" id="user"><div><button aria-label="Pièce jointe utilisateur"><img alt="Pièce jointe utilisateur" id="input"></button></div>'+
+  '<div><div data-user-message-bubble="true"><div><div class="whitespace-pre-wrap"><p></p></div></div><button><span>Afficher plus</span></button></div></div></div>'+
+  '<span hidden data-chatgpt-agent-turn-start></span>'+
+  '<div data-response-body="a"><div><div data-testid="generated-image-gallery"><div><div data-web-image-tile="true" id="photos"></div></div></div>'+
+  '<div role="group" aria-label="Images générées" id="rail"></div></div></div>'+
+  '<div data-final-response data-chatgpt-assistant-response><h4 class="sr-only" data-conversation-role="assistant"><span>ChatGPT a dit :</span><span aria-hidden="true">ChatGPT</span></h4>'+
+  '<div data-response-body="b"><div><p id="end"></p></div></div></div></div>'+
+  '<div><button aria-label="Copier l’image"></button><button aria-label="Réessayer"></button></div></div></div></div></main>'
+async function openTranscript(t,{body=classicBody,colors=['red','blue']}={}){
   const browser=await chromium.launch({executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),headless:true})
   t.after(()=>browser.close())
   const page=await browser.newPage()
-  await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html',body:
-    '<meta charset="utf-8"><main hidden>Autre conversation</main><main><section id="user"><h3>Vous avez dit :</h3><p></p></section><section id="answer"><h3>ChatGPT a dit :</h3><div id="photos"></div><p id="end"></p></section></main>'}))
+  await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html',body}))
   await page.goto('http://localhost/c/local-test')
   const reference=randomUUID()
-  await page.evaluate(reference=>{
-    const job={id:crypto.randomUUID(),attemptId:crypto.randomUUID(),reference,sku:'TEST',minimum:2,state:'sent',path:location.pathname,verified:true}
-    document.querySelector('#user p').textContent='Référence de suivi : TEST. Repère de génération : '+reference+'.'
+  await page.evaluate(([reference,colors])=>{
+    const job={id:crypto.randomUUID(),attemptId:crypto.randomUUID(),reference,sku:'TEST',minimum:colors.length,state:'sent',path:location.pathname,verified:true}
+    document.querySelector('#user p').textContent='Génère les photos demandées ci-dessous. Référence de suivi : TEST. Repère de génération : '+reference+'.'
     window.events=[]
     window.chrome.runtime={onMessage:{addListener(){}},sendMessage:async msg=>{
       window.events.push(msg)
       return {ok:true,value:msg.action==='resume-result'||msg.action==='photo-result'?job:true}
     }}
-    window.pictures=['red','blue'].map(color=>{
+    window.pictures=colors.map(color=>{
       const canvas=document.createElement('canvas')
       canvas.width=300;canvas.height=400
       const g=canvas.getContext('2d');g.fillStyle=color;g.fillRect(0,0,300,400)
       return canvas.toDataURL()
     })
-  },reference)
+  },[reference,colors])
   for(const name of ['thread','transcript','deposit','result']){
     await page.addScriptTag({path:fileURLToPath(new URL('../extensions/chat-photo/'+name+'.js',import.meta.url))})
   }
@@ -84,4 +96,42 @@ test('les originaux de la galerie numérotée sont déposés dans l’ordre sans
   })
   await assertOriginals(page)
   assert.equal(await page.evaluate(()=>window.events.filter(e=>e.reason==='completion_marker').length),0)
+})
+
+async function shellReply(page,reference,{dropQuestion=false}={}){
+  await page.evaluate(([reference,dropQuestion])=>{
+    document.querySelector('#input').src=window.pictures[0].replace('image/png','image/png;x=1')
+    if(dropQuestion){document.querySelector('#user').remove();document.querySelector('h4[data-conversation-role="user"]').remove()}
+    const box=document.querySelector('#photos'),rail=document.querySelector('#rail')
+    const preview=document.createElement('button');preview.dataset.testid='generated-image-preview'
+    const hero=new Image();preview.append(hero);box.append(preview)
+    const edit=document.createElement('button');edit.ariaLabel='Modifier l’image générée 1';edit.textContent='Modifier';box.append(edit)
+    const buttons=[]
+    function show(n){
+      hero.alt=preview.ariaLabel='Image générée '+n;hero.src=window.pictures[n-1]
+      buttons.forEach((b,i)=>b.ariaPressed=String(i===n-1))
+    }
+    for(const n of [1,2,3]){
+      const button=document.createElement('button');button.ariaLabel='Afficher l’image générée '+n
+      // Onglet en arrière-plan : les vignettes paresseuses ne sont pas encore chargées.
+      const thumb=new Image();thumb.width=53;thumb.height=53;thumb.loading='lazy';thumb.style.display='block';button.append(thumb)
+      button.onclick=()=>show(n);buttons.push(button);rail.append(button)
+    }
+    show(1)
+    document.querySelector('#end').textContent='FINI '+reference
+  },[reference,dropQuestion])
+}
+
+test('nouvelle page ChatGPT sans rôles : la barre des vues hors de la galerie et le FINI voisin sont reconnus',async t=>{
+  const {page,reference}=await openTranscript(t,{body:shellBody,colors:['red','blue','green']})
+  await shellReply(page,reference)
+  await assertOriginals(page)
+  const seen=await page.evaluate(()=>window.events.filter(e=>e.reason).map(e=>e.reason+':'+e.observed))
+  assert.ok(seen.some(s=>s.startsWith('completion_marker:'))&&seen.includes('series_visible:3'),seen.join(' '))
+})
+
+test('nouvelle page ChatGPT : la question retirée de la page après vérification, la galerie voisine du FINI est quand même déposée',async t=>{
+  const {page,reference}=await openTranscript(t,{body:shellBody,colors:['red','blue','green']})
+  await shellReply(page,reference,{dropQuestion:true})
+  await assertOriginals(page)
 })

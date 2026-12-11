@@ -172,7 +172,9 @@
       const finishLine=!!endReference
       let files=ownReply?stockGeneratedPhotos.collect(replies,source,job):[]
       if(!ownReply&&finishLine){
-        files=stockGeneratedPhotos.collect([finalReply],null,job)
+        // New ChatGPT page: the gallery and the FINI text are two neighbouring reply blocks after the last question.
+        const own=list.slice(list.findLastIndex(entry=>entry.role==='user')+1).filter(entry=>entry.role==='assistant').map(entry=>entry.root)
+        files=stockGeneratedPhotos.collect(own,null,job)
         ownReply=true
       }
       // A folded prompt may omit its tags after a re-render. In its already
@@ -194,8 +196,8 @@
         !busy && !active(files[0].group.box,pending)
       const completeDownloads=ownReply && !busy && files.length>0 && files.every(file=>file.named||file.generated)
       const completedMedia=ownReply && job.minimum>0 && files.length>=job.minimum && files.every(a=>a.group || a.url || a.downloadLink || a.img?.complete) &&
-        replies.some(root=>root.matches('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]')||
-          root.querySelector('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"]'))
+        replies.some(root=>root.matches('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"],[data-chatgpt-assistant-response]')||
+          root.querySelector('.markdown,.agent-turn,[data-message-author-role="assistant"],[data-turn="assistant"],[data-chatgpt-assistant-response]'))
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
       const markedSeries=finishLine&&!busy&&job.minimum>0&&files.length===job.minimum
       const completeSet=!!(job.minimum&&files.length===job.minimum&&!loading&&(completedGallery||completeDownloads||markedSeries))

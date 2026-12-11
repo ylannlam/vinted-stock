@@ -12,7 +12,9 @@ export async function claimChainLease(db,{holder,release}={},now=Date.now()){
     return {mine:false}
   }
   if(current&&current.holder!==holder&&now-Date.parse(current.at)<ttl)return {mine:false}
-  const {error}=await db.from('scalency_settings').upsert({id:key,value:{holder,at:new Date(now).toISOString()}},{onConflict:'id'})
+  // since: when this page took the lead (kept across its renewals) — the phone counts a stall from there.
+  const at=new Date(now).toISOString(),since=current?.holder===holder&&current.since&&now-Date.parse(current.at)<ttl?current.since:at
+  const {error}=await db.from('scalency_settings').upsert({id:key,value:{holder,at,since}},{onConflict:'id'})
   if(error)throw error
   // Two pages claiming in the same instant: the last write wins and the other one learns it here.
   return {mine:(await read(db))?.holder===holder}
@@ -49,6 +51,6 @@ export async function chainStatus(db,now=Date.now()){
   ])
   for(const r of [restart,last,pending])if(r.error)throw r.error
   const age=lease?.at?now-Date.parse(lease.at):null
-  return {active:age!=null&&age<ttl,lease_at:lease?.at||null,restart_at:restart.data?.value?.at||null,restart_ack:restart.data?.value?.ack_at||null,
+  return {active:age!=null&&age<ttl,lease_at:lease?.at||null,active_since:lease?.since||null,restart_at:restart.data?.value?.at||null,restart_ack:restart.data?.value?.ack_at||null,
     last_deposit:last.data?.submitted_at||null,waiting:pending.count??null}
 }

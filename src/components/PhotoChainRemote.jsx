@@ -25,10 +25,17 @@ export default function PhotoChainRemote(){
   }
   const seen=info?.active
   const done=sent&&info?.restart_at===sent&&info?.restart_ack
+  // Page active, robes en attente, mais plus aucun dépôt depuis 30 min : la chaîne est bloquée (le 11/12/2026,
+  // ChatGPT avait changé sa page et l'extension attendait sans fin, sans aucun signal sur le téléphone).
+  // Les 30 min partent du dernier dépôt ou de la prise en main de la page, le plus récent des deux : pas d'alerte
+  // au premier lancement du matin sous prétexte que le dernier dépôt date de la veille.
+  const idleFrom=info?.active_since?Math.max(Date.parse(info.active_since),Date.parse(info.last_deposit||0)||0):0
+  const stuck=seen&&info.waiting>0&&idleFrom>0&&Date.now()-idleFrom>30*60000
   return <div className="sh-chain-remote" role="status">
     <strong>Génération sur le PC</strong>
     {info&&<p>{seen?'Page du PC active':'Aucune page du PC ne génère en ce moment'} · dernière robe déposée à {time(info.last_deposit)} ({ago(info.last_deposit)})
       {info.waiting!=null&&' · '+info.waiting+' robe'+(info.waiting>1?'s':'')+' en attente'}</p>}
+    {stuck&&<p role="alert"><strong>Génération bloquée :</strong> aucune robe déposée depuis 30 min alors que {info.waiting} attend{info.waiting>1?'ent':''}. Essaie « Relancer ». Si rien ne bouge, mets à jour l’extension photo sur le PC (ChatGPT change parfois sa page).</p>}
     <button type="button" className="sh-primary" onClick={restart}>Relancer la génération sur le PC</button>
     {sent&&<p>{done?'Le PC a repris la main.':seen?'Demande envoyée : le PC se recharge sous 30 secondes et reprend la génération en 2 minutes environ.':'Demande envoyée, mais aucune page du PC ne génère : ouvre Stock Vinted sur le PC (À préparer, génération automatique cochée).'}</p>}
     {!seen&&info&&<p className="sh-muted">Il faut Stock Vinted ouvert sur le PC avec l’extension, et ChatGPT connecté.</p>}

@@ -21,10 +21,12 @@ test('un seul poste pilote la génération automatique ; il se libère à la fer
   assert.deepEqual(await claimChainLease(db,{holder:a},t0),{mine:true})
   assert.deepEqual(await claimChainLease(db,{holder:b},t0+1000),{mine:false})
   assert.deepEqual(await claimChainLease(db,{holder:a},t0+30000),{mine:true})
+  assert.deepEqual(db.rows.get('photo-chain-lease').value,{holder:a,at:'2026-12-10T10:00:30.000Z',since:'2026-12-10T10:00:00.000Z'},'la prise en main garde sa date au renouvellement')
   assert.deepEqual(await claimChainLease(db,{holder:b},t0+100000),{mine:false},'renouvelé à 30 s : encore valable')
   assert.deepEqual(await claimChainLease(db,{holder:b},t0+121000),{mine:true},'90 s sans nouvelles : le poste suivant prend la main')
   await claimChainLease(db,{holder:b,release:true})
   assert.deepEqual(await claimChainLease(db,{holder:a},t0+122000),{mine:true})
+  assert.equal(db.rows.get('photo-chain-lease').value.since,'2026-12-10T10:02:02.000Z','nouvelle prise en main : nouvelle date')
   await assert.rejects(claimChainLease(db,{holder:'x'}),/invalide/)
 })
 
@@ -42,7 +44,7 @@ test('relance depuis le téléphone : demande datée, état du poste PC et derni
   const t0=Date.parse('2026-12-11T08:10:00Z')
   settings.set('photo-chain-lease',{value:{holder:'x',at:'2026-12-11T08:09:40Z'}})
   assert.deepEqual(await requestChainRestart(db,{},t0),{restart_at:'2026-12-11T08:10:00.000Z'})
-  assert.deepEqual(await chainStatus(db,t0),{active:true,lease_at:'2026-12-11T08:09:40Z',restart_at:'2026-12-11T08:10:00.000Z',restart_ack:null,last_deposit:'2026-12-11T07:35:28Z',waiting:38})
+  assert.deepEqual(await chainStatus(db,t0),{active:true,lease_at:'2026-12-11T08:09:40Z',active_since:null,restart_at:'2026-12-11T08:10:00.000Z',restart_ack:null,last_deposit:'2026-12-11T07:35:28Z',waiting:38})
   assert.equal((await chainStatus(db,t0+120000)).active,false)   // plus de signe du PC depuis 2 min
   // Le PC rechargé confirme la demande ; une confirmation d'une ancienne demande ne change rien.
   await requestChainRestart(db,{ack:'2026-12-11T07:00:00.000Z'},t0+30000)

@@ -1,13 +1,19 @@
 // Read the displayed transcript. Both the preparation reference and the SKU must
 // belong to the same user message before any reply can be imported.
 globalThis.stockPhotoTranscript=(()=>{
-  const user='[data-message-author-role="user"],[data-turn="user"],[data-testid="user-message"],[data-author="user"],.user-message,[class*="user-message-bubble"]'
-  const assistant='[data-message-author-role="assistant"],[data-turn="assistant"],[data-message-author-role="tool"],[data-testid="assistant-message"],[data-author="assistant"],.agent-turn'
+  // Page ChatGPT du 11/12/2026 : plus d'attribut de rôle. La question est une bulle [data-user-message-bubble] ;
+  // la réponse est faite de blocs [data-response-body] voisins (galerie + barre des vues, puis texte final).
+  const user='[data-message-author-role="user"],[data-turn="user"],[data-testid="user-message"],[data-author="user"],.user-message,[class*="user-message-bubble"],[data-user-message-bubble]'
+  const assistant='[data-message-author-role="assistant"],[data-turn="assistant"],[data-message-author-role="tool"],[data-testid="assistant-message"],[data-author="assistant"],.agent-turn,[data-chatgpt-assistant-response],[data-response-body]'
   const shell='[data-testid^="conversation-turn-"],[data-turn-id],[data-turn],article,[role="listitem"],[data-message-id]'
   const ignored='nav,aside,[contenteditable="true"],textarea,[role="textbox"],[data-testid="composer"],[hidden],[inert],[aria-hidden="true"]'
   const headings='h1,h2,h3,h4,h5,h6,[role="heading"],.sr-only'
   function headingRole(el){
-    const label=simplify(el.textContent).replace(/\s*[:：]\s*$/u,'')
+    const marked=el.getAttribute('data-conversation-role')
+    if(marked==='user'||marked==='assistant')return marked
+    // The author name can follow in a span hidden from screen readers (« Vous avez dit :Vous »).
+    const spoken=[...el.childNodes].filter(n=>n.nodeType!==1||n.getAttribute('aria-hidden')!=='true').map(n=>n.textContent).join(' ')
+    const label=simplify(spoken).replace(/\s*[:：]\s*$/u,'')
     if(/^(?:you said|vous avez dit|tu as dit)$/iu.test(label))return 'user'
     if(/^(?:chatgpt|l[’']assistant) (?:said|a dit)$/iu.test(label))return 'assistant'
     return null
@@ -108,7 +114,20 @@ globalThis.stockPhotoTranscript=(()=>{
         if(!loose.some(parent=>parent.contains(block)))loose.push(block)
       }
       // Two separate unlabelled replies could belong to two prompts.
-      if(loose.length===1)result.push({role:'assistant',root:loose[0]})
+      if(loose.length===1){
+        // The numbered view selector (« Afficher l’image générée 2 ») can sit beside the gallery block, outside it.
+        const selector=/^(?:afficher l[’']image générée|show (?:the )?generated image)\s+\d+$/iu
+        const hasSelector=box=>[...box.querySelectorAll('button[aria-label],[role="button"][aria-label],[role="tab"][aria-label]')].some(b=>selector.test((b.ariaLabel||'').trim()))
+        let root=loose[0]
+        if(!hasSelector(root)){
+          let box=root.parentElement
+          for(let level=0;level<3&&box&&box!==area;level++,box=box.parentElement){
+            if(box.contains(source.root)||result.some(t=>box.contains(t.root))||box.querySelector(user+',form,[contenteditable="true"]'))break
+            if(hasSelector(box)){root=box;break}
+          }
+        }
+        result.push({role:'assistant',root})
+      }
     }
     return result.sort((a,b)=>a.root.compareDocumentPosition(b.root)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1)
   }
