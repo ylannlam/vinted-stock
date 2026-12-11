@@ -1,7 +1,7 @@
 import {useMemo,useState} from 'react'
 import CopySkuButton from './CopySkuButton'
 import useShopBoard from './useShopBoard'
-import {FilterTabs,PageBar,PrintArticles,SelectionBar,ShopCover,ShopFilters,ShopHeader,useShopSelection} from './ShopControls'
+import {PageBar,PrintArticles,SelectionBar,ShopCover,ShopFilters,ShopHeader,useShopSelection} from './ShopControls'
 import BatchLabelsDialog from './BatchLabelsDialog'
 import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {calendar,price,printableLabel,saleBucket,salesLabels,sortSales,textMatch} from '../lib/shopView'
@@ -23,7 +23,8 @@ function displaySaleDate({date,estimated}){
 function SalesGrid({board,params}){
   const accounts=useMemo(()=>[...new Set(board.sales.map(r=>r.account).filter(Boolean))].sort(),[board])
   const [account,setAccount]=useState(params.login||board.sales.find(r=>r.accountId===params.account)?.account||params.account||''),[search,setSearch]=useState('')
-  const [tab,setTab]=useState('dispatch'),[sort,setSort]=useState('recent'),[page,setPage]=useState(0)
+  // Ventes = only what Scalency says is still to send. Cancelled, shipped or finished sales stay out of the packing list.
+  const tab='dispatch',[sort,setSort]=useState('recent'),[page,setPage]=useState(0)
   const [labels,setLabels]=useState(null),[sheets,setSheets]=useState(null)
   const selection=useShopSelection()
   const update=setter=>value=>{setter(value);setPage(0);selection.clear()}
@@ -35,8 +36,6 @@ function SalesGrid({board,params}){
   const displayed=rows.slice(here*size,(here+1)*size)
   const picked=rows.filter(r=>selection.keys.has(key(r))),available=picked.filter(printableLabel)
   const eligible=rows.filter(printableLabel).map(key)
-  const tabs={...salesLabels}
-  if(!counts.other)delete tabs.other
   function printSheets(){
     setSheets(picked.flatMap(r=>(r.lines.length?r.lines:[{title:r.title}]).map(line=>({...line,account:r.account,reference:'Commande '+r.id}))))
   }
@@ -45,7 +44,7 @@ function SalesGrid({board,params}){
   }
   return <><ShopFilters search={search} setSearch={update(setSearch)} hint="Titre, SKU, compte ou n° de commande" account={account} setAccount={update(setAccount)} accounts={accounts}
       sort={sort} setSort={value=>{setSort(value);setPage(0)}} options={[[ 'recent','Ventes récentes'],['due','Échéance la plus proche'],['amount','Montant décroissant']]}/>
-    <FilterTabs options={tabs} counts={counts} value={tab} onChange={update(setTab)} label="État de la vente"/>
+    <p className="text-sm text-slate-600">{counts.dispatch||0} vente{(counts.dispatch||0)>1?'s':''} à envoyer</p>
     <SelectionBar count={picked.length} totalVisible={rows.length} noun="commandes" selection={selection} pageKeys={displayed.map(key)}>
       {eligible.length>0&&<button className="shop-link" onClick={()=>selection.togglePage(eligible)}>{eligible.every(k=>selection.keys.has(k))?'Décocher':'Cocher'} les bordereaux disponibles ({eligible.length})</button>}
       <button className="shop-button" disabled={!picked.length} onClick={printSheets}>Fiches articles</button>
