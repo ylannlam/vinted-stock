@@ -117,7 +117,13 @@ export async function runLotEntry({prepare,authorizeSend,publish,finish,attempt=
   }
   if(!result?.job?.id)return finish('uncertain',waitMessage)
   // Persist the receipt separately from the network call. An ambiguous database error must never replay the POST.
-  await finish('queued',null,0,String(result.job.id))
+  for(let tries=0;;tries++){
+    try{await finish('queued',null,0,String(result.job.id));break}
+    catch(error){
+      if(tries>=2||error.message==='lot_lease_expired')throw error
+      await new Promise(done=>setTimeout(done,400*(tries+1)))
+    }
+  }
   return result.job
 }
 
@@ -139,7 +145,7 @@ export async function consumeLotTicket(db,{id,ticket,fromConfirmation=false},pre
     if(!saved)throw new Error('lot_lease_expired')
   }
   const job=await runLotEntry({
-    attempt:entry.attempts+1,finish,waitable:!entry.scheduled_for,
+    attempt:entry.attempts+1,finish,waitable:!entry.scheduled_for||Date.parse(entry.scheduled_for)-Date.now()>360000,
     prepare:async()=>{
       checkWindow()
       checked(await db.from('scalency_lot_entries').update({attempts:entry.attempts+1}).eq('id',id).eq('token',ticket))
@@ -174,9 +180,9 @@ export function canTransmitEntry(entry,now=Date.now()){
 
 const priceWait=e=>e.status==='pending'&&e.attempts>0&&e.message===priceWaitMessage
 export function nextTransferDelay(entries,now=Date.now()){
-  const waiting=entries.filter(e=>!e.job_id&&priceWait(e))
-  const remaining=entries.filter(e=>!e.job_id&&!priceWait(e))
-  if(!remaining.length&&waiting.length)return Math.max(1,Math.ceil((Math.min(...waiting.map(e=>Date.parse(e.next_attempt)))-now)/1000))
+  // Finished entries (failed, uncertain, stopped) no longer need a wake-up.
+  const open=entries.filter(e=>!e.job_id&&['pending','working','dispatched','sending'].includes(e.status))
+  const waiting=open.filter(priceWait),remaining=open.filter(e=>!priceWait(e))
   const deadlines=remaining.map(e=>{
     if(e.status==='pending'&&e.attempts>0)return Date.parse(e.next_attempt)
     if(['working','dispatched','sending'].includes(e.status))return Date.parse(e.lease_until)
@@ -184,7 +190,8 @@ export function nextTransferDelay(entries,now=Date.now()){
   })
   const wait=Math.max(0,...deadlines)-now
   if(wait>0)return Math.ceil(wait/1000)
-  return remaining.some(e=>canTransmitEntry(e,now))?1:null
+  if(remaining.some(e=>canTransmitEntry(e,now)))return 1
+  return waiting.length?Math.max(1,Math.ceil((Math.min(...waiting.map(e=>Date.parse(e.next_attempt)))-now)/1000)):null
 }
 
 export async function transmitPublicationLot(db,user,id,prepare,saveRecords){
@@ -237,7 +244,11 @@ export async function publicationLots(db,user,q,saveRecords){
   const byJob=new Map(cached.filter(c=>String(c.payload.account_id)===jobAccounts.get(String(c.remote_id))).map(c=>[String(c.remote_id),c]))
   const stale=ids.filter(id=>{
     const hit=byJob.get(id)
-    return !hit||(!['done','failed','cancelled','skipped'].includes(hit.payload.status)&&Date.now()-Date.parse(hit.seen_at)>60000)
+    if(!hit)return true
+    const old=Date.now()-Date.parse(hit.seen_at)>60000
+    // A job done without its Vinted link is read again for a day: the link can arrive after the first answer.
+    if(hit.payload.status==='done'&&!hit.payload.new_item_id)return old&&Date.now()-Date.parse(hit.payload.done_at||hit.payload.updated_at||0)<86400000
+    return !['done','failed','cancelled','skipped'].includes(hit.payload.status)&&old
   }).sort((a,b)=>String(byJob.get(a)?.seen_at||'').localeCompare(String(byJob.get(b)?.seen_at||'')))
   // Bound remote reads on busy accounts. Least recently checked jobs are refreshed first.
   const batch=stale.slice(0,100)

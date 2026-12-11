@@ -2,6 +2,7 @@
 // « Mesures (taille L) : » followed by « – Poitrine : 88 cm » lines (a block without size counts only when the
 // bio's « Taille : L » line names the same size), or the line « Taille : L | État : … | Mesures : Poitrine 88 cm, … ».
 // Body, model or parcel measurements never count, nor a value written for another size.
+import {listingSizeLabel} from './library.js'
 const norm=s=>String(s??'').normalize('NFKC').replace(/\s+/g,' ').trim().toUpperCase()
 const value=/\d{1,3}(?:[.,]\d{1,2})?(?:\s*[-–à~]\s*\d{1,3}(?:[.,]\d{1,2})?)?\s*(?:cm|in|inch(?:es)?|pouces?)\b/i
 const notGarment=/mannequin|corps|corporel|body|poids|weight|stature|model|colis|paquet|package|carton|emballage/i
@@ -26,7 +27,7 @@ export function vintedSizeMatches(sizes,sizeId,sizeText){
   const chosen=(sizes||[]).find(s=>s.id===sizeId)
   if(!chosen?.title||!String(sizeText||'').trim())return true
   const tokens=s=>String(s).normalize('NFKC').toUpperCase().replace(/[()]/g,' ').split(/[\s/]+/).filter(t=>t&&!['FR','EU','TAILLE'].includes(t))
-  const wanted=new Set(tokens(sizeText))
+  const wanted=new Set([...tokens(sizeText),...tokens(listingSizeLabel(sizeText))])
   return tokens(chosen.title).some(t=>wanted.has(t))
 }
 export const WRONG_VINTED_SIZE='Taille Vinted différente de la taille de l’article'

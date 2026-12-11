@@ -154,3 +154,12 @@ test('une annonce qui attend son relevé SHEIN ne retient pas le reste du lot',a
   const alone=nextTransferDelay([waiting],now)
   assert.ok(alone>=299&&alone<=300)
 })
+
+test('un lot avec une annonce refusée garde le réveil de celle qui attend son relevé SHEIN',async()=>{
+  const {priceWaitMessage}=await import('./scalency-lots.js')
+  const now=Date.now(),later=new Date(now+300000).toISOString()
+  const waiting={status:'pending',attempts:1,next_attempt:later,message:priceWaitMessage,job_id:null}
+  const refused={status:'failed',attempts:1,next_attempt:new Date(now-1000).toISOString(),message:'Taille indisponible',job_id:null}
+  assert.equal(nextTransferDelay([waiting,refused],now),300)
+  assert.equal(nextTransferDelay([refused],now),null)
+})

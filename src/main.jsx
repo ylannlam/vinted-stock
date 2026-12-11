@@ -1,12 +1,13 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import {lazy, Suspense} from 'react'
-import {PageBoundary} from './components/WorkspaceUI'
+import {PageBoundary,reloadStaleScreen} from './components/WorkspaceUI'
 import './index.css'
 import './workspace.css'
 
 import {connectPhotoBridge} from './lib/chatPhotoExtension'
 connectPhotoBridge()
+window.addEventListener('vite:preloadError',event=>{if(reloadStaleScreen(event.payload))event.preventDefault()})
 
 const App=lazy(()=>import('./App'))
 

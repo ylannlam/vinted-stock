@@ -11,7 +11,7 @@ import {ASSET_BUCKET} from './resources.js'
 import {readListingSettings} from './listing-settings.js'
 import {completeDraftOptions,describeDraftCatalogIssues,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
 import {vintedSizeMatches,hasSizeMeasures,listingColors,bioCondition,conditionForCatalog,withBioCondition} from '../src/lib/scalencyQuick.js'
-import {listingFacts} from '../src/lib/library.js'
+import {listingFacts,listingSizeLabel} from '../src/lib/library.js'
 import {catalogChoices,matchingSize} from '../src/lib/listingStudio.js'
 import {CatalogTemporarilyUnavailable,listingCatalogs,workspaceCategoryOptions} from './scalency-catalogs.js'
 import {updateSeoDetails,syncDraftMeasures,needsSearchTitle} from '../src/lib/vintedSeo.js'
@@ -35,9 +35,24 @@ const value=(q,key)=>String(q[key]||'').slice(0,180)
 const table='scalency_records'
 const now=()=>new Date().toISOString()
 
+const jobEnded=status=>['done','failed','skipped','cancelled'].includes(status)
+// A reading started before a job finished must not bring the job back to « queued ».
+async function freshJobs(db,rows){
+  const ids=[...new Set(rows.map(r=>String(r.id)))]
+  const known=checked(await db.from(table).select('account,remote_id,payload').eq('kind','jobs').in('remote_id',ids))
+  const last=new Map((known||[]).map(k=>[k.account+' '+k.remote_id,k.payload]))
+  return rows.filter(r=>{
+    const old=last.get(String(r.account_id)+' '+String(r.id))
+    if(!old||!jobEnded(old.status))return true
+    return jobEnded(r.status)&&String(r.updated_at||'')>=String(old.updated_at||'')
+  })
+}
 export async function saveRecords(db,kind,rows,stamp=now()){
   if(kind==='orders')await saveOrderPage(db,rows,stamp)
-  else if(rows.length) checked(await db.from(table).upsert(rows.map(r=>snapshot(kind,r,stamp)),{onConflict:'kind,account,remote_id'}))
+  else if(rows.length){
+    if(kind==='jobs')rows=await freshJobs(db,rows)
+    if(rows.length)checked(await db.from(table).upsert(rows.map(r=>snapshot(kind,r,stamp)),{onConflict:'kind,account,remote_id'}))
+  }
   if(rows.length&&(['items','orders'].includes(kind))){
     if(rows.some(r=>r.supplier_link||r.items?.some(i=>i.supplier_link)))checked(await db.rpc('scalency_import_references'))
     if(kind==='items')checked(await db.rpc('scalency_connect_pieces'))
@@ -45,12 +60,15 @@ export async function saveRecords(db,kind,rows,stamp=now()){
   if(kind==='jobs'){
     const terminal=rows.filter(r=>r.type==='publish'&&['done','failed','skipped','cancelled'].includes(r.status))
     if(terminal.length){
-      const drafts=checked(await db.from('listing_drafts').select('id,payload').eq('state','scheduled').in('payload->>scalency_job_id',terminal.map(r=>String(r.id))))
+      // « attention » covers a job finished before its Vinted link was known: the link can still arrive later.
+      const drafts=checked(await db.from('listing_drafts').select('id,state,fields,payload').in('state',['scheduled','attention']).in('payload->>scalency_job_id',terminal.map(r=>String(r.id))))
       for(const draft of drafts){
-        const job=terminal.find(r=>String(r.id)===String(draft.payload.scalency_job_id))
+        const job=terminal.find(r=>String(r.id)===String(draft.payload.scalency_job_id)&&(!r.account_id||!draft.fields?.account_id||String(r.account_id)===String(draft.fields.account_id)))
+        if(!job)continue
         const live=job.status==='done'&&!!job.new_item_id
+        if(!live&&draft.state!=='scheduled')continue
         const patch=live?{state:'published',published_at:job.done_at||job.updated_at||stamp,vinted_id:String(job.new_item_id),message:'En ligne sur Vinted'}:{state:'attention',message:job.reason||'Vérifie cette demande dans Scalency.'}
-        checked(await db.from('listing_drafts').update(patch).eq('id',draft.id).eq('state','scheduled'))
+        checked(await db.from('listing_drafts').update(patch).eq('id',draft.id).eq('state',draft.state))
       }
     }
   }
@@ -339,8 +357,9 @@ export async function scalencyHandler(req,res,{db,user,role}){
     checkBatchSubmission(row,b.account)
     if(row.state!=='draft'||row.version!==b.version)fail('La fiche a changé. Actualise le récapitulatif.',409)
     await requireWorkspaceAccount(db,row.fields.account_id)
-    const price=String(b.price??'').trim().replace(',','.'),size=String(b.size??'').trim()
-    if(!/^\d{1,5}(?:\.\d{1,2})?$/.test(price)||Number(price)<=0||!size||size.length>60)fail('Vérifie le prix et la taille.')
+    const price=String(b.price??'').trim().replace(',','.'),typed=String(b.size??'').trim()
+    if(!/^\d{1,5}(?:\.\d{1,2})?$/.test(price)||Number(price)<=0||!typed||typed.length>60)fail('Vérifie le prix et la taille.')
+    const size=listingSizeLabel(typed)
     const options=await catalogConditions(db,row.fields),fields={...row.fields,price}
     if(size!==fields.size_text){
       const sizeId=matchingSize(size,options)
@@ -508,8 +527,10 @@ export async function scalencyHandler(req,res,{db,user,role}){
         if(!queued.job?.id)throw new ScalencyError('Scalency doit confirmer la mise en file.',502)
         return queued
       }catch(error){
-        const rejected=error instanceof ScalencyError&&error.status>=400&&error.status<500
+        // 408 and 409 do not say whether Scalency kept the listing: same rule as the lots, no blind resend.
+        const rejected=error instanceof ScalencyError&&error.status>=400&&error.status<500&&![408,409].includes(error.status)
         checked(await db.from('listing_drafts').update({state:rejected?'draft':'attention',message:rejected?'Envoi refusé par Scalency':'Vérifie la file Scalency avant de réessayer.'}).eq('id',row.id).eq('state','preparing'))
+        if(!rejected&&error instanceof ScalencyError&&error.status<500)throw new ScalencyError('Scalency n’a pas confirmé la mise en file. Vérifie la file avant de réessayer.',502)
         throw error
       }
     })

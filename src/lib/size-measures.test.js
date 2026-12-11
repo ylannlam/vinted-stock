@@ -50,3 +50,10 @@ test('un bloc écrit à la main reste pour le même article, disparaît pour un 
   assert.deepEqual(syncDraftMeasures({description},{size:'L',measures:[]}),{})
   assert.doesNotMatch(syncDraftMeasures({description},{size:'L',measures:[]},{sameArticle:false}).description,/88 cm/)
 })
+
+test('la taille Vinted XXL convient à un article noté 48 (2XL)',async()=>{
+  const {vintedSizeMatches}=await import('./sizeMeasures.js')
+  const sizes=[{id:1,title:'XL'},{id:2,title:'XXL'}]
+  assert.equal(vintedSizeMatches(sizes,2,'48 (2XL)'),true)
+  assert.equal(vintedSizeMatches(sizes,1,'48 (2XL)'),false)
+})
