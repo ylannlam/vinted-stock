@@ -4,7 +4,7 @@ export {allocationSlot} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {remote} from './scalency-api.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
-import {variantForSize,productCategory,CATEGORIES} from '../src/lib/library.js'
+import {variantForSize,productCategory,CATEGORIES,letterSize} from '../src/lib/library.js'
 import {byPerformance,ensurePerformance} from './allocation-performance.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
 
@@ -157,7 +157,9 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
     const blocked=policyReason(p,variant,policy)
     if(blocked){skip(blocked.reason,p,blocked.detail);continue}
     const literal=String(variant?.size||size).trim(),key=size.toUpperCase()
-    const simple=literal.toUpperCase().split(/[^A-Z0-9]+/).includes(key)&&(!/^\d+$/.test(key)||!/(US|UK|IT|DE)/i.test(literal))
+    // « 48 (2XL) » is the account's XXL: the account size is kept, never Shein's spelling.
+    const simple=(literal.toUpperCase().split(/[^A-Z0-9]+/).includes(key)&&(!/^\d+$/.test(key)||!/(US|UK|IT|DE)/i.test(literal)))
+      ||(!!letterSize(key)&&letterSize(literal)===letterSize(key))
     pool.push({product:p,size:simple?size:literal})
     usedProducts.add(p.id);usedSkus.add(sku)
   }

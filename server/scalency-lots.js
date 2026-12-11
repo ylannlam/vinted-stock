@@ -94,11 +94,13 @@ export async function reviewDuplicates(db,user,{account,ids}){
   return matches
 }
 
-export async function runLotEntry({prepare,authorizeSend,publish,finish,attempt=1}){
+export const priceWaitMessage='Relevé SHEIN demandé : nouvel essai dans 5 min.'
+export async function runLotEntry({prepare,authorizeSend,publish,finish,attempt=1,waitable=true}){
   let payload
   try{
     payload=await prepare()
   }catch(error){
+    if(error.priceCheck&&waitable&&attempt<6)return finish('pending',priceWaitMessage,300)
     if(error.retryAfterSeconds||((!error.status||error.status>=500)&&attempt<5))
       return finish('pending',error.retryAfterSeconds?'Scalency demande une pause.':'Vérification temporairement indisponible.',error.retryAfterSeconds||60)
     return finish('failed',error instanceof ScalencyError?error.message:'Impossible de vérifier la fiche après plusieurs essais.')
@@ -137,7 +139,7 @@ export async function consumeLotTicket(db,{id,ticket,fromConfirmation=false},pre
     if(!saved)throw new Error('lot_lease_expired')
   }
   const job=await runLotEntry({
-    attempt:entry.attempts+1,finish,
+    attempt:entry.attempts+1,finish,waitable:!entry.scheduled_for,
     prepare:async()=>{
       checkWindow()
       checked(await db.from('scalency_lot_entries').update({attempts:entry.attempts+1}).eq('id',id).eq('token',ticket))
@@ -170,8 +172,11 @@ export function canTransmitEntry(entry,now=Date.now()){
   return ['working','dispatched'].includes(entry.status)&&Date.parse(entry.lease_until)<now
 }
 
+const priceWait=e=>e.status==='pending'&&e.attempts>0&&e.message===priceWaitMessage
 export function nextTransferDelay(entries,now=Date.now()){
-  const remaining=entries.filter(e=>!e.job_id)
+  const waiting=entries.filter(e=>!e.job_id&&priceWait(e))
+  const remaining=entries.filter(e=>!e.job_id&&!priceWait(e))
+  if(!remaining.length&&waiting.length)return Math.max(1,Math.ceil((Math.min(...waiting.map(e=>Date.parse(e.next_attempt)))-now)/1000))
   const deadlines=remaining.map(e=>{
     if(e.status==='pending'&&e.attempts>0)return Date.parse(e.next_attempt)
     if(['working','dispatched','sending'].includes(e.status))return Date.parse(e.lease_until)
@@ -187,7 +192,7 @@ export async function transmitPublicationLot(db,user,id,prepare,saveRecords){
   const owned=checked(await db.from('scalency_publication_lots').select('id').eq('id',id).eq('owner_id',user.id).maybeSingle())
   if(!owned)throw new ScalencyError('Lot introuvable.',404)
   const read=async()=>checked(await db.from('scalency_lot_entries')
-    .select('id,status,attempts,next_attempt,lease_until,token,job_id,scheduled_for').eq('lot_id',id).order('position'))
+    .select('id,status,attempts,next_attempt,lease_until,token,job_id,scheduled_for,message').eq('lot_id',id).order('position'))
   const entries=await read()
   const summarize=(rows,more=false)=>{
     const retryAfterSeconds=nextTransferDelay(rows)
@@ -197,7 +202,7 @@ export async function transmitPublicationLot(db,user,id,prepare,saveRecords){
     checked(await db.rpc('scalency_finish_lot_entry',{p_id:row.id,p_token:row.token,p_status:'uncertain',p_message:waitMessage,p_delay:60,p_job:null}))
   }
   if(entries.some(e=>['working','dispatched','sending'].includes(e.status)&&Date.parse(e.lease_until)>=Date.now()))return summarize(entries)
-  if(entries.some(e=>e.status==='pending'&&e.attempts>0&&Date.parse(e.next_attempt)>Date.now()))return summarize(entries)
+  if(entries.some(e=>e.status==='pending'&&e.attempts>0&&!priceWait(e)&&Date.parse(e.next_attempt)>Date.now()))return summarize(entries)
   const entry=entries.find(e=>canTransmitEntry(e))
   if(!entry)return summarize(entries)
   const ticket=randomUUID(),now=Date.now()

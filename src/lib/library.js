@@ -116,6 +116,19 @@ function measuredValue(raw,unit=''){
   return m?m[1]+' '+m[2].toLowerCase():null
 }
 const alphaSize=/^(?:[2-9]X[SL]|X{1,8}[SL]|[SML])$/
+// The single letter size of a label, Shein spellings included: « 48 (2XL) » → XXL, « 36 (S) » → S, « 3XL » → XXXL.
+export function letterSize(input){
+  const {alpha,other}=sizeTokens(input)
+  return alpha.length===1&&!other.length?alpha[0]:null
+}
+// SHEIN spellings of the large sizes become the letters Vinted lists: « 48 (2XL) » → XXL, « 3XL » → XXXL.
+// Anything else (« M / 38 », « 4XL », « 38 ») is kept as written.
+export function listingSizeLabel(input){
+  const text=String(input??'').trim()
+  const inner=text.match(/^\d{2}\s*\(\s*([A-Z0-9]+)\s*\)$/i)?.[1]??text
+  if(/^[23]XL$/i.test(inner))return 'X'.repeat(Number(inner[0]))+'L'
+  return inner!==text&&/^(?:X{0,3}[SL]|M)$/i.test(inner)?inner.toUpperCase():text
+}
 function sizeTokens(input){
   let text=String(input??'').normalize('NFKC').trim().toUpperCase()
   // Vinted labels are international / FR / UK, with a different scale in the last position.

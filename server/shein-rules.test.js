@@ -15,7 +15,9 @@ const record=(p,s)=>checkVariant(p,s,{now}).reason
 test('la file XL distingue un prix manquant, une fiche vide et une taille réellement absente',()=>{
   const assess=p=>checkVariant(p,'XL',{now})
   const p=product([size('XL',20),size('L',21)])
-  assert.equal(assess({...p,color:''}).detail,'Coloris de la fiche non identifié')
+  // Un prix unique pour la fiche ne dépend pas du coloris : une fiche sans coloris lu reste publiable.
+  assert.equal(assess({...p,color:''}).reason,undefined)
+  assert.equal(assess({...p,color:'',price_scope:'variant'}).detail,'Coloris de la fiche non identifié')
   assert.equal(assess({...p,sizes:[]}).reason,'unverified')
   assert.equal(assess({...p,color:'',sizes:[size('L',21)]}).reason,'size')
   assert.equal(assess({...p,sizes:[size('XL',null)]}).detail,'Prix en euros de XL non relevé')
@@ -178,4 +180,17 @@ test('un montant numérique accompagné d’une condition promotionnelle reste i
    if(oldDocument)Object.defineProperty(globalThis,'document',oldDocument);else delete globalThis.document
    if(oldLocation)Object.defineProperty(globalThis,'location',oldLocation);else delete globalThis.location
  }
+})
+
+test('un relevé SHEIN demandé fait attendre le lot au lieu de renvoyer l annonce en brouillon',async()=>{
+  const calls=[]
+  const finish=(...args)=>{calls.push(args)}
+  const stale=Object.assign(new Error('Envoi en pause'),{status:409,priceCheck:true})
+  await runLotEntry({attempt:1,finish,prepare:async()=>{throw stale},authorizeSend:async()=>true,publish:async()=>null})
+  assert.deepEqual(calls[0].slice(0,1),['pending'])
+  assert.equal(calls[0][2],300)
+  await runLotEntry({attempt:6,finish,prepare:async()=>{throw stale},authorizeSend:async()=>true,publish:async()=>null})
+  assert.equal(calls[1][0],'failed')
+  await runLotEntry({attempt:1,waitable:false,finish,prepare:async()=>{throw stale},authorizeSend:async()=>true,publish:async()=>null})
+  assert.equal(calls[2][0],'failed')
 })

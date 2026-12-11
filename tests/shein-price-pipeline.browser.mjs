@@ -99,7 +99,8 @@ test('la répartition directe utilise ses filtres et la publication conserve son
         finish:status=>{outcome=status}
       })
       assert.equal(sent,!reason)
-      assert.equal(outcome,reason?'failed':'queued')
+      // A stale reading waits for the new SHEIN reading instead of returning the listing to the drafts.
+      assert.equal(outcome,reason?(reason==='unverified'?'pending':'failed'):'queued')
     }
     await save(24.5,25,now-30000)
     await verify(null)

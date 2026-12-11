@@ -145,3 +145,12 @@ test('la transmission automatique reprend le lot après la pause Scalency et res
   assert.equal(nextTransferDelay([{status:'sending',lease_until:later}],now),60)
   assert.equal(nextTransferDelay([{...fresh,job_id:'123'},{status:'uncertain'},{status:'failed'}],now),null)
 })
+
+test('une annonce qui attend son relevé SHEIN ne retient pas le reste du lot',async()=>{
+  const {priceWaitMessage}=await import('./scalency-lots.js')
+  const now=Date.now(),later=new Date(now+300000).toISOString(),past=new Date(now-1000).toISOString()
+  const waiting={status:'pending',attempts:1,next_attempt:later,message:priceWaitMessage,job_id:null}
+  assert.equal(nextTransferDelay([waiting,{status:'pending',attempts:0,next_attempt:past,job_id:null}],now),1)
+  const alone=nextTransferDelay([waiting],now)
+  assert.ok(alone>=299&&alone<=300)
+})

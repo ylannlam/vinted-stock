@@ -32,7 +32,8 @@ export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],sale
   if(!product.sizes?.length)return block('unverified','Aucune taille lue sur la fiche')
   const row=variantForSize(product,size)
   if(!row||row.availability==='unavailable'||otherRange.test(row.size))return block('size')
-  if(!color)return block('unverified','Coloris de la fiche non identifié')
+  // The colour only matters when SHEIN prices each colour apart; a single product price does not depend on it.
+  if(!color&&product.price_scope==='variant')return block('unverified','Coloris de la fiche non identifié')
   const matches=r=>(product.price_scope!=='variant'||!!r.quote_color)&&(!r.quote_color||norm(r.quote_color)===color)&&(!r.quote_sku||norm(r.quote_sku)===sku)
   const available=(product.sizes||[]).filter(s=>s.availability==='available'&&!otherRange.test(s.size))
   if(row.availability!=='available')return block('unverified','Disponibilité de '+size+' à confirmer')

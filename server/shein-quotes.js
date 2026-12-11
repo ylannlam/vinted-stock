@@ -30,7 +30,8 @@ export function attachObservations(product,observations){
 }
 export async function recordCollection(db,result,prior){
   // Archive only committed quotes. Metadata for the new capture is committed with finish_catalog_collection.
-  if(prior?.supplier_sku&&prior.color){
+  // A single product price does not depend on the colour: its history is kept even when no colour was read.
+  if(prior?.supplier_sku&&(prior.color||prior.price_scope!=='variant')){
     const records=(prior.sizes||[]).filter(r=>sameGroup(prior,r)&&(prior.price_scope!=='variant'||r.quote_color)&&baseline(r))
     const entries=new Map(records.map(row=>{
       const id=historyPrefix(prior)+digest(norm(row.size))
@@ -38,7 +39,7 @@ export async function recordCollection(db,result,prior){
     }))
     if(entries.size)checked(await db.from('scalency_settings').upsert([...entries.values()],{onConflict:'id',ignoreDuplicates:true}))
   }
-  if(!result.color)return result
+  if(!result.color&&result.price_scope==='variant')return result
   const prefix=historyPrefix(result)
   const [book,observations]=await Promise.all([
     db.from('scalency_settings').select('value').like('id',prefix+'%').then(checked),

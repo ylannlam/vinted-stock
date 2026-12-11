@@ -1,5 +1,5 @@
 import {hasSizeMeasures,vintedSizeMatches} from './sizeMeasures.js'
-import {variantForSize} from './library.js'
+import {variantForSize,listingSizeLabel} from './library.js'
 export const clothingSizeSuggestions=['XXS','XS','S','M','L','XL','XXL','3XL','Taille unique']
 export const MAX_LISTING_PHOTOS=20
 export const MAX_LISTING_PHOTO_BYTES=8_000_000
@@ -18,7 +18,10 @@ export function matchingSize(text,options){
  // Un libellé exact est prioritaire ; les correspondances ambiguës restent à choisir.
  const rows=exact.length?exact:sizes.filter(x=>String(x.title).split('/').some(t=>normalized(t)===target))
  const ids=[...new Set(rows.map(x=>x.id))]
- return ids.length===1?ids[0]:null
+ if(ids.length===1)return ids[0]
+ // Shein labels such as « 48 (2XL) » mean the letter size Vinted lists (XXL).
+ const letter=listingSizeLabel(text)
+ return !ids.length&&letter&&normalized(letter)!==target?matchingSize(letter,options):null
 }
 export function catalogChoices(rows){
  const map=new Map(rows.map(r=>[r.id,r])),parents=new Set(rows.map(r=>r.parent_id))

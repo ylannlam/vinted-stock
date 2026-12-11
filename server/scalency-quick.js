@@ -6,7 +6,7 @@ import {readListingSettings} from './listing-settings.js'
 import {applyListingPresets} from '../src/lib/listingSettings.js'
 import {accountBrandIssue,listingColors,quickIssues,vintedCondition,bioCondition,conditionForCatalog} from '../src/lib/scalencyQuick.js'
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
-import {listingFacts} from '../src/lib/library.js'
+import {listingFacts,listingSizeLabel} from '../src/lib/library.js'
 import {coverColor} from './listing-gemini-free.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -64,11 +64,12 @@ async function generateQuickFields(db,row,settings,assignedProduct,writer){
     fields.size_text?'':accountSize(db,fields.account_id)
   ])
   const product=source.product
-  let sizeText=fields.size_text||source.stock?.size||defaultSize||''
+  // « 48 (2XL) » from an older preparation is written as XXL, the size Vinted knows.
+  let sizeText=listingSizeLabel(fields.size_text||source.stock?.size||defaultSize||'')
   if(!sizeText&&product?.id){
     const units=checked(await db.from('scalency_physical_catalog').select('size').eq('product_id',product.id).eq('status','en_stock'))
     const labels=new Set(units.map(u=>String(u.size||'').trim().toUpperCase()).filter(Boolean))
-    if(labels.size===1)sizeText=[...labels][0]
+    if(labels.size===1)sizeText=listingSizeLabel([...labels][0])
   }
   const facts=listingFacts(product,sizeText)
   const writingFields={...fields,size_text:sizeText,seo_condition:bioCondition}

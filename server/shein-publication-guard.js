@@ -21,5 +21,8 @@ export async function guardSupplierSend(db,row,source){
   const firstAlert=['history','spread'].includes(result.reason)&&variantForSize(p,row.fields.size_text)?.price_alert!==result.reason
   if(result.reason==='unverified'||firstAlert)await requestPriceCheck(db,{...p,supplier_sku:sku},{user:row.owner_id||null})
   const label=reasonLabels[result.reason],why=norm(result.detail)===norm(label)?label:label+' · '+result.detail
-  throw new ScalencyError('Envoi en pause pour '+sku+' ('+row.fields.size_text+'). '+why+'. Photos et texte conservés.',409)
+  const error=new ScalencyError('Envoi en pause pour '+sku+' ('+row.fields.size_text+'). '+why+'. Photos et texte conservés.',409)
+  // A fresh SHEIN reading was just requested: the lot waits for it instead of sending the listing back to the drafts.
+  if(result.reason==='unverified'&&!['blocked','failed'].includes(p.collection_status))error.priceCheck=true
+  throw error
 }
