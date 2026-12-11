@@ -146,6 +146,7 @@ const laterRequest=(...args)=>Promise.resolve().then(()=>catalogRequest(...args)
 // One id per open tab (kept across account changes) and the robes already sent during this visit.
 const chainHolder=crypto.randomUUID()
 const chainTried=new Set()
+const idleWait=180000
 // A restart asked from another device reloads the driving page once, like a manual refresh. No clock is compared:
 // the request seen at the first reading is the baseline, only a later one counts.
 let restartBaseline
@@ -255,7 +256,9 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
         const busyStates=['generated','submitted','sent','prepared','running','depositing','check']
         batch=(await source()).filter(r=>!r.submitted_at&&!r.images_generated&&!busyStates.includes(state(r.id).state)).slice(0,MAX_QUEUE)
       }catch(e){setError(e.message);batch=[]}
-      if(!batch.length){lock.current=false;if(live.current)setBusy(false);return}
+      // Nothing new to send: the next full reading waits a few minutes (each one costs dozens of database requests).
+      if(!batch.length){quietUntil.current=Date.now()+idleWait;lock.current=false;if(live.current)setBusy(false);return}
+      quietUntil.current=0
     }else batch=rows.filter(r=>picked.includes(r.id))
     for(const r of batch)chainTried.add(r.id)
     setLastBatch({ids:batch.map(r=>r.id),startedAt:Date.now()})
@@ -306,9 +309,13 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     return ()=>{current=false;clearInterval(timer)}
   },[extension,chain,loadAllRows,leader])
   const inFlight=batchIds.some(id=>['running','sent','prepared'].includes(state(id).state))
+  const quietUntil=useRef(0),seenCount=useRef(allCount)
   useEffect(()=>{
+    // New robes to prepare: no need to wait for the end of the pause.
+    if(allCount>seenCount.current)quietUntil.current=0
+    seenCount.current=allCount
     if(!automatic||!leader||busy||inFlight)return
-    const timer=setTimeout(()=>{void launch(async()=>(await loadAllRows()).filter(r=>!chainTried.has(r.id)))},4000)
+    const timer=setTimeout(()=>{void launch(async()=>(await loadAllRows()).filter(r=>!chainTried.has(r.id)))},Math.max(4000,quietUntil.current-Date.now()))
     return ()=>clearTimeout(timer)
   },[automatic,leader,busy,inFlight,allCount])
   async function reset(row) {
