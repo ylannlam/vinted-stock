@@ -18,7 +18,9 @@ function patch(){
 function label(req){
   const q=req.query||{},b=req.body&&typeof req.body==='object'?req.body:{}
   const path=String(req.url||'').split('?')[0]
-  return [path,q.scope,q.view||q.action||q.operation,b.action].filter(Boolean).map(v=>String(v).slice(0,40)).join(' ')
+  // Only short technical names are logged, never a free value sent by the client.
+  const name=v=>/^[a-z][a-z0-9_-]{0,39}$/i.test(String(v))?String(v):'autre'
+  return [path.replace(/[^a-z0-9/_-]/gi,'').slice(0,40),...[q.scope,q.view||q.action||q.operation,b.action].filter(Boolean).map(name)].join(' ')
 }
 export function meter(handler){
   return (req,res,...rest)=>{

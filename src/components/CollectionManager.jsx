@@ -16,12 +16,12 @@ export default function CollectionManager({isAdmin,full=false,compact=false,disc
   const [filter,setFilter]=useState('pending'),[showAll,setShowAll]=useState(false)
   const [selected,setSelected]=useState([])
   const [opened,setOpened]=useState(initiallyOpen)
-  const alive=useRef(true),running=useRef(false),latest=useRef(''),callback=useRef(onCollected)
+  const alive=useRef(true),stateRef=useRef(null),running=useRef(false),latest=useRef(''),callback=useRef(onCollected)
   callback.current=onCollected
   async function refresh() {
     const next=await request()
     if(!alive.current)return
-    setState(next)
+    setState(next);stateRef.current=next
     const retryable=new Set(latestCollections(next.jobs).filter(j=>['blocked','failed'].includes(j.status)).map(j=>j.id))
     setSelected(previous=>previous.filter(id=>retryable.has(id)))
     const completed=JSON.stringify([next.progress?.completed,next.jobs.filter(j=>j.status==='completed').map(j=>j.id).sort()])
@@ -32,7 +32,11 @@ export default function CollectionManager({isAdmin,full=false,compact=false,disc
     alive.current=true;let loading=false,checking=false
     const poll=async()=>{if(loading||document.visibilityState!=='visible')return;loading=true;try{await refresh();if(alive.current)setReadError('')}catch(e){if(alive.current)setReadError(e.message)}finally{loading=false}}
     const check=async()=>{if(checking||document.visibilityState!=='visible')return;checking=true;try{const s=await bridge('status');if(alive.current)setBrowser(s)}catch{if(alive.current)setBrowser(null)}finally{checking=false}}
-    poll();check();const timer=setInterval(poll,5000),browserTimer=setInterval(check,3000)
+    // Every 5 s while a reading runs, every 2 min with an empty queue (each read costs several requests to the daily-limited relay).
+    let quietPolls=0
+    const tick=()=>{const s=stateRef.current,busy=!s||(s.pending||0)>0||(s.jobs||[]).some(j=>['queued','running','claimed'].includes(j.status))
+      if(busy||++quietPolls>=24){quietPolls=0;poll()}}
+    poll();check();const timer=setInterval(tick,5000),browserTimer=setInterval(check,3000)
     const resume=()=>{if(document.visibilityState==='visible'){poll();check()}};document.addEventListener('visibilitychange',resume)
     return()=>{alive.current=false;clearInterval(timer);clearInterval(browserTimer);document.removeEventListener('visibilitychange',resume)}
   },[request,bridge])

@@ -204,8 +204,12 @@ async function main() {
     if(queued){console.log('Fiches remises en file après un échec de lecture de couleur : '+queued+'.');wake.notify()}
   }).catch(()=>console.log('Reprise des anciennes fiches indisponible. Tu peux recoller leurs SKU dans le catalogue.'))
   process.once('SIGINT',()=>{stop();session.close().catch(()=>{})})
+  let lastBeat=0
   const pulse=setInterval(async()=>{
     if(heartbeatBusy||stopping)return
+    // Idle: one beat a minute is enough to stay « joignable » (2 min). A reading keeps its lease every 30 s.
+    if(!currentJob&&Date.now()-lastBeat<55000)return
+    lastBeat=Date.now()
     heartbeatBusy=true
     try{await apiCall(connection.token,{action:'heartbeat',version,...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})}
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}

@@ -155,7 +155,8 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   },[])
   useEffect(()=>{
     if(busy||editing||linking||history)return
-    const timer=setInterval(()=>{if(document.visibilityState==='visible')run(load)},15000)
+    // A full reading of the catalogue costs many database requests: every 2 min, plus after each change.
+    const timer=setInterval(()=>{if(document.visibilityState==='visible')run(load)},120000)
     return()=>clearInterval(timer)
   },[busy,editing,linking,history])
   useEffect(()=>setPage(0),[tab,search,filter,category])

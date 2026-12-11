@@ -315,7 +315,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     if(allCount>seenCount.current)quietUntil.current=0
     seenCount.current=allCount
     if(!automatic||!leader||busy||inFlight)return
-    const timer=setTimeout(()=>{void launch(async()=>(await loadAllRows()).filter(r=>!chainTried.has(r.id)))},Math.max(4000,quietUntil.current-Date.now()))
+    const timer=setTimeout(()=>{void launch(()=>loadAllRows(r=>!chainTried.has(r.id)&&!r.submitted_at&&!r.images_generated))},Math.max(4000,quietUntil.current-Date.now()))
     return ()=>clearTimeout(timer)
   },[automatic,leader,busy,inFlight,allCount])
   async function reset(row) {

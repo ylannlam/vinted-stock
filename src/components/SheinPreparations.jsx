@@ -13,14 +13,15 @@ import './SheinPreparations.css'
 
 const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchParams({view,...fields}))
 // Every account's robes to prepare, account after account, for one continuous generation run.
-async function loadAllRows(){
+// accept: robes the robot can still send. Only those count toward the 50, so an already tried page never hides the next ones.
+async function loadAllRows(accept=()=>true){
   const first=await get('tasks',{stage:'pending'}),rows=[]
   for(const group of first.groups.filter(g=>g.count>0&&!g.unavailable)){
     for(let page=0;page<20;page++){
       const list=await get('tasks',{stage:'pending',account:group.remote_id,page:String(page)})
       // The account became unavailable meanwhile: its articles wait to be moved, never generated.
       if(list.account!==group.remote_id||list.groups?.find(g=>g.remote_id===group.remote_id)?.unavailable)break
-      rows.push(...list.rows)
+      rows.push(...list.rows.filter(accept))
       if(!list.rows.length||(page+1)*24>=list.total||rows.length>=50)break
     }
     if(rows.length>=50)break

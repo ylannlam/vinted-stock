@@ -10,9 +10,12 @@ export default function PhotoChainRemote(){
   useEffect(()=>{
     let current=true,timer
     const load=()=>catalogRequest('GET',undefined,'?view=photo-chain').then(r=>{if(current){setInfo(r);setError('')}})
-      .catch(e=>{if(current)setError(e.message)}).finally(()=>{if(current)timer=setTimeout(load,20000)})
-    load()
-    return ()=>{current=false;clearTimeout(timer)}
+      .catch(e=>{if(current)setError(e.message)}).finally(()=>{if(current)timer=setTimeout(tick,30000)})
+    // Hidden page: no reading until it is shown again.
+    const tick=()=>{if(document.visibilityState==='visible')load();else timer=setTimeout(tick,30000)}
+    const shown=()=>{if(document.visibilityState==='visible'){clearTimeout(timer);load()}}
+    load();document.addEventListener('visibilitychange',shown)
+    return ()=>{current=false;clearTimeout(timer);document.removeEventListener('visibilitychange',shown)}
   },[])
   async function restart(){
     if(!window.confirm('Recharger la page Stock Vinted ouverte sur le PC pour relancer la génération ?'))return

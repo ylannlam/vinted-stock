@@ -6,7 +6,8 @@ export function queueWake() {
   }
   async function wait(){
     if(!pending)await new Promise(resolve=>{
-      const timer=setTimeout(done,online?8000:2000)
+      // Realtime announces new work at once: the fallback reading stays rare (each one goes through the daily-limited relay).
+      const timer=setTimeout(done,online?60000:20000)
       function done(){clearTimeout(timer);listener=null;resolve()}
       listener=done
     })
