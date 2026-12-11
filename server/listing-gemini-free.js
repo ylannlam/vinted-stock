@@ -4,6 +4,7 @@ import {listingColors} from '../src/lib/scalencyQuick.js'
 import {composeVintedSeo,listingHashtags,listingTitleVersion,needsSearchTitle,searchTitleWords,sizedTitle} from '../src/lib/vintedSeo.js'
 import {catalogChoices} from '../src/lib/listingStudio.js'
 import {womensClothingCatalog} from './womens-clothing-catalog.js'
+import {colorsInText} from './listing-local-copy.js'
 
 const primaryModel='gemini-3.5-flash-lite'
 const secondaryModel='gemini-3.1-flash-lite'
@@ -47,6 +48,27 @@ async function requestListing(payload,key,fetcher,wait){
     throw new ScalencyError((errors[status]||'Google est momentanément indisponible')+' (HTTP '+status+'). Le brouillon est conservé.',temporary?503:502)
   }
 }
+// Gemini may answer « Noire », « Burgundy » or « noir et blanc » instead of a palette name: read it like any text.
+function paletteColor(...texts){
+  for(const text of texts){
+    const value=String(text||'').trim()
+    if(!value)continue
+    const alias={or:'Doré',argent:'Argenté',dore:'Doré',creme:'Crème'}[normalize(value)]
+    const found=listingColors.find(c=>normalize(c.title)===normalize(alias||value))||colorsInText(listingColors,value)[0]
+    if(found)return listingColors.find(c=>c.id===found.id)
+  }
+  return null
+}
+// Last resort when neither the answer nor any text names the colour: one short question on the photo alone.
+async function photoColor(cover,key,fetcher,wait){
+  const prompt='Quelle est la couleur principale du vêtement porté sur la photo (pas le décor, pas la peau) ? Réponds par un seul nom de cette palette Vinted : '+listingColors.map(c=>c.title).join(', ')+'.'
+  const schema={type:'object',properties:{color:{type:'string'}},required:['color'],additionalProperties:false}
+  try{
+    const {reply}=await requestListing({messages:[{role:'user',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url:cover,detail:'low'}}]}],
+      max_tokens:60,reasoning_effort:'minimal',response_format:{type:'json_schema',json_schema:{name:'vinted_color',strict:true,schema}}},key,fetcher,wait)
+    return paletteColor(generatedCopy(reply).color)
+  }catch{return null}
+}
 const titleSchema={type:'array',items:{type:'string'},minItems:1,maxItems:5}
 function titleInstructions(size){
   const room=100-(' taille '+size).length
@@ -84,7 +106,10 @@ export async function writePrivateGemini({row,fields,facts,loadCover,key=process
   const fingerprint=model=>createHash('sha256').update(JSON.stringify([model,row.photos[0].path,source,fields.size_text,fields.seo_condition,facts?.measures])).digest('hex')
   const last=row.payload?.batch?.writing
   if([primaryModel,secondaryModel].includes(last?.model)&&last.fingerprint===fingerprint(last.model)&&fields.title&&fields.description){
-    const previous={title:fields.title,description:fields.description,color_ids:fields.color_ids||[],catalog_id:fields.catalog_id,ai_model:last.model,writing:{...last,cached:true}}
+    // An empty colour is completed here too: from the texts, then from the photo (a refused quota earlier is retried).
+    const known=fields.color_ids?.length?fields.color_ids
+      :[(paletteColor(facts?.color,fields.title,source.titre)||await photoColor(await loadCover(),key,fetcher,wait))?.id].filter(Boolean)
+    const previous={title:fields.title,description:fields.description,color_ids:known,catalog_id:fields.catalog_id,ai_model:last.model,writing:{...last,cached:true}}
     if(needsSearchTitle(last))return {...previous,...await refreshPrivateGeminiTitle({row:{...row,fields},key,fetcher,wait})}
     return previous
   }
@@ -109,11 +134,14 @@ export async function writePrivateGemini({row,fields,facts,loadCover,key=process
   try{
     const title=searchTitleWords(copy.title,fields.size_text)
     if(!Array.isArray(copy.sentences)||copy.sentences.length!==2)throw Error()
-    color=listingColors.find(c=>normalize(c.title)===normalize(copy.color))
+    // Supplier colour before the written title; the sentences are left out (« une rose brodée » is not a colour).
+    color=paletteColor(copy.color,source.couleur,...source.details.filter(([name])=>/couleur|coloris|colou?r/i.test(name)).map(([,value])=>value),
+      [copy.title].flat().join(' '),source.titre)
     category=categories.find(c=>c.id===copy.catalog_id)
     seo=composeVintedSeo({...copy,title,hashtags:listingHashtags(title,copy.sentences.join(' '),color?[color.title]:[])},
       {size:fields.size_text,condition:fields.seo_condition,measures:facts?.size===fields.size_text?facts.measures:undefined})
   }catch{throw new ScalencyError('La réponse de Gemini ne permet pas de remplir ce brouillon. Son contenu précédent est conservé.',422)}
+  if(!color)color=await photoColor(cover,key,fetcher,wait)
   const input=reply.usage?.prompt_tokens,output=reply.usage?.completion_tokens
   return {...seo,color_ids:color?[color.id]:[],catalog_id:category?.id??null,ai_model:model,
     writing:{model,fingerprint:fingerprint(model),free_test:true,title_version:listingTitleVersion,input:input??null,output:Number.isFinite(output)?output:null}}

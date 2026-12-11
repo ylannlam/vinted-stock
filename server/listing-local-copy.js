@@ -34,6 +34,19 @@ function knownColors(colors,source,selected){
  return found.filter(c=>!found.some(other=>other!==c&&other.key.startsWith(c.key+' '))).slice(0,2)
 }
 
+// Palette colours named in a free text (French or English, any gender or plural), longest names first.
+// The first colour named wins (« robe noire, ceinture blanche » → noir), a two-word name included (« bleu marine »).
+export function colorsInText(colors,text){
+ const words=fold(String(text||'')).split(/\s+/).filter(Boolean)
+ for(let k=1;k<=words.length;k++){
+  const found=knownColors(colors,words.slice(0,k).join(' '),[])
+  if(!found.length)continue
+  const longer=knownColors(colors,words.slice(0,k+1).join(' '),[]).find(c=>c.key.startsWith(found[0].key+' '))
+  return [longer||found[0]]
+ }
+ return []
+}
+
 export function localCopy(fields,facts,colors,categoryTitle){
  const seller=trimText(fields.title).replace(/\s+taille\s+[^|]+$/i,'').replace(/\bshein\b/ig,'').trim()
  const cleanTitle=fields.sku?seller.split(fields.sku).join('').trim():seller

@@ -69,3 +69,31 @@ test('un titre précis peut occuper exactement 100 caractères, taille et espace
   assert.equal(render(['Blouse'],'M'),'Blouse taille M')
   assert.throws(()=>render(['Article','violet'],'L'))
 })
+
+test('couleur jamais vide : réponse « Noire » lue, sinon texte, sinon question sur la photo seule',async()=>{
+  const answer=(content)=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(content)}}]})
+  const plain={title:['Robe longue','à manches courtes'],sentences:['La robe est longue.','Les manches sont courtes.'],catalog_id:1777}
+  const base={row,fields:row.fields,facts,key:'fixture',loadCover:async()=>'data:image/webp;base64,QQ=='}
+  // « Noire » n'est pas un nom de la palette : il est lu quand même.
+  assert.deepEqual((await writePrivateGemini({...base,fetcher:async()=>answer({...plain,color:'Noire'})})).color_ids,[1])
+  // Aucune couleur rendue, mais le lien fournisseur dit « Burgundy ».
+  assert.deepEqual((await writePrivateGemini({...base,facts:{...facts,color:'Burgundy'},fetcher:async()=>answer({...plain,color:null})})).color_ids,[23])
+  // Rien nulle part : une seconde question, sur la photo seule.
+  let calls=0
+  const asked=await writePrivateGemini({...base,fetcher:async(url,request)=>{calls++
+    const payload=JSON.parse(request.body)
+    return payload.response_format.json_schema.name==='vinted_color'?answer({color:'Vert'}):answer({...plain,color:null})}})
+  assert.deepEqual(asked.color_ids,[10]);assert.equal(calls,2)
+})
+
+test('couleur : la première nommée gagne, « or » donne Doré, « bleu marine » reste entier',async()=>{
+  const {colorsInText}=await import('./listing-local-copy.js')
+  const {listingColors}=await import('../src/lib/scalencyQuick.js')
+  const first=t=>colorsInText(listingColors,t)[0]?.title
+  assert.equal(first('Robe noire à ceinture blanche'),'Noir')
+  assert.equal(first('Robe bleu marine longue'),'Bleu marine')
+  const answer=c=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(c)}}]})
+  const r=await writePrivateGemini({row,fields:row.fields,facts,key:'fixture',loadCover:async()=>'data:image/webp;base64,QQ==',
+    fetcher:async()=>answer({title:['Robe longue'],sentences:['Une rose brodée orne le col.','La jupe est longue.'],color:'or',catalog_id:1777})})
+  assert.deepEqual(r.color_ids,[14])
+})
