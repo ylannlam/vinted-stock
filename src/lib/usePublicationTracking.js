@@ -52,7 +52,7 @@ export function usePublicationTracking(profiles,request=publicationRequest){
     // The first load comes from the [day] effect below; loading here too sent it twice.
     alive.current=true;refresh()
     const tick=async()=>{
-      if(pending.current)return
+      if(pending.current||document.visibilityState==='hidden')return
       if(today.current&&current.current.day!==parisDay())setDayValue(parisDay())
       const state=current.current.data
       if(!state?.directory_checked_at||Date.now()-Date.parse(state.directory_checked_at)>125000){await refresh();return}
@@ -61,7 +61,7 @@ export function usePublicationTracking(profiles,request=publicationRequest){
         .sort((a,b)=>(Date.parse(a.last_checked_at)||0)-(Date.parse(b.last_checked_at)||0))[0]
       if(candidate)await sync(candidate)
     }
-    const timer=setInterval(tick,45000)
+    const timer=setInterval(tick,15000)
     document.addEventListener('visibilitychange',tick)
     return()=>{alive.current=false;generation.current++;batchController.current?.abort();clearInterval(timer);document.removeEventListener('visibilitychange',tick)}
   },[request])

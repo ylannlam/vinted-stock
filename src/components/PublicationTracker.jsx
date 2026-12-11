@@ -96,7 +96,7 @@ export default function PublicationTracker({params}){
     }
     read()
     const visible=()=>{if(document.visibilityState==='visible')read()}
-    const timer=setInterval(visible,60000);document.addEventListener('visibilitychange',visible)
+    const timer=setInterval(visible,30000);document.addEventListener('visibilitychange',visible)
     return ()=>{alive=false;clearInterval(timer);document.removeEventListener('visibilitychange',visible)}
   },[scope,tab,account,job,draft,stage,search,page,cursor,revision])
   const logins=new Map([...(data?.accounts||[]),...linkedAccounts].map(a=>[a.id,a.login]))

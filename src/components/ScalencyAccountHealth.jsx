@@ -19,7 +19,7 @@ export function useAccountHealth(enabled=true){
     }
     const tick=()=>{if(document.visibilityState==='visible')read()}
     read()
-    const timer=setInterval(tick,120000)
+    const timer=setInterval(tick,60000)
     document.addEventListener('visibilitychange',tick)
     return ()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',tick)}
   },[enabled,revision])

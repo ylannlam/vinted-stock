@@ -1,7 +1,7 @@
 import {variantForSize,productCategory} from './library.js'
 import {parisDay} from './publications.js'
 
-export const supplierPriceIntervalHours=12
+export const supplierPriceIntervalHours=4
 export const dressPurchaseLimit=25
 export const ruleDefaults={allocationHours:supplierPriceIntervalHours,publicationHours:2,testAccounts:2,maxCost:null,minCoefficient:null,categories:{}}
 export function priceWindows(rules){
