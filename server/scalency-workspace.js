@@ -384,8 +384,9 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='pack'){
     const id=remoteId(b.id), order=await remote('orders/'+id)
     if(orderClosure(order))fail('Cette vente est annulée ou en incident. Actualise les ventes.',409)
-    if(!order.packed_at&&(!Array.isArray(order.items)||!order.items.length||!order.items.every(i=>b.checks?.[i.id]==='visual')))fail('Vérifie chaque pièce avant de confirmer.')
-    if(!order.packed_at)await remote('orders/'+id+'/pack',{method:'POST',body:{checks:Object.fromEntries(order.items.map(i=>[i.id,'visual']))}})
+    // Printing the label from Ventes is the confirmation: the sale is packed without the per-item check.
+    if(!order.packed_at&&!b.label&&(!Array.isArray(order.items)||!order.items.length||!order.items.every(i=>b.checks?.[i.id]==='visual')))fail('Vérifie chaque pièce avant de confirmer.')
+    if(!order.packed_at)await remote('orders/'+id+'/pack',{method:'POST',body:{checks:Object.fromEntries((order.items||[]).map(i=>[i.id,'visual']))}})
     await saveRecords(db,'orders',[await remote('orders/'+id)])
     return res.json({packed:true})
   }

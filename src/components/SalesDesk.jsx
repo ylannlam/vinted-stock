@@ -7,11 +7,13 @@ import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {calendar,price,printableLabel,saleBucket,salesLabels,sortSales,textMatch} from '../lib/shopView'
 import {saleDateLabel} from '../lib/salesOrder'
 import {salesPeriodLabel} from '../lib/shopPeriod'
-import {query} from '../lib/scalency'
+import {act,query} from '../lib/scalency'
 import './ShopBoard.css'
 
 const key=r=>JSON.stringify([r.account,r.id])
-async function getLabel(_method,{id}){
+async function getLabel(method,{id,order_id}){
+  // Printing a label packs the sale: it is marked « Emballée » on Scalency right away.
+  if(method==='PATCH')return act('pack',{id:order_id,label:true})
   const blob=await query('label',{id})
   return {pdf:await blob.arrayBuffer()}
 }
@@ -20,7 +22,7 @@ function displaySaleDate({date,estimated}){
   if(estimated)return 'Vers le '+calendar(date)
   return /[T ]\d{2}:\d{2}/.test(date)?saleDateLabel(date):calendar(date)
 }
-function SalesGrid({board,params}){
+function SalesGrid({board,params,refresh}){
   const accounts=useMemo(()=>[...new Set(board.sales.map(r=>r.account).filter(Boolean))].sort(),[board])
   const [account,setAccount]=useState(params.login||board.sales.find(r=>r.accountId===params.account)?.account||params.account||''),[search,setSearch]=useState('')
   // Ventes = only what Scalency says is still to send. Cancelled, shipped or finished sales stay out of the packing list.
@@ -59,13 +61,13 @@ function SalesGrid({board,params}){
             <a href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{line.title||r.title||'Commande'}</a>
             <small>{[line.sku?'SKU '+line.sku:'SKU à identifier',line.size&&'Taille '+line.size,line.quantity>1&&'× '+line.quantity].filter(Boolean).join(' · ')}<CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>)}</td>
           <td className="sale-account"><b>{r.account}</b><small>{displaySaleDate(r)}</small></td>
-          <td className="sale-state"><span className={'shop-badge '+bucket}>{r.label||salesLabels[bucket]}</span>
+          <td className="sale-state"><span className={'shop-badge '+bucket}>{r.label||salesLabels[bucket]}</span>{r.packed&&<span className="shop-badge complete">Emballée</span>}
             {bucket==='dispatch'&&<small>{r.deadline?'À envoyer avant le '+calendar(r.deadline):'Échéance inconnue'}</small>}
             {bucket==='dispatch'&&<small>{r.printed?'Bordereau déjà imprimé':r.hasLabel?'Bordereau disponible':'Bordereau indisponible'}</small>}</td>
           <td className="sale-price">{price(r.amount,r.currency)}</td></tr>
       })}</tbody></table></div>:<p className="shop-empty">Aucune commande pour cette sélection.</p>}
     <PageBar page={here} setPage={setPage} total={rows.length} size={size}/>
-    {labels&&<BatchLabelsDialog lines={labels} original request={getLabel} onClose={()=>setLabels(null)}/>}
+    {labels&&<BatchLabelsDialog lines={labels} original autoPack request={getLabel} onPacked={()=>refresh?.(true)} onClose={()=>setLabels(null)}/>}
     {sheets&&<PrintArticles rows={sheets} onClose={()=>setSheets(null)}/>}
   </>
 }
@@ -77,6 +79,6 @@ export default function SalesDesk({params}){
     {board?.salesCheckedAt&&<p className="text-xs text-slate-600">Dernière vérification des ventes et annulations sur Scalency · {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</p>}
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {!board&&!error&&<p role="status" className="shop-empty">Chargement des ventes…</p>}
-    {board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params}/>:<SalesGrid board={board} params={params}/>)}
+    {board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params}/>:<SalesGrid board={board} params={params} refresh={refresh}/>)}
   </main>
 }
