@@ -19,7 +19,10 @@ export function quote(row){
 export function checkVariant(product,size,{rules=ruleDefaults,exclusions=[],salePrice,stage='allocation',now=Date.now()}={}){
   const block=(reason,detail=reasonLabels[reason])=>({reason,detail})
   const sku=norm(product.supplier_sku),color=norm(product.color),day=parisDay(new Date(now))
-  if(exclusions.some(e=>norm(e.sku)===sku&&(!e.color||norm(e.color)===color)&&(!e.until||e.until>=day)))return block('excluded')
+  const active=exclusions.filter(e=>norm(e.sku)===sku&&(!e.until||e.until>=day))
+  if(active.some(e=>!e.color||norm(e.color)===color))return block('excluded')
+  // An exclusion aimed at one colour cannot be checked without the colour of the listing.
+  if(!color&&active.length)return block('unverified','Coloris de la fiche non identifié')
   const windows=priceWindows(rules)
   const ttl=(stage==='publication'?windows.publicationHours:windows.allocationHours)*3600000
   const fresh=t=>Number.isFinite(Date.parse(t))&&now-Date.parse(t)<=ttl&&Date.parse(t)<=now+60000

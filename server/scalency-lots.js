@@ -120,7 +120,7 @@ export async function runLotEntry({prepare,authorizeSend,publish,finish,attempt=
   for(let tries=0;;tries++){
     try{await finish('queued',null,0,String(result.job.id));break}
     catch(error){
-      if(tries>=2||error.message==='lot_lease_expired')throw error
+      if(tries>=2)throw error
       await new Promise(done=>setTimeout(done,400*(tries+1)))
     }
   }
@@ -142,7 +142,14 @@ export async function consumeLotTicket(db,{id,ticket,fromConfirmation=false},pre
   }
   const finish=async(status,message,delay=60,job=null)=>{
     const saved=checked(await db.rpc('scalency_finish_lot_entry',{p_id:id,p_token:ticket,p_status:status,p_message:message,p_delay:delay,p_job:job}))
-    if(!saved)throw new Error('lot_lease_expired')
+    if(!saved){
+      // The receipt may already be written by a first call whose answer was lost.
+      if(status==='queued'&&job){
+        const kept=checked(await db.from('scalency_lot_entries').select('status,job_id').eq('id',id).maybeSingle())
+        if(kept?.status==='queued'&&String(kept.job_id)===String(job))return
+      }
+      throw new Error('lot_lease_expired')
+    }
   }
   const job=await runLotEntry({
     attempt:entry.attempts+1,finish,waitable:!entry.scheduled_for||Date.parse(entry.scheduled_for)-Date.now()>360000,
@@ -247,7 +254,7 @@ export async function publicationLots(db,user,q,saveRecords){
     if(!hit)return true
     const old=Date.now()-Date.parse(hit.seen_at)>60000
     // A job done without its Vinted link is read again for a day: the link can arrive after the first answer.
-    if(hit.payload.status==='done'&&!hit.payload.new_item_id)return old&&Date.now()-Date.parse(hit.payload.done_at||hit.payload.updated_at||0)<86400000
+    if(hit.payload.status==='done'&&!hit.payload.new_item_id)return old&&Date.now()-Date.parse(hit.payload.done_at||hit.payload.updated_at||hit.payload.created_at||0)<86400000
     return !['done','failed','cancelled','skipped'].includes(hit.payload.status)&&old
   }).sort((a,b)=>String(byJob.get(a)?.seen_at||'').localeCompare(String(byJob.get(b)?.seen_at||'')))
   // Bound remote reads on busy accounts. Least recently checked jobs are refreshed first.
@@ -259,7 +266,12 @@ export async function publicationLots(db,user,q,saveRecords){
       jobs=(page.data||[]).filter(j=>j.type==='publish'&&String(j.account_id)===jobAccounts.get(String(j.id))&&batch.includes(String(j.id)))
     }catch{/* Keep the last known receipt when Scalency is unavailable. */}
   }
-  if(jobs.length){await saveRecords(db,'jobs',jobs);for(const job of jobs)byJob.set(String(job.id),{payload:job})}
+  const ended=job=>['done','failed','cancelled','skipped'].includes(job?.status)
+  if(jobs.length){
+    await saveRecords(db,'jobs',jobs)
+    // A late answer never hides a result already known.
+    for(const job of jobs)if(ended(job)||!ended(byJob.get(String(job.id))?.payload))byJob.set(String(job.id),{payload:job})
+  }
   const covers=[...new Set(items.map(e=>e.cover_path).filter(p=>ownedAsset(p,user.id)))]
   const links=covers.length?await db.storage.from(ASSET_BUCKET).createSignedUrls(covers,900):{data:[]}
   const photos=new Map((links.data||[]).map(p=>[p.path,p.signedUrl]))

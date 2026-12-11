@@ -41,16 +41,22 @@ async function freshJobs(db,rows){
   const ids=[...new Set(rows.map(r=>String(r.id)))]
   const known=checked(await db.from(table).select('account,remote_id,payload').eq('kind','jobs').in('remote_id',ids))
   const last=new Map((known||[]).map(k=>[k.account+' '+k.remote_id,k.payload]))
-  return rows.filter(r=>{
+  const kept=[]
+  const fresh=rows.filter(r=>{
     const old=last.get(String(r.account_id)+' '+String(r.id))
     if(!old||!jobEnded(old.status))return true
-    return jobEnded(r.status)&&String(r.updated_at||'')>=String(old.updated_at||'')
+    const newer=jobEnded(r.status)&&String(r.updated_at||'')>=String(old.updated_at||'')&&(!old.new_item_id||!!r.new_item_id)
+    // The stored result stays the reference: the drafts are still reconciled with it.
+    if(!newer)kept.push(old)
+    return newer
   })
+  return {fresh,kept}
 }
 export async function saveRecords(db,kind,rows,stamp=now()){
+  let settled=[]
   if(kind==='orders')await saveOrderPage(db,rows,stamp)
   else if(rows.length){
-    if(kind==='jobs')rows=await freshJobs(db,rows)
+    if(kind==='jobs'){const sorted=await freshJobs(db,rows);rows=sorted.fresh;settled=sorted.kept}
     if(rows.length)checked(await db.from(table).upsert(rows.map(r=>snapshot(kind,r,stamp)),{onConflict:'kind,account,remote_id'}))
   }
   if(rows.length&&(['items','orders'].includes(kind))){
@@ -58,7 +64,7 @@ export async function saveRecords(db,kind,rows,stamp=now()){
     if(kind==='items')checked(await db.rpc('scalency_connect_pieces'))
   }
   if(kind==='jobs'){
-    const terminal=rows.filter(r=>r.type==='publish'&&['done','failed','skipped','cancelled'].includes(r.status))
+    const terminal=[...rows,...settled].filter(r=>r.type==='publish'&&jobEnded(r.status))
     if(terminal.length){
       // « attention » covers a job finished before its Vinted link was known: the link can still arrive later.
       const drafts=checked(await db.from('listing_drafts').select('id,state,fields,payload').in('state',['scheduled','attention']).in('payload->>scalency_job_id',terminal.map(r=>String(r.id))))
@@ -68,7 +74,8 @@ export async function saveRecords(db,kind,rows,stamp=now()){
         const live=job.status==='done'&&!!job.new_item_id
         if(!live&&draft.state!=='scheduled')continue
         const patch=live?{state:'published',published_at:job.done_at||job.updated_at||stamp,vinted_id:String(job.new_item_id),message:'En ligne sur Vinted'}:{state:'attention',message:job.reason||'Vérifie cette demande dans Scalency.'}
-        checked(await db.from('listing_drafts').update(patch).eq('id',draft.id).eq('state',draft.state))
+        const change=db.from('listing_drafts').update(patch).eq('id',draft.id).eq('payload->>scalency_job_id',String(job.id))
+        checked(await(live?change.in('state',['scheduled','attention']):change.eq('state','scheduled')))
       }
     }
   }
@@ -359,7 +366,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     await requireWorkspaceAccount(db,row.fields.account_id)
     const price=String(b.price??'').trim().replace(',','.'),typed=String(b.size??'').trim()
     if(!/^\d{1,5}(?:\.\d{1,2})?$/.test(price)||Number(price)<=0||!typed||typed.length>60)fail('Vérifie le prix et la taille.')
-    const size=listingSizeLabel(typed)
+    const size=typed===row.fields.size_text?typed:listingSizeLabel(typed)
     const options=await catalogConditions(db,row.fields),fields={...row.fields,price}
     if(size!==fields.size_text){
       const sizeId=matchingSize(size,options)

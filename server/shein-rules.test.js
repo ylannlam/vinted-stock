@@ -194,3 +194,13 @@ test('un relevé SHEIN demandé fait attendre le lot au lieu de renvoyer l annon
   await runLotEntry({attempt:1,waitable:false,finish,prepare:async()=>{throw stale},authorizeSend:async()=>true,publish:async()=>null})
   assert.equal(calls[2][0],'failed')
 })
+
+test('une exclusion visant un coloris bloque la fiche à prix unique dont le coloris n’a pas été lu',async()=>{
+  const {checkVariant}=await import('../src/lib/sheinRules.js')
+  const now=Date.now(),at=new Date(now-60000).toISOString()
+  const product={supplier_sku:'sz1',color:'',price_scope:'product',collection_status:'completed',last_checked_at:at,
+    sizes:[{size:'L',availability:'available',price:'12.00',currency:'EUR',price_observed_at:at}]}
+  assert.equal(checkVariant(product,'L',{now,stage:'publication'}).reason,undefined)
+  assert.equal(checkVariant(product,'L',{now,stage:'publication',exclusions:[{sku:'sz1',color:'Bleu'}]}).reason,'unverified')
+  assert.equal(checkVariant(product,'L',{now,stage:'publication',exclusions:[{sku:'sz1'}]}).reason,'excluded')
+})
