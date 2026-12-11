@@ -98,3 +98,6 @@
 .sh-prep .sh-clear{font-size:.82rem;font-weight:650;color:#993c32;border-color:#e3c9c4;padding:.45rem .7rem}
 .sh-prep .sh-clear:hover:enabled{background:#fcf1ee;border-color:#bd746a}
 @media(max-width:540px){.sh-work>.sh-heading{flex-wrap:wrap}.sh-heading-buttons{margin-left:auto}}
+
+.sh-chain-remote{display:grid;gap:6px;margin:8px 0 12px;padding:12px;border-radius:12px;background:#eef6f1}
+.sh-chain-remote p{margin:0}

@@ -44,6 +44,14 @@ export default async function handler(req, res) {
       const settings=check2(await db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle())
       return res.json({pricing:settings?.pricing||null,editable:role==='admin'})
     }
+    if(req.method==='GET'&&req.query?.view==='photo-chain'){
+      const {chainStatus,chainRestartAt}=await import('../server/photo-chain-lease.js')
+      return res.json(req.query.light?await chainRestartAt(db):await chainStatus(db))
+    }
+    if(req.method==='POST'&&req.body?.action==='photo-chain-restart'){
+      const {requestChainRestart}=await import('../server/photo-chain-lease.js')
+      return res.json(await requestChainRestart(db,req.body))
+    }
     if(req.method==='POST'&&req.body?.action==='photo-chain-lease'){
       const {claimChainLease}=await import('../server/photo-chain-lease.js')
       return res.json(await claimChainLease(db,req.body))

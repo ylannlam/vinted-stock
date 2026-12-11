@@ -17,3 +17,38 @@ export async function claimChainLease(db,{holder,release}={},now=Date.now()){
   // Two pages claiming in the same instant: the last write wins and the other one learns it here.
   return {mine:(await read(db))?.holder===holder}
 }
+
+// Restart from another device (a phone): the PC page driving the generation sees the request and reloads itself,
+// exactly like a manual refresh. The status tells the phone whether a PC page is alive and when the last robe left.
+const restartKey='photo-chain-restart'
+// ack: the reloaded PC page confirms it took the request (only that same request).
+export async function requestChainRestart(db,{ack}={},now=Date.now()){
+  if(ack!==undefined){
+    if(typeof ack!=='string'||Number.isNaN(Date.parse(ack)))throw new AppError('Relance inconnue.')
+    const {error}=await db.from('scalency_settings').update({value:{at:ack,ack_at:new Date(now).toISOString()}}).eq('id',restartKey).eq('value->>at',ack)
+    if(error)throw error
+    return {ok:true}
+  }
+  const at=new Date(now).toISOString()
+  const {error}=await db.from('scalency_settings').upsert({id:restartKey,value:{at}},{onConflict:'id'})
+  if(error)throw error
+  return {restart_at:at}
+}
+// The PC pages only need the request date: one read every 20 s.
+export async function chainRestartAt(db){
+  const {data,error}=await db.from('scalency_settings').select('value').eq('id',restartKey).maybeSingle()
+  if(error)throw error
+  return {restart_at:data?.value?.at||null}
+}
+export async function chainStatus(db,now=Date.now()){
+  const [lease,restart,last,pending]=await Promise.all([
+    read(db),
+    db.from('scalency_settings').select('value').eq('id',restartKey).maybeSingle(),
+    db.from('shein_preparations').select('submitted_at').not('submitted_at','is',null).order('submitted_at',{ascending:false}).limit(1).maybeSingle(),
+    db.from('shein_preparations').select('id',{head:true,count:'exact'}).is('submitted_at',null),
+  ])
+  for(const r of [restart,last,pending])if(r.error)throw r.error
+  const age=lease?.at?now-Date.parse(lease.at):null
+  return {active:age!=null&&age<ttl,lease_at:lease?.at||null,restart_at:restart.data?.value?.at||null,restart_ack:restart.data?.value?.ack_at||null,
+    last_deposit:last.data?.submitted_at||null,waiting:pending.count??null}
+}

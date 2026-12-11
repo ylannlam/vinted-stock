@@ -7,6 +7,7 @@ import {authenticatedFetch,catalogRequest} from '../lib/api'
 import {watchPhotoExtension,requestPhotoExtension,registerExtensionPhotos} from '../lib/chatPhotoExtension'
 import photoManifest from '../../extensions/chat-photo/manifest.json'
 import PhotoExtensionJournal from './PhotoExtensionJournal'
+import PhotoChainRemote from './PhotoChainRemote'
 
 const transfers=new Map()
 const extensionDownload='/downloads/extension-photos-chatgpt.zip'
@@ -145,6 +146,24 @@ const laterRequest=(...args)=>Promise.resolve().then(()=>catalogRequest(...args)
 // One id per open tab (kept across account changes) and the robes already sent during this visit.
 const chainHolder=crypto.randomUUID()
 const chainTried=new Set()
+// A restart asked from another device reloads the driving page once, like a manual refresh. No clock is compared:
+// the request seen at the first reading is the baseline, only a later one counts.
+let restartBaseline
+let restarting=false
+async function followRestart(){
+  try{
+    const {restart_at:at}=await catalogRequest('GET',undefined,'?view=photo-chain&light=1')
+    if(restartBaseline===undefined){
+      restartBaseline=at||null
+      // Reloaded for this request: tell the phone the PC took it.
+      if(at&&sessionStorage.getItem('photo-chain-restart')===at)void laterRequest('POST',{action:'photo-chain-restart',ack:at}).catch(()=>{})
+      return false
+    }
+    if(!at||at===restartBaseline||sessionStorage.getItem('photo-chain-restart')===at)return false
+    sessionStorage.setItem('photo-chain-restart',at)
+    return true
+  }catch{return false}
+}
 export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAllRows=null,allCount=0}) {
   const [extension,setExtension]=useState(false)
   const olderThan=version=>Boolean(extension&&extension.localeCompare(version,'en',{numeric:true})<0)
@@ -271,10 +290,21 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     return ()=>{current=false;clearInterval(timer)}
   },[automatic])
   useEffect(()=>{
-    const release=()=>{void laterRequest('POST',{action:'photo-chain-lease',holder:chainHolder,release:true}).catch(()=>{})}
+    // A reload asked from the phone keeps the lease: no other computer takes over a robe still generating here.
+    const release=()=>{if(!restarting)void laterRequest('POST',{action:'photo-chain-lease',holder:chainHolder,release:true}).catch(()=>{})}
     window.addEventListener('pagehide',release)
     return ()=>window.removeEventListener('pagehide',release)
   },[])
+  // The page driving the generation (or waiting to, automatic mode on) listens for a restart asked from the phone.
+  // A tab used by hand, automatic mode off, is never reloaded.
+  useEffect(()=>{
+    if(!extension||!chain||!loadAllRows||leader===false)return
+    let current=true
+    const check=async()=>{if(await followRestart()&&current){restarting=true;window.location.reload()}}
+    check()
+    const timer=setInterval(check,20000)
+    return ()=>{current=false;clearInterval(timer)}
+  },[extension,chain,loadAllRows,leader])
   const inFlight=batchIds.some(id=>['running','sent','prepared'].includes(state(id).state))
   useEffect(()=>{
     if(!automatic||!leader||busy||inFlight)return
@@ -332,6 +362,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
   const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows} batchIds={batchIds} batchStartedAt={lastBatch.startedAt}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
+    {loadAllRows&&<PhotoChainRemote/>}
     <p>L’extension ouvre un chat par article et y envoie le fond, les photos et le prompt du compte.</p>
     <a className="underline" href={extensionDownload} download>Télécharger l’extension photo</a>
     <details className="mt-2"><summary>Installer dans Chrome ou Edge</summary>
