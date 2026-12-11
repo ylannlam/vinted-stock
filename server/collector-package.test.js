@@ -7,13 +7,15 @@ import {readFile} from 'node:fs/promises'
 test('le zip du robot contient tous les modules que le robot importe', async()=>{
   const script=await readFile(new URL('../tools/package-collector.ps1',import.meta.url),'utf8')
   const shipped=new Set([...script.matchAll(/'([A-Za-z0-9_-]+\.(?:mjs|cjs|js))'/g)].map(m=>m[1]))
+  for(const name of ['package.json','package-lock.json','launcher.cjs','collector.mjs'])
+    assert.match(script,new RegExp("'"+name.replace('.','\\.')+"'"),name+' doit être dans le zip (le lanceur en a besoin pour installer)')
   const queue=[...shipped].filter(n=>/\.(mjs|cjs|js)$/.test(n)),seen=new Set()
   while(queue.length){
     const name=queue.pop()
     if(seen.has(name))continue
     seen.add(name)
     const source=await readFile(new URL('../tools/shein-collector/'+name,import.meta.url),'utf8')
-    for(const [,dep] of source.matchAll(/(?:from\s+|import\()\s*['"]\.\/([A-Za-z0-9_-]+\.(?:mjs|cjs|js))['"]/g)){
+    for(const [,dep] of source.matchAll(/(?:from\s+|import\s*\(?|require\()\s*['"]\.\/([A-Za-z0-9_-]+\.(?:mjs|cjs|js))['"]/g)){
       assert.ok(shipped.has(dep),name+' importe '+dep+', absent du zip (tools/package-collector.ps1)')
       queue.push(dep)
     }
