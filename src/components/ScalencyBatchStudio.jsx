@@ -13,6 +13,7 @@ import BatchEntry from './BatchEntry'
 import ScalencyDraft from './ScalencyDraft'
 import ScalencyQuickAccount from './ScalencyQuickAccount'
 import PublicationAccountPicker from './PublicationAccountPicker'
+import PostAllAccounts from './PostAllAccounts'
 import LotWindowPlanner from './LotWindowPlanner'
 import {scalencyQueueUrl} from '../lib/lotTransfer'
 import {accountReadySummary,lotAcceptedMessage,lotBeforeSendMessage,pageReadyLabel} from '../lib/batchSelection'
@@ -292,6 +293,8 @@ export default function ScalencyBatchStudio({params,focused=false}){
   return <main className="sc-work bs-work"><header className="sc-head"><div><p>{focused?'Préparation':'Stock Vinted / Scalency'}</p><h1>Atelier d’annonces</h1></div><a href={focused?'#alicia/suivi':'#publication'}>Suivi des publications</a></header>
     <fieldset className="bs-account" hidden={review} disabled={sending||!!editor||!health.report}>
       {!editor&&<PublicationAccountPicker profiles={availableProfiles} loadingProfiles={loadedProfiles===null} draftCounts={draftCounts} account={account} onSelect={choose} health={health} cadence={cadence}/>}
+      {!editor&&!account&&<PostAllAccounts profiles={availableProfiles} health={health} cadence={cadence} lotBase={focused?'#alicia/suivi':'#publication'}
+        onDone={()=>{reload();cadence.refresh()}}/>}
       {login&&<ScalencyQuickAccount fixed readOnly={focused} accounts={availableProfiles} health={health} account={account} onSaved={updateProfile}/>}
     </fieldset>
     {profileError&&<p role="alert" className="sc-error">{profileError} <button onClick={()=>retryProfiles(n=>n+1)}>Recharger les comptes</button></p>}

@@ -69,3 +69,31 @@ test('l’atelier sélectionne la page ou tout le compte, et reprogramme une ann
   await React.act(async()=>root.render(React.createElement(mod.exports.default,{key:'gone',params:{account:'alice',reprogrammer:'d9'}})));await settle()
   assert.match(document.body.textContent,/Cette annonce n’est plus prête à programmer/)
 })
+
+test('poster tous les comptes : places du jour, doublons et comptes bloqués', async()=>{
+  const {planAllAccounts,allAccountsSummary}=await import('../src/lib/batchSelection.js')
+  const r=(id)=>({id,version:1})
+  const plan=planAllAccounts({
+    accounts:[{id:'1',login:'anna'},{id:'2',login:'bea'},{id:'3',login:'cleo'},{id:'4',login:'dina'},{id:'5',login:'eva'}],
+    cadence:[{account:'1',remaining:2},{account:'2',remaining:0},{account:'3',remaining:5},{account:'4',remaining:4}],
+    ready:{'1':[r('a'),r('b'),r('c')],'2':[r('d')],'3':[r('e'),r('f')],'4':[],'5':[r('g')]},
+    duplicates:{'3':{e:[{label:'Déjà en ligne'}]}},
+    blockOf:id=>id==='3'?'':''
+  })
+  assert.deepEqual(plan.map(p=>[p.login,p.send.map(x=>x.id),p.waiting,p.duplicates,p.reason]),[
+    ['anna',['a','b'],1,0,''],
+    ['bea',[],1,0,'Plus de place aujourd’hui'],
+    ['cleo',['f'],0,1,''],
+    ['dina',[],0,0,'Aucune fiche prête'],
+    ['eva',[],1,0,'Plafond du jour indisponible']
+  ])
+  assert.equal(allAccountsSummary(plan),'3 annonces sur 2 comptes partiront dans la file Scalency.')
+  const blocked=planAllAccounts({accounts:[{id:'1',login:'anna'}],cadence:[{account:'1',remaining:3}],ready:{'1':[r('a')]},blockOf:()=>'Compte restreint'})
+  assert.deepEqual([blocked[0].send.length,blocked[0].reason,blocked[0].waiting],[0,'Compte restreint',1])
+  assert.equal(allAccountsSummary(blocked),'Aucune fiche ne peut partir maintenant.')
+  const f=(id,sku,size)=>({id,version:1,fields:{sku,size_text:size}})
+  const same=planAllAccounts({accounts:[{id:'1',login:'anna'},{id:'2',login:'bea'}],cadence:[{account:'1',remaining:5},{account:'2',remaining:5}],
+    ready:{'1':[f('a','SZ1','M'),f('b','sz1 ','m'),f('c','SZ1','L')]},errors:{'2':'Connexion interrompue.'}})
+  assert.deepEqual(same[0].send.map(x=>x.id),['a','c']);assert.equal(same[0].duplicates,1)
+  assert.equal(same[1].reason,'Lecture impossible : Connexion interrompue.')
+})

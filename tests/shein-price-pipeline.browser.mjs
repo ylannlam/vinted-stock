@@ -115,7 +115,7 @@ test('la répartition directe utilise ses filtres et la publication conserve son
     assert.equal(allocationPool([state.product],[],'L').pool.length,1)
     assert.equal((await taskDetails(db,task.id,false)).recorded_purchase_price,25)
     await assert.rejects(guardSupplierSend(db,{fields:{sku,size_text:'L',price:54.90}},{product:state.product}),/Envoi en pause/)
-    const oldQuote=new Date(now-4*hour-60000).toISOString()
+    const oldQuote=new Date(now-12*hour-60000).toISOString()
     state.product.sizes[1].price_observed_at=oldQuote
     await verify('unverified')
     // Product-level freshness/price cannot renew the evidence for the selected size.
