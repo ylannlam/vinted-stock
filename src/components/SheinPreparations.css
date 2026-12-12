@@ -109,7 +109,7 @@
 .sh-multi>summary::-webkit-details-marker{display:none}
 .sh-multi>summary::after{content:'';width:.45rem;height:.45rem;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg);flex-shrink:0}
 .sh-multi[open]>summary{border-color:#287d69;box-shadow:0 0 0 2px #cfe6dd}
-.sh-multi-list{position:absolute;z-index:30;top:calc(100% + 4px);left:0;min-width:100%;max-height:19rem;overflow:auto;display:grid;padding:.3rem;border:1px solid var(--line,#d8e2dc);border-radius:10px;background:#fff;box-shadow:0 10px 28px #0f2f2422}
+.sh-multi-list{position:absolute;z-index:30;top:calc(100% + 4px);left:0;min-width:100%;max-height:min(36rem,70vh);overflow:auto;display:grid;padding:.3rem;border:1px solid var(--line,#d8e2dc);border-radius:10px;background:#fff;box-shadow:0 10px 28px #0f2f2422}
 .sh-prep .sh-multi-list label{display:flex;align-items:center;gap:.55rem;min-height:36px;padding:.25rem .55rem;border-radius:6px;font-size:.94rem;font-weight:500;cursor:pointer;white-space:nowrap}
 .sh-prep .sh-multi-list label:hover{background:#eef6f2}
-.sh-multi-list input{width:1.05rem;height:1.05rem;flex-shrink:0}
+.sh-prep .sh-multi-list input{flex:none;width:1.05rem;height:1.05rem;min-height:0;padding:0;margin:0;accent-color:#08765b}
