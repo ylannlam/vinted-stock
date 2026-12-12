@@ -4,7 +4,7 @@ import {useState,useEffect,useMemo,useRef} from 'react'
 import ListingSeoOutput from './ListingSeoOutput'
 import {updateSeoDetails} from '../lib/vintedSeo'
 import ScalencyQuickAccount from './ScalencyQuickAccount'
-import {listingColors,vintedCondition,withBioCondition,conditionForCatalog} from '../lib/scalencyQuick'
+import {listingColors,vintedCondition,withBioCondition,conditionForCatalog,sameBrand} from '../lib/scalencyQuick'
 import ScalencyRelations from './ScalencyRelations'
 import {act,query} from '../lib/scalency'
 import {uploadListingGroups} from '../lib/listingPhotoUpload'
@@ -190,7 +190,7 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
     <div className="sc-field"><span>Couleurs (deux maximum)</span><span className="sc-colors">{listingColors.map(c=><label key={c.id}><input type="checkbox" checked={fields.color_ids?.includes(c.id)||false} disabled={!fields.color_ids?.includes(c.id)&&fields.color_ids?.length>=2} onChange={e=>edit('color_ids',e.target.checked?[...(fields.color_ids||[]),c.id]:fields.color_ids.filter(id=>id!==c.id))}/>{c.title}</label>)}</span></div>
     {(options?.attributes||[]).filter(a=>a.required).map(a=><Field key={a.code} label={a.title}><select value={fields.item_attributes?.find(x=>x.code===a.code)?.ids[0]||''} onChange={e=>edit('item_attributes',[...fields.item_attributes.filter(x=>x.code!==a.code),...(e.target.value?[{code:a.code,ids:[Number(e.target.value)]}]:[])])}><option value="">Choisir</option>{(a.options||[]).map(v=><option value={v.id} key={v.id}>{v.title}</option>)}</select></Field>)}
     <Field label="Marque"><input readOnly={quick} value={quick?selectedBrand||'':fields.brand_title||''} onChange={e=>{edit('brand_id',null);edit('brand_title',e.target.value)}}/></Field>
-    {!quick&&onReviewed&&selectedBrand&&(fields.brand_title!==selectedBrand||fields.brand_id)&&<button type="button"
+    {!quick&&onReviewed&&selectedBrand&&!sameBrand(fields,selectedBrand)&&<button type="button"
       onClick={()=>{edit('brand_id',null);edit('brand_title',selectedBrand)}}>Utiliser la marque du compte « {selectedBrand} »</button>}
     <Field label="Format du colis"><select value={fields.package_size_id||''} onChange={e=>edit('package_size_id',Number(e.target.value)||null)}><option value="">Choisir</option>{(options?.package_sizes||[]).map(s=><option key={s.id} value={s.id}>{s.title||s.name||s.id}</option>)}</select></Field>
     {!focused&&<Field label="Programmer (facultatif)"><input type="datetime-local" value={date} onChange={e=>{setDate(e.target.value);setApproved(false)}}/></Field>}</div>

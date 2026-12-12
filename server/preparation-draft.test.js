@@ -127,7 +127,8 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
     assert.ok(draft);assert.equal(task.submitted_at,undefined)
   }
   const result=await submit()
-  assert.equal(result.status,'review',JSON.stringify(result));assert.ok(result.missing.includes('Marque du compte'))
+  // An account without a saved brand publishes as « Sans marque »: the draft is not held back for it.
+  assert.equal(result.status,'ready',JSON.stringify(result));assert.deepEqual(result.missing,[]);assert.equal(draft.fields.brand_title,'Sans marque');assert.equal(draft.fields.brand_id,null)
   assert.match(result.description,/Buste 98 cm, Longueur 74 cm/);assert.doesNotMatch(result.description,/81 cm|500 cm/)
   assert.deepEqual(result.writing,{local:true,input:0,output:0})
   assert.equal(result.description,draft.fields.description);assert.equal(draft.catalog_product_id,product.id);assert.equal(draft.fields.sku,task.sku)
@@ -136,7 +137,7 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
   assert.deepEqual(await submit(),result);assert.equal(ai,0);assert.equal(submits,aged?2:1)
   draft.payload.batch={status:'running',started:'2000-01-01T00:00:00Z'}
   assert.equal((await taskDetails(db,id,false)).draft.status,'interrupted')
-  const resumed=await submit();assert.equal(resumed.status,'review');assert.equal(resumed.writing.local,true);assert.equal(ai,0);assert.equal(submits,aged?2:1)
+  const resumed=await submit();assert.equal(resumed.status,'ready');assert.equal(resumed.writing.local,true);assert.equal(ai,0);assert.equal(submits,aged?2:1)
 })
 
 test('un dépôt automatique ne peut pas cibler une autre annonce du même SKU',async()=>{

@@ -209,12 +209,14 @@ export default function PreparationGoals({selection=[],onClearSelection}){
           {a.needed>0&&!sizeOf(a)&&<small style={{color:'#b91c1c',fontWeight:600}}>Taille à renseigner : ce compte ne recevra rien</small>}</th>
           <td>{a.needed>0?(a.size&&!editing[a.account]?<span className="sh-default-size">{a.size} <button type="button" style={{textDecoration:'underline',fontSize:'.78rem'}} disabled={!!active} onClick={()=>setEditing(old=>({...old,[a.account]:true}))} aria-label={'Changer la taille pour '+a.login}>changer</button></span>
             :<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder={a.size||'Taille'} style={a.needed>0&&!sizeOf(a)?{borderColor:'#dc2626',boxShadow:'0 0 0 2px #fecaca'}:undefined} aria-invalid={a.needed>0&&!sizeOf(a)||undefined} value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>)
-            :<span>—</span>}</td>
+            :<span className="sh-default-size">{a.size||'—'}</span>}</td>
           <td><CategoryPicker small only name={'Catégories fixes pour '+a.login} value={fixed} disabled={!!active} onChange={list=>saveCategory(a,list)}/>
             {savingCategory[a.account]&&<small role="status">Enregistrement…</small>}
             {fixed.length>0&&categories.length>0&&fixed.join()!==categories.join()&&<small>Prioritaire sur « {categories.map(categoryLabel).join(', ')} »</small>}</td>
           <td>{a.needed>0?<><input type="number" aria-label={'Nombre d’articles pour '+a.login} min={1} max={Math.min(a.needed,250)} value={quantities[a.account]??Math.min(a.needed,250)} disabled={!!active}
-            onChange={e=>setQuantities(old=>({...old,[a.account]:e.target.value}))}/><small>sur {a.needed}</small></>:<strong className="sh-amount sh-zero">0</strong>}</td>
+            onChange={e=>setQuantities(old=>({...old,[a.account]:e.target.value}))}/><small>sur {a.needed}</small></>
+            // Nothing to add is not a broken account: its places of the day are already covered.
+            :<><strong className="sh-amount sh-zero">0</strong><small>{a.remaining>0?'Complet : '+((a.pending||0)+(a.drafts||0))+' déjà en attente pour '+plural(a.remaining,'place'):'Plus de place aujourd’hui'}</small></>}</td>
           <td><div className="sh-day-actions">{a.needed>0&&<button type="button" disabled={!!active||savingAny||!fresh||!actionable(a)} onClick={()=>distribute([a])} aria-label={'Répartir pour '+a.login}>{active===a.account?'En cours…':'Répartir'}</button>}
             {(a.pending>0||lots.length>0)&&<a href={preparationLink(a.account)}>Voir les articles du compte →</a>}
             {lot&&!lots.some(o=>o.lot===lot)&&<a href={preparationLink(a.account,lot)}>Ouvrir le lot →</a>}</div></td></tr>

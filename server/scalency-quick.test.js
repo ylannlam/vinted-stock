@@ -118,6 +118,14 @@ test('un conflit cite les deux marques et la validation accepte la correction se
   }}
   await assert.rejects(verifyQuickFields(db,{...fields,brand_title:'Maison B'},options),/« Maison B ».*« Maison A »/)
   await verifyQuickFields(db,{...fields,brand_title:'Maison A'},options)
+  // No brand saved on the account: « Sans marque », and a draft left without a brand passes.
+  const bare={from(table){return {select(){return this},eq(){return this},maybeSingle(){return {data:table==='scalency_records'?{payload:{linked:true}}:null}}}}}
+  await verifyQuickFields(bare,{...fields,brand_title:'Sans marque'},options)
+  await verifyQuickFields(bare,{...fields,brand_title:''},options)
+  await verifyQuickFields(bare,{...fields,brand_title:'Sans marque',brand_id:1},options)
+  await assert.rejects(verifyQuickFields(db,{...fields,brand_title:'Maison A',brand_id:1},options),/Maison A/)
+  await assert.rejects(verifyQuickFields(bare,{...fields,brand_title:'Maison B'},options),/« Maison B ».*« Sans marque »/)
+  assert.equal(draftPayload({fields:{...fields,brand_title:''}},['https://example.org/image.jpg'],fields.account_id).brand,'Sans marque')
 })
 test('Une annonce complète transmet la marque du vendeur, les couleurs, le SKU et le petit colis',()=>{
   assert.deepEqual(quickIssues(fields,options),[])
@@ -162,12 +170,12 @@ test('la taille par compte se relit et se retire indépendamment de la marque',a
   await saveQuickBrand(db,'compte-a','Atelier A')
   assert.deepEqual(await read(),[
     {id:'compte-a',login:'A',brand:'Atelier A',default_size:'XL'},
-    {id:'compte-b',login:'B',brand:'',default_size:'38'}
+    {id:'compte-b',login:'B',brand:'Sans marque',default_size:'38'}
   ])
   await assert.rejects(saveQuickSize(db,'compte-inconnu','L'),/relié/)
   await assert.rejects(saveQuickSize(db,'compte-a','X'.repeat(81)),/taille/)
   await saveQuickSize(db,'compte-a','')
-  assert.deepEqual((await read()).map(a=>[a.brand,a.default_size]),[['Atelier A',''],['','38']])
+  assert.deepEqual((await read()).map(a=>[a.brand,a.default_size]),[['Atelier A',''],['Sans marque','38']])
 })
 
 test('les robes de soirée et de bal en L se remplissent depuis le format public Scalency',async()=>{

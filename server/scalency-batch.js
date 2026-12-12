@@ -1,6 +1,6 @@
 import {remoteId,ScalencyError} from './scalency-api.js'
 import {accountBrand} from './scalency-quick.js'
-import {quickIssues,vintedCondition,withBioCondition} from '../src/lib/scalencyQuick.js'
+import {quickIssues,vintedCondition,withBioCondition,sameBrand} from '../src/lib/scalencyQuick.js'
 import {ASSET_BUCKET,ownedAsset} from './resources.js'
 import {listingCovers} from './listing-covers.js'
 import {makeThumbnail} from './resource-thumbnails.js'
@@ -25,7 +25,7 @@ export async function reviewEditedDraft(db,fields,photos,options){
   const missing=quickIssues(fields,options)
   if(!photos.length)missing.push('Photos')
   if(fields.account_id){
-    try{if(fields.brand_id||fields.brand_title!==await accountBrand(db,fields.account_id))missing.push('Marque du compte')}
+    try{if(!sameBrand(fields,await accountBrand(db,fields.account_id)))missing.push('Marque du compte')}
     catch(e){if(!(e instanceof ScalencyError)||e.status!==409)throw e;missing.push(e.message)}
   }
   return reviewMetadata(options,missing,fields)

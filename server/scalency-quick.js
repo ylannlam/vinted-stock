@@ -4,7 +4,7 @@ import {draftSource} from './scalency-relations.js'
 import {garmentCategory,generateListingText,listingFields} from './listing-studio-core.js'
 import {readListingSettings} from './listing-settings.js'
 import {applyListingPresets} from '../src/lib/listingSettings.js'
-import {accountBrandIssue,listingColors,quickIssues,vintedCondition,bioCondition,conditionForCatalog} from '../src/lib/scalencyQuick.js'
+import {accountBrandIssue,listingColors,quickIssues,vintedCondition,bioCondition,conditionForCatalog,noBrand,sameBrand} from '../src/lib/scalencyQuick.js'
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 import {listingFacts,listingSizeLabel} from '../src/lib/library.js'
 import {coverColor} from './listing-gemini-free.js'
@@ -19,7 +19,7 @@ export async function quickProfiles(db,user){
     db.from('scalency_settings').select('id,value').like('id','listing-size:%')])
   const lookup=new Map(checked(names).map(p=>[p.id,p.value.name]))
   const sizeByAccount=new Map(checked(sizes).map(p=>[p.id,p.value.size]))
-  return {owner:user.id,accounts:checked(accounts).map(a=>({id:a.remote_id,login:a.login,brand:lookup.get(profileKey(a.remote_id))||'',default_size:sizeByAccount.get(sizeKey(a.remote_id))||''}))}
+  return {owner:user.id,accounts:checked(accounts).map(a=>({id:a.remote_id,login:a.login,brand:lookup.get(profileKey(a.remote_id))||noBrand,default_size:sizeByAccount.get(sizeKey(a.remote_id))||''}))}
 }
 async function activeAccount(db,id){
   const account=checked(await db.from('scalency_records').select('payload').eq('kind','accounts').eq('remote_id',remoteId(id)).maybeSingle())
@@ -27,7 +27,9 @@ async function activeAccount(db,id){
 }
 export async function saveQuickBrand(db,id,name){
   await activeAccount(db,id)
-  if(typeof name!=='string'||!name.trim()||name.trim().length>100||/[\x00-\x1f]/.test(name))throw new ScalencyError('Saisis le nom exact de ta marque.')
+  if(typeof name!=='string'||name.trim().length>100||/[\x00-\x1f]/.test(name))throw new ScalencyError('Saisis le nom exact de ta marque.')
+  // Left empty: the account goes back to « Sans marque ».
+  if(!name.trim()||name.trim()===noBrand){checked(await db.from('scalency_settings').delete().eq('id',profileKey(id)));return {brand:noBrand}}
   checked(await db.from('scalency_settings').upsert({id:profileKey(id),value:{name:name.trim()}}))
   return {brand:name.trim()}
 }
@@ -47,12 +49,12 @@ async function accountSize(db,id){
 export async function accountBrand(db,id,required=true){
   if(required)await activeAccount(db,id)
   const name=checked(await db.from('scalency_settings').select('value').eq('id',profileKey(id)).maybeSingle())?.value?.name
-  if(!name&&required)throw new ScalencyError('Renseigne une fois le nom de ta marque pour ce compte.',409)
-  return name||''
+  // No brand saved on the account: « Sans marque », nothing to set up.
+  return name||noBrand
 }
 export async function verifyQuickFields(db,fields,options){
   const brand=await accountBrand(db,fields.account_id)
-  if(fields.brand_title!==brand||fields.brand_id)throw new ScalencyError(accountBrandIssue(fields,brand),409)
+  if(!sameBrand(fields,brand))throw new ScalencyError(accountBrandIssue(fields,brand),409)
   const missing=quickIssues(fields,options)
   if(missing.length)throw new ScalencyError('À compléter : '+missing.join(', ')+'.',409)
 }
