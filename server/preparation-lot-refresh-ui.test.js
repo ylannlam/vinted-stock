@@ -40,7 +40,7 @@ test('ouvrir un lot demande une seule relecture SHEIN de ses prix, jamais à cha
        b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const catalogRequest=globalThis.preparationRequest;export const uploadListingPhoto=async()=>({path:"photo.jpg"});export const authenticatedFetch=async()=>{throw Error("unexpected image proxy request") }'}))
        // The photo robot has its own tests: it is left out so this one only watches the lot requests.
        b.onResolve({filter:/^\.\/PhotoRobot$/},()=>({path:'robot',namespace:'robot'}))
-       b.onLoad({filter:/.*/,namespace:'robot'},()=>({contents:'export default function PhotoRobot(){return null}'}))
+       b.onLoad({filter:/.*/,namespace:'robot'},()=>({contents:'export default function PhotoRobot(){return null}\nexport function forgetChainTried(){}'}))
      }}]})
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
    const view=props=>act(async()=>root.render(createElement(mod.exports.default,props)))

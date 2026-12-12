@@ -13,7 +13,7 @@ import {removalPage,removeCatalogDresses} from '../server/catalog-removal.js'
 import {handleLibraryAction,missingRelation} from '../server/library.js'
 
 import {ScalencyError} from '../server/scalency-api.js'
-import {allocatePreparations,clearPreparations,distribute,preparationAll,preparationGoals,preparationList,taskDetails,taskResources,taskAction,removePreparation,replacePreparation,movePreparation} from '../server/shein-preparations.js'
+import {allocatePreparations,clearPreparations,retryGeneration,distribute,preparationAll,preparationGoals,preparationList,taskDetails,taskResources,taskAction,removePreparation,replacePreparation,movePreparation} from '../server/shein-preparations.js'
 
 import {readAllocationFilters,saveAllocationFilters} from '../server/catalog-allocation-filters.js'
 import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
@@ -64,6 +64,7 @@ async function handler(req, res) {
       return res.json(await resetUnfinished(db,user,req.body))
     }
     if(req.method==='POST'&&req.body?.action==='clear-preparations')return res.json(await clearPreparations(db,req.body))
+    if(req.method==='POST'&&req.body?.action==='retry-generation')return res.json(await retryGeneration(db,req.body))
     if(req.method==='POST'&&req.body?.action==='remove-preparation')return res.json(await removePreparation(db,req.body))
     if(req.method==='GET'&&req.query?.view==='tasks-all')return res.json(await preparationAll(db))
     if(req.method==='GET'&&req.query?.view==='tasks')return res.json(await preparationList(db,req.query.account,Number(req.query.page||0),req.query.stage,role==='admin'?user.id:null,req.query.lot))

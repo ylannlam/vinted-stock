@@ -4,7 +4,8 @@ import {queuePreparation,recoverPreparation,retryIntake,watchIntake} from '../li
 import {safeUrl} from '../lib/fulfillment'
 import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
-import PhotoRobot from './PhotoRobot'
+import PhotoRobot,{forgetChainTried} from './PhotoRobot'
+import {requestPhotoExtension} from '../lib/chatPhotoExtension'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {preparationLink} from './PreparationGoals'
 import {Shortage} from './SupplierRules'
@@ -347,6 +348,24 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     }catch(e){setClearError(e.message||'La suppression a été interrompue.')}
     finally{if(!account)setAccount(active);setClearing(false);setList(null);setRevision(n=>n+1)}
   }
+  // Photos kept aside (ChatGPT delivered the wrong number of images): drop them and generate the robes again.
+  async function retryStaged(){
+    if(busy)return
+    if(!window.confirm('Relancer la génération des robes mises de côté sur '+login+' ?\n\nSeules les robes qui ont reçu moins de photos que demandé sont concernées : leurs photos incomplètes sont abandonnées, elles repassent dans « À préparer » et la chaîne photo les génère à nouveau.'))return
+    setClearing(true);setClearError('');setNotice('')
+    try{
+      const {retried,ids}=await post('retry-generation',{account:active,lot:order||null})
+      forgetChainTried(ids||[])
+      // The extension of this browser forgets that these robes were generated, so the chain sends them again.
+      let missed=0
+      for(const id of ids||[])await requestPhotoExtension({action:'reset',id}).catch(()=>{missed++})
+      for(const key of trays.current.keys())if((ids||[]).includes(JSON.parse(key)[0]))trays.current.delete(key)
+      focus.current=null;advanceFocus.current=false;setId('');setPage(0);setStage('pending')
+      setNotice(!retried?'Aucune robe avec une série incomplète à relancer sur '+login+'.':(retried===1?'1 robe repasse':retried+' robes repassent')+' dans « À préparer » sur '+login+'.'
+        +(missed?' L’extension de ce navigateur n’a pas confirmé '+missed+' remise(s) à zéro : relance depuis le navigateur qui génère les photos.':''))
+    }catch(e){setClearError(e.message||'La relance a été interrompue.')}
+    finally{setClearing(false);setList(null);setRevision(n=>n+1)}
+  }
   function enqueue(r,price,entries,urls){
     if(clearing)throw Error('Suppression des articles en cours.')
     if(!queueReady)throw Error('Chargement des dépôts en cours. Réessaie dans un instant.')
@@ -404,6 +423,9 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}
       loadAllRows={allRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
+    {loaded&&stage==='fix'&&rows.some(r=>r.problem==='staged'&&!r.blocked)&&<p className="sh-notice" style={{display:'flex',flexWrap:'wrap',gap:'.5rem 1rem',alignItems:'center'}}>
+      <span>Photos mises de côté : si ChatGPT a livré moins d’images que demandé, relance ces robes.</span>
+      <button type="button" disabled={busy} style={{textDecoration:'underline',fontWeight:650}} onClick={retryStaged}>{clearing?'Relance…':'Relancer les séries incomplètes'}</button></p>}
     {loaded&&stage==='pending'&&list.blocked>0&&<details className="sh-notice"><summary>{list.blocked} {list.blocked>1?'articles écartés':'article écarté'} par les filtres de répartition</summary>
       <ul style={{maxHeight:'22rem',overflow:'auto'}}>{(list.excluded||[]).map(item=><li key={item.id||item.sku} style={{display:'flex',flexWrap:'wrap',gap:'.3rem .7rem',alignItems:'center',padding:'.3rem 0',borderTop:'1px solid #e6ece6'}}>
         <span>{item.title||item.sku} · <code>{item.sku}</code> · {item.size} · {item.detail}</span>

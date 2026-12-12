@@ -152,6 +152,8 @@ const laterRequest=(...args)=>Promise.resolve().then(()=>catalogRequest(...args)
 // One id per open tab (kept across account changes) and the robes already sent during this visit.
 const chainHolder=crypto.randomUUID()
 const chainTried=new Set()
+// Robes sent back to « À préparer » (series relaunched): the chain may take them again in this tab.
+export function forgetChainTried(ids){for(const id of ids)chainTried.delete(id)}
 const idleWait=180000
 // A restart asked from another device reloads the driving page once, like a manual refresh. No clock is compared:
 // the request seen at the first reading is the baseline, only a later one counts.

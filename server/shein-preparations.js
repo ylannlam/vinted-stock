@@ -11,6 +11,7 @@ import {readPhotos} from './account-photos.js'
 import {gridPrice,salePriceOf,measurementAssessment,reconcileCatalogMeasures,CATEGORIES} from '../src/lib/library.js'
 import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
+import {requestedPhotoCount} from '../src/lib/photoRobot.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 import {allocationDetail,allocationPool,allocationSlot,distribute,priorWork,dailySpread,rememberRejected,forgetRejected,accountCategory} from './preparation-allocation.js'
@@ -166,6 +167,39 @@ export async function preparationAll(db,limit=150){
     rows.push(...await addGenerationStatus(db,part.map(id=>byId.get(id)).filter(Boolean)))
   }
   return {rows,total:pending.length}
+}
+// A series kept aside for the same robe (same SKU, size, account) with fewer photos than the account asks.
+export function shortSeries(rows,staged,minimum){
+  const byKey=new Map(staged.map(s=>[s.id,s.value]))
+  return rows.filter(r=>{
+    const value=byKey.get(stagingKey(r.id))
+    return Array.isArray(value?.photos)&&value.photos.length<minimum&&(!value.sku||value.sku===r.sku)&&(!value.account||value.account===r.account)
+  })
+}
+// Robes whose ChatGPT series came back short (fewer images than the account prompt asks): the series is dropped and
+// the robe goes back to « À préparer » for a new generation. Robes kept aside for another reason (no price, rule,
+// extra images) stay as they are, and nothing deposited on a listing is touched.
+export async function retryGeneration(db,{account,ids,lot}={}){
+  if(typeof account!=='string'||!account||account.length>150)throw new AppError('Compte invalide.')
+  if(ids!=null&&(!Array.isArray(ids)||ids.length>500||!ids.every(isId)))throw new AppError('Sélection invalide.')
+  if(lot!=null&&(typeof lot!=='string'||!lot||lot.length>150))throw new AppError('Lot invalide.')
+  // From a lot, only the robes of that lot (the list shown) are relaunched.
+  if(lot){const inLot=new Set((await allocationDetail(db,account,lot))?.ids||[]);ids=ids?ids.filter(id=>inLot.has(id)):[...inLot]}
+  const minimum=requestedPhotoCount(await photoResources(db,account))
+  if(!(minimum>0))throw new AppError('La consigne photo de ce compte n’indique pas de nombre de photos.')
+  const queue=await pendingQueue(db,account)
+  const wanted=ids?new Set(ids):null
+  const rows=queue.ready.filter(r=>!wanted||wanted.has(r.id))
+  const short=[]
+  for(let i=0;i<rows.length;i+=75){
+    const part=rows.slice(i,i+75)
+    short.push(...shortSeries(part,check(await db.from('scalency_settings').select('id,value').in('id',part.map(r=>stagingKey(r.id)))),minimum))
+  }
+  for(let i=0;i<short.length;i+=75){
+    const part=short.slice(i,i+75)
+    check(await db.from('scalency_settings').delete().in('id',[...part.map(r=>stagingKey(r.id)),...part.map(r=>'photo-generated:'+r.id+':'+r.sku)]))
+  }
+  return {retried:short.length,ids:short.map(r=>r.id),minimum}
 }
 export async function clearPreparations(db,{account,lot,ids},{includeBlocked=false,leaving=false}={}){
   if(typeof account!=='string'||!account.trim()||account.length>150||!Array.isArray(ids)||!ids.length||!ids.every(isId))

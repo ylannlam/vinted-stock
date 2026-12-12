@@ -11,7 +11,7 @@ Lancer les générations
 
 Dans Stock Vinted, choisis de 1 à 10 dans « Onglets simultanés » (4 au départ). Ce réglage est mémorisé dans ce navigateur. Coche autant de robes que tu veux (50 au maximum, « Tout cocher » les prend d’un coup) et clique sur « Lancer ». Les robes au-delà du nombre d’onglets attendent leur tour : chaque fois qu’un chat a fini et déposé ses photos, le suivant s’ouvre tout seul. Garde la page de préparation ouverte jusqu’à la fin de la file.
 
-Le prompt de chaque compte doit indiquer le nombre de photos, par exemple « Génère 3 photos ». L’extension dépose exactement ce nombre. Si ChatGPT en livre davantage, toutes les images sont mises de côté sur la fiche : retire celles en trop avant d’enregistrer.
+Le prompt de chaque compte doit indiquer le nombre de photos, par exemple « Génère 3 photos ». L’extension dépose exactement ce nombre. Si ChatGPT en livre davantage, toutes les images sont mises de côté sur la fiche : retire celles en trop avant d’enregistrer. Si ChatGPT en livre moins, l’extension attend 3 minutes sans nouvelle image avant de déposer la série, mise de côté elle aussi.
 
 Si ChatGPT reste 5 minutes sans afficher la zone de message (connexion, vérification), la robe passe en « Envoi interrompu » et la suivante démarre. Termine la connexion dans l’onglet resté ouvert puis relance la robe.
 

@@ -94,6 +94,8 @@
     let confirmedMessageId=job.messageId||'', recordedMessageId=confirmedMessageId
     const uploaded=new Map()
     let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
+    const shortSeriesWait=180000
+    let idleFinishSince=0
     let lastObservation='',lastObserved=0,lastSample=0,seriesSeen=false,finishSeen=false
     const observe=async(reason,details={})=>{
       const signature=JSON.stringify([reason,details]),now=Date.now()
@@ -273,7 +275,11 @@
         const fileSignature=obs.files.map(a=>a.key).join('\n')
         if(fileSignature!==depositSignature){depositSignature=fileSignature;depositSince=now}
         // After its own FINI marker, a shorter series is imported too. Stock Vinted keeps it aside for sorting.
-        const shortFinished=!!job.reference&&obs.finishLine&&!obs.busy&&obs.files.length>0&&now-depositSince>=5000
+        // ChatGPT writes FINI and leaves its busy state while the next images are still being drawn (about 30 s later):
+        // a short series is imported only after 3 minutes without any new image (12/12/2026: 34 robes left with 1 photo).
+        // The wait runs both from the last new image and from the moment FINI is shown with ChatGPT idle.
+        idleFinishSince=obs.finishLine&&!obs.busy?idleFinishSince||now:0
+        const shortFinished=!!job.reference&&obs.finishLine&&!obs.busy&&obs.files.length>0&&now-depositSince>=shortSeriesWait&&now-idleFinishSince>=shortSeriesWait
         const filesReady=obs.filesReady&&(obs.files.length>=(job.minimum||1)||shortFinished)&&(obs.completeSet||now-depositSince>=(job.minimum?2500:5000))
         if(accepted && (returnedToVoice || finishedOutput || (job.reference&&filesReady))){
           if(job.reference){

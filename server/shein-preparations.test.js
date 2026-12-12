@@ -176,3 +176,16 @@ test('library refresh, allocation, shortage, replay and shared draft completion'
     assert.equal((await rows("select has_function_privilege('authenticated','public.shein_allocate(text[],jsonb,uuid)','execute') yes"))[0].yes,false)
   }finally{await db.close()}
 })
+
+test('relance : seules les séries mises de côté avec moins de photos que demandé repartent en génération',async()=>{
+ const {shortSeries}=await import('./shein-preparations.js')
+ const rows=[{id:'a',sku:'S1',account:'x'},{id:'b',sku:'S2',account:'x'},{id:'c',sku:'S3',account:'x'},{id:'d',sku:'S4',account:'x'},{id:'e',sku:'S5',account:'x'}]
+ const staged=[
+   {id:'preparation-photos:a',value:{sku:'S1',account:'x',photos:[{path:'1'}]}},
+   {id:'preparation-photos:b',value:{sku:'S2',account:'x',photos:[{path:'1'},{path:'2'},{path:'3'}]}},
+   {id:'preparation-photos:c',value:{sku:'S3',account:'x',photos:[{path:'1'},{path:'2'},{path:'3'},{path:'4'}]}},
+   {id:'preparation-photos:d',value:{sku:'AUTRE',account:'x',photos:[{path:'1'}]}},
+ ]
+ assert.deepEqual(shortSeries(rows,staged,3).map(r=>r.id),['a'])
+ assert.deepEqual(shortSeries(rows,staged,4).map(r=>r.id),['a','b'])
+})
