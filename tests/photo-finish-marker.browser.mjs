@@ -135,3 +135,39 @@ test('nouvelle page ChatGPT : la question retirée de la page après vérificati
   await shellReply(page,reference,{dropQuestion:true})
   await assertOriginals(page)
 })
+
+test('page ChatGPT du 12/12/2026 : les 3 vignettes de la barre des vues sont déposées même sans clic ni chargement',async t=>{
+  const {page,reference}=await openTranscript(t,{body:shellBody,colors:['red','blue','green']})
+  await page.evaluate(reference=>{
+    document.querySelector('#input').src=window.pictures[0].replace('image/png','image/png;x=1')
+    const box=document.querySelector('#photos'),rail=document.querySelector('#rail')
+    const preview=document.createElement('button');preview.dataset.testid='generated-image-preview'
+    // La grande image montre la dernière vue et ne change pas au clic.
+    const hero=new Image();hero.alt=preview.ariaLabel='Image générée 3';hero.src=window.pictures[2];preview.append(hero);box.append(preview)
+    for(const n of [1,2,3]){
+      const button=document.createElement('button');button.ariaLabel='Afficher l’image générée '+n
+      const thumb=new Image();thumb.width=53;thumb.height=53;thumb.loading='lazy';thumb.style.display='block';thumb.src=window.pictures[n-1]
+      button.append(thumb);rail.append(button)
+    }
+    document.querySelector('#end').textContent='FINI '+reference
+  },reference)
+  await assertOriginals(page)
+})
+
+test('page ChatGPT du 12/12/2026 : de vraies miniatures dans la barre des vues ne sont jamais déposées',async t=>{
+  const {page,reference}=await openTranscript(t,{body:shellBody,colors:['red','blue','green']})
+  await page.evaluate(reference=>{
+    const small=window.pictures.map(src=>{const c=document.createElement('canvas');c.width=c.height=40;const g=c.getContext('2d');const i=new Image();i.src=src;g.fillStyle=['red','blue','green'][window.pictures.indexOf(src)];g.fillRect(0,0,40,40);return c.toDataURL()})
+    const box=document.querySelector('#photos'),rail=document.querySelector('#rail')
+    const preview=document.createElement('button');preview.dataset.testid='generated-image-preview'
+    const hero=new Image();hero.alt=preview.ariaLabel='Image générée 3';hero.src=window.pictures[2];preview.append(hero);box.append(preview)
+    for(const n of [1,2,3]){
+      const button=document.createElement('button');button.ariaLabel='Afficher l’image générée '+n
+      const thumb=new Image();thumb.width=53;thumb.height=53;thumb.loading='lazy';thumb.style.display='block';thumb.src=small[n-1]
+      button.append(thumb);rail.append(button)
+    }
+    document.querySelector('#end').textContent='FINI '+reference
+  },reference)
+  await page.waitForTimeout(9000)
+  assert.equal(await page.evaluate(()=>window.events.filter(e=>e.action==='deposit-submit').length),0)
+})

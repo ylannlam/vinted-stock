@@ -21,7 +21,7 @@ function eventDetails(value){
   const out={}
   if(!value||typeof value!=='object')return out
   for(const key of ['present','enabled','covered','busy','match','ordered','foreground','userSeen'])if(typeof value[key]==='boolean')out[key]=value[key]
-  for(const key of ['expected','observed','replyCount','candidates','view','imageNodes','canvasNodes','frameNodes'])if(integer(value[key],0,200))out[key]=value[key]
+  for(const key of ['expected','observed','replyCount','candidates','view','imageNodes','canvasNodes','frameNodes','viewButtons'])if(integer(value[key],0,200))out[key]=value[key]
   if(['slider','choice','none'].includes(value.control))out.control=value.control
   if(['empty','matching','same_sku','other_stock','custom'].includes(value.draftKind))out.draftKind=value.draftKind
   if(modes.has(value.requested))out.requested=value.requested

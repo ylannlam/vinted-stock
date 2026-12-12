@@ -331,7 +331,7 @@ async function resultRequest(req, sender, path) {
     }
     await trace(job,'generation','start',{reason:req.reason,present:req.present,match:req.match,observed:req.observed,expected:req.expected,busy:req.busy,
       replyCount:req.replyCount,candidates:req.candidates,userSeen:req.userSeen,foreground:req.foreground,
-      imageNodes:req.imageNodes,canvasNodes:req.canvasNodes,frameNodes:req.frameNodes},job.state)
+      imageNodes:req.imageNodes,canvasNodes:req.canvasNodes,frameNodes:req.frameNodes,viewButtons:req.viewButtons},job.state)
     return true
   }
   if (req.action==='photo-clicked' && !sameDoc) throw Error('Ce document ne peut pas déclarer ce clic.')

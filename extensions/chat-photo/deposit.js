@@ -160,6 +160,49 @@
     if(groups.length!==1)return groups.length?[]:null
     return groups[0].options.map((_,index)=>({key:'numbered/'+job.reference+'/'+index,group:groups[0],index}))
   }
+  // ChatGPT page of 12/12/2026: under the large picture, a row of buttons « Afficher l’image générée N » holds each
+  // view as a full-size image (same file as the large picture). The row is lazily loaded: in a background tab the
+  // small pictures may never paint, so their file address is read directly, without waiting for them to load.
+  function viewButtons(scopes){
+    const show=/^(?:afficher l[’']image générée|show (?:the )?generated image)\s+(\d+)$/iu
+    const found=new Map()
+    for(const scope of scopes){
+      for(const button of scope.querySelectorAll?.('button[aria-label],[role="button"][aria-label],[role="tab"][aria-label]')||[]){
+        const index=Number((button.ariaLabel||button.getAttribute('aria-label')||'').trim().match(show)?.[1])
+        if(!index||button.closest(ignored+',aside')||!button.getClientRects().length)continue
+        const list=found.get(index)||new Set()
+        list.add(button);found.set(index,list)
+      }
+    }
+    return found
+  }
+  function thumbnailSeries(scopes,inputs,job){
+    if(!job?.minimum||job.minimum<2)return null
+    const found=viewButtons(scopes)
+    if(found.size<job.minimum||found.size>20)return null
+    const files=[],keys=new Set()
+    let row=null
+    for(let index=1;index<=found.size;index++){
+      const buttons=found.get(index)
+      // Two rows of views (two replies) would mix two series.
+      if(!buttons||buttons.size!==1)return null
+      const button=[...buttons][0]
+      // All views must sit in the same row « Images générées ».
+      const parent=button.closest('[role="group"]')||button.parentElement
+      if(row&&parent!==row)return null
+      row=parent
+      const img=button.querySelector('img')
+      const src=img&&(img.currentSrc||img.getAttribute('src')||'')
+      const url=src&&urlOf(new URL(src,location.href).href)
+      if(!url||inputs.has(key(url))||keys.has(key(url)))return null
+      // A loaded picture smaller than a listing photo is a real thumbnail, not the generated file.
+      if(img.complete&&img.naturalWidth&&Math.min(img.naturalWidth,img.naturalHeight)<256)return null
+      keys.add(key(url))
+      // minSide: the file is checked once read, since a lazy picture gives no size before it loads.
+      files.push({key:'view/'+job.reference+'/'+index+'/'+key(url),url,img:null,minSide:256})
+    }
+    return files
+  }
   function selected(option){
     return option.matches('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')||
       !!option.querySelector('[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],[aria-current="true"],[data-state="active"]')
@@ -378,6 +421,8 @@
     const embedded=embeddedResults(roots.filter(root=>!root.querySelector('[contenteditable="true"],form')))
     const named=job?namedDownloads([...new Set([...roots,...regions,...embedded])],job):[]
     if(named.length)return named
+    const views=thumbnailSeries([...new Set([...roots,...regions])],inputs,job)
+    if(views)return views
     const numbered=numberedGallery(roots,inputs,job)
     if(numbered!==null)return numbered
     roots=[...new Set([...roots,...embedded.filter(root=>
@@ -573,6 +618,12 @@
         }
       }
       if(!blob.size||blob.size>32000000)throw Error('Taille de fichier incorrecte.')
+      if(asset.minSide){
+        const bitmap=await createImageBitmap(blob)
+        const small=Math.min(bitmap.width,bitmap.height)<asset.minSide
+        bitmap.close()
+        if(small)throw Error('Cette vue n’est qu’un aperçu. Ouvre-la en grand dans ChatGPT.')
+      }
       const sig=new Uint8Array(await blob.slice(0,12).arrayBuffer())
       const mime=sig[0]===137&&sig[1]===80&&sig[2]===78&&sig[3]===71?'image/png':
         sig[0]===255&&sig[1]===216&&sig[2]===255?'image/jpeg':
@@ -590,7 +641,8 @@
     return {digest:[...new Uint8Array(hash)].map(n=>n.toString(16).padStart(2,'0')).join(''),mime:blob.type,base64:await asBase64(blob)}
   }
   function visibleResultElements(source){
-    const counts={imageNodes:0,canvasNodes:0,frameNodes:0}
+    const counts={imageNodes:0,canvasNodes:0,frameNodes:0,viewButtons:0}
+    counts.viewButtons=Math.min(20,viewButtons(responseRegions(source)).size)
     for(const region of responseRegions(source)){
       const selector='img,svg image,canvas,iframe'
       const nodes=region.matches(selector)?[region]:region.querySelectorAll(selector)

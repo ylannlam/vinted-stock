@@ -18,7 +18,7 @@ const stockPhotoDiagnostics = (() => {
     const safe = {}
     if (!raw || typeof raw !== 'object') return safe
     for (const name of ['present','enabled','covered','busy','match','ordered','foreground','userSeen']) if (typeof raw[name] === 'boolean') safe[name] = raw[name]
-    for (const name of ['expected','observed','replyCount','candidates','view','imageNodes','canvasNodes','frameNodes']) if (Number.isInteger(raw[name]) && raw[name] >= 0 && raw[name] <= 200) safe[name] = raw[name]
+    for (const name of ['expected','observed','replyCount','candidates','view','imageNodes','canvasNodes','frameNodes','viewButtons']) if (Number.isInteger(raw[name]) && raw[name] >= 0 && raw[name] <= 200) safe[name] = raw[name]
     if (['extra', 'high'].includes(raw.requested)) safe.requested = raw.requested
     if (['extra', 'high', 'medium', 'low', 'other', 'unknown'].includes(raw.actual)) safe.actual = raw.actual
     if (['slider', 'choice', 'none'].includes(raw.control)) safe.control = raw.control
