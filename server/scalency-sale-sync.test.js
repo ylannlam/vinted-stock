@@ -67,3 +67,11 @@ test('la liste des annulations ferme la vente, même si le relevé général arr
   assert.equal(saleBucket({...base,items:[{state:'canceled'}]}),'closed')
   assert.notEqual(saleBucket({...base,status:'label_sent',items:[{state:'cancelled'},{state:'ready'}]}),'closed')
 })
+
+test('à date égale, une version plus détaillée ne remet pas une vente expédiée « à envoyer »',()=>{
+  const at='2026-12-10T10:00:00Z',v=(status,n)=>({order_date:at,normalized_status:status,items:Array.from({length:n},(_,i)=>({id:i}))})
+  assert.equal(preferOrder(v('label_sent',2),v('shipped',1)),false)
+  assert.equal(preferOrder(v('label_sent',2),v('label_sent',0)),true)
+  assert.equal(preferOrder(v('label_sent',0),v('label_sent',2)),false)
+  assert.equal(preferOrder(v('cancelled',0),v('label_sent',2)),true)
+})

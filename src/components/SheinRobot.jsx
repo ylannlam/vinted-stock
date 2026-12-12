@@ -17,7 +17,7 @@ function RobotHealth({device}){
 
 export default function SheinRobot(){
   const [open,setOpen]=useState(false),[state,setState]=useState(null),[code,setCode]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
-  useEffect(()=>{if(!open)return;let live=true;async function refresh(){try{const data=await collectorRequest();if(live)setState(data)}catch(e){if(live)setError(e.message)}}refresh();const id=setInterval(refresh,20000);return()=>{live=false;clearInterval(id)}},[open])
+  useEffect(()=>{if(!open)return;let live=true;async function refresh(){try{const data=await collectorRequest();if(live)setState(data)}catch(e){if(live)setError(e.message)}}refresh();const id=setInterval(()=>{if(document.visibilityState==='visible')refresh()},20000);return()=>{live=false;clearInterval(id)}},[open])
   async function connect(){
     setBusy(true);setError('');try{const data=await collectorRequest('POST',{action:'create_device',name:'Robot Windows SHEIN'});setCode(data.token)}
     catch(e){setError(e.message)}finally{setBusy(false)}

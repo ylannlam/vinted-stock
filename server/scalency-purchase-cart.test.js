@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {scalencyPurchaseCart,cartStock} from '../src/lib/scalencyPurchaseCart.js'
+import {scalencyPurchaseCart,cartStock,cartDaySummary} from '../src/lib/scalencyPurchaseCart.js'
 import {shopBoard} from './shop-board.js'
 import {transitUnits,uncoveredSales} from '../src/lib/parcelLogistics.js'
 
@@ -76,4 +76,32 @@ test('une vente emballée ici mais « à commander » chez Scalency reste au pan
   const after=cart([{...bought,receipts:[{account:null,sale:null,sale_line:null}]}])
   assert.equal(after.units,3)
   assert.deepEqual(cartStock(after.groups,[stocked]).get(after.groups[0].key).pieces.map(x=>x.piece.stock_id),['p1'])
+})
+
+test('un article non reconnu par Scalency reste à acheter : il va au panier, signalé',()=>{
+  const sales=[sale('inconnu',[{...line,id:'u',sku:'',state:'unknown_product'}],{state:'unknown_product'}),
+    sale('sans-lignes',[],{state:'unknown_product'}),sale('connu')]
+  const cart=scalencyPurchaseCart(sales,day)
+  assert.equal(cart.units,2)
+  assert.deepEqual(cart.groups.map(g=>[g.sales[0].id,g.unknown]).sort(),[['connu',false],['inconnu',true]])
+  assert.deepEqual(cart.incomplete.map(s=>s.id),['sans-lignes'])
+})
+
+test('les ventes du jour choisi passent avant les retards, et le résumé explique chaque vente absente',()=>{
+  const old=(id,date)=>sale(id,[{...line,id,sku:'sz'+id}],{date})
+  const sales=[old('vieux','2026-11-20T10:00:00Z'),old('moyen','2026-11-23T10:00:00Z'),sale('jour',[{...line,id:'j',sku:'szjour'}]),
+    sale('emballee',[line],{packed:'2026-11-26T08:00:00Z'}),sale('partie',[line],{status:'shipped'}),sale('annulee',[line],{state:'cancelled'}),
+    sale('couverte',[{...line,id:'c'}]),sale('prete',[{...line,id:'p',state:'to_pack'}],{state:'to_pack'})]
+  const remaining=uncoveredSales(sales,[{account:'seller',sale:'couverte',sale_line:'c'}])
+  const cart=scalencyPurchaseCart(remaining,day)
+  assert.deepEqual(cart.groups.map(g=>[g.sales[0].id,g.fresh,g.late]),[['jour',true,false],['vieux',false,true],['moyen',false,true]])
+  assert.deepEqual(cartDaySummary(sales,remaining,day),{sold:6,order:1,covered:1,ready:1,packed:1,sent:1,closed:1,other:0})
+  assert.deepEqual(cartDaySummary(sales,remaining,'2026-11-27'),{sold:0,order:0,covered:0,ready:0,packed:0,sent:0,closed:0,other:0})
+})
+
+test('un lot dont la ligne à commander est couverte et l’autre annulée compte comme couvert, pas comme prêt',()=>{
+  const lot=sale('lot',[{...line,id:'a'},{...line,id:'x',state:'cancelled'}])
+  const remaining=uncoveredSales([lot],[{account:'seller',sale:'lot',sale_line:'a'}])
+  const s=cartDaySummary([lot],remaining,day)
+  assert.deepEqual([s.sold,s.order,s.covered,s.ready],[1,0,1,0])
 })

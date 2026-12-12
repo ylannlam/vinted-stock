@@ -46,10 +46,18 @@ async function all(query){
 }
 
 async function matching(db,table,columns,column,values,order,bySku=false){
-  const rows=[]
   const keys=unique(bySku?values.map(normalize):values)
-  for(let i=0;i<keys.length;i+=20){
-    const batch=keys.slice(i,i+20)
+  // Fewer, larger lookups sent together: each one is a request through the relay, and they used to wait for each other.
+  // A batch is bounded by its count and by the length of its filter in the address (long SKUs, escaped « _ »).
+  const size=bySku?60:80,room=3500,batches=[]
+  let batch=[],used=0
+  for(const key of keys){
+    const cost=new URLSearchParams({v:bySku?column+'.ilike.'+JSON.stringify(String(key).replace(/[\\%_]/g,c=>'\\'+c)):String(key)}).toString().length+3
+    if(batch.length&&(batch.length>=size||used+cost>room)){batches.push(batch);batch=[];used=0}
+    batch.push(key);used+=cost
+  }
+  if(batch.length)batches.push(batch)
+  const pages=await Promise.all(batches.map(async batch=>{
     const found=await all(()=>{
       let q=db.from(table).select(columns)
       // Quote PostgREST filter operands and escape SQL LIKE wildcards in literal SKUs.
@@ -58,9 +66,11 @@ async function matching(db,table,columns,column,values,order,bySku=false){
       for(const field of order)q=q.order(field)
       return q
     })
-    rows.push(...found.filter(r=>batch.includes(bySku?normalize(r[column]):r[column])))
-  }
-  return rows
+    return found.filter(r=>batch.includes(bySku?normalize(r[column]):r[column]))
+  }))
+  // One order for the whole result, whatever the batches: callers that keep the first row get the same one every time.
+  const rank=(a,b)=>a==null?(b==null?0:1):b==null?-1:typeof a==='number'&&typeof b==='number'?a-b:String(a)<String(b)?-1:String(a)>String(b)?1:0
+  return pages.flat().sort((a,b)=>{for(const field of order){const d=rank(a[field],b[field]);if(d)return d}return 0})
 }
 
 async function manualReferences(db){

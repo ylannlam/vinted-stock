@@ -2,9 +2,12 @@ import {snapshot} from './scalency-api.js'
 import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 
 const rowKey=r=>JSON.stringify([r.account,r.remote_id])
+// Same content whatever the key order (the database stores objects with its own key order).
+const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v
+const shown=payload=>JSON.stringify(stable(payload))
 export async function saveOrderPage(db,orders,seenAt=new Date().toISOString(),{cancelled=false}={}){
   const rows=orders.map(order=>snapshot('orders',order,seenAt))
-  const totals={read:rows.length,added:0,statusChanged:0}
+  const totals={read:rows.length,added:0,statusChanged:0,changed:0}
   for(let n=0;n<rows.length;n+=40){
     const batch=rows.slice(n,n+40)
     const {data,error}=await db.from('scalency_records').select('account,remote_id,payload').eq('kind','orders').in('remote_id',batch.map(r=>r.remote_id))
@@ -26,7 +29,8 @@ export async function saveOrderPage(db,orders,seenAt=new Date().toISOString(),{c
         }
         if(!Array.isArray(orders[n+index].items)&&prior.items)next.items=prior.items
         if(prior.normalized_status!==next.normalized_status||prior.state!==next.state)totals.statusChanged++
-      }else totals.added++
+        if(shown(prior)!==shown(next))totals.changed++
+      }else{totals.added++;totals.changed++}
     }
     const written=await db.from('scalency_records').upsert(batch,{onConflict:'kind,account,remote_id'})
     if(written.error)throw written.error

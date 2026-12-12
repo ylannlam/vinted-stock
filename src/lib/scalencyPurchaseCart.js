@@ -3,18 +3,23 @@ import {sheinProduct,sheinSearchUrl} from './catalog.js'
 import {saleBucket} from './shopView.js'
 import {stockMatch} from './parcelLogistics.js'
 
+// « unknown_product » : Scalency ne reconnaît pas l’article vendu, mais la robe reste à acheter. Elle va au panier, signalée.
+const pending=state=>state==='to_order'||state==='unknown_product'
+const dated=sale=>sale.date&&Number.isFinite(Date.parse(sale.date))
+const saleId=sale=>JSON.stringify([sale.accountId||sale.account,sale.id])
+
 // Par défaut : tout ce qui reste à commander jusqu’au jour choisi inclus ; « only » limite au seul jour.
 export function scalencyPurchaseCart(sales,day,{only=false}={}){
   const groups=new Map(),incomplete=[]
   let units=0,orders=0,late=0
   for(const sale of sales){
-    if(!sale.date||!Number.isFinite(Date.parse(sale.date)))continue
+    if(!dated(sale))continue
     const sold=purchaseDay(sale.date)
     if(only?sold!==day:sold>day)continue
     if(sale.packed||sale.status==='packed'||saleBucket(sale)!=='dispatch')continue
-    const lines=sale.lines.filter(line=>(line.state||sale.state)==='to_order')
+    const lines=sale.lines.filter(line=>pending(line.state||sale.state))
     if(!lines.length){
-      if(!sale.lines.length&&sale.state==='to_order')incomplete.push(sale)
+      if(!sale.lines.length&&pending(sale.state))incomplete.push(sale)
       continue
     }
     orders++
@@ -32,8 +37,9 @@ export function scalencyPurchaseCart(sales,day,{only=false}={}){
         if(!incomplete.includes(sale))incomplete.push(sale)
         continue
       }
-      const group=groups.get(key)||{key,title,sku:reference,size,color,product:product?.supplier_url,search,photo:line.photo,quantity:0,sales:[],entries:[],since:sold}
+      const group=groups.get(key)||{key,title,sku:reference,size,color,product:product?.supplier_url,search,photo:line.photo,quantity:0,sales:[],entries:[],since:sold,unknown:false}
       group.quantity+=quantity
+      if((line.state||sale.state)==='unknown_product')group.unknown=true
       if(!group.sales.includes(sale))group.sales.push(sale)
       group.entries.push({sale,line:line.id,day:sold})
       if(sold<group.since)group.since=sold
@@ -41,8 +47,32 @@ export function scalencyPurchaseCart(sales,day,{only=false}={}){
       units+=quantity
     }
   }
-  const list=[...groups.values()].map(g=>({...g,late:g.since<day})).sort((a,b)=>a.since.localeCompare(b.since))
+  // Les ventes du jour choisi d’abord, puis les retards du plus ancien au plus récent.
+  const list=[...groups.values()].map(g=>({...g,late:g.since<day,fresh:g.entries.some(e=>e.day===day)}))
+    .sort((a,b)=>Number(b.fresh)-Number(a.fresh)||a.since.localeCompare(b.since))
   return {groups:list,units,orders,late,incomplete}
+}
+
+// Ce que sont devenues les ventes d’un jour : le panier explique une vente absente au lieu de rester vide.
+// `remaining` = les ventes après déduction des pièces en stock affectées et des achats SHEIN en route.
+export function cartDaySummary(sales,remaining,day){
+  const left=new Map(remaining.map(s=>[saleId(s),s]))
+  const out={sold:0,order:0,covered:0,ready:0,packed:0,sent:0,closed:0,other:0}
+  for(const sale of sales){
+    if(!dated(sale)||purchaseDay(sale.date)!==day)continue
+    out.sold++
+    const bucket=saleBucket(sale),rest=left.get(saleId(sale))
+    if(bucket==='closed')out.closed++
+    else if(bucket==='other')out.other++
+    else if(bucket!=='dispatch')out.sent++
+    else if(sale.packed||sale.status==='packed')out.packed++
+    else if(!rest)out.covered++
+    else if(rest.lines.length?rest.lines.some(l=>pending(l.state||rest.state)):pending(rest.state))out.order++
+    // Il ne reste que des lignes annulées ou prêtes : ce qui était à commander a été couvert.
+    else if((sale.lines||[]).some(l=>pending(l.state||sale.state)))out.covered++
+    else out.ready++
+  }
+  return out
 }
 
 // Répartit les pièces physiques disponibles entre les lignes du panier, chaque pièce ne servant qu’une fois :

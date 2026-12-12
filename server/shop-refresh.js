@@ -19,6 +19,7 @@ export async function cacheItemRefs(db,items){
     }
   }
   const rows=[...refs.values()]
+  let written=0
   for(let offset=0;offset<rows.length;offset+=40){
     const batch=rows.slice(offset,offset+40)
     const previous=check(await db.from('scalency_settings').select('id,value').in('id',batch.map(row=>row.id)))
@@ -28,16 +29,20 @@ export async function cacheItemRefs(db,items){
     if(missing.length){
       const created=check(await db.from('scalency_settings').upsert(missing,{onConflict:'id',ignoreDuplicates:true}).select('id'))
       for(const row of created)inserted.add(row.id)
+      written+=created.length
     }
     // A background refresh can finish after the seller has saved a newer SKU.
     for(const {id,value} of batch){
       const prior=existing.get(id)
+      // Same SKU: nothing to store. Scalency moves updated_at on every listing all day long,
+      // and rewriting each unchanged reference cost one database request per listing at every read.
       if(inserted.has(id)||(prior?.updatedAt && prior.updatedAt>(value.updatedAt||''))||
-         (prior && (prior.updatedAt||null)===value.updatedAt && prior.sku===value.sku))continue
+         (prior && prior.sku===value.sku))continue
       const update=db.from('scalency_settings').update({value}).eq('id',id)
-      check(await (value.updatedAt?update.or('value->>updatedAt.is.null,value->>updatedAt.lte.'+value.updatedAt):update.is('value->>updatedAt',null)))
+      written+=check(await (value.updatedAt?update.or('value->>updatedAt.is.null,value->>updatedAt.lte.'+value.updatedAt):update.is('value->>updatedAt',null)).select('id')).length
     }
   }
+  return written
 }
 
 export async function saveListingSku(db,body,request=remote){
@@ -73,7 +78,7 @@ export async function refreshShopPage(db,source,cursor='',force=false,request=re
   if(kind==='orders'){
     summary=await saveOrderPage(db,page.data,at,{cancelled:source==='annulations'})
   }else if(kind==='item-refs'){
-    await cacheItemRefs(db,page.data)
+    summary={changed:await cacheItemRefs(db,page.data)}
   }else{
     if(kind==='items')await preserveShopCovers(db,page.data,request,at)
     const rows=page.data.filter(r=>kind!=='jobs'||['publish','relist','hide','unhide'].includes(r.type)).map(r=>snapshot(kind,r,at))

@@ -9,7 +9,7 @@ export function saleStage(order){
   if(orderClosure(order))return null
   if(order.status==='completed')return 'completed'
   if(['payment_received','label_sent','packed','shipped','ready_for_pickup','delivered'].includes(order.status)||
-     ['ready','to_order','to_pack','to_ship','shipped','preparing','to_prepare','waiting','partial','packed'].includes(order.state))return 'pending'
+     ['ready','to_order','unknown_product','to_pack','to_ship','shipped','preparing','to_prepare','waiting','partial','packed'].includes(order.state))return 'pending'
   return null
 }
 

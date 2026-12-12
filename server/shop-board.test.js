@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PDFDocument} from 'pdf-lib'
-import {shopBoard} from './shop-board.js'
+import {shopBoard,countSalesToSend} from './shop-board.js'
 import {preserveShopCovers} from './shop-covers.js'
 import {refreshShopPage,saveListingSku} from './shop-refresh.js'
 import {restrictOrderPage,salesStart} from '../src/lib/shopPeriod.js'
@@ -113,7 +113,7 @@ test('une lecture ancienne ne réimporte pas les commandes antérieures même si
   const db={from:table=>({select:()=>({eq:()=>({in:()=>({data:[]})})}),upsert(data){writes.push([table,data]);return {data:[],error:null}}})}
   const request=async(kind,{query})=>{assert.equal(kind,'orders');assert.equal(query.sort,'order_date')
     return {data:[example('current'),example('prior',{order_date:before})],has_more:true,next_cursor:'wont-be-read'}}
-  assert.deepEqual(await refreshShopPage(db,'ventes','',true,request),{next:'wont-be-read',summary:{read:1,added:1,statusChanged:0}})
+  assert.deepEqual(await refreshShopPage(db,'ventes','',true,request),{next:'wont-be-read',summary:{read:1,added:1,statusChanged:0,changed:1}})
   assert.deepEqual(writes[0][1].map(r=>r.remote_id),['current'])
   assert.equal(writes.length,1)
 })
@@ -253,4 +253,28 @@ test('une commande sans lignes reprend le titre, la photo et le SKU de la seule 
   const cart=scalencyPurchaseCart(board.sales,'2026-10-21')
   assert.equal(cart.units,0);assert.deepEqual(cart.incomplete.map(s=>s.id).sort(),['ailleurs','deux','seule'])
   assert.equal(board.groups.find(g=>g.sku==='REF-V').pending,3)
+})
+
+test('l’accueil compte les ventes à envoyer comme l’écran Ventes : une fois par transaction, dernière version',()=>{
+  const order=(id,patch={})=>({id,account:'vt-1',vinted_transaction_id:'tx-'+id,order_date:'2026-12-10T10:00:00Z',normalized_status:'label_sent',state:'to_order',items:[{id:'l'}],...patch})
+  const orders=[order('a'),
+    // Même transaction vue sous le pseudo : comptée une seule fois.
+    order('a2',{account:'vendeur',vinted_transaction_id:'tx-a'}),
+    // Ancienne version ouverte puis version annulée plus récente : plus à envoyer.
+    order('b',{status_updated_at:'2026-12-10T10:00:00Z'}),order('b',{status_updated_at:'2026-12-11T10:00:00Z',normalized_status:'cancelled',state:'cancelled'}),
+    order('c',{normalized_status:'shipped',state:'shipped'}),
+    // Article inconnu de Scalency : la vente reste à envoyer.
+    order('d',{normalized_status:null,state:'unknown_product'}),
+    order('vieux',{order_date:'2026-09-01T10:00:00Z'})]
+  assert.equal(countSalesToSend([{remote_id:'vt-1',login:'vendeur'}],orders),2)
+})
+
+test('l’accueil réunit une transaction vue sous l’identifiant et sous le pseudo d’un ancien compte de publication',()=>{
+  const o=account=>({id:'1',account,vinted_transaction_id:'tx',order_date:'2026-12-10T10:00:00Z',normalized_status:'label_sent',state:'to_order',items:[{id:'l'}]})
+  assert.equal(countSalesToSend([],[o('vt-9'),o('ancien')],[{id:'vt-9',login:'ancien'}]),1)
+})
+
+test('l’accueil ne compte pas une vente dont la ligne répétée est d’abord annulée, comme l’écran Ventes',()=>{
+  const o={id:'1',account:'a',order_date:'2026-12-10T10:00:00Z',normalized_status:'label_sent',state:'to_order',items:[{id:'l',state:'cancelled'},{id:'l',state:'ready'}]}
+  assert.equal(countSalesToSend([],[o]),0)
 })

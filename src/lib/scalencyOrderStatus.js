@@ -18,7 +18,13 @@ export const closedLine=line=>Boolean(closedStatus(line.state))
 export function preferOrder(next,previous){
   if(!previous)return true
   const stamp=r=>Date.parse(r.status_updated_at||r.updated||r.order_date||r.date)||0
-  return stamp(next)!==stamp(previous)?stamp(next)>stamp(previous):!!orderClosure(next)&&!orderClosure(previous)
+  if(stamp(next)!==stamp(previous))return stamp(next)>stamp(previous)
+  const closed=!!orderClosure(next),was=!!orderClosure(previous)
+  if(closed!==was)return closed
+  // Même date et même statut : la version qui porte les articles l’emporte sur une version vide.
+  // Statuts différents à la même date : la version déjà retenue reste (une vente expédiée ne revient pas « à envoyer »).
+  const status=r=>JSON.stringify([r.normalized_status||r.status||'',r.state||'']),count=r=>(r.items||r.lines||[]).length
+  return status(next)===status(previous)&&count(next)>count(previous)
 }
 
 export function orderLabel(order){

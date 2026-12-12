@@ -1,6 +1,6 @@
-import {useEffect,useMemo,useRef,useState} from 'react'
-import {purchaseDay} from '../lib/dailyPurchases'
-import {scalencyPurchaseCart,cartStock} from '../lib/scalencyPurchaseCart'
+import {Fragment,useEffect,useMemo,useRef,useState} from 'react'
+import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
+import {scalencyPurchaseCart,cartStock,cartDaySummary} from '../lib/scalencyPurchaseCart'
 import {uncoveredSales,returnInfo} from '../lib/parcelLogistics'
 import {logisticsRequest} from '../lib/logisticsRequest'
 import {copyText} from '../lib/copyText'
@@ -13,7 +13,14 @@ function saleLink(sale,line,back){
   return '#ventes?'+new URLSearchParams({account:sale.accountId||sale.account,id:sale.id,...(line!=null&&{ligne:line}),depuis:'panier',...back})
 }
 const pieceLink=p=>'#colis-retours?'+new URLSearchParams({view:'stock',piece:p.stock_id})
-export default function ScalencyPurchaseCart({sales,params={}}){
+const plural=(n,one,many)=>n+' '+(n>1?many:one)
+// Une vente du jour absente du panier a toujours une raison : elle est écrite ici.
+function daySentence(s){
+  return [s.order&&plural(s.order,'à commander','à commander'),s.covered&&plural(s.covered,'déjà couverte','déjà couvertes')+' par le stock ou un achat SHEIN en route',
+    s.ready&&plural(s.ready,'prête','prêtes')+' chez Scalency, rien à acheter',s.packed&&plural(s.packed,'emballée','emballées'),s.sent&&plural(s.sent,'expédiée','expédiées'),
+    s.closed&&plural(s.closed,'annulée ou en incident','annulées ou en incident'),s.other&&plural(s.other,'à vérifier dans Ventes','à vérifier dans Ventes')].filter(Boolean).join(' · ')
+}
+export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,busy}){
   const [today,setToday]=useState(()=>purchaseDay())
   const [chosen,setChosen]=useState(()=>/^\d{4}-\d{2}-\d{2}$/.test(params.jour||'')&&params.jour<purchaseDay()?params.jour:'')
   const [only,setOnly]=useState(params.seul==='1'),[feedback,setFeedback]=useState('')
@@ -25,13 +32,19 @@ export default function ScalencyPurchaseCart({sales,params={}}){
   },[])
   // transit : achats SHEIN payés et liés à une vente, pas encore réceptionnés (null = lecture impossible côté serveur).
   const [stock,setStock]=useState(null),[transit,setTransit]=useState([]),[stockError,setStockError]=useState(false)
+  const readStock=useRef(null)
   useEffect(()=>{
-    let live=true,latest=0
-    const refresh=async()=>{const id=++latest;try{const r=await logisticsRequest({view:'stock'},null,new AbortController().signal);if(live&&id===latest){setStock(r.pieces);setTransit(r.transit);setStockError(false)}}
+    let live=true,latest=0,last=0
+    const refresh=async()=>{const id=++latest;last=Date.now();try{const r=await logisticsRequest({view:'stock'},null,new AbortController().signal);if(live&&id===latest){setStock(r.pieces);setTransit(r.transit);setStockError(false)}}
       catch{if(live&&id===latest)setStockError(true)}}
+    readStock.current=refresh
     refresh()
-    window.addEventListener('focus',refresh);const timer=setInterval(()=>{if(document.visibilityState==='visible')refresh()},60000)
-    return ()=>{live=false;window.removeEventListener('focus',refresh);clearInterval(timer)}
+    // Retour sur la fenêtre : une lecture au plus toutes les 20 secondes. En fond : toutes les 2 minutes, onglet visible seulement.
+    // Retour sur la page : le stock est relu (une pièce a pu être affectée dans un autre onglet) ; 2 s couvrent les doubles signaux.
+    let later
+    const focus=()=>{const wait=2000-(Date.now()-last);clearTimeout(later);if(wait<=0)refresh();else later=setTimeout(refresh,wait)}
+    window.addEventListener('focus',focus);const timer=setInterval(()=>{if(document.visibilityState==='visible')refresh()},120000)
+    return ()=>{live=false;clearTimeout(later);window.removeEventListener('focus',focus);clearInterval(timer)}
   },[])
   // After a failed read, the old stock is not deducted: a piece may have been used elsewhere meanwhile.
   const available=useMemo(()=>stockError?[]:stock?.filter(p=>!p.sale&&p.physical.status==='en_stock'&&!p.return_stage&&!returnInfo(p,today).due)||[],[stock,stockError,today])
@@ -43,9 +56,21 @@ export default function ScalencyPurchaseCart({sales,params={}}){
   const checking=stock===null&&!stockError
   const day=chosen||today
   const cart=useMemo(()=>scalencyPurchaseCart(outstanding,day,{only}),[outstanding,day,only])
+  const summary=useMemo(()=>cartDaySummary(sales,outstanding,day),[sales,outstanding,day])
+  const yesterday=shiftPurchaseDay(today,-1),pick=value=>setChosen(value===today?'':value)
   const coming=useMemo(()=>outstanding===received?0:scalencyPurchaseCart(received,day,{only}).units-cart.units,[outstanding,received,cart,day,only])
   const plan=useMemo(()=>cartStock(cart.groups,available),[cart,available])
   const back=key=>({jour:day,...(only&&{seul:'1'}),...(key&&{article:key})})
+  useEffect(()=>{
+    const hash=window.location?.hash||''
+    if(!hash.startsWith('#ventes/panier')||typeof window.history?.replaceState!=='function')return
+    // Les autres paramètres (article ouvert, retour d’une saisie de SKU) restent dans l’adresse.
+    const fields=new URLSearchParams(hash.split('?')[1]||'')
+    if(chosen)fields.set('jour',chosen);else fields.delete('jour')
+    if(only)fields.set('seul','1');else fields.delete('seul')
+    const query=fields.toString(),next='#ventes/panier'+(query?'?'+query:'')
+    if(hash!==next)window.history.replaceState(window.history.state,'',next)
+  },[chosen,only])
   useEffect(()=>setFeedback(''),[cart])
   const focused=useRef(false)
   const focus=el=>{if(el&&!focused.current){focused.current=true;el.scrollIntoView({block:'center'})}}
@@ -60,24 +85,30 @@ export default function ScalencyPurchaseCart({sales,params={}}){
   return <section className="shop-cart" aria-label="Panier SHEIN du jour">
     <div className="shop-cart-head"><div><h2>Panier du jour</h2>
       <p>{only?'Articles à commander d’après les ventes Scalency de cette journée uniquement':'Articles restant à commander d’après les ventes Scalency jusqu’à cette journée incluse'}, tous comptes confondus.</p></div>
-      <div><label>Jour de vente · Paris<input type="date" value={day} max={today} onChange={e=>{const value=e.target.value;if(!value||value<=today)setChosen(value===today?'':value)}}/></label>
-      <label><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/> Ce jour uniquement</label></div></div>
+      <div className="shop-cart-day"><label>Jour de vente · Paris<input type="date" value={day} max={today} onChange={e=>{const value=e.target.value;if(!value||value<=today)pick(value)}}/></label>
+      <div className="shop-cart-quick"><button type="button" className="shop-button" aria-pressed={day===today} onClick={()=>pick(today)}>Aujourd’hui</button>
+        <button type="button" className="shop-button" aria-pressed={day===yesterday} onClick={()=>pick(yesterday)}>Hier</button></div>
+      <label className="shop-cart-only"><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/> Ce jour uniquement</label></div></div>
+    <p className="shop-cart-summary" role="status">{summary.sold?<><strong>{plural(summary.sold,'vente','ventes')} le {dayLabel(day)}</strong> : {daySentence(summary)}.</>:
+      <><strong>Aucune vente connue le {dayLabel(day)}.</strong>{checkedAt?' Dernière lecture de Scalency : '+new Date(checkedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'.':''}</>}
+      {refresh&&<> <button type="button" className="shop-link" disabled={busy} onClick={()=>{refresh(true);readStock.current?.()}}>{busy?'Lecture des ventes…':'Relire les ventes sur Scalency'}</button></>}</p>
     {params.maj==='sku'&&<p className="shop-alert" role="status">SKU enregistré sur Scalency. Le panier se met à jour à la prochaine synchronisation des ventes.</p>}
     {stockError&&<p className="shop-alert" role="status">Stock physique indisponible. Vérifie les pièces disponibles avant de commander.</p>}
     {!stockError&&stock!==null&&transit===null&&<p className="shop-alert" role="status">Achats SHEIN en transit non vérifiés. Regarde tes commandes SHEIN avant de racheter un article.</p>}
     {coming>0&&<p className="shop-alert" role="status">{coming} article{coming>1?'s':''} déjà payé{coming>1?'s':''} sur SHEIN pour {coming>1?'ces ventes':'cette vente'} et encore en transit : non repris dans le panier.</p>}
     {cart.groups.length>0?<><div className="shop-selectbar"><strong>{cart.units} article{cart.units>1?'s':''} · {cart.orders} vente{cart.orders>1?'s':''}{cart.late?' dont '+cart.late+' en retard':''}</strong>
       <button className="shop-button" disabled={checking} onClick={copy}>{checking?'Vérification du stock…':'Copier la liste'}</button><span role="status">{feedback}</span></div>
-      {cart.groups.map(g=>{const s=plan.get(g.key),mine=params.article===g.key,link=g.product||g.search
-        return <article key={g.key} ref={mine?focus:undefined} className="shop-cart-row" style={mine?{outline:'2px solid #2563eb',outlineOffset:2}:undefined}><div className="shop-mini"><ShopCover src={g.photo} title={g.title} small/></div>
-        <div><strong>{g.title}</strong>{g.late&&<span className="shop-badge"> En retard ({dayLabel(g.since)})</span>}<p>{[g.size?'Taille '+g.size:'Taille à vérifier',g.color,'Quantité '+g.quantity].filter(Boolean).join(' · ')}</p>
+      {cart.groups.map((g,n)=>{const s=plan.get(g.key),mine=params.article===g.key,link=g.product||g.search
+        const head=!only&&(n===0||g.fresh!==cart.groups[n-1].fresh)&&cart.groups.some(x=>!x.fresh)&&(g.fresh?'Ventes du '+dayLabel(day):'En retard · ventes plus anciennes pas encore commandées')
+        return <Fragment key={g.key}>{head&&<h3 className="shop-cart-part">{head}</h3>}<article ref={mine?focus:undefined} className="shop-cart-row" style={mine?{outline:'2px solid #2563eb',outlineOffset:2}:undefined}><div className="shop-mini"><ShopCover src={g.photo} title={g.title} small/></div>
+        <div><strong>{g.title}</strong>{g.late&&<span className="shop-badge"> En retard ({dayLabel(g.since)})</span>}{g.unknown&&<span className="shop-badge dispatch"> Article non reconnu par Scalency</span>}<p>{[g.size?'Taille '+g.size:'Taille à vérifier',g.color,'Quantité '+g.quantity].filter(Boolean).join(' · ')}</p>
         {g.sku&&<small>SKU {g.sku} <CopySkuButton sku={g.sku}/></small>}
         {s.pieces.length>0&&<><p><strong>{s.pieces.length} pièce{s.pieces.length>1?'s':''} à vérifier · {s.buy} à acheter</strong>{s.unsure>0&&<small style={{display:'block'}}>Les pièces « à confirmer » ne sont pas déduites : si l’une convient, achète une pièce de moins.</small>}</p>
           {s.pieces.map(({piece,sure,missing})=><a key={piece.stock_id} className="shop-link" href={pieceLink(piece)}>Pièce en stock · {piece.physical.emplacement?'emplacement '+piece.physical.emplacement:'sans emplacement'}{sure?'':' · à confirmer ('+missing.join(' et ')+' non renseignée'+(missing.length>1?'s':'')+')'}</a>)}</>}
         <details><summary>Vente{g.sales.length>1?'s':''} concernée{g.sales.length>1?'s':''} ({g.sales.length})</summary>{g.entries.map(({sale:v,line,day:sold},n)=><a key={n} href={saleLink(v,line,back(g.key))}>{v.account} · {v.id} · {dayLabel(sold)}{v.estimated?' · Date estimée':''}</a>)}</details></div>
         {s.buy>0&&link?<a className="shop-button" target="_blank" rel="noopener noreferrer" href={link}>{g.product?'Ouvrir la fiche SHEIN':'Rechercher le SKU sur SHEIN'}{s.pieces.length?' ('+s.buy+')':''}</a>:
           s.buy>0?<a className="shop-link" href={saleLink(g.entries[0].sale,g.entries[0].line,back(g.key))}>Vérifier la référence</a>:
-          link&&<a className="shop-link" target="_blank" rel="noopener noreferrer" href={link}>Fiche SHEIN si la pièce ne convient pas</a>}</article>})}</>:
+          link&&<a className="shop-link" target="_blank" rel="noopener noreferrer" href={link}>Fiche SHEIN si la pièce ne convient pas</a>}</article></Fragment>})}</>:
       !cart.incomplete.length&&<p className="shop-empty">{only?'Aucun article à commander pour cette journée.':'Aucun article restant à commander jusqu’à cette journée.'}</p>}
     {cart.incomplete.map(s=><p key={[s.accountId,s.id].join('/')} className="shop-alert">Articles ou quantité à vérifier · <a href={saleLink(s,null,back())}>{s.title||s.id} · {s.account}</a></p>)}
   </section>

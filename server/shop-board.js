@@ -6,10 +6,13 @@ import {inSalesPeriod,salesStart} from '../src/lib/shopPeriod.js'
 import {listingCovers} from './listing-covers.js'
 import {supplierLink} from '../src/lib/catalog.js'
 import {sizeFromLabel,sizeFromTitle} from '../src/lib/soldSize.js'
+import {saleBucket} from '../src/lib/shopView.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const identity=(...parts)=>JSON.stringify(parts.map(v=>String(v??'').toLowerCase()))
 const safePhoto=url=>typeof url==='string'&&/^https:\/\//i.test(url)?url:null
+// Scalency répète parfois une ligne : la première version de chaque ligne compte, partout.
+const uniqueLines=items=>{const seen=new Set();return (items||[]).filter(i=>i.id==null||!seen.has(String(i.id))&&seen.add(String(i.id)))}
 function all(db,table,columns,configure,keys){
   return readBoardRows(()=>{
     let q=configure(db.from(table).select(columns,{count:'exact'}))
@@ -92,7 +95,7 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
   const sales=[...recent.values()].map(r=>{
     const account=login(r.account)
     // Scalency répète parfois la même ligne dans une commande : une seule robe à préparer et à acheter.
-    const seen=new Set(),unique=(r.items||[]).filter(i=>i.id==null||!seen.has(String(i.id))&&seen.add(String(i.id)))
+    const unique=uniqueLines(r.items)
     const lines=unique.map(i=>{
       const k=identity(account,r.id,i.id),ref=exactLines.get(k)
       const ad=listings.get(identity(account,i.vinted_id||ref?.listing))
@@ -112,6 +115,32 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
       amount:r.subtotal,currency:r.currency,carrier:r.carrier,lines,...article}
   })
   return {groups:report.rows,emptyOrders:report.emptyOrders,sales,drafts:drafts.map(d=>({...d,accountId:d.account,account:login(d.account)}))}
+}
+
+// Nombre de ventes à envoyer, compté comme l'écran Ventes : une seule fois par transaction, dernière version connue.
+// L'accueil affichait le nombre de fiches brutes, doublons et anciennes versions d'une vente annulée compris.
+export function countSalesToSend(accounts,orders,publicationAccounts=[]){
+  // Même annuaire que le tableau des ventes : comptes de publication d’abord, comptes Scalency ensuite.
+  const logins=new Map([...publicationAccounts.map(a=>({remote_id:a.id,login:a.login})),...accounts].filter(a=>a.remote_id&&a.login?.trim()).map(a=>[String(a.remote_id),a.login.trim()]))
+  const recent=new Map()
+  for(const r of orders){
+    if(!inSalesPeriod(r.order_date))continue
+    const k=identity(logins.get(String(r.account))||r.account,r.vinted_transaction_id||r.id),prior=recent.get(k)
+    if(preferOrder(r,prior))recent.set(k,r)
+  }
+  // Même forme que la vente du tableau : statut, état, libellé et lignes sans doublon.
+  return [...recent.values()].filter(r=>saleBucket({status:orderClosure(r)||r.normalized_status,state:r.state,label:orderLabel(r),
+    lines:uniqueLines(r.items).map(i=>({id:i.id,state:i.state}))})==='dispatch').length
+}
+export async function readSalesToSend(db){
+  const fields='id:payload->>id,account:payload->>account,vinted_transaction_id:payload->>vinted_transaction_id,normalized_status:payload->>normalized_status,state:payload->>state,'+
+    'status_fr:payload->>status_fr,label:payload->>label,status_updated_at:payload->>status_updated_at,updated:payload->>updated,order_date:payload->>order_date,items:payload->items'
+  const [accounts,orders,publicationAccounts]=await Promise.all([
+    all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id']),
+    all(db,'scalency_records',fields,q=>q.eq('kind','orders').gte('sort_at',salesStart),['account','remote_id']),
+    all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id'])
+  ])
+  return countSalesToSend(accounts,orders,publicationAccounts)
 }
 
 // Scalency n'emballe que les articles reçus dans son stock. Depuis Ventes, un bordereau imprimé

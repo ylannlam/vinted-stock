@@ -6,6 +6,7 @@ import BatchLabelsDialog from './BatchLabelsDialog'
 import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {calendar,price,printableLabel,saleBucket,salesLabels,sortSales,textMatch} from '../lib/shopView'
 import {saleDateLabel} from '../lib/salesOrder'
+import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
 import {salesPeriodLabel} from '../lib/shopPeriod'
 import {act,query} from '../lib/scalency'
 import {closedLine} from '../lib/scalencyOrderStatus'
@@ -33,12 +34,17 @@ function SalesGrid({board,params,refresh}){
   // Ventes = only what Scalency says is still to send. Cancelled, shipped or finished sales stay out of the packing list.
   const tab='dispatch',[sort,setSort]=useState(back.sort||'recent'),[page,setPage]=useState(back.page||0)
   const [labels,setLabels]=useState(null),[sheets,setSheets]=useState(null)
+  // Jour de vente (heure de Paris) : retrouver d'un geste les ventes d'aujourd'hui ou d'hier.
+  const today=purchaseDay(),yesterday=shiftPurchaseDay(today,-1),[day,setDay]=useState([today,yesterday].includes(back.day)?back.day:'')
+  const soldOn=r=>Number.isFinite(Date.parse(r.date))?purchaseDay(r.date):''
   const selection=useShopSelection(back.keys)
-  useEffect(()=>{Object.assign(kept,{at:Date.now(),account,search,sort,page,keys:selection.keys})},[account,search,sort,page,selection.keys])
+  useEffect(()=>{Object.assign(kept,{at:Date.now(),account,search,sort,page,day,keys:selection.keys})},[account,search,sort,page,day,selection.keys])
   const update=setter=>value=>{setter(value);setPage(0);selection.clear()}
   // Commande sans lignes : l'annonce retrouvée (r.article) sert à l'affichage et à la recherche, jamais aux quantités.
   const shown=r=>r.lines.length?r.lines:[r.article||{title:r.title}]
-  const match=board.sales.filter(r=>(!account||account===r.account)&&textMatch(r.article?{...r,lines:shown(r)}:r,search))
+  const found=board.sales.filter(r=>(!account||account===r.account)&&textMatch(r.article?{...r,lines:shown(r)}:r,search))
+  const onDay=value=>found.filter(r=>saleBucket(r)==='dispatch'&&soldOn(r)===value).length
+  const match=day?found.filter(r=>soldOn(r)===day):found
   const counts={all:match.filter(r=>saleBucket(r)!=='closed').length}
   for(const r of match){const stage=saleBucket(r);counts[stage]=(counts[stage]||0)+1}
   const rows=sortSales(match.filter(r=>tab==='all'?saleBucket(r)!=='closed':saleBucket(r)===tab),sort)
@@ -56,7 +62,10 @@ function SalesGrid({board,params,refresh}){
   }
   return <><ShopFilters search={search} setSearch={update(setSearch)} hint="Titre, SKU, compte ou n° de commande" account={account} setAccount={update(setAccount)} accounts={accounts}
       sort={sort} setSort={value=>{setSort(value);setPage(0)}} options={[[ 'recent','Ventes récentes'],['due','Échéance la plus proche'],['amount','Montant décroissant']]}/>
-    <p className="text-sm text-slate-600">{counts.dispatch||0} vente{(counts.dispatch||0)>1?'s':''} à envoyer</p>
+    <div className="shop-chips" role="group" aria-label="Jour de vente">{[['','Toutes les ventes',found.filter(r=>saleBucket(r)==='dispatch').length],[today,'Vendues aujourd’hui',onDay(today)],[yesterday,'Vendues hier',onDay(yesterday)]].map(([value,label,count])=>
+      <button type="button" key={value} className="shop-button" aria-pressed={day===value} onClick={()=>update(setDay)(value)}>{label} · {count}</button>)}
+      <a className="shop-link" href={'#ventes/panier'+(day?'?jour='+day+'&seul=1':'')}>Voir {day?'ce jour':'le reste à commander'} dans le panier SHEIN</a></div>
+    <p className="text-sm text-slate-600">{counts.dispatch||0} vente{(counts.dispatch||0)>1?'s':''} à envoyer{day?(day===today?' vendue':' vendue')+((counts.dispatch||0)>1?'s':'')+(day===today?' aujourd’hui':' hier'):''}</p>
     <SelectionBar count={picked.length} totalVisible={rows.length} noun="commandes" selection={selection} pageKeys={displayed.map(key)}>
       {eligible.length>0&&<button className="shop-link" onClick={()=>selection.togglePage(eligible)}>{eligible.every(k=>selection.keys.has(k))?'Décocher':'Cocher'} les bordereaux à imprimer ({eligible.length})</button>}
       <button className="shop-button" disabled={!picked.length} onClick={printSheets}>Fiches articles</button>
@@ -90,6 +99,6 @@ export default function SalesDesk({params}){
     {board?.salesCheckedAt&&<p className="text-xs text-slate-600">Dernière vérification des ventes et annulations sur Scalency · {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</p>}
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {!board&&!error&&<p role="status" className="shop-empty">Chargement des ventes…</p>}
-    {board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params}/>:<SalesGrid board={board} params={params} refresh={refresh}/>)}
+    {board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params} checkedAt={board.salesCheckedAt} refresh={refresh} busy={busy}/>:<SalesGrid board={board} params={params} refresh={refresh}/>)}
   </main>
 }

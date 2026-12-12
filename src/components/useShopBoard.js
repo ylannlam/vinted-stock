@@ -1,59 +1,85 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {query} from '../lib/scalency'
-import {readViewCache,viewCacheEpoch,writeViewCache} from '../lib/viewCache'
+import {lastWriteAt,readViewCache,viewCacheEpoch,writeViewCache} from '../lib/viewCache'
 
 const sources=['ventes','annulations','articles','retraits','publications','references']
+// Le tableau complet coûte une vingtaine de lectures en base : il n’est relu que si la synchronisation a vu
+// un changement, si un autre poste vient de synchroniser, ou au plus tard toutes les 10 minutes.
+let boardReadAt=0,readAsked=0,readShown=0
 export default function useShopBoard(salesOnly=false){
-  const interval=salesOnly?60000:180000
+  const interval=salesOnly?120000:180000
   const [board,setBoard]=useState(()=>readViewCache(query,'shop-board')||null),[busy,setBusy]=useState(false),[error,setError]=useState('')
-  const generation=useRef(0),working=useRef(false)
+  const generation=useRef(0),working=useRef(false),latest=useRef(board),again=useRef(false),self=useRef(null),mounted=useRef(false)
+  latest.current=board
   const refresh=useCallback(async(force=false)=>{
-    if(working.current)return
-    // Retour sur l'onglet ou sur l'écran dans la minute : le tableau en mémoire est encore frais, aucune relecture.
-    if(!force){
-      const cached=readViewCache(query,'shop-board'),age=cached?Date.now()-Date.parse(salesOnly?cached.salesCheckedAt:cached.checkedAt):NaN
-      if(age>=0&&age<interval){setBoard(old=>old||cached);return}
+    // « Actualiser » ou une impression terminée pendant un passage : la demande est rejouée à la fin, jamais perdue.
+    if(!mounted.current)return
+    if(working.current){if(force)again.current=true;return}
+    const stampOf=value=>Date.parse(salesOnly?value?.salesCheckedAt:value?.checkedAt)
+    // Le cache de page expire après une minute : le tableau affiché sert alors de base.
+    const cached=readViewCache(query,'shop-board')||latest.current||undefined
+    // Retour sur l'onglet ou sur l'écran pendant que le tableau en mémoire est encore frais : aucune relecture.
+    // Une écriture faite ici depuis la dernière lecture (SKU, emballage…) : le tableau est relu, comme sur « Actualiser ».
+    const dirty=lastWriteAt()>boardReadAt
+    if(!force&&!dirty){
+      const age=cached?Date.now()-stampOf(cached):NaN
+      if(age>=0&&age<interval){setBoard(cached);return}
     }
     working.current=true
     const ticket=generation.current,epoch=viewCacheEpoch(),live=()=>generation.current===ticket&&epoch===viewCacheEpoch()
-    let loaded=false
+    let loaded=false,imported=false,fresh=false
     setBusy(true);setError('')
-    const read=async()=>{const value=await query('shop-board');if(live()){writeViewCache(query,'shop-board',value,epoch);setBoard(value);loaded=true}return value}
+    // Une réponse plus ancienne qu’un tableau déjà affiché (relecture après une action) est écartée.
+    const read=async()=>{const asked=Date.now(),turn=++readAsked,value=await query('shop-board');if(live()&&turn>readShown){readShown=turn;writeViewCache(query,'shop-board',value,epoch);setBoard(value);loaded=true;fresh=true;boardReadAt=Math.max(boardReadAt,asked)}return value}
     try{
-      const current=await read()
-      if(!live())return
-      const age=Date.now()-Date.parse(salesOnly?current.salesCheckedAt:current.checkedAt)
-      if(!force&&age>=0&&age<interval)return
-      let refreshed=false
+      let current=cached
+      if(current)setBoard(old=>old||current)
+      else{
+        current=await read()
+        if(!live())return
+        const age=Date.now()-stampOf(current)
+        if(!force&&!dirty&&age>=0&&age<interval)return
+      }
+      // Le tableau déjà affiché sert de base : il est relu une fois par passage, à la fin (avant : trois lectures par passage).
+      // Si les ventes ont changé, elles sont montrées sans attendre la lecture des références.
+      let changed=false
       for(const source of salesOnly?['ventes','annulations','references']:sources){
         let cursor=''
         const seen=new Set()
         do{
           const page=await query('shop-refresh',{source,cursor,force:force?'1':'0'})
           if(!live())return
-          if(!page.skipped)refreshed=true
+          if(page.summary?.changed>0||page.summary?.added>0)changed=true
+          if(!page.skipped)imported=true
           cursor=page.next
           if(cursor&&seen.has(cursor))throw Error('Page de synchronisation répétée.')
-          if(source==='annulations'&&!cursor&&refreshed){await read();refreshed=false}
+          if(source==='annulations'&&!cursor&&changed){await read();changed=false}
           seen.add(cursor)
         }while(cursor)
       }
-      if(refreshed)await read()
-    }catch(e){if(live())setError((loaded?'Dernières données disponibles. ':'')+(e.message||'Lecture interrompue.'))}
-    finally{if(generation.current===ticket){working.current=false;setBusy(false)}}
+      // Toujours une lecture par passage : un autre poste a pu emballer, imprimer ou saisir un SKU sans que Scalency change.
+      if(changed||!fresh||imported)await read()
+    }catch(e){
+      // Une partie des ventes a été importée avant l’erreur : on l’affiche quand même.
+      if(live()&&imported)await read().catch(()=>{})
+      if(live())setError((loaded||cached?'Dernières données disponibles. ':'')+(e.message||'Lecture interrompue.'))
+    }
+    finally{if(generation.current===ticket){working.current=false;setBusy(false);if(again.current){again.current=false;self.current?.(true)}}}
   },[salesOnly,interval])
+  self.current=refresh
   const reread=useCallback(async()=>{
-    const ticket=generation.current,epoch=viewCacheEpoch(),next=await query('shop-board')
-    if(generation.current===ticket&&epoch===viewCacheEpoch()){writeViewCache(query,'shop-board',next,epoch);setBoard(next)}
+    const ticket=generation.current,epoch=viewCacheEpoch(),asked=Date.now(),turn=++readAsked,next=await query('shop-board')
+    if(generation.current===ticket&&epoch===viewCacheEpoch()&&turn>readShown){readShown=turn;writeViewCache(query,'shop-board',next,epoch);setBoard(next);boardReadAt=Math.max(boardReadAt,asked)}
   },[])
   useEffect(()=>{
     generation.current++
+    mounted.current=true
     refresh()
     const tick=()=>{if(document.visibilityState==='visible')refresh()}
     const timer=setInterval(tick,interval)
     window.addEventListener('focus',tick)
     document.addEventListener('visibilitychange',tick)
-    return ()=>{generation.current++;working.current=false;window.removeEventListener('focus',tick);clearInterval(timer);document.removeEventListener('visibilitychange',tick)}
+    return ()=>{generation.current++;mounted.current=false;working.current=false;again.current=false;window.removeEventListener('focus',tick);clearInterval(timer);document.removeEventListener('visibilitychange',tick)}
   },[refresh,interval])
   return {board,busy,error,refresh,reread}
 }

@@ -1,6 +1,6 @@
 import {privateGeminiAvailable,refreshPrivateGeminiTitle,writePrivateGemini} from './listing-gemini-free.js'
 import {saveOrderPage} from './scalency-order-store.js'
-import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
+import {orderClosure,closedLine} from '../src/lib/scalencyOrderStatus.js'
 import {sizeFromLabel} from '../src/lib/soldSize.js'
 import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
 import {readAccountHealth,requireWorkspaceAccount,confirmAccountWorks} from './scalency-account-health.js'
@@ -26,7 +26,7 @@ import {acceptPublicationLot,publicationLots,resumeFailedEntry,retryLotEntry,rev
 import {catalogProduct,connectedRecords,draftSource} from './scalency-relations.js'
 import {skuFeed,skuReferences,linkSku} from './scalency-sku.js'
 import {parisDay,validDay} from '../src/lib/publications.js'
-import {localPackPrefix,readShopBoard} from './shop-board.js'
+import {localPackPrefix,readShopBoard,readSalesToSend} from './shop-board.js'
 import {refreshShopPage,saveListingSku} from './shop-refresh.js'
 import {salesStart,restrictOrderPage} from '../src/lib/shopPeriod.js'
 const fail=(message,status)=>{throw new ScalencyError(message,status)}
@@ -313,10 +313,13 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(collections.includes(action))return res.json(await list(db,action,q))
     if(action==='home'){
       const groups=role==='admin'?['orders','items','jobs','accounts']:['orders','items']
-      const [pages,sync]=await Promise.all([
+      const [pages,sync,toSend]=await Promise.all([
         Promise.all(groups.map(k=>collectionPage(db,k,{filter:({orders:'prepare',items:'withdraw',jobs:'failed'})[k]},5))),
-        db.from('scalency_sync').select('*').in('kind',groups)
+        db.from('scalency_sync').select('*').in('kind',groups),
+        // Même nombre que l'écran Ventes ; en cas d'échec, l'ancien décompte reste affiché.
+        readSalesToSend(db).catch(()=>null)
       ])
+      if(toSend!=null)pages[0].total=toSend
       const stamps=new Map(checked(sync).map(row=>[row.kind,row]))
       return res.json({connected:!!process.env.SCALENCY_API_KEY,groups:Object.fromEntries(groups.map((k,i)=>[k,{total:pages[i].total,rows:pages[i].rows,sync:stamps.get(k)||null}]))})
     }
@@ -413,7 +416,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     const id=remoteId(b.id), order=await remote('orders/'+id)
     if(orderClosure(order))fail('Cette vente est annulée ou en incident. Actualise les ventes.',409)
     // Printing the label from Ventes is the confirmation: the sale is packed without the per-item check.
-    if(!order.packed_at&&!b.label&&(!Array.isArray(order.items)||!order.items.length||!order.items.every(i=>b.checks?.[i.id]==='visual')))fail('Vérifie chaque pièce avant de confirmer.')
+    if(!order.packed_at&&!b.label&&(!Array.isArray(order.items)||!order.items.length||!order.items.every(i=>closedLine(i)||b.checks?.[i.id]==='visual')))fail('Vérifie chaque pièce avant de confirmer.')
     let local=false
     if(!order.packed_at){
       try{await remote('orders/'+id+'/pack',{method:'POST',body:{checks:Object.fromEntries((order.items||[]).map(i=>[i.id,'visual']))}})}

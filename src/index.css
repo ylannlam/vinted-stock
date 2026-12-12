@@ -33,3 +33,17 @@
 body {
   -webkit-font-smoothing: antialiased;
 }
+
+/* Confort tactile (téléphone, tablette). Rien ne change à la souris. */
+@media (pointer: coarse) {
+  /* iOS agrandit toute la page dès qu'un champ affiche un texte de moins de 16 px. */
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=color]), select, textarea { font-size: 16px; }
+  input[type=checkbox], input[type=radio] { min-width: 22px; min-height: 22px; }
+  button, a, summary, select, label { touch-action: manipulation; }
+  /* Petites icônes (corbeille, crayon, lien, copie) : la zone de toucher dépasse de 7 px autour du dessin. */
+  button.w-6.h-6:not(.absolute):not(.fixed), a.w-5.h-5:not(.absolute):not(.fixed), button.w-5.h-5:not(.absolute):not(.fixed) { position: relative; }
+  button.w-6.h-6::after, a.w-5.h-5::after, button.w-5.h-5::after { content: ''; position: absolute; inset: -7px; }
+  .shop-copy, .article-details-link { min-height: 34px; }
+  .shop-link, .bs-link { padding-block: 6px; }
+  summary { padding-block: 4px; }
+}

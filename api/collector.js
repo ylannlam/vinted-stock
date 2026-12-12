@@ -15,12 +15,13 @@ export const config={maxDuration:30}
 const check=error=>{if(error)throw error}
 let retryManualClaimAt=0
 let priceSweep=null,nextPriceSweep=0
+const robotNotes=new Map()
 async function maintainPriceQueue(db){
   if(Date.now()<nextPriceSweep)return
   if(!priceSweep){
     priceSweep=queueDuePriceChecks(db).catch(error=>{
       console.warn('Vérification périodique SHEIN à reprendre au prochain passage.',error.code||'database')
-    }).finally(()=>{nextPriceSweep=Date.now()+60000;priceSweep=null})
+    }).finally(()=>{nextPriceSweep=Date.now()+300000;priceSweep=null})
   }
   await priceSweep
 }
@@ -93,7 +94,12 @@ async function handler(req,res) {
             .eq('id',body.job_id).eq('collector_id',device.id).eq('lease',body.lease).eq('status','running').gt('lease_expires_at',new Date().toISOString()).select('id').maybeSingle()
           check(r.error);if(!r.data)throw new AppError('Cette récupération a expiré.',409)
         }
-        if(typeof body.version==='string')await noteRobot(db,device,{version:shortText(body.version,20),seen_at:new Date().toISOString()}).catch(()=>{})
+        // The robot's version and last contact are for display: one write every 5 minutes is enough (2 requests saved per heartbeat).
+        const noted=robotNotes.get(device.id)
+        if(typeof body.version==='string'&&(noted?.version!==body.version||Date.now()-noted.at>300000)){
+          await noteRobot(db,device,{version:shortText(body.version,20),seen_at:new Date().toISOString()})
+            .then(()=>robotNotes.set(device.id,{version:body.version,at:Date.now()})).catch(()=>{})
+        }
         return res.json({enabled:device.enabled})
       }
       if(!isId(body.job_id)||!isId(body.lease))throw new AppError('Récupération invalide.')

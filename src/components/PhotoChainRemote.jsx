@@ -8,9 +8,11 @@ const ago=at=>{if(!at)return '';const m=Math.round((Date.now()-Date.parse(at))/6
 export default function PhotoChainRemote(){
   const [info,setInfo]=useState(null),[sent,setSent]=useState(''),[error,setError]=useState('')
   useEffect(()=>{
-    let current=true,timer
-    const load=()=>catalogRequest('GET',undefined,'?view=photo-chain').then(r=>{if(current){setInfo(r);setError('')}})
-      .catch(e=>{if(current)setError(e.message)}).finally(()=>{if(current)timer=setTimeout(tick,30000)})
+    let current=true,timer,reading=false
+    // One reading at a time: coming back to the page during a reading must not start a second chain of timers.
+    const load=()=>{if(reading)return;reading=true;clearTimeout(timer)
+      catalogRequest('GET',undefined,'?view=photo-chain').then(r=>{if(current){setInfo(r);setError('')}})
+      .catch(e=>{if(current)setError(e.message)}).finally(()=>{reading=false;if(current)timer=setTimeout(tick,30000)})}
     // Hidden page: no reading until it is shown again.
     const tick=()=>{if(document.visibilityState==='visible')load();else timer=setTimeout(tick,30000)}
     const shown=()=>{if(document.visibilityState==='visible'){clearTimeout(timer);load()}}
