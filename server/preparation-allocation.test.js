@@ -249,6 +249,14 @@ test('la répartition respecte la catégorie, la sélection, l’ordre, les règ
  assert.equal(allocationScope(null),null);assert.equal(allocationScope({order:'oldest'}),null)
  assert.deepEqual(allocationScope({category:'robe',order:'sold'}),{category:'robe',order:'sold'})
  assert.throws(()=>allocationScope({category:'chaussure'}),/Catégorie/)
+ // Several categories at once: the list is deduplicated and sorted, a single one stays a text.
+ assert.deepEqual(ids(allocationPool(products,[],'L',noPriceFilters,{scope:{category:['top','jupe'],order:'oldest'}})),['SZ5','SZ6'])
+ assert.deepEqual(ids(allocationPool(products.slice(2),[],'L',noPriceFilters,{scope:{category:['robe','top'],order:'oldest'}})),['SZ3','SZ4','SZ5','SZ6'])
+ assert.deepEqual(allocationScope({category:['top','robe','top'],order:'sold'}),{category:['robe','top'],order:'sold'})
+ assert.deepEqual(allocationScope({category:['robe']}),{category:'robe',order:'oldest'})
+ assert.equal(allocationScope({category:[]}),null)
+ assert.throws(()=>allocationScope({category:['robe','chaussure']}),/Catégorie/)
+ assert.throws(()=>allocationScope({category:[{}]}),/Catégorie/)
  assert.throws(()=>allocationScope({product_ids:['x']}),/Sélection/)
 })
 
@@ -307,6 +315,7 @@ test('changer la catégorie fixe ne transforme pas un clic rejoué en autre dema
  assert.equal(allocationIntent(before),allocationIntent(after))
  // Older orders without "asked" are still compared on their scope.
  assert.notEqual(allocationIntent({size:'L',scope:{category:'robe'}}),allocationIntent({size:'L',scope:{category:'top'}}))
+ assert.notEqual(allocationIntent({size:'L',scope:{category:['robe','top']}}),allocationIntent({size:'L',scope:{category:'robe'}}))
  const {saveAccountCategory}=await import('./preparation-allocation.js')
  await assert.rejects(saveAccountCategory({},{account:'a'}),/Choisis une catégorie/)
 })

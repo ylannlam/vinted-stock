@@ -131,8 +131,11 @@ export function accountScope(scope,category){
 export function allocationScope(raw){
   if(raw==null)return null
   if(typeof raw!=='object'||Array.isArray(raw))throw new AppError('Sélection de répartition invalide.')
-  const category=raw.category?String(raw.category):null,order=raw.order||'oldest'
-  if(category&&!CATEGORIES.some(([id])=>id===category))throw new AppError('Catégorie inconnue.')
+  // One category (text) or several (list). A list is deduplicated and sorted; a single one stays a text, as before.
+  const given=raw.category==null||raw.category===''?[]:Array.isArray(raw.category)?raw.category:[String(raw.category)]
+  if(given.length>50||!given.every(c=>typeof c==='string'&&CATEGORIES.some(([id])=>id===c)))throw new AppError('Catégorie inconnue.')
+  const list=[...new Set(given)].sort()
+  const category=list.length>1?list:list[0]||null,order=raw.order||'oldest'
   if(!allocationOrders.includes(order))throw new AppError('Ordre de répartition inconnu.')
   const ids=raw.product_ids==null?null:raw.product_ids
   if(ids&&(!Array.isArray(ids)||!ids.length||ids.length>500||!ids.every(isId)))throw new AppError('Sélection d’articles invalide (1 à 500).')
@@ -160,6 +163,7 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   const usedSkus=new Set(blocking.map(p=>normalize(p.sku)).filter(Boolean))
   // The scope decides what is examined (and explained); the plan only narrows what is finally given.
   const wanted=scope?.product_ids?new Set(scope.product_ids):null
+  const categories=scope?.category?[].concat(scope.category):null
   const pool=[],skipped={},reasons={},recheck=[]
   function skip(reason,p,detail){
     skipped[reason]=(skipped[reason]||0)+1
@@ -169,7 +173,7 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   // Resold dresses are examined first, so a twin sharing their SKU never takes their place.
   for(const p of resold.size||resoldSkus.size?[...products].sort((x,y)=>isResold(y)-isResold(x)):products){
     if(wanted&&!wanted.has(p.id))continue
-    if(scope?.category&&productCategory(p)!==scope.category)continue
+    if(categories&&!categories.includes(productCategory(p)))continue
     const sku=normalize(p.supplier_sku)
     if(!sku){skip('identity',p);continue}
     if(usedProducts.has(p.id)||usedSkus.has(sku)){skip('already',p);continue}

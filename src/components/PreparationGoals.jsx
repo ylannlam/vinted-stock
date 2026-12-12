@@ -9,13 +9,38 @@ export const preparationLink=(account,lot)=>'#alicia/preparations'+(account?'?'+
 const dayLabel=day=>new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Paris'}).format(new Date(day+'T12:00:00Z'))
 const orders=[['oldest','Les plus anciennes d’abord'],['newest','Les plus récentes d’abord'],['sold','Déjà vendues d’abord'],['performance','Les plus vues et vendues d’abord']]
 const plural=(n,one,many=one+'s')=>n+' '+(n>1?many:one)
+const categoryLabel=id=>CATEGORIES.find(([c])=>c===id)?.[1]||id
+
+// Plusieurs catégories à la fois : une liste de cases à cocher qui s’ouvre comme une liste déroulante.
+function CategoryPicker({value,onChange}){
+  const box=useRef(null)
+  useEffect(()=>{
+    const outside=e=>{if(box.current?.open&&!box.current.contains(e.target))box.current.open=false}
+    document.addEventListener('pointerdown',outside)
+    return ()=>document.removeEventListener('pointerdown',outside)
+  },[])
+  // La liste se ferme dès que le clavier en sort (Tab) ; Échap la ferme et rend la main au bouton.
+  const left=e=>{if(box.current?.open&&e.relatedTarget&&!box.current.contains(e.relatedTarget))box.current.open=false}
+  const escape=e=>{if(e.key==='Escape'&&box.current?.open){e.stopPropagation();box.current.open=false;box.current.querySelector('summary')?.focus()}}
+  // Kept in the order of the list, whatever the order of the clicks.
+  const toggle=id=>onChange(CATEGORIES.map(([c])=>c).filter(c=>c===id?!value.includes(id):value.includes(c)))
+  const shown=!value.length?'Toutes':value.length<=2?value.map(categoryLabel).join(', '):value.length+' catégories'
+  return <div className="sh-multi-field"><span id="sh-day-categories">Catégories pour cette répartition</span>
+    <details ref={box} className="sh-multi" onBlur={left} onKeyDown={escape}><summary aria-labelledby="sh-day-categories sh-day-categories-value"><span id="sh-day-categories-value">{shown}</span></summary>
+      <div className="sh-multi-list" role="group" aria-labelledby="sh-day-categories">
+        <label><input type="checkbox" checked={!value.length} onChange={()=>onChange([])}/> Toutes</label>
+        {CATEGORIES.map(([id,name])=><label key={id}><input type="checkbox" checked={value.includes(id)} onChange={()=>toggle(id)}/> {name}</label>)}
+      </div></details></div>
+}
 
 export default function PreparationGoals({selection=[],onClearSelection}){
   const [plan,setPlan]=useState(null),[sizes,setSizes]=useState({}),[quantities,setQuantities]=useState({}),[editing,setEditing]=useState({})
   const [results,setResults]=useState({}),[errors,setErrors]=useState({})
   // The category and order of the last distribution are kept from one visit to the next.
   const [savedCategory,setCategory]=usePersistedState('distribution-category',''),[savedOrder,setOrder]=usePersistedState('distribution-order','performance')
-  const category=CATEGORIES.some(([id])=>id===savedCategory)?savedCategory:'',order=orders.some(([id])=>id===savedOrder)?savedOrder:'oldest'
+  // Saved before as one text ('robe'), now as a list: both are read.
+  const picked=[].concat(savedCategory||[]),categories=CATEGORIES.map(([id])=>id).filter(id=>picked.includes(id))
+  const order=orders.some(([id])=>id===savedOrder)?savedOrder:'oldest'
   const [useSelection,setUseSelection]=useState(true)
   const [savingCategory,setSavingCategory]=useState('')
   const [error,setError]=useState(''),[refreshing,setRefreshing]=useState(false),[active,setActive]=useState('')
@@ -58,7 +83,7 @@ export default function PreparationGoals({selection=[],onClearSelection}){
   const withoutSize=accounts.filter(a=>a.needed>0&&!sizeOf(a)).length,full=accounts.filter(a=>!a.needed).length
   const scoped=useSelection&&selection.length>0
   const scope=()=>{
-    const value={order,...(category?{category}:{}),...(scoped?{product_ids:selection}:{})}
+    const value={order,...(categories.length?{category:categories.length>1?categories:categories[0]}:{}),...(scoped?{product_ids:selection}:{})}
     return value.order==='oldest'&&!value.category&&!value.product_ids?undefined:value
   }
   const payload=rows=>rows.map(row=>{
@@ -104,7 +129,6 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     }
   }
   const login=id=>accounts.find(a=>a.account===id)?.login||id
-  const categoryLabel=id=>CATEGORIES.find(([c])=>c===id)?.[1]||id
   // Saved on the account at once and kept from one day to the next ("only dresses on this account").
   async function saveCategory(a,value){
     if(savingCategory)return
@@ -127,7 +151,7 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     <div className="sh-day-scope" role="group" aria-label="Articles à répartir" style={{display:'flex',flexWrap:'wrap',gap:'.5rem 1rem',alignItems:'center',marginBottom:'.75rem',fontSize:'.86rem'}}>
       {selection.length>0&&<label><input type="checkbox" checked={useSelection} onChange={e=>setUseSelection(e.target.checked)}/> Seulement ma sélection du catalogue ({plural(selection.length,'article')})
         {onClearSelection&&<> · <button type="button" style={{textDecoration:'underline'}} onClick={onClearSelection}>Vider la sélection</button></>}</label>}
-      <label>Catégorie pour cette répartition <select value={category} onChange={e=>setCategory(e.target.value)}><option value="">Toutes</option>{CATEGORIES.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+      <CategoryPicker value={categories} onChange={setCategory}/>
       <label>Ordre <select value={order} onChange={e=>setOrder(e.target.value)}>{orders.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
     </div>
     {plan&&withoutSize>0&&<p role="alert" style={{color:'#b91c1c',fontWeight:600,border:'1px solid #fca5a5',background:'#fef2f2',borderRadius:8,padding:'.5rem .7rem',marginBottom:'.6rem'}}>⚠ {plural(withoutSize,'compte n’a','comptes n’ont')} pas de taille et ne {withoutSize>1?'recevront':'recevra'} rien : {accounts.filter(a=>a.needed>0&&!sizeOf(a)).map(a=>a.login).join(', ')}. Indique la taille dans la colonne « Taille ».</p>}
@@ -154,7 +178,7 @@ export default function PreparationGoals({selection=[],onClearSelection}){
           <td><select aria-label={'Catégorie fixe pour '+a.login} value={a.category||''} disabled={!!active||!!savingCategory} onChange={e=>saveCategory(a,e.target.value)}>
             <option value="">Toutes</option>{CATEGORIES.map(([id,label])=><option key={id} value={id}>{label+' uniquement'}</option>)}</select>
             {savingCategory===a.account&&<small role="status">Enregistrement…</small>}
-            {a.category&&category&&category!==a.category&&<small>Prioritaire sur « {categoryLabel(category)} »</small>}</td>
+            {a.category&&categories.length>0&&!(categories.length===1&&categories[0]===a.category)&&<small>Prioritaire sur « {categories.map(categoryLabel).join(', ')} »</small>}</td>
           <td>{a.needed>0?<><input type="number" aria-label={'Nombre d’articles pour '+a.login} min={1} max={Math.min(a.needed,250)} value={quantities[a.account]??Math.min(a.needed,250)} disabled={!!active}
             onChange={e=>setQuantities(old=>({...old,[a.account]:e.target.value}))}/><small>sur {a.needed}</small></>:<strong className="sh-amount sh-zero">0</strong>}</td>
           <td><div className="sh-day-actions">{a.needed>0&&<button type="button" disabled={!!active||!!savingCategory||!fresh||!actionable(a)} onClick={()=>distribute([a])} aria-label={'Répartir pour '+a.login}>{active===a.account?'En cours…':'Répartir'}</button>}
