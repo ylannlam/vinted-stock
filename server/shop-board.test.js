@@ -278,3 +278,17 @@ test('l’accueil ne compte pas une vente dont la ligne répétée est d’abord
   const o={id:'1',account:'a',order_date:'2026-12-10T10:00:00Z',normalized_status:'label_sent',state:'to_order',items:[{id:'l',state:'cancelled'},{id:'l',state:'ready'}]}
   assert.equal(countSalesToSend([],[o]),0)
 })
+
+test('une référence déjà connue avec le même SKU est retrouvée et n’est pas réécrite',async()=>{
+  const key='dressing-ref:'+JSON.stringify(['listing','a','123'])
+  let asked
+  const db={from:()=>({
+    select:()=>({in:(_column,keys)=>{asked=keys;return {data:[{id:key,value:{type:'listing',id:'123',account:'a',sku:'REF',updatedAt:before}}]}}}),
+    update:()=>assert.fail('Un SKU inchangé ne doit rien écrire'),
+    upsert:row=>{assert.equal(row.id,'dressing-read-v1:references');return {error:null}}
+  })}
+  const page=await refreshShopPage(db,'references','',true,async()=>({has_more:false,data:[{vinted_id:'123',account_id:'a',sku:'REF',updated_at:recent}]}))
+  assert.deepEqual(page.summary,{changed:0})
+  // Les guillemets de l’identifiant sont protégés, sinon le filtre ne retrouve aucune ligne en base.
+  assert.deepEqual(asked,['dressing-ref:[\\"listing\\",\\"a\\",\\"123\\"]'])
+})

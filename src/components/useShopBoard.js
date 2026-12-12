@@ -40,8 +40,8 @@ export default function useShopBoard(salesOnly=false){
         const age=Date.now()-stampOf(current)
         if(!force&&!dirty&&age>=0&&age<interval)return
       }
-      // Le tableau déjà affiché sert de base : il est relu une fois par passage, à la fin (avant : trois lectures par passage).
-      // Si les ventes ont changé, elles sont montrées sans attendre la lecture des références.
+      // Le tableau déjà affiché sert de base : il est relu une fois par passage, dès que ventes et annulations sont lues
+      // (les références sont longues à lire), puis une seconde fois seulement si la suite a changé quelque chose.
       let changed=false
       for(const source of salesOnly?['ventes','annulations','references']:sources){
         let cursor=''
@@ -49,16 +49,17 @@ export default function useShopBoard(salesOnly=false){
         do{
           const page=await query('shop-refresh',{source,cursor,force:force?'1':'0'})
           if(!live())return
-          if(page.summary?.changed>0||page.summary?.added>0)changed=true
+          // Sans résumé (articles, retraits, publications), une page lue compte comme un changement.
+          if(!page.skipped&&(!page.summary||page.summary.changed>0||page.summary.added>0))changed=true
           if(!page.skipped)imported=true
           cursor=page.next
           if(cursor&&seen.has(cursor))throw Error('Page de synchronisation répétée.')
-          if(source==='annulations'&&!cursor&&changed){await read();changed=false}
+          // Lecture due à chaque passage : un autre poste a pu emballer, imprimer ou saisir un SKU sans que Scalency change.
+          if(source==='annulations'&&!cursor&&(imported||!fresh)){await read();changed=false}
           seen.add(cursor)
         }while(cursor)
       }
-      // Toujours une lecture par passage : un autre poste a pu emballer, imprimer ou saisir un SKU sans que Scalency change.
-      if(changed||!fresh||imported)await read()
+      if(changed||!fresh)await read()
     }catch(e){
       // Une partie des ventes a été importée avant l’erreur : on l’affiche quand même.
       if(live()&&imported)await read().catch(()=>{})

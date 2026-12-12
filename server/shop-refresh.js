@@ -22,7 +22,9 @@ export async function cacheItemRefs(db,items){
   let written=0
   for(let offset=0;offset<rows.length;offset+=40){
     const batch=rows.slice(offset,offset+40)
-    const previous=check(await db.from('scalency_settings').select('id,value').in('id',batch.map(row=>row.id)))
+    // These ids hold double quotes. The client only wraps a value in quotes: without the backslashes the filter matched
+    // nothing, every reference looked new and each one was rewritten, one request per listing at every reading.
+    const previous=check(await db.from('scalency_settings').select('id,value').in('id',batch.map(row=>row.id.replace(/[\\"]/g,'\\$&'))))
     const existing=new Map(previous.map(row=>[row.id,row.value]))
     const missing=batch.filter(row=>!existing.has(row.id))
     const inserted=new Set()
