@@ -251,7 +251,7 @@
       throw Error('Le navigateur ne peut pas conserver la copie du brouillon. Libère de la place dans les options de l’extension.')
     }
   }
-  function inspectStartingDraft(job, userEdited = false) {
+  function inspectStartingDraft(job, userEdited = false, saved = '') {
     const {edit, root} = composer()
     const input = promptText(textOf(edit)), expected = promptText(job.prompt)
     const sku = trackedSKU(expected), existingSKU = trackedSKU(input)
@@ -262,7 +262,11 @@
     const selectedFiles = [...root.querySelectorAll('input[type="file"]')].reduce((n, el) => n + (el.files?.length || 0), 0)
     const observed = count(Math.max(snapshot.count, selectedFiles))
     const details = {draftKind, present: !!input, match, observed, busy: snapshot.busy}
-    if (userEdited || (input && !match && !replaceableStockDraft(input, expected)) || observed || snapshot.busy) {
+    // A personal text left in ChatGPT's shared new-chat draft (12/12/2026: a lone « t ») was copied to the
+    // extension's saved drafts before the transfer: it may be replaced, otherwise every robe stops on it.
+    const savedCopy = !!saved && !!input && input === saved
+    if (savedCopy) details.draftKind = 'saved_custom'
+    if (userEdited || (input && !match && !savedCopy && !replaceableStockDraft(input, expected)) || observed || snapshot.busy) {
       diagnose('editor', 'blocked', {...details, reason: 'existing_draft'})
       if (observed || snapshot.busy) throw Error('Des pièces jointes sont déjà présentes ou en cours de chargement dans ce chat. Son contenu a été conservé.')
       throw Error('Ce chat contient un autre brouillon. Son texte a été conservé.')
@@ -340,6 +344,7 @@
   const recovery = 'Tu peux relancer cette robe depuis Stock Vinted.'
   function watchDraft(prompt) {
     const expected = promptText(prompt)
+    let saved = ''
     let writing = false, userEdited = false, writeReports = 0
     const savedDrafts = new Set()
     const listener = event => {
@@ -380,7 +385,8 @@
         }
         const ownedWrite = lastWritten?.edit === edit && lastWritten.text === actual
         if (actual && !ownedWrite) {
-          if (!replaceableStockDraft(actual, expected)) {
+          // saved: the short leftover already copied to the extension before this transfer.
+          if (!replaceableStockDraft(actual, expected) && !(saved && actual === saved)) {
             diagnose('prompt', 'blocked', {match: false, present: true, reason: 'prompt_changed'})
             throw Error('Le texte présent dans ChatGPT diffère du prompt. Vérifie le brouillon. ' + recovery)
           }
@@ -409,7 +415,8 @@
         await wait(100)
       }
     }
-    return {ensure, userEdited: () => userEdited, stop: () => {for (const type of events) document.removeEventListener(type, listener, true)}}
+    return {ensure, userEdited: () => userEdited, allow: text => { saved = text },
+      stop: () => {for (const type of events) document.removeEventListener(type, listener, true)}}
   }
 
   function sendButtons(root) {
@@ -508,9 +515,23 @@
     let touched = false, draft
     try {
       if (!['extra', 'high'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
-      let restored = false
+      let restored = false, saved = ''
+      // Observe genuine user edits from the start, before any leftover is copied.
+      draft = watchDraft(job.prompt)
+      // ChatGPT shares one new-chat draft between tabs: a stray keystroke there (« t ») stopped every robe in turn.
+      // A short single-line leftover, even restored late by the page, is copied to the extension (options page,
+      // saved drafts), then replaced. A longer personal text, or one typed during the transfer, still stops it.
+      async function adoptLeftover() {
+        const raw = textOf(composer().edit).replace(/[\u200b\ufeff]/g, '').replace(/\n$/, '')
+        const text = promptText(raw)
+        if (!text || text === saved || raw.length > 20 || raw.includes('\n') || trackedSKU(text) || isStockDraft(text) || draft.userEdited()) return
+        await preserveDraft(text)
+        if (draft.userEdited() || promptText(textOf(composer().edit)) !== text) return
+        saved = text
+        draft.allow(text)
+      }
       function admissible(initial = false) {
-        const checked = inspectStartingDraft(job, draft?.userEdited())
+        const checked = inspectStartingDraft(job, draft?.userEdited(), saved)
         if (initial) diagnose('editor', 'ok', checked.details)
         if (checked.details.match && !restored) {
           restored = true
@@ -518,10 +539,10 @@
         }
         return checked
       }
+      await adoptLeftover()
       admissible(true)
-      // Observe genuine user edits during the price check too. No text is written
+      // User edits are observed during the price check too. No text is written
       // until the price/identity check for this job and its background image succeeds.
-      draft = watchDraft(job.prompt)
       // Reading image zero makes Stock Vinted confirm the price for this size.
       // Do not change the mode, add a file or write the prompt before it succeeds.
       diagnose('price', 'start')
@@ -539,10 +560,13 @@
         throw error
       }
       raw = null
+      await adoptLeftover()
       admissible()
       await standardChat()
+      await adoptLeftover()
       const {edit} = admissible()
       await setEffort(job.mode, edit)
+      await adoptLeftover()
       const clean = admissible()
       const baseline = new Set(selectVisible(clean.root, 'img').map(imageURL))
       touched = true

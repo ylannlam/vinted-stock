@@ -708,6 +708,11 @@ test('reprend le prompt restauré du même SKU, protège les autres brouillons e
       assert.deepEqual(view.files,foreign?['/opaque-preview.png']:[])
       assert.ok(record.events.some(e=>e.step==='editor'&&e.outcome==='blocked'&&e.details.draftKind===kind&&e.details.observed===(foreign?1:0)))
     }
+    // 12/12/2026 : un « t » isolé dans le brouillon partagé de ChatGPT bloquait toutes les robes l’une après l’autre.
+    // Ce reste court est copié dans l’extension puis remplacé par le prompt.
+    const stray=await start(2,'t')
+    assert.equal(stray.record.state,'sent');assert.equal(stray.view.sends,1);assert.equal(stray.view.receipt.prompt.trim(),prompt(2))
+    assert.ok(stray.record.events.some(e=>e.step==='editor'&&e.outcome==='ok'&&e.details?.draftKind==='saved_custom'))
     const count=context.pages().length
     await page.reload()
     await page.getByRole('button',{name:'Autoriser un nouvel envoi'}).first().waitFor()
