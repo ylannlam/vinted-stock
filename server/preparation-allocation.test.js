@@ -307,6 +307,14 @@ test('une catégorie fixée sur un compte est gardée et l’emporte sur celle d
  const ids=p=>p.pool.map(x=>x.product.supplier_sku)
  assert.deepEqual(ids(allocationPool(products,[],'L',noPriceFilters,{scope:accountScope({category:'top'},'robe')})),['SZ1','SZ2'])
  await assert.rejects(saveAccountCategory({},{account:'a',category:'chaussure'}),/Catégorie inconnue/)
+ // Several categories fixed on one account: all of them are served, whatever the run asked.
+ const {categoryChoice}=await import('./preparation-allocation.js')
+ assert.deepEqual(categoryChoice(['top','robe','top']),['robe','top']);assert.equal(categoryChoice(['robe']),'robe');assert.equal(categoryChoice([]),null);assert.equal(categoryChoice(''),null)
+ assert.throws(()=>categoryChoice(['robe',{}]),/Catégorie inconnue/);assert.throws(()=>categoryChoice(7),/Catégorie inconnue/)
+ await assert.rejects(saveAccountCategory({},{account:'a',category:['robe','chaussure']}),/Catégorie inconnue/)
+ const mixed=[...products,{...makeProduct(5),category:'jupe'}]
+ assert.deepEqual(ids(allocationPool(mixed,[],'L',noPriceFilters,{scope:accountScope({category:'jupe'},['robe','top'])})),['SZ1','SZ2','SZ3','SZ4'])
+ assert.deepEqual(accountScope({category:['jupe','top'],order:'sold'},['pantalon','robe']),{category:['pantalon','robe'],order:'sold'})
 })
 
 test('changer la catégorie fixe ne transforme pas un clic rejoué en autre demande',async()=>{

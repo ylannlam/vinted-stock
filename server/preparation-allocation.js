@@ -108,7 +108,7 @@ export async function priorWork(db,account){
 }
 
 export const allocationOrders=['oldest','newest','sold','performance']
-// A category fixed on an account ("only dresses") is kept from one day to the next and wins over the category of the run.
+// The categories fixed on an account ("only dresses", or "dresses and trousers") are kept from one day to the next and win over those of the run.
 export const accountCategoryKey=account=>'listing-category:'+account
 export async function accountCategory(db,account){
   return check(await db.from('scalency_settings').select('value').eq('id',accountCategoryKey(account)).maybeSingle())?.value?.category||null
@@ -118,11 +118,18 @@ export async function saveAccountCategory(db,body){
   if(typeof account!=='string'||!account.trim()||account.length>150)throw new AppError('Compte invalide.')
   // Clearing the restriction must be explicit (null or ""): a missing field never removes it.
   if(category===undefined)throw new AppError('Choisis une catégorie, ou « Toutes ».')
-  if(category!=null&&category!==''&&!CATEGORIES.some(([id])=>id===category))throw new AppError('Catégorie inconnue.')
+  const choice=categoryChoice(category)
   await requireWorkspaceAccount(db,account)
-  if(category)check(await db.from('scalency_settings').upsert({id:accountCategoryKey(account),value:{category}},{onConflict:'id'}))
+  if(choice)check(await db.from('scalency_settings').upsert({id:accountCategoryKey(account),value:{category:choice}},{onConflict:'id'}))
   else check(await db.from('scalency_settings').delete().eq('id',accountCategoryKey(account)))
-  return {account,category:category||null}
+  return {account,category:choice}
+}
+// One category (text, as before) or several (deduplicated, sorted list); null when none.
+export function categoryChoice(raw){
+  const given=raw==null||raw===''?[]:Array.isArray(raw)?raw:[raw]
+  if(given.length>50||!given.every(c=>typeof c==='string'&&CATEGORIES.some(([id])=>id===c)))throw new AppError('Catégorie inconnue.')
+  const list=[...new Set(given)].sort()
+  return list.length>1?list:list[0]||null
 }
 export function accountScope(scope,category){
   if(!category)return scope
@@ -131,11 +138,7 @@ export function accountScope(scope,category){
 export function allocationScope(raw){
   if(raw==null)return null
   if(typeof raw!=='object'||Array.isArray(raw))throw new AppError('Sélection de répartition invalide.')
-  // One category (text) or several (list). A list is deduplicated and sorted; a single one stays a text, as before.
-  const given=raw.category==null||raw.category===''?[]:Array.isArray(raw.category)?raw.category:[String(raw.category)]
-  if(given.length>50||!given.every(c=>typeof c==='string'&&CATEGORIES.some(([id])=>id===c)))throw new AppError('Catégorie inconnue.')
-  const list=[...new Set(given)].sort()
-  const category=list.length>1?list:list[0]||null,order=raw.order||'oldest'
+  const category=categoryChoice(raw.category),order=raw.order||'oldest'
   if(!allocationOrders.includes(order))throw new AppError('Ordre de répartition inconnu.')
   const ids=raw.product_ids==null?null:raw.product_ids
   if(ids&&(!Array.isArray(ids)||!ids.length||ids.length>500||!ids.every(isId)))throw new AppError('Sélection d’articles invalide (1 à 500).')

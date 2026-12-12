@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useId,useRef,useState} from 'react'
 import {Shortage} from './SupplierRules'
 import {catalogRequest} from '../lib/api'
 import {parisDay} from '../lib/publications'
@@ -10,26 +10,47 @@ const dayLabel=day=>new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric
 const orders=[['oldest','Les plus anciennes d’abord'],['newest','Les plus récentes d’abord'],['sold','Déjà vendues d’abord'],['performance','Les plus vues et vendues d’abord']]
 const plural=(n,one,many=one+'s')=>n+' '+(n>1?many:one)
 const categoryLabel=id=>CATEGORIES.find(([c])=>c===id)?.[1]||id
+const categoryIds=CATEGORIES.map(([id])=>id)
+// One category was saved as a text, several as a list: both are read, in the order of the list.
+const pickedCategories=value=>{const own=[].concat(value||[]);return categoryIds.filter(id=>own.includes(id))}
+// Fixed categories being saved, per account. Kept outside the component: closing and reopening the panel must not start a second queue.
+const wantedCategories=new Map()
+const withWanted=data=>wantedCategories.size&&data?.accounts?{...data,accounts:data.accounts.map(a=>wantedCategories.has(a.account)?{...a,category:wantedCategories.get(a.account).category}:a)}:data
 
 // Plusieurs catégories à la fois : une liste de cases à cocher qui s’ouvre comme une liste déroulante.
-function CategoryPicker({value,onChange}){
-  const box=useRef(null)
+// La liste est posée par-dessus la page (position fixe), pour ne pas être coupée par le tableau des comptes qui défile.
+function CategoryPicker({value,onChange,label,name,disabled=false,small=false,only=false}){
+  const box=useRef(null),list=useRef(null),id=useId(),[place,setPlace]=useState(null)
   useEffect(()=>{
-    const outside=e=>{if(box.current?.open&&!box.current.contains(e.target))box.current.open=false}
-    document.addEventListener('pointerdown',outside)
-    return ()=>document.removeEventListener('pointerdown',outside)
+    const close=()=>{if(box.current?.open)box.current.open=false}
+    const outside=e=>{if(!box.current?.contains(e.target))close()}
+    // Faire défiler la page ou le tableau éloigne le bouton de sa liste : elle se ferme.
+    const moved=e=>{if(!list.current?.contains(e.target))close()}
+    document.addEventListener('pointerdown',outside);window.addEventListener('scroll',moved,true);window.addEventListener('resize',close)
+    return ()=>{document.removeEventListener('pointerdown',outside);window.removeEventListener('scroll',moved,true);window.removeEventListener('resize',close)}
   },[])
+  const position=()=>{
+    if(!box.current?.open)return setPlace(old=>old&&null)
+    // Sous le bouton ; au-dessus quand la place manque en bas.
+    const r=box.current.getBoundingClientRect(),below=window.innerHeight-r.bottom-12,above=r.top-12,up=below<240&&above>below
+    const next={left:Math.max(8,Math.min(r.left,window.innerWidth-190)),minWidth:r.width,maxHeight:Math.max(120,Math.min(576,up?above:below)),...(up?{bottom:window.innerHeight-r.top+4}:{top:r.bottom+4})}
+    setPlace(old=>old&&JSON.stringify(old)===JSON.stringify(next)?old:next)
+  }
+  // Après chaque affichage : une note qui apparaît sous le bouton le déplace, la liste le suit.
+  useEffect(position)
   // La liste se ferme dès que le clavier en sort (Tab) ; Échap la ferme et rend la main au bouton.
   const left=e=>{if(box.current?.open&&e.relatedTarget&&!box.current.contains(e.relatedTarget))box.current.open=false}
   const escape=e=>{if(e.key==='Escape'&&box.current?.open){e.stopPropagation();box.current.open=false;box.current.querySelector('summary')?.focus()}}
   // Kept in the order of the list, whatever the order of the clicks.
-  const toggle=id=>onChange(CATEGORIES.map(([c])=>c).filter(c=>c===id?!value.includes(id):value.includes(c)))
-  const shown=!value.length?'Toutes':value.length<=2?value.map(categoryLabel).join(', '):value.length+' catégories'
-  return <div className="sh-multi-field"><span id="sh-day-categories">Catégories pour cette répartition</span>
-    <details ref={box} className="sh-multi" onBlur={left} onKeyDown={escape}><summary aria-labelledby="sh-day-categories sh-day-categories-value"><span id="sh-day-categories-value">{shown}</span></summary>
-      <div className="sh-multi-list" role="group" aria-labelledby="sh-day-categories">
-        <label><input type="checkbox" checked={!value.length} onChange={()=>onChange([])}/> Toutes</label>
-        {CATEGORIES.map(([id,name])=><label key={id}><input type="checkbox" checked={value.includes(id)} onChange={()=>toggle(id)}/> {name}</label>)}
+  const toggle=c=>onChange(categoryIds.filter(x=>x===c?!value.includes(c):value.includes(x)))
+  const shown=!value.length?'Toutes':value.length===1&&only?categoryLabel(value[0])+' uniquement':value.length<=2?value.map(categoryLabel).join(', '):value.length+' catégories'
+  return <div className={'sh-multi-field'+(small?' sh-multi-small':'')}>{label&&<span id={id+'l'}>{label}</span>}
+    <details ref={box} className="sh-multi" onToggle={position} onBlur={left} onKeyDown={escape}>
+      <summary {...(label?{'aria-labelledby':id+'l '+id+'v'}:{'aria-label':name+' : '+(value.map(categoryLabel).join(', ')||'Toutes')})} aria-disabled={disabled||undefined}
+        title={value.length>1?value.map(categoryLabel).join(', '):undefined} onClick={e=>{if(disabled&&!box.current?.open)e.preventDefault()}}><span id={id+'v'}>{shown}</span></summary>
+      <div ref={list} className="sh-multi-list" role="group" aria-label={name||label} style={place||{visibility:'hidden'}}>
+        <label><input type="checkbox" checked={!value.length} disabled={disabled} onChange={()=>onChange([])}/> Toutes</label>
+        {CATEGORIES.map(([c,text])=><label key={c}><input type="checkbox" checked={value.includes(c)} disabled={disabled} onChange={()=>toggle(c)}/> {text}</label>)}
       </div></details></div>
 }
 
@@ -38,11 +59,11 @@ export default function PreparationGoals({selection=[],onClearSelection}){
   const [results,setResults]=useState({}),[errors,setErrors]=useState({})
   // The category and order of the last distribution are kept from one visit to the next.
   const [savedCategory,setCategory]=usePersistedState('distribution-category',''),[savedOrder,setOrder]=usePersistedState('distribution-order','performance')
-  // Saved before as one text ('robe'), now as a list: both are read.
-  const picked=[].concat(savedCategory||[]),categories=CATEGORIES.map(([id])=>id).filter(id=>picked.includes(id))
+  const categories=pickedCategories(savedCategory)
   const order=orders.some(([id])=>id===savedOrder)?savedOrder:'oldest'
   const [useSelection,setUseSelection]=useState(true)
-  const [savingCategory,setSavingCategory]=useState('')
+  const [savingCategory,setSavingCategory]=useState({})
+  const savingAny=Object.keys(savingCategory).length>0
   const [error,setError]=useState(''),[refreshing,setRefreshing]=useState(false),[active,setActive]=useState('')
   const running=useRef(false),revision=useRef(0),mounted=useRef(true)
   const refresh=useCallback(async()=>{
@@ -50,7 +71,8 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     setRefreshing(true)
     try{
       const data=await catalogRequest('GET',undefined,'?view=daily-goals')
-      if(mounted.current&&version===revision.current){setPlan(data);setError('')}
+      // A choice still being saved is not replaced by what the server had before it.
+      if(mounted.current&&version===revision.current){setPlan(withWanted(data));setError('')}
     }catch(e){if(mounted.current&&version===revision.current)setError(e.message)}
     finally{if(mounted.current&&version===revision.current)setRefreshing(false)}
   },[])
@@ -129,29 +151,42 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     }
   }
   const login=id=>accounts.find(a=>a.account===id)?.login||id
-  // Saved on the account at once and kept from one day to the next ("only dresses on this account").
-  async function saveCategory(a,value){
-    if(savingCategory)return
-    // A refresh already in flight would show the old category again.
+  // Saved on the account at once and kept from one day to the next ("only dresses and trousers on this account").
+  async function saveCategory(a,list){
+    const show=category=>setPlan(p=>p&&{...p,accounts:p.accounts.map(x=>x.account===a.account?{...x,category}:x)})
+    const choice={category:list.length>1?list:list[0]||null}
+    // A refresh already in flight would show the old categories again.
     revision.current++;setRefreshing(false)
-    setSavingCategory(a.account);setErrors(old=>({...old,[key(a)]:''}))
-    try{
-      const saved=await catalogRequest('POST',{action:'account-category',account:a.account,category:value||null})
-      if(!mounted.current)return
-      revision.current++;setRefreshing(false)
-      setPlan(p=>p&&{...p,accounts:p.accounts.map(x=>x.account===a.account?{...x,category:saved.category}:x)})
-    }catch(e){if(mounted.current)setErrors(old=>({...old,[key(a)]:e.message}))}
-    finally{if(mounted.current)setSavingCategory('')}
+    // Shown at once; several boxes ticked quickly are saved one request at a time, always with the latest choice.
+    show(choice.category);setErrors(old=>({...old,[key(a)]:''}))
+    const waiting=wantedCategories.has(a.account)
+    wantedCategories.set(a.account,choice)
+    if(waiting)return
+    setSavingCategory(old=>({...old,[a.account]:true}))
+    let kept=a.category||null,sent=null,failed=null
+    // A failed request does not drop a newer choice: the latest one is always tried.
+    while(wantedCategories.get(a.account)!==sent){
+      sent=wantedCategories.get(a.account)
+      try{kept=(await catalogRequest('POST',{action:'account-category',account:a.account,category:sent.category})).category;failed=null}
+      catch(e){failed=e}
+    }
+    wantedCategories.delete(a.account)
+    if(!mounted.current)return
+    // Back to what the server last kept; a planning read that came back meanwhile may carry older categories.
+    revision.current++;setRefreshing(false);show(kept)
+    setSavingCategory(({[a.account]:_,...rest})=>rest)
+    // The answer may have been lost while the choice was kept: the planning is read again.
+    if(failed){setErrors(old=>({...old,[key(a)]:failed.message}));refresh()}
   }
   return <section className="sh-prep sh-day" aria-label="Répartition du jour">
     <div className="sh-day-head"><div><h2>{plan?dayLabel(plan.day):'Aujourd’hui'}</h2><p>Le planning déduit les publications, les réservations, les articles en préparation et les brouillons utilisables.</p></div>
       <div className="sh-day-buttons"><button type="button" className="sh-secondary" disabled={!!active||refreshing} onClick={refresh} aria-label="Actualiser le planning">Actualiser</button>
-      <button type="button" className="sh-primary" disabled={!!active||!!savingCategory||!fresh||!eligible.length} onClick={()=>distribute(eligible)}>
+      <button type="button" className="sh-primary" disabled={!!active||savingAny||!fresh||!eligible.length} onClick={()=>distribute(eligible)}>
         {active==='all'?'Répartition en cours…':'Répartir pour tous'}{!active&&eligible.length>0&&' · '+eligible.reduce((n,a)=>n+quantityOf(a),0)}</button></div></div>
     <div className="sh-day-scope" role="group" aria-label="Articles à répartir" style={{display:'flex',flexWrap:'wrap',gap:'.5rem 1rem',alignItems:'center',marginBottom:'.75rem',fontSize:'.86rem'}}>
       {selection.length>0&&<label><input type="checkbox" checked={useSelection} onChange={e=>setUseSelection(e.target.checked)}/> Seulement ma sélection du catalogue ({plural(selection.length,'article')})
         {onClearSelection&&<> · <button type="button" style={{textDecoration:'underline'}} onClick={onClearSelection}>Vider la sélection</button></>}</label>}
-      <CategoryPicker value={categories} onChange={setCategory}/>
+      <CategoryPicker label="Catégories pour cette répartition" value={categories} onChange={setCategory}/>
       <label>Ordre <select value={order} onChange={e=>setOrder(e.target.value)}>{orders.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
     </div>
     {plan&&withoutSize>0&&<p role="alert" style={{color:'#b91c1c',fontWeight:600,border:'1px solid #fca5a5',background:'#fef2f2',borderRadius:8,padding:'.5rem .7rem',marginBottom:'.6rem'}}>⚠ {plural(withoutSize,'compte n’a','comptes n’ont')} pas de taille et ne {withoutSize>1?'recevront':'recevra'} rien : {accounts.filter(a=>a.needed>0&&!sizeOf(a)).map(a=>a.login).join(', ')}. Indique la taille dans la colonne « Taille ».</p>}
@@ -160,9 +195,9 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     {plan?.sync_delayed&&<p className="sh-warning">Synchronisation Scalency retardée. Les quantités utilisent le dernier planning disponible.</p>}
     {!plan&&!error&&<p role="status">Lecture du planning…</p>}
     {plan&&!accounts.length&&<p>Aucun compte actif disponible.</p>}
-    {!!accounts.length&&<div className="sh-day-scroll"><table className="sh-day-table"><thead><tr><th>Compte</th><th>Taille</th><th title="Réglage gardé d’un jour à l’autre">Catégorie du compte</th><th>À ajouter</th><th><span className="sr-only">Action</span></th></tr></thead>
+    {!!accounts.length&&<div className="sh-day-scroll"><table className="sh-day-table"><thead><tr><th>Compte</th><th>Taille</th><th title="Réglage gardé d’un jour à l’autre">Catégories du compte</th><th>À ajouter</th><th><span className="sr-only">Action</span></th></tr></thead>
       <tbody>{accounts.map(a=>{
-        const result=results[key(a)],lots=a.shortage||[],lot=result?.assigned?result.lot:a.latest_lot
+        const result=results[key(a)],lots=a.shortage||[],lot=result?.assigned?result.lot:a.latest_lot,fixed=pickedCategories(a.category)
         const shortage=result?.missing>0?result:lots[0]
         const drafts=[a.drafts_ready>0&&a.drafts_ready+' prêt'+(a.drafts_ready>1?'s':''),a.drafts_todo>0&&a.drafts_todo+' à compléter',a.drafts_error>0&&a.drafts_error+' en erreur (non compté'+(a.drafts_error>1?'s':'')+')'].filter(Boolean)
         return <tr key={a.account}><th scope="row"><a href={preparationLink(a.account)}>{a.login}</a>
@@ -175,13 +210,12 @@ export default function PreparationGoals({selection=[],onClearSelection}){
           <td>{a.needed>0?(a.size&&!editing[a.account]?<span className="sh-default-size">{a.size} <button type="button" style={{textDecoration:'underline',fontSize:'.78rem'}} disabled={!!active} onClick={()=>setEditing(old=>({...old,[a.account]:true}))} aria-label={'Changer la taille pour '+a.login}>changer</button></span>
             :<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder={a.size||'Taille'} style={a.needed>0&&!sizeOf(a)?{borderColor:'#dc2626',boxShadow:'0 0 0 2px #fecaca'}:undefined} aria-invalid={a.needed>0&&!sizeOf(a)||undefined} value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>)
             :<span>—</span>}</td>
-          <td><select aria-label={'Catégorie fixe pour '+a.login} value={a.category||''} disabled={!!active||!!savingCategory} onChange={e=>saveCategory(a,e.target.value)}>
-            <option value="">Toutes</option>{CATEGORIES.map(([id,label])=><option key={id} value={id}>{label+' uniquement'}</option>)}</select>
-            {savingCategory===a.account&&<small role="status">Enregistrement…</small>}
-            {a.category&&categories.length>0&&!(categories.length===1&&categories[0]===a.category)&&<small>Prioritaire sur « {categories.map(categoryLabel).join(', ')} »</small>}</td>
+          <td><CategoryPicker small only name={'Catégories fixes pour '+a.login} value={fixed} disabled={!!active} onChange={list=>saveCategory(a,list)}/>
+            {savingCategory[a.account]&&<small role="status">Enregistrement…</small>}
+            {fixed.length>0&&categories.length>0&&fixed.join()!==categories.join()&&<small>Prioritaire sur « {categories.map(categoryLabel).join(', ')} »</small>}</td>
           <td>{a.needed>0?<><input type="number" aria-label={'Nombre d’articles pour '+a.login} min={1} max={Math.min(a.needed,250)} value={quantities[a.account]??Math.min(a.needed,250)} disabled={!!active}
             onChange={e=>setQuantities(old=>({...old,[a.account]:e.target.value}))}/><small>sur {a.needed}</small></>:<strong className="sh-amount sh-zero">0</strong>}</td>
-          <td><div className="sh-day-actions">{a.needed>0&&<button type="button" disabled={!!active||!!savingCategory||!fresh||!actionable(a)} onClick={()=>distribute([a])} aria-label={'Répartir pour '+a.login}>{active===a.account?'En cours…':'Répartir'}</button>}
+          <td><div className="sh-day-actions">{a.needed>0&&<button type="button" disabled={!!active||savingAny||!fresh||!actionable(a)} onClick={()=>distribute([a])} aria-label={'Répartir pour '+a.login}>{active===a.account?'En cours…':'Répartir'}</button>}
             {(a.pending>0||lots.length>0)&&<a href={preparationLink(a.account)}>Voir les articles du compte →</a>}
             {lot&&!lots.some(o=>o.lot===lot)&&<a href={preparationLink(a.account,lot)}>Ouvrir le lot →</a>}</div></td></tr>
       })}</tbody></table></div>}

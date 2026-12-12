@@ -125,10 +125,11 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    // An empty result is recorded and its shortage stays visible.
    assert.match(document.body.textContent,/5 places non pourvues/)
    // A category fixed on the account is saved at once and stays selected.
-   const fixed=document.querySelector('select[aria-label="Catégorie fixe pour Beta"]')
-   await act(async()=>props(fixed).onChange({target:{value:'robe'}}))
+   const fixed=()=>[...document.querySelectorAll('[role=group][aria-label="Catégories fixes pour Beta"] label')].find(l=>l.textContent.trim()==='Robe').querySelector('input')
+   await act(async()=>props(fixed()).onChange())
    assert.equal(categorySaved,true)
-   assert.equal(document.querySelector('select[aria-label="Catégorie fixe pour Beta"]').value,'robe')
+   assert.equal(fixed().checked,true)
+   assert.match(document.querySelector('summary[aria-label^="Catégories fixes pour Beta"]').textContent,/Robe uniquement/)
    await act(async()=>root.render(createElement(mod.exports.default,{owner:'fixture-user',initialAccount:'b'})))
    assert.doesNotMatch(document.body.textContent,/Répartitions en attente/)
    clearingFixture=true

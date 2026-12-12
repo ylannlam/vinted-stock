@@ -267,7 +267,10 @@ export async function movePreparation(db,{account,id,to,size}){
   for(const set of spread.values())set.delete(account)
   const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy,spread,account:to,...(fixed?{scope:{category:fixed}}:{})})
   if(!pool.length){
-    if(fixed&&!Object.keys(skipped).length)throw new AppError('Déplacement impossible : ce compte ne reçoit que la catégorie « '+(CATEGORIES.find(([id])=>id===fixed)?.[1]||fixed)+' ».',409)
+    if(fixed&&!Object.keys(skipped).length){
+      const names=[].concat(fixed).map(c=>CATEGORIES.find(([id])=>id===c)?.[1]||c)
+      throw new AppError('Déplacement impossible : ce compte ne reçoit que '+(names.length>1?'les catégories « '+names.join(', ')+' »':'la catégorie « '+names[0]+' »')+'.',409)
+    }
     const reason=Object.keys(skipped)[0]
     throw new AppError('Déplacement impossible : '+(reasonText[reason]||'la fiche est introuvable dans le catalogue')+' (taille '+target+').',409)
   }
