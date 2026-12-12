@@ -93,8 +93,9 @@
     const chat = tabs.find(el => hasLabel(el, /^chat$/))
     if (!work || !chat) return
     const selected = el => el.matches('[aria-selected="true"], [aria-pressed="true"], [data-state="active"]')
-    if (selected(work) && !safeClick(chat)) throw Error('Choisis Chat en haut de cet onglet pour préparer cet article.')
-    if (selected(work) && !await until(() => !selected(work), 2000)) throw Error('Choisis Chat en haut de cet onglet pour préparer cet article.')
+    // Since 12/12/2026 (ChatGPT Plus) the robes are generated in « Work », with GPT-6 Luna (see level.js).
+    if (!selected(work) && !safeClick(work)) throw Error('Choisis Work en haut de cet onglet pour préparer cet article.')
+    if (!await until(() => selected(work), 2000)) throw Error('Choisis Work en haut de cet onglet pour préparer cet article.')
   }
 
   const filePreview = '[data-testid*="file-thumbnail"], [data-testid*="attachment-thumbnail"], [data-testid="composer-file-preview"], [data-testid="composer-file-attachment"]'
@@ -475,7 +476,7 @@
       await draft.ensure()
       state = sendSnapshot(draft, job, names, baseline, true)
       if (!state || !effort?.confirmed(job.mode, state.edit)) {
-        const level = job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
+        const level = effort?.work?.(state?.edit || editor()) ? 'GPT-6 Luna — Minimal' : job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
         throw Error('Niveau « ' + level + ' » non confirmé. Le brouillon a été conservé. ' + recovery)
       }
     }

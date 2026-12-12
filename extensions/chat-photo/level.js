@@ -176,8 +176,91 @@
     }
     return false
   }
+  // ChatGPT « Work » (12/12/2026, abonnement Plus) : one button « Sélectionner le modèle ChatGPT » opens a menu
+  // with the model list and a five-step « Puissance » control. Stock Vinted always uses the most economical
+  // setting there: GPT-6 Luna at its lowest step (Minimal), without « Rapide » (higher consumption).
+  const workModel = 'GPT-6 Luna', workLevel = 'minimal'
+  const workLabel = /^(?:selectionner le modele|select (?:a |the )?model)\b/
+  function workTrigger(editor) {
+    const edit = liveEditor(editor)
+    if (!edit) return null
+    const root = edit.closest('form, [data-type="unified-composer"], [data-testid="composer-container"], [data-testid="composer"]') || edit.closest('main')
+    return root && all(root, 'button[aria-haspopup="menu"]').find(b => workLabel.test(normalize(b.getAttribute('aria-label')))) || null
+  }
+  // The closed button shows the model, then the current step in a visually hidden span; other steps are aria-hidden.
+  function workState(trigger) {
+    const names = [...trigger.querySelectorAll('*')].filter(e => !e.childElementCount && e.textContent.trim() && !e.closest('[aria-hidden="true"]'))
+      .map(e => e.textContent.trim())
+    return {model: names[0] || '', level: normalize(names[1])}
+  }
+  const workConfirmed = editor => {
+    const trigger = workTrigger(editor)
+    if (!trigger || trigger.matches('[aria-expanded="true"]')) return false
+    const state = workState(trigger)
+    return state.model === workModel && state.level === workLevel
+  }
+  function workActual(editor) {
+    const trigger = workTrigger(editor)
+    if (!trigger) return null
+    const state = workState(trigger)
+    if (state.model !== workModel) return 'other'
+    return {minimal: 'low', moyen: 'medium', medium: 'medium', eleve: 'high', high: 'high', 'tres eleve': 'extra'}[state.level] || 'other'
+  }
+  async function selectWork(editor) {
+    const stopped = (code, control = 'none') => Object.assign(Error('GPT-6 Luna « Minimal » n’est pas confirmé dans ChatGPT Work.'), {code, control})
+    if (workConfirmed(editor)) return true
+    const trigger = workTrigger(editor)
+    if (!trigger) throw stopped('control_missing')
+    const menuOf = () => all(document, '[role="menu"]').find(m => m.querySelector('[data-reasoning-slider], [data-model-picker-view-toggle], [role="menuitemradio"]'))
+    const shown = el => visible(el) && !el.closest('[aria-hidden="true"]')
+    const close = async () => {
+      const menu = menuOf()
+      if (!menu) return
+      menu.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', code: 'Escape', bubbles: true, cancelable: true}))
+      if (!await until(() => !menuOf(), 800) && visible(trigger)) activate(trigger)
+      await until(() => !menuOf(), 800)
+    }
+    try {
+      if (!menuOf() && !activate(trigger)) throw stopped('menu_missing')
+      let menu = await until(menuOf, 2400)
+      if (!menu) throw stopped('menu_missing')
+      // 1. The model: open the list in the same menu, then choose GPT-6 Luna explicitly (« Par défaut » can change model).
+      const luna = () => [...(menuOf()?.querySelectorAll('[role="menuitemradio"]') || [])].find(r =>
+        [...r.querySelectorAll('*')].find(e => !e.childElementCount && e.textContent.trim())?.textContent.trim() === workModel)
+      if (luna()?.getAttribute('aria-checked') !== 'true') {
+        const picker = menu.querySelector('[role="menuitem"][data-model-picker-view-toggle]')
+        if (!picker || !shown(picker) || !activate(picker)) throw stopped('choice_missing', 'choice')
+        const option = await until(() => shown(luna()) && luna(), 2000)
+        if (!option || !activate(option)) throw stopped('choice_missing', 'choice')
+        if (!await until(() => luna()?.getAttribute('aria-checked') === 'true', 2000)) throw stopped('value_unchanged', 'choice')
+      }
+      menu = await until(menuOf, 1500)
+      if (!menu) {
+        if (!activate(trigger) || !(menu = await until(menuOf, 2400))) throw stopped('menu_missing')
+      }
+      // 2. « Rapide » consumes more: switch it off if it is on.
+      const fast = () => menuOf()?.querySelector('[role="menuitemcheckbox"][aria-label="Rapide" i], [role="menuitemcheckbox"][aria-label="Fast" i]')
+      if (fast()?.getAttribute('aria-checked') === 'true') {
+        activate(fast())
+        if (!await until(() => fast() && fast().getAttribute('aria-checked') === 'false', 1500)) throw stopped('value_unchanged', 'choice')
+      }
+      // 3. The power step: the row takes Left/Right; its status reads « Minimal, 1 sur 5. ».
+      const power = await until(() => {const row = menuOf()?.querySelector('[role="menuitem"][data-reasoning-slider]'); return shown(row) && row}, 2000)
+      if (!power) throw stopped('control_missing', 'slider')
+      const status = () => normalize(menuOf()?.querySelector('[role="status"]')?.textContent).split(',')[0]
+      power.focus({preventScroll: true})
+      for (let i = 0; i < 8 && status() !== workLevel; i++) {
+        power.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true, cancelable: true}))
+        await wait(150)
+      }
+      if (status() !== workLevel) throw stopped('value_unchanged', 'slider')
+    } finally { await close() }
+    if (!await until(() => workConfirmed(editor), 1500)) throw stopped('value_unchanged', 'slider')
+    return true
+  }
   async function select(mode, editor) {
     if (!['extra', 'high'].includes(mode)) throw Error('Niveau de réflexion inconnu.')
+    if (workTrigger(editor)) return selectWork(editor)
     const stopped = (code, control = 'none') => Object.assign(Error('Le niveau de réflexion demandé n’est pas confirmé.'), {code, control})
     if (confirmed(mode, editor)) return true
     const trigger = opener(editor)
@@ -223,6 +306,12 @@
     }
     return true
   }
-  const actual = editor => {const trigger = opener(editor);return (trigger && elementLevel(trigger)) || 'unknown'}
-  globalThis.stockVintedPhotoLevel = Object.freeze({select, confirmed, actual})
+  const actual = editor => {
+    const work = workActual(editor)
+    if (work) return work
+    const trigger = opener(editor);return (trigger && elementLevel(trigger)) || 'unknown'
+  }
+  const anyConfirmed = (mode, editor) => workTrigger(editor) ? workConfirmed(editor) : confirmed(mode, editor)
+  const work = editor => !!workTrigger(editor)
+  globalThis.stockVintedPhotoLevel = Object.freeze({select, confirmed: anyConfirmed, actual, work})
 })()

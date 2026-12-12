@@ -233,6 +233,60 @@ function modernComposer(savedText,silent,fixedLevel,foreignPreview){
   </script>`
 }
 
+// ChatGPT « Work » relevé le 12/12/2026 (abonnement Plus) : sélecteur Chat/Work, bouton « Sélectionner le modèle ChatGPT »,
+// menu avec liste des modèles et rangée « Puissance » à cinq crans pilotée par les flèches.
+function workScript(fast){
+  // Une fonction isolée : le premier script de la page déclare déjà menu, level, form…
+  return `<script>(()=>{
+    document.querySelector('#level').remove();document.querySelector('#effort').remove()
+    const group=document.createElement('div');group.setAttribute('role','group');group.setAttribute('aria-label','Mode de composition')
+    const toggle=name=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.setAttribute('aria-pressed',String(name==='Chat'));return b}
+    const chatMode=toggle('Chat'),workMode=toggle('Work');group.append(chatMode,workMode);document.body.prepend(group)
+    for(const b of [chatMode,workMode])b.onclick=()=>{chatMode.setAttribute('aria-pressed',String(b===chatMode));workMode.setAttribute('aria-pressed',String(b===workMode))}
+    const steps={default:['Élevé','Très élevé','Max','Ultra','Continu'],'GPT-6 Luna':['Minimal','Moyen','Élevé','Très élevé','Max'],'GPT-6 Sol':['Moyen','Élevé','Très élevé','Max','Ultra']}
+    const work={model:'default',step:0,fast:${!!fast}}
+    const levelName=()=>steps[work.model][work.step],modelName=()=>work.model==='default'?'GPT-6 Luna':work.model
+    const button=document.createElement('button');button.type='button';button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','false')
+    button.setAttribute('aria-label','Sélectionner le modèle ChatGPT')
+    function renderButton(){
+      button.innerHTML='<span>'+modelName()+'</span><span style="position:absolute;width:1px;height:1px;overflow:hidden">'+levelName()+'</span>'+
+        ['Aucun','Minimal','Moyen','Élevé','Très élevé','Max'].map(n=>'<span aria-hidden="true">'+n+'</span>').join('')
+    }
+    renderButton();document.querySelector('form').append(button)
+    let menu=null,view='main'
+    function renderMenu(){
+      // Comme le vrai menu : les deux vues restent dans le DOM, la vue inactive est aria-hidden.
+      const hide=name=>view===name?'':' aria-hidden="true" style="display:none"'
+      menu.innerHTML='<div'+hide('main')+'>'+
+        '<div role="menuitem" tabindex="0" aria-label="Sélectionner le modèle" data-model-picker-view-toggle="true"><span>'+modelName()+'</span> <span>'+levelName()+'</span></div>'+
+        '<div role="menuitemcheckbox" aria-label="Rapide" aria-checked="'+work.fast+'"><span>Consommation accrue</span></div>'+
+        '<span role="status">'+levelName()+', '+(work.step+1)+' sur 5.</span>'+
+        '<div role="menuitem" tabindex="0" aria-label="Puissance" data-reasoning-slider="true" style="display:block;width:160px;height:20px">'+
+        '<span role="slider" aria-hidden="true" aria-valuemin="0" aria-valuemax="4" aria-valuenow="'+work.step+'"></span></div></div>'+
+        '<div'+hide('models')+'>'+['default','GPT-6 Sol','GPT-6 Luna'].map(m=>'<div role="menuitemradio" aria-checked="'+(work.model===m)+'" data-model="'+m+'"><span>'+(m==='default'?'Par défaut':m)+'</span></div>').join('')+'</div>'
+      for(const r of menu.querySelectorAll('[role=menuitemradio]'))r.onclick=()=>{
+        const current=levelName();work.model=r.dataset.model;work.step=Math.max(0,steps[work.model].indexOf(current));view='main';renderMenu();renderButton()
+      }
+      const picker=menu.querySelector('[data-model-picker-view-toggle]');if(picker)picker.onclick=()=>{view='models';renderMenu()}
+      const quick=menu.querySelector('[aria-label=Rapide]');if(quick)quick.onclick=()=>{work.fast=!work.fast;renderMenu()}
+      const power=menu.querySelector('[aria-label=Puissance]')
+      if(power)power.onkeydown=e=>{
+        if(e.key==='ArrowLeft')work.step=Math.max(0,work.step-1);else if(e.key==='ArrowRight')work.step=Math.min(4,work.step+1);else return
+        menu.querySelector('[role=status]').textContent=levelName()+', '+(work.step+1)+' sur 5.';menu.querySelector('[role=slider]').setAttribute('aria-valuenow',work.step);renderButton()
+      }
+    }
+    function closeMenu(){menu?.remove();menu=null;view='main';button.setAttribute('aria-expanded','false')}
+    button.onclick=()=>{
+      if(menu)return closeMenu()
+      menu=document.createElement('div');menu.setAttribute('role','menu');document.body.append(menu);renderMenu();button.setAttribute('aria-expanded','true')
+    }
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()},true)
+    document.querySelector('[data-testid=send-button]').addEventListener('click',()=>{
+      window.actions.workReceipt={mode:workMode.getAttribute('aria-pressed')==='true'?'Work':'Chat',model:work.model,level:levelName(),fast:work.fast}
+    },true)
+  })()</script>`
+}
+
 // Chrome can start an extension-created tab before Playwright attaches its request handler.
 // Route at DNS level so even its first navigation can only reach the local HTTPS fixture.
 async function localSite(t,modern=false,nine=false,total,deposit=false,withStorage=false){
@@ -362,7 +416,7 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
           }
         }).observe(gallery,{childList:true})
       </script>`)
-      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel,settings.foreignPreview):composerPage(settings.compact))
+      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel,settings.foreignPreview)+(settings.work?workScript(settings.fast):''):composerPage(settings.compact))
     }
     res.writeHead(404);res.end()
   })
@@ -475,6 +529,27 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
     assert.ok(drafts.every(d=>d.sends===0))
     const [missing]=await localDiagnostics(stockPage,5)
     assert.ok(missing.events.some(e=>e.step==='level'&&e.outcome==='blocked'&&e.details?.reason==='control_missing'),'Sélecteur de niveau absent renseigné explicitement')
+  }finally{await context.close()}
+})
+
+test('ChatGPT Work (Plus) : passe en Work, choisit GPT-6 Luna au cran Minimal, coupe « Rapide » puis envoie une seule fois', {timeout:60000},async t=>{
+  const site=await localSite(t,true)
+  site.settings.work=true;site.settings.fast=true
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const stockPage=context.pages()[0]
+    await stockPage.goto(stock+'/#alicia/preparations')
+    const launch=await chooseOne(stockPage,1)
+    const [tab]=await Promise.all([context.waitForEvent('page'),launch.click()])
+    await tab.waitForFunction(()=>window.actions?.sends===1,null,{timeout:40000})
+    const receipt=await tab.evaluate(()=>window.actions.workReceipt)
+    assert.deepEqual(receipt,{mode:'Work',model:'GPT-6 Luna',level:'Minimal',fast:false})
+    assert.equal(await tab.locator('[role=menu]').count(),0)
+    const [record]=await localDiagnostics(stockPage,1)
+    assert.ok(record.events.some(e=>e.step==='level'&&e.outcome==='ok'&&e.details?.actual==='low'),JSON.stringify(record.events.filter(e=>e.step==='level')))
   }finally{await context.close()}
 })
 
