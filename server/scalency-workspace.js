@@ -27,6 +27,7 @@ import {catalogProduct,connectedRecords,draftSource} from './scalency-relations.
 import {skuFeed,skuReferences,linkSku} from './scalency-sku.js'
 import {parisDay,validDay} from '../src/lib/publications.js'
 import {localPackPrefix,readShopBoard,readSalesToSend} from './shop-board.js'
+import {readServerMemory} from './server-memory.js'
 import {refreshShopPage,saveListingSku} from './shop-refresh.js'
 import {salesStart,restrictOrderPage} from '../src/lib/shopPeriod.js'
 const fail=(message,status)=>{throw new ScalencyError(message,status)}
@@ -249,6 +250,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(role!=='admin'&&!['shop-board','shop-refresh','home','orders','items','order','label','pack','stock','link','relations','product'].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
   if(req.method==='GET'){
     if(action==='shop-board')return res.json(await readShopBoard(db,user,role==='admin'))
+    if(action==='server-status')return res.json(await readServerMemory(db))
     if(action==='shop-refresh')return res.json(await refreshShopPage(db,q.source,q.cursor||'',q.force==='1'))
     if(action==='daily-publications'){
       if(!validDay(q.day))fail('Choisis un jour valide.',400)

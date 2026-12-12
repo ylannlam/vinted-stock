@@ -47,3 +47,11 @@ body {
   .shop-link, .bs-link { padding-block: 6px; }
   summary { padding-block: 4px; }
 }
+
+/* Alerte « Serveur saturé » : au-dessus de tout, impossible à manquer. */
+.server-alert { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; background: #b91c1c; color: #fff; box-shadow: 0 4px 16px rgba(127,29,29,.35); }
+.server-alert strong { display: block; font-size: 24px; line-height: 1.2; font-weight: 800; }
+.server-alert p { margin-top: 4px; font-size: 14px; line-height: 1.4; }
+.server-alert button { flex-shrink: 0; min-height: 40px; padding: 8px 14px; border: 1px solid rgba(255,255,255,.7); border-radius: 10px; font-weight: 600; font-size: 14px; }
+.server-alert button:hover { background: rgba(255,255,255,.15); }
+@media (max-width: 640px) { .server-alert { flex-direction: column; align-items: stretch; padding: 14px 16px; } .server-alert strong { font-size: 20px; } }

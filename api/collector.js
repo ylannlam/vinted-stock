@@ -1,4 +1,5 @@
 import {meter} from '../server/db-meter.js'
+import {saveMemoryReport} from '../server/server-memory.js'
 import {wakeSettings,notifyCollector} from '../server/collector-wake.js'
 import {retryManualColorFailures,unreadableColorMessage} from '../server/manual-catalog.js'
 import { authorize } from '../server/auth.js'
@@ -57,6 +58,7 @@ async function handler(req,res) {
   if(!['GET','POST'].includes(req.method)){res.setHeader('Allow','GET, POST');return res.status(405).end()}
   try {
     if(req.headers.authorization?.startsWith('Bearer svwk_'))return res.status(410).json({error:'Ce connecteur est en pause.'})
+    if(req.headers.authorization?.startsWith('Bearer svmem_'))return res.json(await saveMemoryReport(req))
     if(req.headers.authorization?.startsWith('Bearer svpc_')) {
       if(req.method!=='POST' || !deviceActions.has(req.body?.action))throw new AppError('Ce PC ne peut accéder qu’à ses récupérations Shein.',403)
       const {db,device}=await authorizeCollector(req), body=req.body

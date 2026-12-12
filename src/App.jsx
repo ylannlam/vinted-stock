@@ -13,6 +13,7 @@ import {useNavigation} from './lib/navigation'
 import {readAllRows} from './lib/workspace'
 import {clearViewCache,setViewCacheScope} from './lib/viewCache'
 import {ErrorNotice,PageBoundary} from './components/WorkspaceUI'
+import ServerAlert from './components/ServerAlert'
 import {workspaceErrors} from '../server/workspace'
 import {TAB_HOME,TAB_HISTORY,TAB_PUBLICATION} from './constants'
 const HistoryTab=lazy(()=>import('./components/HistoryTab'))
@@ -510,6 +511,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen workspace-shell">
+      {isAdmin&&<ServerAlert/>}
       {header}
       <CategoryTabs
         active={activeTab}
