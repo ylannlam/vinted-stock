@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Stock Vinted – Photos dans ChatGPT",
-  "version": "1.5.6",
+  "version": "1.5.7",
   "minimum_chrome_version": "120",
   "description": "Enchaîne les générations de photos dans ChatGPT pour Stock Vinted et dépose les images sur la fiche de chaque robe.",
   "permissions": [

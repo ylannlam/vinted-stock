@@ -66,6 +66,8 @@ async function siteBundle(modern=false,nine=false,total,deposit=false,withStorag
       const getTask=async id=>{
         const n=String(Number(id.slice(-12))),count=(reads.get(id)||0)+1
         reads.set(id,count)
+        // Neuf photos : la vérification juste avant l’envoi prend une seconde, comme sur le vrai site.
+        if(${nine}&&count>=3)await new Promise(resolve=>setTimeout(resolve,1000))
         const blocked=(!${Boolean(total)}&&n==='6')||(n==='7'&&window.priceChanged)||(${modern}&&!window.testSharedBatch&&n==='3'&&count>=3)||
           (window.rejectPhotoPreflightFor===n&&count===2)
         return {size:'L',sku:${deposit?"'SHARED-SKU'":"'DRESS-'+n"},rule_reason:blocked?'ceiling':null,rule_warning:blocked?(n==='6'?'Prix trop élevé':'Prix révisé à 27 €'):null,
@@ -344,6 +346,19 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
               return next
             })
             gallery.replaceChildren(...tiles)
+          }
+          // 12/12/2026 (ChatGPT Plus) : une fois les 9 photos chargées, une vignette repasse « en cours »
+          // par intermittence pendant quelques secondes, y compris pendant la réservation de l’envoi.
+          if(gallery.children.length===9&&!window.flickerStarted){
+            window.flickerStarted=true
+            const started=Date.now()
+            // Cycle : 400 ms stable puis 3 s « en cours ». Une seconde de vérification tombe toujours dans la phase « en cours ».
+            const pulse=()=>{
+              if(Date.now()-started>12000)return clearInterval(timer)
+              const bar=document.createElement('div');bar.setAttribute('role','progressbar');bar.style.cssText='width:6px;height:6px'
+              gallery.lastElementChild?.append(bar);setTimeout(()=>bar.remove(),3000)
+            }
+            const timer=setInterval(pulse,3400);setTimeout(pulse,400)
           }
         }).observe(gallery,{childList:true})
       </script>`)

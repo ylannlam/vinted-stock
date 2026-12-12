@@ -489,8 +489,15 @@
       throw error
     }
     diagnose('reservation', 'ok')
-    const final = sendSnapshot(draft, job, names, baseline, true)
-    if (!final || !effort.confirmed(job.mode, final.edit)) {
+    // ChatGPT can show a thumbnail as uploading again for a moment (seen on 12/12/2026 with 9 photos).
+    // Wait for the same complete draft to settle; any user edit still stops here, and the click stays single.
+    const ready = () => {
+      const snapshot = sendSnapshot(draft, job, names, baseline)
+      return snapshot && effort.confirmed(job.mode, snapshot.edit) ? snapshot : null
+    }
+    let final = await until(ready, 45000, 200)
+    if (!final) sendSnapshot(draft, job, names, baseline, true)
+    if (!final) {
       diagnose('send', 'changed', {reason: 'draft_changed'})
       throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
     }
