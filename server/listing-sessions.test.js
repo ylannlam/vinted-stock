@@ -79,7 +79,8 @@ test('presets fill the missing choices from the category options and keep a choi
  assert.equal(applyListingPresets({...fields(),catalog_id:10},{...options,parcel_measurements:{}},DEFAULT_LISTING_SETTINGS).package_size_id,null)
  // Options of another category are never used to fill this listing.
  assert.equal(applyListingPresets({...fields(),catalog_id:11},options,DEFAULT_LISTING_SETTINGS).status_id,null)
- assert.equal(applyListingPresets({...fields(),catalog_id:10},options,{...DEFAULT_LISTING_SETTINGS,no_brand:false}).brand_id,null)
+ // Every saved listing is already « Sans marque » (Vinted bans), even with the preset off.
+ assert.equal(applyListingPresets({...fields(),catalog_id:10},options,{...DEFAULT_LISTING_SETTINGS,no_brand:false}).brand_id,1)
 })
 
 test('titles follow Vinted limits and the team footer is kept whole',()=>{

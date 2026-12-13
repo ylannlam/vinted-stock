@@ -16,7 +16,10 @@ export function listingFields(input={},{scalency=false}={}){
  const color_ids=input.color_ids??[],item_attributes=input.item_attributes??[]
  if(!Array.isArray(color_ids)||color_ids.length>2||color_ids.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(color_ids).size!==color_ids.length)throw new AppError('Choisis au maximum deux couleurs différentes.')
  if(!Array.isArray(item_attributes)||item_attributes.length>30||item_attributes.some(a=>!a||typeof a.code!=='string'||a.code.length>100||!Array.isArray(a.ids)||a.ids.length>30||a.ids.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(a.ids).size!==a.ids.length)||new Set(item_attributes.map(a=>a.code)).size!==item_attributes.length)throw new AppError('Une caractéristique de l’annonce est invalide.')
- return {...(Object.hasOwn(input,'seo_condition')?{seo_condition:text('seo_condition',100)}:{}),account_id:account_id.toLowerCase(),sku:text('sku',200),size_text:text('size_text',80),price:text('price',12).replace(',','.'),notes:text('notes',1500),title:text('title',100),description:text('description',2000),brand_title:text('brand_title',120),...Object.fromEntries(['catalog_id','size_id','status_id','brand_id','package_size_id'].map(k=>[k,integer(k)])),color_ids,item_attributes:item_attributes.map(a=>({code:a.code,ids:a.ids}))}
+ const fields={...(Object.hasOwn(input,'seo_condition')?{seo_condition:text('seo_condition',100)}:{}),account_id:account_id.toLowerCase(),sku:text('sku',200),size_text:text('size_text',80),price:text('price',12).replace(',','.'),notes:text('notes',1500),title:text('title',100),description:text('description',2000),brand_title:text('brand_title',120),...Object.fromEntries(['catalog_id','size_id','status_id','brand_id','package_size_id'].map(k=>[k,integer(k)])),color_ids,item_attributes:item_attributes.map(a=>({code:a.code,ids:a.ids}))}
+ // Vinted bans: every listing goes out as « Sans marque » (Vinted brand n° 1), whatever was typed.
+ fields.brand_id=scalency?null:1;fields.brand_title='Sans marque'
+ return fields
 }
 export async function verifiedPhotos(db,userId,photos){
  if(!Array.isArray(photos)||photos.length>20||new Set(photos.map(p=>p?.path)).size!==photos.length)throw new AppError('Ajoute jusqu’à 20 photos différentes.')
@@ -63,7 +66,7 @@ export function listingPayload(fields,photos,options,colors,account){
   const attr=options.attributes?.find(a=>a.code===entry.code)
   if(!attr||entry.ids.some(id=>!has(attr.options,id))||entry.ids.length>(attr.selection_limit||1))throw new AppError('Une caractéristique ne correspond plus à cette catégorie.')
  }
- return {vinted_account_id:fields.account_id,title:fields.title,description:fields.description,price:Number(fields.price).toFixed(2),currency:'EUR',catalog_id:fields.catalog_id,brand_id:fields.brand_id,color_ids:fields.color_ids,item_attributes:fields.item_attributes,sku:fields.sku,...Object.fromEntries(['size_id','status_id','package_size_id'].filter(k=>fields[k]).map(k=>[k,fields[k]]))}
+ return {vinted_account_id:fields.account_id,title:fields.title,description:fields.description,price:Number(fields.price).toFixed(2),currency:'EUR',catalog_id:fields.catalog_id,brand_id:1,color_ids:fields.color_ids,item_attributes:fields.item_attributes,sku:fields.sku,...Object.fromEntries(['size_id','status_id','package_size_id'].filter(k=>fields[k]).map(k=>[k,fields[k]]))}
 }
 export function validateRemoteItem(item,row){
  if(!item||!isId(item.id)||row.dotb_item_id&&item.id!==row.dotb_item_id||item.vinted_account_id?.toLowerCase()!==row.fields.account_id||!Array.isArray(item.photos)||item.photos.length>20)throw new AppError('Dotb a renvoyé une annonce différente. L’envoi est suspendu.',502)

@@ -3,8 +3,9 @@ export const bioCondition='Neuf'
 // Un compte sans marque enregistrée publie en « Sans marque », sans rien régler.
 export const noBrand='Sans marque'
 // A draft left without a brand counts as « Sans marque », and so does Vinted's own « Sans marque » entry (n° 1) picked in the studio.
+// Every draft is sent as « Sans marque », so a brand left on an older draft no longer blocks it.
 export const sameBrand=(fields,brand)=>brand===noBrand
-  ?(!fields.brand_id||fields.brand_id===1)&&(!fields.brand_title||fields.brand_title===noBrand)
+  ?true
   :!fields.brand_id&&fields.brand_title===brand
 
 export function accountBrandIssue(fields,expected){

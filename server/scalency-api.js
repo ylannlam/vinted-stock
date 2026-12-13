@@ -66,7 +66,8 @@ export function draftPayload(draft, photos, account, scheduledAt) {
   return {account_id:remoteId(account),title:f.title,description:f.description,price:Number(f.price),photos,
     catalog_id:f.catalog_id,status_id:f.status_id,...(f.sku?{sku:f.sku}:{}),
     ...(f.size_id?{size_id:f.size_id}:{}),...(f.package_size_id?{package_size_id:f.package_size_id}:{}),
-    ...(f.brand_id?{brand_id:f.brand_id}:{brand:f.brand_title||noBrand}),
+    // Every draft goes to Vinted as « Sans marque », even one saved earlier with a brand.
+    brand:noBrand,
     ...(f.color_ids?.length?{color_ids:f.color_ids}:{}),...(f.item_attributes?.length?{item_attributes:f.item_attributes}:{}),
     ...(scheduledAt?{scheduled_at:scheduledAt}:{})}
 }

@@ -36,6 +36,7 @@ export async function queueYlavintListing(db,user,row,{mode='live',desktopSubmit
  if(notBefore)throw new AppError('Le formulaire YlaVint se prépare à ta demande. Termine la publication toi-même dans l’onglet Vinted ; la programmation automatique reste disponible avec Dotb.',409)
  if(!['live','draft'].includes(mode))throw new AppError('Choisis « en ligne » ou « brouillon Vinted ».')
  if(row.owner_id!==user.id||row.state!=='draft'||row.dotb_item_id||row.publication_task_id)throw new AppError('Cette fiche est déjà transmise ou doit être vérifiée. Aucun nouvel envoi.',409)
+ row={...row,fields:{...row.fields,brand_id:1,brand_title:'Sans marque'}}
  const status=await publicationStatus(db,row.fields.account_id)
  if(expectedExecutor!==undefined&&(!['desktop','extension'].includes(expectedExecutor)||expectedExecutor!==(status.executor||'extension')))throw new AppError('Le mode d’exécution de ce compte a changé. Actualise sa connexion avant de transmettre l’annonce.',409)
  if(!status.ready)throw new AppError(status.reason,409)

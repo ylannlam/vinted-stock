@@ -13,13 +13,11 @@ const checked=r=>{if(r.error)throw r.error;return r.data}
 const profileKey=id=>'listing-brand:'+remoteId(id)
 const sizeKey=id=>'listing-size:'+remoteId(id)
 export async function quickProfiles(db,user){
-  const [accounts,names,sizes]=await Promise.all([
+  const [accounts,sizes]=await Promise.all([
     db.from('scalency_records').select('remote_id,login:payload->>login').eq('kind','accounts').eq('payload->>linked','true').order('payload->>login'),
-    db.from('scalency_settings').select('id,value').like('id','listing-brand:%'),
     db.from('scalency_settings').select('id,value').like('id','listing-size:%')])
-  const lookup=new Map(checked(names).map(p=>[p.id,p.value.name]))
   const sizeByAccount=new Map(checked(sizes).map(p=>[p.id,p.value.size]))
-  return {owner:user.id,accounts:checked(accounts).map(a=>({id:a.remote_id,login:a.login,brand:lookup.get(profileKey(a.remote_id))||noBrand,default_size:sizeByAccount.get(sizeKey(a.remote_id))||''}))}
+  return {owner:user.id,accounts:checked(accounts).map(a=>({id:a.remote_id,login:a.login,brand:noBrand,default_size:sizeByAccount.get(sizeKey(a.remote_id))||''}))}
 }
 async function activeAccount(db,id){
   const account=checked(await db.from('scalency_records').select('payload').eq('kind','accounts').eq('remote_id',remoteId(id)).maybeSingle())
@@ -29,9 +27,9 @@ export async function saveQuickBrand(db,id,name){
   await activeAccount(db,id)
   if(typeof name!=='string'||name.trim().length>100||/[\x00-\x1f]/.test(name))throw new ScalencyError('Saisis le nom exact de ta marque.')
   // Left empty: the account goes back to « Sans marque ».
-  if(!name.trim()||name.trim()===noBrand){checked(await db.from('scalency_settings').delete().eq('id',profileKey(id)));return {brand:noBrand}}
-  checked(await db.from('scalency_settings').upsert({id:profileKey(id),value:{name:name.trim()}}))
-  return {brand:name.trim()}
+  // Every account now publishes as « Sans marque »: a typed brand is not kept.
+  checked(await db.from('scalency_settings').delete().eq('id',profileKey(id)))
+  return {brand:noBrand}
 }
 export async function saveQuickSize(db,id,input){
   if(typeof input!=='string'||input.trim().length>80||/[\x00-\x1f\x7f]/.test(input))throw new ScalencyError('Saisis une taille de 80 caractères maximum.')
@@ -48,9 +46,8 @@ async function accountSize(db,id){
 }
 export async function accountBrand(db,id,required=true){
   if(required)await activeAccount(db,id)
-  const name=checked(await db.from('scalency_settings').select('value').eq('id',profileKey(id)).maybeSingle())?.value?.name
-  // No brand saved on the account: « Sans marque », nothing to set up.
-  return name||noBrand
+  // Every account publishes as « Sans marque » (Vinted bans), whatever brand was saved before.
+  return noBrand
 }
 export async function verifyQuickFields(db,fields,options){
   const brand=await accountBrand(db,fields.account_id)

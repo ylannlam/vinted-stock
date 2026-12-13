@@ -131,6 +131,7 @@ export {recordAiUsage} from './listing-ai-store.js'
 // Validation complète puis réservation du créneau : envoi immédiat (Annonces) ou heure choisie (Publication).
 async function queueListing(db,user,row,{mode,notBefore=null,read,settings,accounts=null,requireBridge=false}){
  if(!['live','draft',undefined].includes(mode))throw new AppError('Choisis « en ligne » ou « brouillon Vinted ».')
+ row={...row,fields:{...row.fields,brand_id:1,brand_title:'Sans marque'}}
  if(row.publication_task_id||row.publish_provider==='ylavint')throw new AppError('Cette fiche est déjà confiée à YlaVint. Consulte son suivi.',409)
  const list=accounts||listingAccounts(await read('accounts')),account=await requireSelectedAccount(db,user.id,row.fields.account_id,list)
  if(account.dotb_available===false)throw new AppError('Ce compte n’est plus disponible dans Dotb. Choisis YlaVint pour préparer son formulaire.',409)

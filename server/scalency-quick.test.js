@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {quickIssues} from '../src/lib/scalencyQuick.js'
-import {completeDraftOptions,needsCatalogRetry,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
+import {accountBrand,completeDraftOptions,needsCatalogRetry,prepareQuickDraft,quickProfiles,saveQuickBrand,saveQuickSize,verifyQuickFields} from './scalency-quick.js'
+import {listingFields} from './listing-studio-core.js'
 import {CatalogTemporarilyUnavailable,readCategoryOptions,workspaceCategoryOptions} from './scalency-catalogs.js'
 import {listingAiDb} from './test-support/listing-ai-db.js'
 import {reviewMetadata} from './scalency-batch.js'
@@ -112,25 +113,29 @@ test('les options complètes d’une catégorie restent utilisables en cas de pa
   saved.at=new Date(Date.now()-8*86400000).toISOString()
   await assert.rejects(workspaceCategoryOptions(db,10,down),CatalogTemporarilyUnavailable)
 })
-test('un conflit cite les deux marques et la validation accepte la correction seule',async()=>{
+test('Vinted : tout compte publie en « Sans marque », même avec une marque enregistrée ou restée sur un ancien brouillon',async()=>{
   const db={from(table){
     return {select(){return this},eq(){return this},maybeSingle(){return {data:table==='scalency_records'?{payload:{linked:true}}:{value:{name:'Maison A'}}}}}
   }}
-  await assert.rejects(verifyQuickFields(db,{...fields,brand_title:'Maison B'},options),/« Maison B ».*« Maison A »/)
-  await verifyQuickFields(db,{...fields,brand_title:'Maison A'},options)
-  // No brand saved on the account: « Sans marque », and a draft left without a brand passes.
-  const bare={from(table){return {select(){return this},eq(){return this},maybeSingle(){return {data:table==='scalency_records'?{payload:{linked:true}}:null}}}}}
-  await verifyQuickFields(bare,{...fields,brand_title:'Sans marque'},options)
-  await verifyQuickFields(bare,{...fields,brand_title:''},options)
-  await verifyQuickFields(bare,{...fields,brand_title:'Sans marque',brand_id:1},options)
-  await assert.rejects(verifyQuickFields(db,{...fields,brand_title:'Maison A',brand_id:1},options),/Maison A/)
-  await assert.rejects(verifyQuickFields(bare,{...fields,brand_title:'Maison B'},options),/« Maison B ».*« Sans marque »/)
-  assert.equal(draftPayload({fields:{...fields,brand_title:''}},['https://example.org/image.jpg'],fields.account_id).brand,'Sans marque')
+  assert.equal(await accountBrand(db,fields.account_id),'Sans marque')
+  // Every saved listing (studio, YlaVint, Scalency) is stored as « Sans marque ».
+  const typed=listingFields({brand_id:99,brand_title:'Zara'})
+  assert.deepEqual([typed.brand_id,typed.brand_title],[1,'Sans marque'])
+  const quick=listingFields({brand_id:99,brand_title:'Zara'},{scalency:true})
+  assert.deepEqual([quick.brand_id,quick.brand_title],[null,'Sans marque'])
+  // Older drafts keep their brand text but are no longer blocked: the payload sends « Sans marque ».
+  await verifyQuickFields(db,{...fields,brand_title:'Maison B'},options)
+  await verifyQuickFields(db,{...fields,brand_title:'Maison A',brand_id:1},options)
+  await verifyQuickFields(db,{...fields,brand_title:''},options)
+  for(const f of [{...fields,brand_title:''},{...fields,brand_title:'Maison A'},{...fields,brand_id:99,brand_title:'Zara'}]){
+    const payload=draftPayload({fields:f},['https://example.org/image.jpg'],fields.account_id)
+    assert.equal(payload.brand,'Sans marque');assert.equal(payload.brand_id,undefined)
+  }
 })
-test('Une annonce complète transmet la marque du vendeur, les couleurs, le SKU et le petit colis',()=>{
+test('Une annonce complète transmet « Sans marque », les couleurs, le SKU et le petit colis',()=>{
   assert.deepEqual(quickIssues(fields,options),[])
   const payload=draftPayload({fields},['https://example.org/image.jpg'],fields.account_id)
-  assert.equal(payload.brand,'Marque du compte')
+  assert.equal(payload.brand,'Sans marque')
   assert.equal(payload.package_size_id,1)
   assert.equal(payload.sku,'piece')
   assert.deepEqual(payload.color_ids,[7])
@@ -147,7 +152,7 @@ test('Une catégorie hors ligne ou une caractéristique obligatoire manquante do
   assert.ok(quickIssues(fields,{...options,attributes:[attr]}).includes('Type'))
 })
 
-test('la taille par compte se relit et se retire indépendamment de la marque',async()=>{
+test('la taille par compte se relit et se retire ; une marque saisie n’est plus gardée (Sans marque imposé)',async()=>{
   const profiles=[{remote_id:'compte-a',payload:{linked:true,login:'A'}},{remote_id:'compte-b',payload:{linked:true,login:'B'}}]
   const settings=new Map([['listing-brand:compte-a',{name:'Maison A'}]])
   const db={from(table){
@@ -167,15 +172,16 @@ test('la taille par compte se relit et se retire indépendamment de la marque',a
   const read=async()=>(await quickProfiles(db,{id:'vendeur'})).accounts
   await saveQuickSize(db,'compte-a',' xl ')
   await saveQuickSize(db,'compte-b','38')
-  await saveQuickBrand(db,'compte-a','Atelier A')
+  assert.deepEqual(await saveQuickBrand(db,'compte-a','Atelier A'),{brand:'Sans marque'})
+  assert.equal(settings.has('listing-brand:compte-a'),false)
   assert.deepEqual(await read(),[
-    {id:'compte-a',login:'A',brand:'Atelier A',default_size:'XL'},
+    {id:'compte-a',login:'A',brand:'Sans marque',default_size:'XL'},
     {id:'compte-b',login:'B',brand:'Sans marque',default_size:'38'}
   ])
   await assert.rejects(saveQuickSize(db,'compte-inconnu','L'),/relié/)
   await assert.rejects(saveQuickSize(db,'compte-a','X'.repeat(81)),/taille/)
   await saveQuickSize(db,'compte-a','')
-  assert.deepEqual((await read()).map(a=>[a.brand,a.default_size]),[['Atelier A',''],['Sans marque','38']])
+  assert.deepEqual((await read()).map(a=>[a.brand,a.default_size]),[['Sans marque',''],['Sans marque','38']])
 })
 
 test('les robes de soirée et de bal en L se remplissent depuis le format public Scalency',async()=>{
