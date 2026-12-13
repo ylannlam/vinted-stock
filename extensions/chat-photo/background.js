@@ -20,6 +20,8 @@ const editorTimeout=300000
 // A sent chat with no result after 30 minutes keeps its tab and its watcher (a late result is still deposited)
 // but stops holding a slot: one chat that never ends must not freeze every other robe.
 const stallAfter=1800000
+// A watched chat that still has not delivered after 45 minutes frees its tab for good (13/12/2026: 8 robes held all 4 tabs for 5 hours).
+const resultTimeout=2700000
 const stalled=job=>!!(job?.watching&&job.watchSince&&Date.now()-job.watchSince>stallAfter)
 let pending = Promise.resolve(), nextProbe = 0
 
@@ -87,7 +89,7 @@ async function finish(id, job, state, text, reason, advance = true) {
 
 async function reconcile(id, receipt) {
   const job = jobs[id]
-  if (!receipt) return job
+  if (!receipt || job?.timedOut) return job
   if (receipt.state === 'sending' && job?.authorized && Date.now() - receipt.at < 120000) return job
   if (job?.watching && ['submitted','sent','check','sending'].includes(receipt.state)) return job
   const state = ['sent','generated'].includes(receipt.state) ? receipt.state : 'check'
@@ -198,6 +200,13 @@ async function expireStale() {
   let changed = false
   for (const [id, job] of Object.entries(jobs)) {
     if (job.watching && !job.watchSince) {await save(id, {...job, watchSince: Date.now()}); continue}
+    if (job.watching && !job.deposited && Date.now() - job.watchSince > resultTimeout) {
+      changed = true
+      await finish(id, job, 'error', 'ChatGPT n’a pas livré les photos de cette robe en 45 minutes (photos manquantes, en trop ou collage). Vérifie ce chat puis relance la robe.', 'result_timeout', false)
+      // Kept as an error: its « sent » receipt must not bring the robe back to an automatic deposit recovery.
+      await save(id, {...jobs[id], timedOut: true})
+      continue
+    }
     if (job.state !== 'running') continue
     if (Number.isInteger(job.tab) && !job.claimedBy && job.tabOpened && Date.now() - job.tabOpened > editorTimeout) {
       // A sign-in or verification page never shows the composer. Free the slot for the next robe.

@@ -176,10 +176,12 @@
     }
     return found
   }
-  function thumbnailSeries(scopes,inputs,job){
+  // short: also return a row with fewer views than requested (Work mode sometimes draws 2 of 3).
+  // Result.js imports such a series only once ChatGPT has finished; Stock Vinted keeps it aside for sorting.
+  function thumbnailSeries(scopes,inputs,job,short=false){
     if(!job?.minimum||job.minimum<2)return null
     const found=viewButtons(scopes)
-    if(found.size<job.minimum||found.size>20)return null
+    if(found.size<(short?1:job.minimum)||found.size>20)return null
     const files=[],keys=new Set()
     let row=null
     for(let index=1;index<=found.size;index++){
@@ -424,7 +426,14 @@
     const views=thumbnailSeries([...new Set([...roots,...regions])],inputs,job)
     if(views)return views
     const numbered=numberedGallery(roots,inputs,job)
-    if(numbered!==null)return numbered
+    if(numbered!==null){
+      // A row with fewer views than requested (Work mode): read its full-size views as a short series.
+      if(job?.minimum&&numbered.length<job.minimum){
+        const partial=thumbnailSeries([...new Set([...roots,...regions])],inputs,job,true)
+        if(partial&&partial.length>numbered.length)return partial
+      }
+      return numbered
+    }
     roots=[...new Set([...roots,...embedded.filter(root=>
       root.querySelector('[data-testid*="imagegen"],[data-turn="assistant"],[data-message-author-role="assistant"]')||
       [...root.querySelectorAll('button,[role="button"]')].some(b=>/^(?:modifier|edit)(?: image)?$/i.test((b.ariaLabel||b.textContent||'').trim()))
@@ -506,6 +515,11 @@
       if(generated.size===job.minimum && [...assets.keys()].every(id=>generated.has(id)))return [...generated.values()]
     }
     const files=[...assets.values()]
+    // A Work gallery with fewer views than requested: its row of full-size views is the whole series.
+    if(job?.minimum&&files.length<job.minimum){
+      const partial=thumbnailSeries([...new Set([...roots,...regions])],inputs,job,true)
+      if(partial&&partial.length>files.length)return partial
+    }
     const galleriesFound=new Set(files.map(file=>file.group).filter(Boolean))
     if(galleriesFound.size===1 && job?.minimum && [...galleriesFound][0].options.length===job.minimum){
       return files.filter(file=>file.group)

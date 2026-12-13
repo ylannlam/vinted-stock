@@ -403,3 +403,37 @@ test('un chat envoyé sans résultat depuis 30 minutes garde son suivi mais lib�
   assert.equal((await app.send(status([1]))).value[uid(1)].state,'generated')
   assert.deepEqual(app.opened,[100,101,102,103,104])
 })
+
+test('13/12/2026 : un chat suivi sans photos livrées depuis 45 minutes est arrêté et rend sa place, même quand toutes les places sont prises',async()=>{
+  const app=browser()
+  const launch=n=>{const job=run(n);job.request.tabLimit=2;return app.send(job)}
+  async function submit(n,tab){
+    const from=dest(tab)
+    assert.equal((await app.send(chat('claim'),from)).value.id,uid(n))
+    assert.ok((await app.send(chat('before-send'),from)).ok)
+    return (await app.send(chat('photo-clicked',{generationActive:true}),from)).value.attemptId
+  }
+  for(const n of [1,2,3,4,5])await launch(n)
+  await submit(1,100);await submit(2,101)
+  await app.send(status([1,2,3,4,5]))
+  for(const n of [1,2])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-1860000
+  app.restart()
+  await app.send(status([1,2,3,4,5]))
+  await submit(3,102)
+  await app.send(status([1,2,3,4,5]))
+  await submit(4,103)
+  for(const n of [3,4])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-1860000
+  app.restart()
+  await app.send(status([1,2,3,4,5]))
+  assert.deepEqual(app.opened,[100,101,102,103],'les quatre chats bloqués tiennent toutes les places')
+  // 46 minutes sans photos sur les deux premiers : ils sont arrêtés, la robe 5 part.
+  for(const n of [1,2])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-2760000
+  app.restart()
+  const poll=await app.send(status([1,2,3,4,5]))
+  for(const n of [1,2]){assert.equal(poll.value[uid(n)].state,'error');assert.match(poll.value[uid(n)].text,/45 minutes/)}
+  assert.equal(poll.value[uid(3)].state,'submitted','un chat plus récent reste suivi')
+  assert.deepEqual(app.opened,[100,101,102,103,104])
+  // Lue plus tard, la robe arrêtée reste en erreur : aucune reprise automatique ne reprend sa place.
+  const later=(await app.send(status([1]))).value[uid(1)]
+  assert.equal(later.state,'error');assert.equal(later.needsDepositRecovery,undefined)
+})

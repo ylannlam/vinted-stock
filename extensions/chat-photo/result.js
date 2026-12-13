@@ -95,7 +95,11 @@
     const uploaded=new Map()
     let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
     const shortSeriesWait=180000
-    let idleFinishSince=0
+    // Work mode (13/12/2026): a series without FINI, and a « busy » state that never ends after FINI,
+    // kept robes waiting for hours and blocked every tab. After FINI, 4 minutes of « busy » with no new
+    // image counts as finished; without FINI, 10 idle minutes with no new image close a short series.
+    const staleBusyWait=240000,silentSeriesWait=600000
+    let idleFinishSince=0,idleSince=0,finishBusySince=0,staleBusy=false
     let lastObservation='',lastObserved=0,lastSample=0,seriesSeen=false,finishSeen=false
     const observe=async(reason,details={})=>{
       const signature=JSON.stringify([reason,details]),now=Date.now()
@@ -157,7 +161,8 @@
       const bound=matched || (verified && sameThread && (!needsIdentity || replies.length>0)) || (fromClick && !needsIdentity && nextUser<0)
       const pendingResponse=replies.some(root=>root.matches(pending) || active(root,pending))
       if(bound && nextUser<0 && (control.generating || pendingResponse))sawGeneration=true
-      const busy=control.generating || pendingResponse
+      const rawBusy=control.generating || pendingResponse
+      const busy=rawBusy&&!staleBusy
       const failed=last && (last.matches('[data-testid="generation-error"],[data-testid="conversation-turn-error"]') ||
         active(last,'[data-testid="generation-error"],[data-testid="conversation-turn-error"]') ||
         [...last.querySelectorAll('[role="alert"]')].some(el=>visible(el) && /something went wrong|failed to generate|unable to generate|une erreur est survenue|impossible de générer/i.test(text(el))))
@@ -203,7 +208,7 @@
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
       const markedSeries=finishLine&&!busy&&job.minimum>0&&files.length===job.minimum
       const completeSet=!!(job.minimum&&files.length===job.minimum&&!loading&&(completedGallery||completeDownloads||markedSeries))
-      return {path:currentPath, matched, messageId:exact?lastMessageId:'', bound, empty, voiceReady, outputReady, files, ownReply, busy, finishLine,completeSet,filesReady:!loading && (completeDownloads || completedGallery || markedSeries || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
+      return {path:currentPath, matched, messageId:exact?lastMessageId:'', bound, empty, voiceReady, outputReady, files, ownReply, busy, rawBusy, finishLine,completeSet,filesReady:!loading && (completeDownloads || completedGallery || markedSeries || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
         userSeen:!!lastUser,replyCount:replies.length,candidates:new Set(assets).size,diagnosticSource:matched?source:null,
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
@@ -279,8 +284,13 @@
         // a short series is imported only after 3 minutes without any new image (12/12/2026: 34 robes left with 1 photo).
         // The wait runs both from the last new image and from the moment FINI is shown with ChatGPT idle.
         idleFinishSince=obs.finishLine&&!obs.busy?idleFinishSince||now:0
-        const shortFinished=!!job.reference&&obs.finishLine&&!obs.busy&&obs.files.length>0&&now-depositSince>=shortSeriesWait&&now-idleFinishSince>=shortSeriesWait
-        const filesReady=obs.filesReady&&(obs.files.length>=(job.minimum||1)||shortFinished)&&(obs.completeSet||now-depositSince>=(job.minimum?2500:5000))
+        idleSince=!obs.busy?idleSince||now:0
+        finishBusySince=obs.finishLine&&obs.rawBusy?finishBusySince||now:0
+        if(!staleBusy&&finishBusySince&&now-finishBusySince>=staleBusyWait&&now-depositSince>=staleBusyWait){staleBusy=true;again=true}
+        const shortFinished=!!job.reference&&!obs.busy&&obs.files.length>0&&now-depositSince>=shortSeriesWait&&
+          (obs.finishLine?now-idleFinishSince>=shortSeriesWait:now-depositSince>=silentSeriesWait&&now-idleSince>=silentSeriesWait)
+        // A short series closed by the long idle wait needs no other sign that the page is finished.
+        const filesReady=(obs.filesReady||shortFinished)&&(obs.files.length>=(job.minimum||1)||shortFinished)&&(obs.completeSet||now-depositSince>=(job.minimum?2500:5000))
         if(accepted && (returnedToVoice || finishedOutput || (job.reference&&filesReady))){
           if(job.reference){
             const send=(action,data={})=>ask(action,{id:job.id,reference:job.reference,attemptId:job.attemptId,path:obs.path,...data})
@@ -315,7 +325,7 @@
                 hashes.push(digest)
               }
               const current=inspect()
-              if(cancelled||current.path!==obs.path||!current.ownReply||!current.filesReady||
+              if(cancelled||current.path!==obs.path||!current.ownReply||!(current.filesReady||shortFinished)||
                   current.files.map(a=>a.key).join('\n')!==fileSignature)return
               operation='commit_start';view=undefined
               await notice('Confirmation du dépôt sur l’annonce en attente.',operation)

@@ -37,3 +37,5 @@ Si les vues sont déjà dans un chat lancé avec le dépôt automatique, actuali
 Après une mise à jour, garde les conversations ouvertes et actualise l’onglet Stock Vinted d’origine. Les dépôts interrompus reprennent lorsque le message du chat contient le SKU et le repère de la préparation. Le bouton « Reprendre le dépôt » relance la recherche du chat si tu viens de le rouvrir.
 
 Depuis la version 1.5.8 (abonnement ChatGPT Plus) : l'extension prépare chaque robe dans le mode « Work » de ChatGPT, avec le modèle GPT-6 Luna au cran « Minimal » (le réglage le plus économique) et sans « Rapide ». Le réglage Réflexion de Stock Vinted ne s'applique qu'au mode Chat.
+
+Depuis la version 1.5.9 : une robe ne bloque plus d'onglet indéfiniment. Si ChatGPT livre moins de photos que demandé (2 sur 3, ou un collage), la série est déposée 3 minutes après « FINI » et mise de côté pour tri. Si ChatGPT reste affiché « occupé » 4 minutes après « FINI », les photos visibles sont déposées. Une robe sans photos livrées au bout de 45 minutes s'arrête en erreur et libère sa place : vérifie son chat puis relance-la.

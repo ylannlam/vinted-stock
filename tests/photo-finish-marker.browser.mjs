@@ -20,12 +20,13 @@ const shellBody='<meta charset="utf-8"><style>.sr-only{position:absolute;width:1
   '<div data-final-response data-chatgpt-assistant-response><h4 class="sr-only" data-conversation-role="assistant"><span>ChatGPT a dit :</span><span aria-hidden="true">ChatGPT</span></h4>'+
   '<div data-response-body="b"><div><p id="end"></p></div></div></div></div>'+
   '<div><button aria-label="Copier l’image"></button><button aria-label="Réessayer"></button></div></div></div></div></main>'
-async function openTranscript(t,{body=classicBody,colors=['red','blue']}={}){
+async function openTranscript(t,{body=classicBody,colors=['red','blue'],clock=false}={}){
   const browser=await chromium.launch({executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),headless:true})
   t.after(()=>browser.close())
   const page=await browser.newPage()
   await page.route('http://localhost/**',route=>route.fulfill({contentType:'text/html',body}))
   await page.goto('http://localhost/c/local-test')
+  if(clock)await page.clock.install()
   const reference=randomUUID()
   await page.evaluate(([reference,colors])=>{
     const job={id:crypto.randomUUID(),attemptId:crypto.randomUUID(),reference,sku:'TEST',minimum:colors.length,state:'sent',path:location.pathname,verified:true}
@@ -170,4 +171,51 @@ test('page ChatGPT du 12/12/2026 : de vraies miniatures dans la barre des vues n
   },reference)
   await page.waitForTimeout(9000)
   assert.equal(await page.evaluate(()=>window.events.filter(e=>e.action==='deposit-submit').length),0)
+})
+
+// Mode Work (13/12/2026) : la barre « Images générées » porte les vues en pleine taille.
+async function workRail(page,reference,views,{busy=false}={}){
+  await page.evaluate(([reference,views,busy])=>{
+    document.querySelector('#input').src=window.pictures[0].replace('image/png','image/png;x=1')
+    const box=document.querySelector('#photos'),rail=document.querySelector('#rail')
+    const preview=document.createElement('button');preview.dataset.testid='generated-image-preview'
+    const hero=new Image();hero.alt=preview.ariaLabel='Image générée 1';hero.src=window.pictures[0];preview.append(hero);box.append(preview)
+    for(let n=1;n<=views;n++){
+      const button=document.createElement('button');button.ariaLabel='Afficher l’image générée '+n
+      const thumb=new Image();thumb.width=53;thumb.height=53;thumb.style.display='block';thumb.src=window.pictures[n-1]
+      button.append(thumb);rail.append(button)
+    }
+    // ChatGPT laisse parfois son bouton d'arrêt affiché alors que FINI est écrit.
+    if(busy){const stop=document.createElement('button');stop.dataset.testid='stop-button';stop.textContent='Arrêter';document.querySelector('main').append(stop)}
+    document.querySelector('#end').textContent='FINI '+reference
+  },[reference,views,busy])
+}
+async function digests(page,count){
+  return page.evaluate(async count=>Promise.all(window.pictures.slice(0,count).map(async url=>{
+    const bytes=await (await fetch(url)).arrayBuffer()
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
+  })),count)
+}
+const submits=page=>page.evaluate(()=>window.events.filter(e=>e.action==='deposit-submit').map(e=>({digests:e.digests,finished:e.finished})))
+
+test('mode Work : 2 vues livrées sur 3 puis FINI, la série courte est déposée après 3 minutes (pour tri)',async t=>{
+  const {page,reference}=await openTranscript(t,{body:shellBody,colors:['red','blue','green'],clock:true})
+  await workRail(page,reference,2)
+  await page.clock.runFor(60000)
+  assert.deepEqual(await submits(page),[],'pas avant la fin de l’attente')
+  await page.clock.runFor(200000)
+  await page.clock.resume()
+  await page.waitForFunction(()=>window.events.some(e=>e.action==='deposit-submit'),null,{timeout:15000})
+  assert.deepEqual(await submits(page),[{digests:await digests(page,2),finished:true}])
+})
+
+test('mode Work : 3 vues et FINI mais ChatGPT reste « occupé », la série est déposée après 4 minutes',async t=>{
+  const {page,reference}=await openTranscript(t,{body:shellBody,colors:['red','blue','green'],clock:true})
+  await workRail(page,reference,3,{busy:true})
+  await page.clock.runFor(120000)
+  assert.deepEqual(await submits(page),[],'tant que l’attente n’est pas passée, rien ne part')
+  await page.clock.runFor(180000)
+  await page.clock.resume()
+  await page.waitForFunction(()=>window.events.some(e=>e.action==='deposit-submit'),null,{timeout:15000})
+  assert.deepEqual((await submits(page)).map(s=>s.digests),[await digests(page,3)])
 })
