@@ -168,11 +168,11 @@ test('measures go right after the size line of the SEO bio, before the hashtags'
   assert.match(withMeasures(noLine,facts),/– Tour de poitrine : 88 cm\n\n#a #b/)
 })
 
-test('la rédaction locale conserve la composition et les mesures de la taille choisie',async()=>{
+test('la rédaction locale ne met jamais la composition mais garde les mesures de la taille choisie',async()=>{
   const {generateListingText}=await import('./listing-studio-core.js')
   const shein=listingFacts({...chartProduct,details:chartProduct.details.slice(0,6)},'S')
   const result=generateListingText({fields:{size_text:'S'}},[],[],[],{shein})
-  assert.match(result.description,/100% Polyester/)
+  assert.doesNotMatch(result.description,/Polyester|composition|%/i)
   assert.match(result.description,/Mesures \(taille S\) :\n– Tour de poitrine : 88 cm/)
   assert.deepEqual(result.writing,{local:true,input:0,output:0})
 })

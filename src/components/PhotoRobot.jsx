@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
-import {accountGenerationPrompt,photoFile,requestedPhotoCount} from '../lib/photoRobot'
+import {accountGenerationPrompt,originalPhoto,photoFile,requestedPhotoCount} from '../lib/photoRobot'
 import {usePersistedState} from '../lib/usePersistedState'
 import {safeUrl} from '../lib/fulfillment'
 import {authenticatedFetch,catalogRequest} from '../lib/api'
@@ -13,6 +13,14 @@ const transfers=new Map()
 const extensionDownload='/downloads/extension-photos-chatgpt.zip'
 async function readImage(id,url,index){
   let response
+  // Full-size file first: a gallery thumbnail is too small for ChatGPT to copy the dress.
+  const original=originalPhoto(url)
+  if(original!==url){
+    try{
+      response=await fetch(original,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)})
+      if(response.ok&&response.headers.get('content-type')?.startsWith('image/'))return await response.blob()
+    }catch{}
+  }
   try{
     response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)})
     if(!response.ok||!response.headers.get('content-type')?.startsWith('image/'))throw Error()

@@ -97,3 +97,17 @@ test('couleur : la première nommée gagne, « or » donne Doré, « bleu marine
     fetcher:async()=>answer({title:['Robe longue'],sentences:['Une rose brodée orne le col.','La jupe est longue.'],color:'or',catalog_id:1777})})
   assert.deepEqual(r.color_ids,[14])
 })
+
+test('13/12/2026 : jamais de composition dans la description, ni demandée à Gemini ni recopiée',async()=>{
+  const withFabric={...facts,details:[{name:'Composition',value:'95% Polyester, 5% Élasthanne'},{name:'Matière',value:'Polyester'},{name:'Longueur',value:'Long'}]}
+  const reply={...body,sentences:['La robe violette présente un bustier ajusté.','Sa composition est de 95% Polyester, 5% Élasthanne.']}
+  let prompt=''
+  const generated=await writePrivateGemini({row,fields:row.fields,facts:withFabric,key:'fixture',loadCover:async()=>'data:image/webp;base64,ZmFjZQ==',
+    fetcher:async(url,request)=>{prompt=JSON.parse(request.body).messages[0].content[0].text
+      return Response.json({usage:{prompt_tokens:1,completion_tokens:1},choices:[{finish_reason:'stop',message:{content:JSON.stringify(reply)}}]})}})
+  assert.doesNotMatch(prompt,/Polyester|Élasthanne|95%/)
+  assert.match(prompt,/Longueur/)
+  assert.match(prompt,/Ne mentionne jamais la composition/)
+  assert.doesNotMatch(generated.description,/composition|polyester|élasthanne|%/i)
+  assert.match(generated.description,/bustier ajusté/)
+})

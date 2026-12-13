@@ -11,6 +11,17 @@ export function accountGenerationPrompt(resources={}){
   ].filter(Boolean).join('\n\n')
 }
 
+// SHEIN galleries often hold 220×293 thumbnails (« _thumbnail_220x293 »). ChatGPT copies a dress far
+// better from the original file (about 1340×1785), served at the same address without the suffix.
+export function originalPhoto(url){
+  try{
+    const u=new URL(url)
+    if(!/(^|\.)ltwebstatic\.com$/i.test(u.hostname))return url
+    u.pathname=u.pathname.replace(/_thumbnail_[^/.]+(?=\.[a-z0-9]+$)/i,'')
+    return u.href
+  }catch{return url}
+}
+
 export async function photoFile(blob){
   if(!blob?.size)throw Error('Image vide.')
   const type=blob.type.toLowerCase().split(';')[0]

@@ -76,12 +76,16 @@ export function localCopy(fields,facts,colors,categoryTitle){
  const subject=category==='autre'?'Cet article':(isFeminine?'Cette ':'Ce ')+name.toLowerCase()
  const list=new Intl.ListFormat('fr',{type:'conjunction'})
  const first=subject+(cuts.length?' '+list.format(cuts):'')+(color?' se décline en '+color:' figure sur les photos de l’annonce')+'.'
- const composition=trimText(details.find(d=>/^(?:composition|composition du tissu|fabric composition)$/i.test(d.name))?.value)
- const fabric=composition&&/^[\p{L}\p{M}\d .,%/()–+-]{3,110}$/u.test(composition)?'Sa composition est de '+composition.replace(/[.]+$/,'')+'.':''
  const detail=detailsText.length?'Le modèle présente '+list.format(detailsText.slice(0,4).map(a=>nouns[a]))+'.':''
- const sentences=[first,detail,fabric].filter(Boolean)
+ // Jamais la composition du tissu dans la description (demande du 13/12/2026).
+ const sentences=[first,detail].filter(Boolean)
  if(sentences.length===1)sentences.push('La taille et l’état figurent ci-dessous.')
  const ball=/\b(?:robe de (?:bal|princesse)|ball ?gown|crinoline|jupe (?:bouffante|volumineuse|tres ample)|voluminous skirt)\b/.test(normalized)
  const audienceExcluded=/\b(?:enfants?|filles?|garcons?|bebes?|hommes?|kids?|girls?|boys?|baby|men)\b/.test(fold(source+' '+safeTitle))
  return {title,sentences,color_ids:matches.map(c=>c.id),category,ball,audienceExcluded}
 }
+
+// Fabric composition never goes in a description: a supplier composition is often wrong and Vinted buyers dispute it.
+const compositionWords=/(?<!\p{L})(?:compos(?:ition|[ée]e?s? de)|polyester|[ée]lasthanne|elastane|spandex|lycra|coton|cotton|viscose|nylon|polyamide|acrylique|rayonne|modal|soie|laine|lin)(?!\p{L})|\d+\s?%/iu
+export function isCompositionDetail(name){return /composition|mati[eè]re|tissu|fabric|material/i.test(String(name||''))}
+export function withoutComposition(sentences){return sentences.filter(s=>!compositionWords.test(String(s||'')))}
