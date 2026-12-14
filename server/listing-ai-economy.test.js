@@ -44,10 +44,10 @@ test('un titre de secours ne peut pas classer une robe en articles pour bébé',
   assert.match(result.title,/robe longue lilas/i);assert.equal(result.catalog_id,1778);assert.deepEqual(result.color_ids,[25])
 })
 
-test('14/12/2026 : pantalon à jambes larges, cardigan et veste typée trouvent leur catégorie Vinted femme',async()=>{
+test('14/12/2026 : pantalon à jambes larges, cardigan et toute veste trouvent leur catégorie Vinted femme',async()=>{
   const {womensClothingCatalog}=await import('./womens-clothing-catalog.js')
   const cases=[['SHEIN EZwear Pantalon à jambe large taille haute',1071],['Wide Leg Pants High Waist',1071],['Cardigan en maille côtelé',194],
-    ['Gilet long boutonné',194],['Veste en jean oversize',1079],['Blouson aviateur zippé',1078],['Veste courte',null],['Robe cardigan longue',1778]]
+    ['Gilet long boutonné',194],['Veste en jean oversize',1874],['Blouson aviateur zippé',1874],['Veste courte',1874],['Robe cardigan longue',1778]]
   for(const [title,expected] of cases){
     const result=generateListingText({fields:{title,size_text:'M'}},[],womensClothingCatalog,listingColors,{shein:{title,size:'M'}})
     assert.equal(result.catalog_id,expected,title)

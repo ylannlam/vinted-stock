@@ -96,7 +96,7 @@ test('un index Scalency incomplet est enrichi pour les bodies et les autres vêt
  assert.ok(!choices.some(c=>c.id===13))
  for(const [title,proposed,expected] of [
    ['Body lingerie rouge métallisé',29,1835],['Body effet cuir rouge',null,1835],
-   ['Veste courte rouge',98765,98765],['Body bébé rouge',null,null]
+   ['Veste courte rouge',98765,1874],['Body bébé rouge',null,null]
  ]){
    const result=generateListingText({fields:{title}},[],rows,[],{quick:true})
    assert.equal(result.catalog_id,expected)
