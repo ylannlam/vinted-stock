@@ -5,7 +5,7 @@ import {DEFAULT_LISTING_SETTINGS,tidyListingTitle,composeListingDescription} fro
 import {composeVintedSeo,listingHashtags,sizedTitle} from '../src/lib/vintedSeo.js'
 import {withMeasures} from '../src/lib/library.js'
 
-import {localCopy} from './listing-local-copy.js'
+import {apparelCatalogId,localCopy} from './listing-local-copy.js'
 
 export const check=result=>{if(result.error)throw result.error;return result.data}
 export function listingFields(input={},{scalency=false}={}){
@@ -144,6 +144,10 @@ export function generateListingText(row,_photos,catalogs=[],colors=[],{settings=
  if(!catalog){
    if(copy.category==='robe'&&!copy.audienceExcluded)catalog=dressCatalogId(catalogs,{ball:copy.ball,roots})??(quick?(copy.ball?1777:1778):null)
    else if(copy.category==='body'&&!copy.audienceExcluded)catalog=leaves.find(c=>c.id===1835)?.id??(quick?1835:null)
+   else if(!copy.audienceExcluded&&apparelCatalogId(shein?.title||fields.title||copy.title)){
+     const id=apparelCatalogId(shein?.title||fields.title||copy.title)
+     catalog=leaves.find(c=>c.id===id)?.id??(quick?id:null)
+   }
    else if(!copy.audienceExcluded){
      const [first,second]=rankedChoices(leaves,shein?.title||fields.title||copy.title)
      if(first?.leafMatch&&first.score>(second?.score||0))catalog=first.c.id

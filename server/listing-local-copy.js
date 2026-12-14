@@ -89,3 +89,22 @@ export function localCopy(fields,facts,colors,categoryTitle){
 const compositionWords=/(?<!\p{L})(?:compos(?:ition|[ée]e?s? de)|polyester|[ée]lasthanne|elastane|spandex|lycra|coton|cotton|viscose|nylon|polyamide|acrylique|rayonne|modal|soie|laine|lin)(?!\p{L})|\d+\s?%/iu
 export function isCompositionDetail(name){return /composition|mati[eè]re|tissu|fabric|material/i.test(String(name||''))}
 export function withoutComposition(sentences){return sentences.filter(s=>!compositionWords.test(String(s||'')))}
+
+// Women's categories sold besides dresses (13/12/2026): wide-leg trousers, cardigans, jackets.
+// Ids from server/womens-clothing-catalog.js (Vinted FR, all leaves). A plain « veste » with no
+// recognisable type stays to confirm: Vinted has no generic jacket leaf.
+const jacketKinds=[
+ [/\b(?:jean|denim)\b/,1079],[/\b(?:perfecto|motard|moto|biker|cuir|leather|simili ?cuir)\b/,2527],
+ [/\b(?:aviateur|bomber|aviator)\b/,1078],[/\b(?:doudounes?|puffer)\b/,2614],[/\b(?:matelassee?|quilted)\b/,2596],
+ [/\b(?:teddy|sherpa|moumoute)\b/,2531],[/\b(?:coupe[- ]vent|windbreaker)\b/,2532],[/\b(?:polaire|fleece)\b/,1086],
+ [/\b(?:chemise|shacket|overshirt|surchemise)\b/,2529],[/\b(?:militaire|utilitaire|cargo|utility|saharienne)\b/,2528],
+ [/\bsans manches?\b|\bsleeveless\b/,2524]
+]
+export function apparelCatalogId(title){
+ const text=fold(title)
+ if(/\b(?:robes?|dress(?:es)?|ensembles?|co-?ord|2 pieces|deux pieces|tailleur|combinaisons?|jumpsuits?)\b/.test(text))return null
+ if(/\b(?:cardigans?|gilets?)\b/.test(text)&&!/\b(?:sans manches?|sleeveless|doudoune|matelasse|puffer)\b/.test(text))return 194
+ if(/\b(?:pantalons?|trousers|pants)\b/.test(text)&&/\b(?:jambes? larges?|wide[- ]leg|palazzo|large|ample|loose|evase|flare)\b/.test(text))return 1071
+ if(/\b(?:vestes?|jackets?|blousons?)\b/.test(text))return jacketKinds.find(([pattern])=>pattern.test(text))?.[1]??null
+ return null
+}

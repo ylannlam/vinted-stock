@@ -4,7 +4,7 @@ import {listingColors} from '../src/lib/scalencyQuick.js'
 import {composeVintedSeo,listingHashtags,listingTitleVersion,needsSearchTitle,searchTitleWords,sizedTitle} from '../src/lib/vintedSeo.js'
 import {catalogChoices} from '../src/lib/listingStudio.js'
 import {womensClothingCatalog} from './womens-clothing-catalog.js'
-import {colorsInText,isCompositionDetail,withoutComposition} from './listing-local-copy.js'
+import {apparelCatalogId,colorsInText,isCompositionDetail,withoutComposition} from './listing-local-copy.js'
 
 const primaryModel='gemini-3.5-flash-lite'
 const secondaryModel='gemini-3.1-flash-lite'
@@ -19,7 +19,8 @@ function categoryOptions(productTitle){
   const search=new Set(words(productTitle))
   const extra=catalog.filter(c=>!baseIds.includes(c.id)).map(c=>({item:c,score:words(c.title).filter(w=>search.has(w)).length}))
     .filter(c=>c.score).sort((a,b)=>b.score-a.score).slice(0,7).map(c=>c.item)
-  return [...catalog.filter(c=>baseIds.includes(c.id)),...extra]
+  const known=apparelCatalogId(productTitle),forced=catalog.filter(c=>c.id===known&&!baseIds.includes(c.id)&&!extra.includes(c))
+  return [...catalog.filter(c=>baseIds.includes(c.id)),...forced,...extra]
 }
 async function requestListing(payload,key,fetcher,wait){
   const deadline=AbortSignal.timeout(55000)
@@ -147,7 +148,9 @@ export async function writePrivateGemini({row,fields,facts,loadCover,key=process
     // Supplier colour before the written title; the sentences are left out (« une rose brodée » is not a colour).
     color=paletteColor(copy.color,source.couleur,...source.details.filter(([name])=>/couleur|coloris|colou?r/i.test(name)).map(([,value])=>value),
       [copy.title].flat().join(' '),source.titre)
-    category=categories.find(c=>c.id===copy.catalog_id)
+    // Wide-leg trousers, cardigans and typed jackets: the supplier title decides, not Gemini.
+    const known=apparelCatalogId(source.titre)
+    category=(known&&categories.find(c=>c.id===known))||categories.find(c=>c.id===copy.catalog_id)
     seo=composeVintedSeo({...copy,title,hashtags:listingHashtags(title,copy.sentences.join(' '),color?[color.title]:[])},
       {size:fields.size_text,condition:fields.seo_condition,measures:facts?.size===fields.size_text?facts.measures:undefined})
   }catch{throw new ScalencyError('La réponse de Gemini ne permet pas de remplir ce brouillon. Son contenu précédent est conservé.',422)}

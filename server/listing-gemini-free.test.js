@@ -111,3 +111,12 @@ test('13/12/2026 : jamais de composition dans la description, ni demandée à Ge
   assert.doesNotMatch(generated.description,/composition|polyester|élasthanne|%/i)
   assert.match(generated.description,/bustier ajusté/)
 })
+
+test('14/12/2026 : un cardigan reste en Cardigans même si Gemini propose une robe de bal',async()=>{
+  let prompt=''
+  const generated=await writePrivateGemini({row,fields:row.fields,facts:{...facts,title:'Cardigan en maille côtelé'},key:'fixture',loadCover:async()=>'data:image/webp;base64,ZmFjZQ==',
+    fetcher:async(url,request)=>{prompt=JSON.parse(request.body).messages[0].content[0].text
+      return Response.json({usage:{prompt_tokens:1,completion_tokens:1},choices:[{finish_reason:'stop',message:{content:JSON.stringify({...body,catalog_id:1777})}}]})}})
+  assert.match(prompt,/194 Cardigans/)
+  assert.equal(generated.catalog_id,194)
+})
