@@ -177,9 +177,10 @@
     return false
   }
   // ChatGPT « Work » (12/12/2026, abonnement Plus) : one button « Sélectionner le modèle ChatGPT » opens a menu
-  // with the model list and a five-step « Puissance » control. Stock Vinted always uses the most economical
-  // setting there: GPT-6 Luna at its lowest step (Minimal), without « Rapide » (higher consumption).
-  const workModel = 'GPT-6 Luna', workLevel = 'minimal'
+  // with the model list and a five-step « Puissance » control. Since 14/12/2026 Stock Vinted uses GPT-6 Luna at
+  // its second step (Moyen, 2 sur 5): Minimal often delivered a collage or the wrong number of photos.
+  // « Rapide » stays off (higher consumption).
+  const workModel = 'GPT-6 Luna', workLevels = ['moyen', 'medium'], workStep = 2
   const workLabel = /^(?:selectionner le modele|select (?:a |the )?model)\b/
   function workTrigger(editor) {
     const edit = liveEditor(editor)
@@ -197,7 +198,7 @@
     const trigger = workTrigger(editor)
     if (!trigger || trigger.matches('[aria-expanded="true"]')) return false
     const state = workState(trigger)
-    return state.model === workModel && state.level === workLevel
+    return state.model === workModel && workLevels.includes(state.level)
   }
   function workActual(editor) {
     const trigger = workTrigger(editor)
@@ -207,7 +208,7 @@
     return {minimal: 'low', moyen: 'medium', medium: 'medium', eleve: 'high', high: 'high', 'tres eleve': 'extra'}[state.level] || 'other'
   }
   async function selectWork(editor) {
-    const stopped = (code, control = 'none') => Object.assign(Error('GPT-6 Luna « Minimal » n’est pas confirmé dans ChatGPT Work.'), {code, control})
+    const stopped = (code, control = 'none') => Object.assign(Error('GPT-6 Luna « Moyen » n’est pas confirmé dans ChatGPT Work.'), {code, control})
     if (workConfirmed(editor)) return true
     const trigger = workTrigger(editor)
     if (!trigger) throw stopped('control_missing')
@@ -244,16 +245,25 @@
         activate(fast())
         if (!await until(() => fast() && fast().getAttribute('aria-checked') === 'false', 1500)) throw stopped('value_unchanged', 'choice')
       }
-      // 3. The power step: the row takes Left/Right; its status reads « Minimal, 1 sur 5. ».
+      // 3. The power step: the row takes Left/Right; its status reads « Moyen, 2 sur 5. ».
       const power = await until(() => {const row = menuOf()?.querySelector('[role="menuitem"][data-reasoning-slider]'); return shown(row) && row}, 2000)
       if (!power) throw stopped('control_missing', 'slider')
-      const status = () => normalize(menuOf()?.querySelector('[role="status"]')?.textContent).split(',')[0]
+      const statusText = () => normalize(menuOf()?.querySelector('[role="status"]')?.textContent)
+      const status = () => statusText().split(',')[0]
+      const position = () => Number(statusText().match(/(\d+) (?:sur|of|\/) \d+/)?.[1]) || 0
       power.focus({preventScroll: true})
-      for (let i = 0; i < 8 && status() !== workLevel; i++) {
-        power.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', code: 'ArrowLeft', bubbles: true, cancelable: true}))
+      // Move one step at a time toward « 2 sur 5 », reading the label after each step.
+      for (let i = 0; i < 10 && !workLevels.includes(status()); i++) {
+        const at = position(), key = at && at < workStep ? 'ArrowRight' : 'ArrowLeft'
+        power.dispatchEvent(new KeyboardEvent('keydown', {key, code: key, bubbles: true, cancelable: true}))
         await wait(150)
+        // Without a readable position: go down to the first step, then up.
+        if (!at && status() === 'minimal') {
+          power.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true}))
+          await wait(150)
+        }
       }
-      if (status() !== workLevel) throw stopped('value_unchanged', 'slider')
+      if (!workLevels.includes(status())) throw stopped('value_unchanged', 'slider')
     } finally { await close() }
     if (!await until(() => workConfirmed(editor), 1500)) throw stopped('value_unchanged', 'slider')
     return true

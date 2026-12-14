@@ -287,6 +287,19 @@ function workScript(fast){
   })()</script>`
 }
 
+// 14/12/2026 : avec les photos SHEIN en pleine taille, la première vignette repasse « en cours » quelques secondes
+// après avoir été acceptée, pendant que l’extension télécharge la photo suivante.
+const firstFlickerScript=`<script>(()=>{
+  const gallery=document.querySelector('#gallery')
+  new MutationObserver(()=>{
+    const first=gallery.firstElementChild
+    if(!first||window.firstFlickered)return
+    window.firstFlickered=true
+    setTimeout(()=>{const bar=document.createElement('div');bar.setAttribute('role','progressbar');bar.style.cssText='width:6px;height:6px'
+      first.append(bar);setTimeout(()=>bar.remove(),6000)},1200)
+  }).observe(gallery,{childList:true})
+})()</script>`
+
 // Chrome can start an extension-created tab before Playwright attaches its request handler.
 // Route at DNS level so even its first navigation can only reach the local HTTPS fixture.
 async function localSite(t,modern=false,nine=false,total,deposit=false,withStorage=false){
@@ -363,6 +376,8 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
       }
       res.writeHead(404);res.end();return
     }
+    // Photo de face (pleine taille) plus lente à télécharger : la première vignette a le temps de repasser « en cours ».
+    if(settings.firstFlicker&&url.origin==='https://img.ltwebstatic.com'&&url.pathname.endsWith('-face.png'))await new Promise(resolve=>setTimeout(resolve,3000))
     if((url.origin===stock||url.origin==='https://img.ltwebstatic.com')&&url.pathname.endsWith('.png'))return send('image/png',image(url.pathname))
     if(url.origin===stock)return send('text/html','<!doctype html><meta charset="utf-8"><main></main><script src="/bundle.js"></script>')
     if(url.origin===chat){
@@ -416,7 +431,7 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
           }
         }).observe(gallery,{childList:true})
       </script>`)
-      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel,settings.foreignPreview)+(settings.work?workScript(settings.fast):''):composerPage(settings.compact))
+      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel,settings.foreignPreview)+(settings.work?workScript(settings.fast):'')+(settings.firstFlicker?firstFlickerScript:''):composerPage(settings.compact))
     }
     res.writeHead(404);res.end()
   })
@@ -532,7 +547,7 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
   }finally{await context.close()}
 })
 
-test('ChatGPT Work (Plus) : passe en Work, choisit GPT-6 Luna au cran Minimal, coupe « Rapide » puis envoie une seule fois', {timeout:60000},async t=>{
+test('ChatGPT Work (Plus) : passe en Work, choisit GPT-6 Luna au cran Moyen, coupe « Rapide » puis envoie une seule fois', {timeout:60000},async t=>{
   const site=await localSite(t,true)
   site.settings.work=true;site.settings.fast=true
   const context=await chromium.launchPersistentContext('',{
@@ -546,10 +561,30 @@ test('ChatGPT Work (Plus) : passe en Work, choisit GPT-6 Luna au cran Minimal, c
     const [tab]=await Promise.all([context.waitForEvent('page'),launch.click()])
     await tab.waitForFunction(()=>window.actions?.sends===1,null,{timeout:40000})
     const receipt=await tab.evaluate(()=>window.actions.workReceipt)
-    assert.deepEqual(receipt,{mode:'Work',model:'GPT-6 Luna',level:'Minimal',fast:false})
+    assert.deepEqual(receipt,{mode:'Work',model:'GPT-6 Luna',level:'Moyen',fast:false})
     assert.equal(await tab.locator('[role=menu]').count(),0)
     const [record]=await localDiagnostics(stockPage,1)
-    assert.ok(record.events.some(e=>e.step==='level'&&e.outcome==='ok'&&e.details?.actual==='low'),JSON.stringify(record.events.filter(e=>e.step==='level')))
+    assert.ok(record.events.some(e=>e.step==='level'&&e.outcome==='ok'&&e.details?.actual==='medium'),JSON.stringify(record.events.filter(e=>e.step==='level')))
+  }finally{await context.close()}
+})
+
+test('14/12/2026 : une photo qui repasse « en cours » après son ajout ne fait plus abandonner la robe', {timeout:60000},async t=>{
+  const site=await localSite(t,true)
+  site.settings.work=true;site.settings.firstFlicker=true
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const stockPage=context.pages()[0]
+    await stockPage.goto(stock+'/#alicia/preparations')
+    const launch=await chooseOne(stockPage,1)
+    const [tab]=await Promise.all([context.waitForEvent('page'),launch.click()])
+    await tab.waitForFunction(()=>window.actions?.sends===1,null,{timeout:40000})
+    assert.equal(await tab.evaluate(()=>window.firstFlickered),true)
+    const [record]=await localDiagnostics(stockPage,1)
+    assert.ok(!record.events.some(e=>e.step==='attachments'&&e.outcome==='changed'),JSON.stringify(record.events.filter(e=>e.step==='attachments')))
+    assert.ok(record.events.some(e=>e.step==='attachments'&&e.outcome==='ok'))
   }finally{await context.close()}
 })
 

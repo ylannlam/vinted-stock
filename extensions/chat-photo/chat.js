@@ -476,7 +476,7 @@
       await draft.ensure()
       state = sendSnapshot(draft, job, names, baseline, true)
       if (!state || !effort?.confirmed(job.mode, state.edit)) {
-        const level = effort?.work?.(state?.edit || editor()) ? 'GPT-6 Luna — Minimal' : job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
+        const level = effort?.work?.(state?.edit || editor()) ? 'GPT-6 Luna — Moyen' : job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
         throw Error('Niveau « ' + level + ' » non confirmé. Le brouillon a été conservé. ' + recovery)
       }
     }
@@ -590,8 +590,16 @@
           throw error
         }
         firstFile = null
-        const current = await draft.ensure()
-        const before = attachments(current.root, baseline)
+        let current = await draft.ensure()
+        let before = attachments(current.root, baseline)
+        // ChatGPT can show the previous photo as uploading again for a few seconds (full-size photos,
+        // 14/12/2026). Wait for it while the draft holds exactly the photos already added.
+        const settleBy = Date.now() + 60000
+        while (!confirmedFiles(before, names) && before.busy && !before.conflictingLabels && before.count <= names.length && Date.now() < settleBy) {
+          await wait(250)
+          current = await draft.ensure()
+          before = attachments(current.root, baseline)
+        }
         if (!confirmedFiles(before, names)) {
           diagnose('attachments', 'changed', {expected: names.length, observed: count(before.count), match: false, busy: before.busy, reason: 'files_changed'})
           throw Error('Les pièces jointes de ce brouillon ont changé. Vérifie leur ordre dans ChatGPT.')
