@@ -14,6 +14,7 @@
 .bs-account-state.done{background:#dcf2e4;color:#205e3b}.bs-account-state.blocked{background:#fae9e5;color:#873c2a}
 .bs-account-state.neutral{background:#edf0ee;color:#495750}
 .bs-account-counts{font-size:.85rem;font-weight:450;color:#40574e;font-variant-numeric:tabular-nums}
+.bs-account-age{font-size:.82rem;font-weight:600;color:#1f5f4a;font-variant-numeric:tabular-nums}
 .bs-work .bs-actions button[aria-pressed=true]{background:#e4f3ea;border-color:#087258;color:#185d45}
 .bs-window{padding:1rem;margin:.75rem 0;border:1px solid #c8ded5;border-radius:12px;background:#f5faf7}
 .bs-window fieldset{display:flex;flex-wrap:wrap;gap:.75rem;border:0;padding:0;margin:0;min-width:0}

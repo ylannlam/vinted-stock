@@ -1,4 +1,5 @@
 import {preparationBlock,WorksButton} from './ScalencyAccountHealth'
+import {accountAge} from './PublicationCadence'
 
 function dailyStatus(row,block,loading){
   if(block)return {order:4,tone:'blocked',label:block}
@@ -27,6 +28,7 @@ export default function PublicationAccountPicker({profiles,account,onSelect,heal
       return <button type="button" className="bs-account-choice" key={profile.id} value={profile.id}
         aria-pressed={selected} onClick={()=>{if(!selected)onSelect(profile.id)}}>
         <strong>{profile.login}{selected&&<span className="bs-account-check" aria-hidden="true">✓</span>}</strong>
+        {row&&<span className="bs-account-age">{accountAge(row)?.short||'Jamais publié'}</span>}
         <span className="bs-account-drafts">{total===null?'Brouillons · —':total+(total>1?' brouillons':' brouillon')}</span>
         <span className={'bs-account-state '+status.tone}>{status.label}</span>
         {row&&<span className="bs-account-counts">{row.posted} {row.posted>1?'publiées':'publiée'} · {row.queued==null?'File indisponible':row.queued+' en file'}</span>}
