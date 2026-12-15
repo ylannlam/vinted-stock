@@ -1,6 +1,6 @@
-// « Les plus vues et vendues d'abord » : each dress already posted is scored from its Scalency listings,
-// half on its sales and half on its interest (views + favourites per day online), across every account.
-// Dresses that work come first, then dresses never posted (they still get their chance), then the weak ones.
+// « Vendues, puis les plus vues, puis ajoutées du jour » : each dress already posted is scored from its Scalency
+// listings, half on its sales and half on its interest (views + favourites per day online), across every account.
+// Sold dresses first, then the most viewed, then those added today, then the others never posted, then the weak ones.
 import {pages} from './preparation-eligibility.js'
 
 const normalize=value=>String(value||'').trim().toLowerCase()
@@ -85,9 +85,34 @@ export async function ensurePerformance(db,catalog,scope){
   return catalog
 }
 
-// Best first; never posted in the middle; ties by the usual order.
-export function byPerformance(fallback){
-  const tier=item=>item.product.performance?item.product.performance.tier:1
+// Day in Paris (YYYY-MM-DD), for « added to the supplier catalogue today ».
+const parisFormat=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'})
+export function parisDay(time){
+  const at=typeof time==='number'?time:Date.parse(time||'')
+  return Number.isFinite(at)?parisFormat.format(at):''
+}
+let todayCache={minute:-1,day:''}
+function parisToday(){
+  const minute=Math.floor(Date.now()/60000)
+  if(todayCache.minute!==minute)todayCache={minute,day:parisDay(Date.now())}
+  return todayCache.day
+}
+// Order chosen by the user on 15/12/2026:
+// 0. already sold (on any account), best score first;
+// 1. the most viewed compared with the Scalency dressing (views + favourites per day above the middle);
+// 2. added to the supplier catalogue today (Paris time);
+// 3. the other dresses never posted; 4. posted but weak. Ties by the usual order.
+export function performanceRank(product,today=parisToday()){
+  const perf=product.performance
+  if(product.sold===true||perf?.sales>0)return 0
+  if(perf?.tier===0)return 1
+  if(today&&parisDay(product.created_at)===today)return 2
+  return perf?4:3
+}
+export function byPerformance(fallback,today){
   const score=item=>item.product.performance?.score??0
-  return (a,b)=>tier(a)-tier(b)||score(b)-score(a)||fallback(a,b)
+  return (a,b)=>{
+    const day=today??parisToday()
+    return performanceRank(a.product,day)-performanceRank(b.product,day)||score(b)-score(a)||fallback(a,b)
+  }
 }

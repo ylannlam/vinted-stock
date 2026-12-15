@@ -7,7 +7,7 @@ import {usePersistedState} from '../lib/usePersistedState'
 
 export const preparationLink=(account,lot)=>'#alicia/preparations'+(account?'?'+new URLSearchParams(lot?{account,lot}:{account}):'')
 const dayLabel=day=>new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Paris'}).format(new Date(day+'T12:00:00Z'))
-const orders=[['oldest','Les plus anciennes d’abord'],['newest','Les plus récentes d’abord'],['sold','Déjà vendues d’abord'],['performance','Les plus vues et vendues d’abord']]
+const orders=[['oldest','Les plus anciennes d’abord'],['newest','Les plus récentes d’abord'],['sold','Déjà vendues d’abord'],['performance','Vendues, puis les plus vues, puis ajoutées du jour']]
 const plural=(n,one,many=one+'s')=>n+' '+(n>1?many:one)
 const categoryLabel=id=>CATEGORIES.find(([c])=>c===id)?.[1]||id
 const categoryIds=CATEGORIES.map(([id])=>id)

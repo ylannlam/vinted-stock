@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {performanceByProduct,byPerformance} from './allocation-performance.js'
+import {performanceByProduct,byPerformance,parisDay} from './allocation-performance.js'
 import {allocationPool,allocationScope} from './preparation-allocation.js'
 import {noPriceFilters} from './catalog-allocation-filters.js'
 
@@ -33,6 +33,21 @@ test('ordre : celles qui marchent, puis jamais publiées, puis les faibles',()=>
   const items=[product('weak',{tier:2,score:0.1},'1'),product('new',null,'2'),product('top',{tier:0,score:0.9},'3'),product('good',{tier:0,score:0.6},'4')]
   items.sort(byPerformance((a,b)=>a.product.created_at.localeCompare(b.product.created_at)))
   assert.deepEqual(items.map(i=>i.product.id),['top','good','new','weak'])
+})
+test('15/12/2026 : vendues, puis les plus vues, puis ajoutées au catalogue le jour même (heure de Paris)',()=>{
+  const product=(id,performance,created,sold)=>({product:{id,created_at:created,performance,...(sold?{sold:true}:{})}})
+  const items=[
+    product('vieille-jamais-postee',null,'2026-11-01T10:00:00Z'),
+    product('faible',{tier:2,score:0.1,sales:0},'2026-11-02T10:00:00Z'),
+    product('ajoutee-hier-soir',null,'2026-12-14T22:30:00Z'),        // 23h30 à Paris le 14 : pas aujourd’hui
+    product('ajoutee-ce-matin',null,'2026-12-14T23:30:00Z'),         // 00h30 à Paris le 15
+    product('tres-vue',{tier:0,score:0.7,sales:0},'2026-11-03T10:00:00Z'),
+    product('vendue',{tier:0,score:0.6,sales:1},'2026-11-04T10:00:00Z'),
+    product('vendue-catalogue',null,'2026-11-05T10:00:00Z',true),
+  ]
+  assert.equal(parisDay('2026-12-14T23:30:00Z'),'2026-12-15')
+  items.sort(byPerformance((a,b)=>a.product.created_at.localeCompare(b.product.created_at),'2026-12-15'))
+  assert.deepEqual(items.map(i=>i.product.id),['vendue','vendue-catalogue','tres-vue','ajoutee-ce-matin','vieille-jamais-postee','ajoutee-hier-soir','faible'])
 })
 test('la répartition accepte et applique « Les plus vues et vendues d’abord »',()=>{
   assert.deepEqual(allocationScope({order:'performance'}),{order:'performance'})
