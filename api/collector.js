@@ -1,3 +1,4 @@
+import {claimChainOpen} from '../server/photo-chain-lease.js'
 import {meter} from '../server/db-meter.js'
 import {saveMemoryReport} from '../server/server-memory.js'
 import {wakeSettings,notifyCollector} from '../server/collector-wake.js'
@@ -98,11 +99,13 @@ async function handler(req,res) {
         }
         // The robot's version and last contact are for display: one write every 5 minutes is enough (2 requests saved per heartbeat).
         const noted=robotNotes.get(device.id)
-        if(typeof body.version==='string'&&(noted?.version!==body.version||Date.now()-noted.at>300000)){
-          await noteRobot(db,device,{version:shortText(body.version,20),seen_at:new Date().toISOString()})
-            .then(()=>robotNotes.set(device.id,{version:body.version,at:Date.now()})).catch(()=>{})
+        if(typeof body.version==='string'&&(noted?.version!==body.version||noted.photos!==(body.photos===true)||Date.now()-noted.at>300000)){
+          await noteRobot(db,device,{version:shortText(body.version,20),seen_at:new Date().toISOString(),photos:body.photos===true})
+            .then(()=>robotNotes.set(device.id,{version:body.version,photos:body.photos===true,at:Date.now()})).catch(()=>{})
         }
-        return res.json({enabled:device.enabled})
+        // A failure here must not cost the robot its heartbeat: the request stays for the next one.
+        const open_photos=body.photos===true&&device.enabled?await claimChainOpen(db).catch(()=>false):false
+        return res.json({enabled:device.enabled,...(open_photos&&{open_photos})})
       }
       if(!isId(body.job_id)||!isId(body.lease))throw new AppError('Récupération invalide.')
       const {data:job,error}=await db.from('catalog_collection_jobs').select('*').eq('id',body.job_id).eq('collector_id',device.id).eq('lease',body.lease).maybeSingle()

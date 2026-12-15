@@ -1,46 +1,64 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 
 const time=at=>at?new Date(at).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Paris'}):'—'
 const ago=at=>{if(!at)return '';const m=Math.round((Date.now()-Date.parse(at))/60000);return m<1?'à l’instant':m<60?'il y a '+m+' min':'il y a '+Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')}
 
-// Phone (or any page without the extension): follow the PC generation and restart it from here.
-export default function PhotoChainRemote(){
-  const [info,setInfo]=useState(null),[sent,setSent]=useState(''),[error,setError]=useState('')
+const recent=at=>at&&Date.now()-Date.parse(at)<30*60000
+
+// Phone (or any page without the extension): follow the PC generation, start it or restart it from here.
+// No page generating on the PC: its Windows robot opens one in the browser that holds the photo extension.
+export default function PhotoChainRemote({waiting=null}){
+  const [info,setInfo]=useState(null),[sent,setSent]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const pending=useRef(false),reload=useRef(()=>{})
   useEffect(()=>{
     let current=true,timer,reading=false
+    const next=()=>{timer=setTimeout(tick,pending.current?10000:30000)}
     // One reading at a time: coming back to the page during a reading must not start a second chain of timers.
     const load=()=>{if(reading)return;reading=true;clearTimeout(timer)
       catalogRequest('GET',undefined,'?view=photo-chain').then(r=>{if(current){setInfo(r);setError('')}})
-      .catch(e=>{if(current)setError(e.message)}).finally(()=>{reading=false;if(current)timer=setTimeout(tick,30000)})}
+      .catch(e=>{if(current)setError(e.message)}).finally(()=>{reading=false;if(current)next()})}
     // Hidden page: no reading until it is shown again.
-    const tick=()=>{if(document.visibilityState==='visible')load();else timer=setTimeout(tick,30000)}
+    const tick=()=>{if(document.visibilityState==='visible')load();else next()}
     const shown=()=>{if(document.visibilityState==='visible'){clearTimeout(timer);load()}}
+    reload.current=load
     load();document.addEventListener('visibilitychange',shown)
     return ()=>{current=false;clearTimeout(timer);document.removeEventListener('visibilitychange',shown)}
   },[])
-  async function restart(){
-    if(!window.confirm('Recharger la page Stock Vinted ouverte sur le PC pour relancer la génération ?'))return
-    try{const r=await catalogRequest('POST',{action:'photo-chain-restart'});setSent(r.restart_at);setError('')
-      setTimeout(()=>catalogRequest('GET',undefined,'?view=photo-chain').then(setInfo).catch(()=>{}),25000)}
-    catch(e){setError(e.message)}
+  const seen=info?.active,left=waiting??info?.waiting
+  // The request is kept on the site: closing the phone page does not lose its follow-up.
+  const asked=sent||(recent(info?.restart_at)?info.restart_at:'')
+  const same=!!asked&&info?.restart_at===asked
+  const done=same&&!!(info.restart_ack||seen&&info.active_since&&Date.parse(info.active_since)>=Date.parse(asked))
+  const opened=same&&!!info.opened_at,late=opened&&Date.now()-Date.parse(info.opened_at)>4*60000
+  pending.current=!!asked&&!done
+  async function start(){
+    if(busy||!window.confirm(seen?'Recharger la page Stock Vinted ouverte sur le PC pour relancer la génération ?'
+      :'Ouvrir la page de génération sur le PC et lancer les robes en attente ?'))return
+    setBusy(true)
+    try{const r=await catalogRequest('POST',{action:'photo-chain-restart'});setSent(r.restart_at);setError('');pending.current=true;reload.current()}
+    catch(e){setError(e.message)}finally{setBusy(false)}
   }
-  const seen=info?.active
-  const done=sent&&info?.restart_at===sent&&info?.restart_ack
   // Page active, robes en attente, mais plus aucun dépôt depuis 30 min : la chaîne est bloquée (le 11/12/2026,
   // ChatGPT avait changé sa page et l'extension attendait sans fin, sans aucun signal sur le téléphone).
   // Les 30 min partent du dernier dépôt ou de la prise en main de la page, le plus récent des deux : pas d'alerte
   // au premier lancement du matin sous prétexte que le dernier dépôt date de la veille.
   const idleFrom=info?.active_since?Math.max(Date.parse(info.active_since),Date.parse(info.last_deposit||0)||0):0
-  const stuck=seen&&info.waiting>0&&idleFrom>0&&Date.now()-idleFrom>30*60000
+  const stuck=seen&&left>0&&idleFrom>0&&Date.now()-idleFrom>30*60000
+  const follow=done?'C’est parti : le PC a pris la main.'
+    :seen?'Demande envoyée : le PC se recharge sous 30 secondes et reprend la génération en 2 minutes environ.'
+    :late?'La page a été ouverte sur le PC, mais la génération n’a pas démarré. Vérifie sur le PC que Stock Vinted et ChatGPT sont connectés.'
+    :opened?'Le PC a ouvert la page : la génération démarre dans 2 minutes environ.'
+    :info?.pc_ready?'Demande envoyée : le PC ouvre la page dans 1 à 2 minutes.'
+    :'Demande envoyée, mais le PC ne répond pas. Allume-le et ouvre le robot SHEIN : la demande reste valable 30 minutes.'
   return <div className="sh-chain-remote" role="status">
     <strong>Génération sur le PC</strong>
-    {info&&<p>{seen?'Page du PC active':'Aucune page du PC ne génère en ce moment'} · dernière robe déposée à {time(info.last_deposit)} ({ago(info.last_deposit)})
-      {info.waiting!=null&&' · '+info.waiting+' robe'+(info.waiting>1?'s':'')+' en attente'}</p>}
-    {stuck&&<p role="alert"><strong>Génération bloquée :</strong> aucune robe déposée depuis 30 min alors que {info.waiting} attend{info.waiting>1?'ent':''}. Essaie « Relancer ». Si rien ne bouge, mets à jour l’extension photo sur le PC (ChatGPT change parfois sa page).</p>}
-    <button type="button" className="sh-primary" onClick={restart}>Relancer la génération sur le PC</button>
-    {sent&&<p>{done?'Le PC a repris la main.':seen?'Demande envoyée : le PC se recharge sous 30 secondes et reprend la génération en 2 minutes environ.':'Demande envoyée, mais aucune page du PC ne génère : ouvre Stock Vinted sur le PC (À préparer, génération automatique cochée).'}</p>}
-    {!seen&&info&&<p className="sh-muted">Il faut Stock Vinted ouvert sur le PC avec l’extension, et ChatGPT connecté.</p>}
+    {info&&<p>{seen?'Génération en cours':'Aucune génération en cours'} · dernière robe déposée à {time(info.last_deposit)} ({ago(info.last_deposit)})
+      {left!=null&&' · '+left+' robe'+(left>1?'s':'')+' à préparer'}</p>}
+    {stuck&&<p role="alert"><strong>Génération bloquée :</strong> aucune robe déposée depuis 30 min alors que {left} attend{left>1?'ent':''}. Essaie « Relancer ». Si rien ne bouge, mets à jour l’extension photo sur le PC (ChatGPT change parfois sa page).</p>}
+    <button type="button" className="sh-primary" disabled={busy||!info} onClick={start}>{seen?'Relancer la génération sur le PC':'Lancer la génération sur le PC'}</button>
+    {asked&&info&&!(done&&!seen)&&<p>{follow}</p>}
+    {!seen&&info&&(!asked||done)&&<p className="sh-muted">{info.pc_ready?'PC prêt : il ouvrira la page tout seul.':'Le PC ne répond pas : il doit être allumé, avec le robot SHEIN ouvert.'}</p>}
     {error&&<p role="alert">{error}</p>}
   </div>
 }

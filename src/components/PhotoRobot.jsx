@@ -309,6 +309,13 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
   // One page only drives it (lease on the server). A robe is tried once per visit: a failure waits in « À corriger ».
   const [chain,setChain]=usePersistedState('photo-chain',true)
   const [leader,setLeader]=useState(null)
+  // Opened by the Windows robot for a request sent from a phone: the generation starts even if it was unticked here.
+  useEffect(()=>{
+    const hash=window.location?.hash||''
+    if(!/[?&]generer=1\b/.test(hash))return
+    setChain(true)
+    window.history.replaceState(null,'',hash.split('?')[0])
+  },[])
   const automatic=chain&&!!loadAllRows&&!!extension&&!needsUpdate&&ready
   useEffect(()=>{
     if(!automatic){setLeader(null);return}
@@ -396,7 +403,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
   const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows} batchIds={batchIds} batchStartedAt={lastBatch.startedAt}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
-    {loadAllRows&&<PhotoChainRemote/>}
+    {loadAllRows&&<PhotoChainRemote waiting={allCount}/>}
     <p>L’extension ouvre un chat par article et y envoie le fond, les photos et le prompt du compte.</p>
     <a className="underline" href={extensionDownload} download>Télécharger l’extension photo</a>
     <details className="mt-2"><summary>Installer dans Chrome ou Edge</summary>

@@ -36,6 +36,21 @@ export async function requestChainRestart(db,{ack}={},now=Date.now()){
   if(error)throw error
   return {restart_at:at}
 }
+// No page is generating: the Windows robot, always running, opens it. A request is handed to one PC only, once,
+// and expires after 30 min so that a PC switched on later does not start on its own.
+const openFor=30*60000
+export async function claimChainOpen(db,now=Date.now()){
+  const {data,error}=await db.from('scalency_settings').select('value').eq('id',restartKey).maybeSingle()
+  if(error)throw error
+  const value=data?.value
+  if(!value?.at||value.opened_at||value.ack_at||now-Date.parse(value.at)>openFor)return false
+  const lease=await read(db)
+  if(lease?.at&&now-Date.parse(lease.at)<ttl)return false
+  const taken=await db.from('scalency_settings').update({value:{...value,opened_at:new Date(now).toISOString()}})
+    .eq('id',restartKey).eq('value->>at',value.at).is('value->>opened_at',null).select('id').maybeSingle()
+  if(taken.error)throw taken.error
+  return !!taken.data
+}
 // The PC pages only need the request date: one read every 20 s.
 export async function chainRestartAt(db){
   const {data,error}=await db.from('scalency_settings').select('value').eq('id',restartKey).maybeSingle()
@@ -43,14 +58,18 @@ export async function chainRestartAt(db){
   return {restart_at:data?.value?.at||null}
 }
 export async function chainStatus(db,now=Date.now()){
-  const [lease,restart,last,pending]=await Promise.all([
+  const [lease,restart,last,pending,robots]=await Promise.all([
     read(db),
     db.from('scalency_settings').select('value').eq('id',restartKey).maybeSingle(),
     db.from('shein_preparations').select('submitted_at').not('submitted_at','is',null).order('submitted_at',{ascending:false}).limit(1).maybeSingle(),
     db.from('shein_preparations').select('id',{head:true,count:'exact'}).is('submitted_at',null),
+    db.from('scalency_settings').select('value').like('id','collector-status:%'),
   ])
-  for(const r of [restart,last,pending])if(r.error)throw r.error
+  for(const r of [restart,last,pending,robots])if(r.error)throw r.error
   const age=lease?.at?now-Date.parse(lease.at):null
-  return {active:age!=null&&age<ttl,lease_at:lease?.at||null,active_since:lease?.since||null,restart_at:restart.data?.value?.at||null,restart_ack:restart.data?.value?.ack_at||null,
+  return {active:age!=null&&age<ttl,lease_at:lease?.at||null,active_since:lease?.since||null,restart_at:restart.data?.value?.at||null,restart_ack:restart.data?.value?.ack_at||null,opened_at:restart.data?.value?.opened_at||null,
+    // The robot notes its contact every 5 minutes.
+    pc_ready:(robots.data||[]).some(r=>r.value?.photos===true&&now-Date.parse(r.value.seen_at)<8*60000),
+    
     last_deposit:last.data?.submitted_at||null,waiting:pending.count??null}
 }

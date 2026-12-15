@@ -11,6 +11,7 @@ import {mergeGalleryPhotos} from './photos.mjs'
 import {collectGallery} from './gallery.mjs'
 import {openOperaTab} from './opera-session.mjs'
 import {createOrdersReader,ordersInterval} from './orders.mjs'
+import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {keepActive,pageVisibility,saveFailure,startJournal} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
@@ -212,13 +213,26 @@ async function main() {
   }).catch(()=>console.log('Reprise des anciennes fiches indisponible. Tu peux recoller leurs SKU dans le catalogue.'))
   process.once('SIGINT',()=>{stop();session.close().catch(()=>{})})
   let lastBeat=0
+  // Photo generation asked from a phone: this PC opens the page in the browser that holds the photo extension.
+  let photoBrowser=null,photoLookup=0
+  const lookForPhotos=async()=>{
+    if(Date.now()-photoLookup<600000)return
+    photoLookup=Date.now()
+    photoBrowser=await findPhotoBrowser().catch(()=>null)
+  }
   const pulse=setInterval(async()=>{
     if(heartbeatBusy||stopping)return
     // Idle: one beat a minute is enough to stay « joignable » (2 min). A reading keeps its lease every 30 s.
     if(!currentJob&&Date.now()-lastBeat<55000)return
     lastBeat=Date.now()
     heartbeatBusy=true
-    try{await apiCall(connection.token,{action:'heartbeat',version,...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})}
+    try{
+      await lookForPhotos()
+      const beat=await apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})
+      if(beat?.open_photos&&photoBrowser)await openInBrowser(photoBrowser)
+        .then(()=>console.log('Génération des photos demandée à distance : page ouverte dans '+photoBrowser.name+'.'))
+        .catch(e=>{photoLookup=0;console.log('Page de génération non ouverte : '+e.message)})
+    }
     catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
     finally{heartbeatBusy=false}
   },30000)
