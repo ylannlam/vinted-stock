@@ -128,6 +128,18 @@ test('la première date d’un retour est gardée d’un relevé à l’autre, e
   try{assert.deepEqual(await importSheinOrder({rpc:async()=>({error:null}),from(name){if(name==='shein_orders')return {select:()=>({eq:()=>({maybeSingle:async()=>({data:null})})})};throw Error('panne')}},{enabled:true,id:'d'},input),{saved:true})}
   finally{console.warn=warn}
 })
+test('une relecture sans la page « Suivre » garde livrés les articles d’un colis déjà livré',async()=>{
+  const input=read(),items=validateSheinOrder(input).items,shipped=items.filter(i=>i.status==='shipped').map(i=>i.sku)
+  assert.ok(shipped.length>=1)
+  input.parcels=[{tracking_number:'GOFO12345678',skus:shipped,events:[]}]
+  const saved=[],previous=[{tracking_number:'GOFO12345678',delivered:true,skus:shipped,tracked:true,events:[{at:'2026-12-01T10:00:00Z',text:'Livré'}],steps:[]}]
+  const db=delivered=>({rpc:async(name,args)=>{if(name==='import_shein_order_v2')saved.push(args.p_order);return {error:null}},
+    from:name=>name==='shein_orders'?{select:()=>({eq:()=>({maybeSingle:async()=>({data:{shipment_observations:delivered}})})})}:{upsert:async()=>({error:null})}})
+  await importSheinOrder(db(previous),{enabled:true,id:'d'},input)
+  for(const sku of shipped)assert.deepEqual((({status,status_text})=>({status,status_text}))(saved[0].items.find(i=>i.sku===sku)),{status:'delivered',status_text:'Livré'})
+  await importSheinOrder(db([{...previous[0],delivered:false}]),{enabled:true,id:'d'},input)
+  assert.equal(saved[1].items.find(i=>i.sku===shipped[0]).status,'shipped','un colis pas encore livré ne change rien')
+})
 test('une lecture refusée nomme l’article manquant et celui lu à la place',async()=>{
   const input=read(),first=validateSheinOrder(input).items[0]
   const known=validateSheinOrder(input).items.map(i=>i.id===first.id?{...i,id:'ancien',size:'16Y'}:i)

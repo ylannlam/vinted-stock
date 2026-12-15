@@ -35,6 +35,16 @@ export function mergeParcels(incoming,previous){
       skus:p.skus.length?p.skus:(before.skus||[])}
   })
 }
+// Même règle que le robot : un article expédié dont tous les colis sont déjà connus comme livrés reste livré,
+// même quand la page « Suivre » n'a pas été relue (relecture rapprochée, page muette).
+export function keepDelivered(items,parcels){
+  if(!parcels.length||parcels.some(p=>!p.skus?.length))return items
+  return items.map(item=>{
+    if(item.status!=='shipped'||item.status_text!=='Expédiés')return item
+    const mine=parcels.filter(p=>p.skus.includes(item.sku))
+    return mine.length&&mine.every(p=>p.delivered===true)?{...item,status:'delivered',status_text:'Livré'}:item
+  })
+}
 export function validateSheinOrder(body,now=Date.now()) {
   if(!body||JSON.stringify(body).length>150000||!/^G[A-Z0-9]{7,39}$/.test(body.ref||''))throw new AppError('Commande Shein illisible.')
   const at=Date.parse(body.observed_at)
@@ -97,6 +107,7 @@ export async function importSheinOrder(db,device,body) {
   if(order.parcels.some(p=>!p.tracked)){
     const {data,error}=await db.from('shein_orders').select('shipment_observations').eq('ref',order.ref).maybeSingle();check(error)
     order.parcels=mergeParcels(order.parcels,data?.shipment_observations)
+    order.items=keepDelivered(order.items,order.parcels)
   }
   const r=await db.rpc('import_shein_order_v2',{p_order:order,p_device:device.id})
   if(r.error?.message?.includes('order_outside_period'))throw new AppError('Cette commande est antérieure au début de ton suivi.',409)
