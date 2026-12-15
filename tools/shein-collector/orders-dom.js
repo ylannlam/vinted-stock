@@ -59,7 +59,8 @@ export function readSheinOrders(action='read') {
   const shortDay=seconds=>{const n=Number(seconds);if(!Number.isFinite(n)||n<=0)return '';return new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'short'}).format(new Date(n*1000))}
   const etaRange=value=>{const [a,b]=String(value||'').split('-').map(Number);if(!a||!b)return '';const x=shortDay(a),y=shortDay(b),[d1,...m1]=x.split(' '),[d2,...m2]=y.split(' ');return m1.join(' ')===m2.join(' ')?`${d1}-${d2} ${m2.join(' ')}`:`${x} - ${y}`}
   const money=value=>{const n=Number(value?.amount);return Number.isFinite(n)&&n>=0&&n<=100000?Math.round(n*100)/100:null}
-  const httpsImage=value=>{try{const u=new URL(String(value||'').replace(/^http:/,'https:'));return u.protocol==='https:'&&/(^|\.)ltwebstatic\.com$/.test(u.hostname)?u.href:null}catch{return null}}
+  // Shein écrit souvent l'adresse sans protocole (« //img.ltwebstatic.com/… ») : on la complète en https.
+  const httpsImage=value=>{try{const u=new URL(String(value||'').trim().replace(/^\/\//,'https://').replace(/^http:/,'https:'));return u.protocol==='https:'&&/(^|\.)ltwebstatic\.com$/.test(u.hostname)?u.href:null}catch{return null}}
   // Texte seul : DOMParser n'exécute rien et ne charge aucune image.
   const plain=value=>text(new DOMParser().parseFromString(String(value||''),'text/html').body).slice(0,300)
   // Codes d'article Shein observés sur les pages commande et suivi.
@@ -167,7 +168,7 @@ export function readSheinOrders(action='read') {
       const unit=money(g.avgPrice),total=money(g.totalPrice)
       // Le prix moyen par unité est fiable s'il correspond au total de la ligne : chaque exemplaire porte alors son prix.
       const exact=unit!=null&&(total==null||Math.abs(unit*quantity-total)<0.011)
-      const row={sku,product_url,title:String(product.goods_name||'').trim().slice(0,500),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:variant,status_text,photo:httpsImage(product.goods_img),eta,status_code:code}
+      const row={sku,product_url,title:String(product.goods_name||'').trim().slice(0,500),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:variant,status_text,photo:httpsImage(product.goods_img)||httpsImage(g.goodsImgWithBlindBox)||httpsImage(product.original_img),eta,status_code:code}
       const terms=jsonTerms.get(String(g.id??''))||termsByVariant.get(variantKey)
       if(terms)row.return_terms=terms
       if(exact)for(let k=0;k<quantity;k++)items.push({...row,quantity:1,unit_price:unit})

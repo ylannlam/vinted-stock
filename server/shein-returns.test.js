@@ -43,6 +43,13 @@ test('date limite, délai expiré, départ à l’achat et article exclu sont di
   assert.equal(effect({desc:'Consulte la politique de retour'}),undefined)
   assert.equal(terms(info=>{info.subOrderStatus[0].goodsList[0].non_returnable_tag={bubble_text:'Ce produit est exclu du retour et du remboursement.'}}).eligible,false)
 })
+test('une photo écrite sans « https: » par SHEIN est gardée',()=>{
+  const r=read(info=>{info.orderGoodsList[0].product.goods_img='//img.ltwebstatic.com/v4/j/pi/a_thumbnail_220x293.jpg';info.orderGoodsList[1].product.goods_img='';info.orderGoodsList[1].goodsImgWithBlindBox='//img.ltwebstatic.com/b.jpg';info.orderGoodsList[2].product.goods_img='//exemple.com/c.jpg'})
+  assert.equal(r.items[0].photo,'https://img.ltwebstatic.com/v4/j/pi/a_thumbnail_220x293.jpg')
+  assert.equal(r.items[1].photo,'https://img.ltwebstatic.com/b.jpg')
+  assert.equal(r.items[2].photo,null,'une image hors de SHEIN reste refusée')
+  assert.equal(validateSheinOrder(r).items.find(i=>i.sku===r.items[0].sku).photo,'https://img.ltwebstatic.com/v4/j/pi/a_thumbnail_220x293.jpg')
+})
 test('les codes de statut SHEIN 7, 18, 126, 127 et 220 ont leur sens officiel',()=>{
   const status=code=>{const r=read(info=>{info.orderGoodsList[0].status=code});return [r.items[0].status_text,validateSheinOrder(r).items.find(i=>i.sku===r.items[0].sku).status]}
   assert.deepEqual(status('18'),['Expédiés','shipped'])
