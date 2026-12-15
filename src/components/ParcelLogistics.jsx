@@ -5,6 +5,7 @@ import {purchaseSize} from '../lib/dailyPurchases'
 import {query} from '../lib/scalency'
 import {collectorBridge} from '../lib/collectorBridge'
 import BatchLabelsDialog from './BatchLabelsDialog'
+import SheinReturns from './SheinReturns'
 import './ParcelLogistics.css'
 
 const statuses={requested:'Demandé',deposited:'Déposé',refunded:'Remboursé'}
@@ -105,7 +106,7 @@ export default function ParcelLogistics({canSync=false}){
   const code=params.get('tracking')||''
   const initial=/^[A-Z0-9-]{6,40}$/i.test(code)?code.toUpperCase():''
   const focus=initial?'':params.get('piece')||''
-  const [tracking,setTracking]=useState(initial),[search,setSearch]=useState(initial),[tab,setTab]=useState(()=>!initial&&(focus||params.get('view')==='stock')?'stock':'receive')
+  const [tracking,setTracking]=useState(initial),[search,setSearch]=useState(initial),[tab,setTab]=useState(()=>!initial&&(focus||params.get('view')==='stock')?'stock':!initial&&params.get('view')==='returns'?'returns':'receive')
   const [data,setData]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[label,setLabel]=useState(null)
   const serial=useRef(0),write=useRef(false),located=useRef(false)
   async function sync(){
@@ -147,13 +148,13 @@ export default function ParcelLogistics({canSync=false}){
   const count=id=>id==='returns'?' · '+groups.returns.length+' à traiter'+(groups.refunded.length?' · '+groups.refunded.length+' remboursé'+(groups.refunded.length>1?'s':''):''):' · '+groups[id].length
   groups.returns.sort((a,b)=>Number(!!a.return_stage)-Number(!!b.return_stage)||returnInfo(a,data.today).deadline.localeCompare(returnInfo(b,data.today).deadline))
   return <main className="logistics"><h1>Colis et retours</h1>
-    <nav aria-label="Gestion des colis">{[['receive','Réception'],['send','À réexpédier'],['stock','Stock à revendre'],['returns','Retours SHEIN'],['sent','Réexpédiés']].map(([id,name])=><button key={id} aria-pressed={tab===id} onClick={()=>setTab(id)}>{name}{groups[id]&&data?count(id):''}</button>)}</nav>
+    <nav aria-label="Gestion des colis">{[['receive','Réception'],['send','À réexpédier'],['stock','Stock à revendre'],['returns','Retours SHEIN'],['sent','Réexpédiés']].map(([id,name])=><button key={id} aria-pressed={tab===id} onClick={()=>setTab(id)}>{name}{groups[id]&&data&&(id!=='returns'||groups.returns.length||groups.refunded.length)?count(id):''}</button>)}</nav>
     {error&&<p role="alert">{error} <button onClick={load}>Actualiser</button></p>}
     {notice&&<p role="status">{notice}</p>}
     {tab==='receive'&&<><form className="log-search" onSubmit={e=>{e.preventDefault();const next=tracking.trim().toUpperCase();setNotice('');if(next===search)load();else{setData(null);setSearch(next)}}}>
       <label>Numéro de suivi SHEIN<input type="search" value={tracking} onChange={e=>setTracking(e.target.value)} placeholder="Saisir ou scanner le suivi du carton" required maxLength={40}/></label>
       <button className="log-primary" disabled={busy}>Rechercher le colis</button></form>
-      <details className="log-connect"><summary>Connexion SHEIN</summary><p>La synchronisation utilise le navigateur connecté à SHEIN. Pour lire les conditions de retour affichées sur les articles, utilise l’extension 0.10.0.</p>
+      <details className="log-connect"><summary>Connexion SHEIN</summary><p>Le robot Windows lit tes commandes et les délais de retour toutes les 2 h 30 environ. L’extension reste disponible pour une lecture immédiate.</p>
       <div className="log-actions">{canSync&&<button disabled={busy} onClick={sync}>Synchroniser les commandes SHEIN</button>}<a download href="/downloads/shein-catalogue.zip?v=0.10.0">Télécharger l’extension</a><a href="#catalogue">Catalogue fournisseur</a></div></details>
       {data&&search&&!data.orders.length&&<p>Aucun colis trouvé pour {search}. Vérifie le numéro et la synchronisation de l’extension SHEIN.</p>}
       {data?.orders.map(order=>{
@@ -164,7 +165,9 @@ export default function ParcelLogistics({canSync=false}){
           {articles.map(a=><ReceiveLine key={order.parcel.tracking_number+a.id} order={order} article={a} pieces={pieces} associated={data.associated?.[a.id]||[]} choices={choices(a.id)} today={data.today} save={save} busy={busy}/>)}</section>
       })}</>}
     {!data&&!error&&<p role="status">Chargement…</p>}
-    {tab!=='receive'&&data&&(groups[tab].length?groups[tab].map(p=><Piece key={p.stock_id} piece={p} tab={tab} choices={choices(p.supplier_line)} linked={data.linked[p.stock_id]} today={data.today} save={save} busy={busy} onLabel={setLabel} focused={p.stock_id===focus}/>):<p>{tab==='returns'&&groups.refunded.length?'Aucun retour à traiter.':'Aucune pièce dans cette liste.'}</p>)}
+    {tab==='returns'&&<SheinReturns/>}
+    {tab==='returns'&&data&&groups.returns.length>0&&<h2>Pièces réceptionnées à retourner</h2>}
+    {tab!=='receive'&&data&&(tab!=='returns'||groups.returns.length>0)&&(groups[tab].length?groups[tab].map(p=><Piece key={p.stock_id} piece={p} tab={tab} choices={choices(p.supplier_line)} linked={data.linked[p.stock_id]} today={data.today} save={save} busy={busy} onLabel={setLabel} focused={p.stock_id===focus}/>):<p>{tab==='returns'&&groups.refunded.length?'Aucun retour à traiter.':'Aucune pièce dans cette liste.'}</p>)}
     {tab==='returns'&&data&&groups.refunded.length>0&&<details><summary>Retours remboursés · {groups.refunded.length}</summary>{groups.refunded.map(p=><Piece key={p.stock_id} piece={p} tab={tab} choices={[]} linked={data.linked[p.stock_id]} today={data.today} save={save} busy={busy} onLabel={setLabel}/>)}</details>}
     {label&&<BatchLabelsDialog lines={[{id:label.sale,title:label.article.title}]} original request={async(_method,{id})=>({pdf:await (await query('label',{id})).arrayBuffer()})} onClose={()=>setLabel(null)}/>}
   </main>

@@ -1,0 +1,80 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {existsSync,readFileSync} from 'node:fs'
+import {createOrdersReader} from './orders.mjs'
+import {allowedPage} from './collector.mjs'
+
+const fixture=name=>readFileSync(new URL('../../tests/fixtures/'+name,import.meta.url),'utf8')
+const ref='GTESTJSON0001'
+const listPage=`<html><body><ul><li class="list-item"><span class="order-number__x">${ref}</span><span class="time">02/11/2026</span><span class="status-text">Expédiés</span></li></ul></body></html>`
+function setup({context,signedIn=true}){
+  const files={},calls=[],logs=[];let clock=Date.now()
+  const site={signedIn,visits:[]}
+  const reader=createOrdersReader({context:()=>context,allowed:allowedPage,load:async n=>files[n]?structuredClone(files[n]):null,save:async(n,v)=>{files[n]=structuredClone(v)},
+    log:line=>logs.push(line),now:()=>clock,wait:async ms=>{clock+=ms;await new Promise(r=>setTimeout(r,20))},interval:9000000,
+    api:async body=>{calls.push(structuredClone(body));return body.action==='orders_context'?{enabled:site.enabled!==false,since_date:'2026-11-01'}:body.action==='orders_finish'?{linked:0}:{saved:true}}})
+  return {reader,files,calls,logs,site,advance:ms=>{clock+=ms}}
+}
+const html=(site,url)=>{
+  site.visits.push(url.pathname)
+  if(/\/auth\/login/.test(url.pathname))return '<html><body><input type="password"></body></html>'
+  if(url.pathname==='/user/orders/list')return listPage
+  if(url.pathname.startsWith('/user/orders/detail/'))return fixture('shein-order-json.html')
+  if(url.pathname==='/orders/track')return fixture('shein-track.html')
+  return '<html><body>Accueil</body></html>'
+}
+const chrome=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync)
+async function browser(){
+  const {chromium}=await import('playwright-core')
+  const app=await chromium.launch({executablePath:chrome,headless:true})
+  return {app,context:await app.newContext({locale:'fr-FR',timezoneId:'Europe/Paris'})}
+}
+// Every address is answered here: the test never reaches SHEIN.
+const serve=(context,site)=>context.route('**/*',route=>{
+  const url=new URL(route.request().url())
+  if(url.hostname!=='fr.shein.com')return route.abort()
+  if(!site.signedIn&&url.pathname.startsWith('/user/')&&!/auth/.test(url.pathname))return route.fulfill({status:302,headers:{location:'https://fr.shein.com/user/auth/login'}})
+  return route.fulfill({contentType:'text/html; charset=utf-8',body:html(site,url)})
+})
+test('le robot lit liste, commande et suivi dans son onglet, les envoie, puis attend 2 h 30',{skip:!chrome},async()=>{
+  const {app,context}=await browser()
+  try{
+    const product=await context.newPage(),h=setup({context});await serve(context,h.site)
+    assert.equal(await h.reader.turn(),'idle',h.logs.join('\n')+JSON.stringify(h.files['commandes.json']))
+    assert.deepEqual(h.calls.map(c=>c.action),['orders_context','orders_import','orders_finish'])
+    const sent=h.calls.find(c=>c.action==='orders_import').order
+    assert.equal(sent.ref,ref);assert.equal(sent.items.length,5);assert.ok(sent.parcels[0].events.length>0)
+    assert.equal(h.calls.at(-1).complete,true)
+    assert.equal(context.pages().length,1,'l’onglet des commandes est refermé');assert.equal(product.isClosed(),false)
+    assert.deepEqual(h.site.visits,['/user/orders/list','/user/orders/detail/'+ref,'/orders/track'],'aucune autre page ouverte')
+    assert.equal(await h.reader.turn(),'idle');assert.equal(h.calls.length,3,'pas de nouvelle lecture avant l’heure')
+    h.advance(9000001);await h.reader.turn();assert.equal(h.calls.filter(c=>c.action==='orders_finish').length,2)
+    assert.equal(h.files['retours-lus.json'][ref].goods[0].id,'x4')
+    assert.doesNotMatch(JSON.stringify(h.files['retours-lus.json']),/address|phone|paymentTime|totalPrice/i)
+  }finally{await app.close()}
+})
+test('sans connexion SHEIN, le robot attend dans l’onglet sans bloquer les fiches, puis reprend seul',{skip:!chrome},async()=>{
+  const {app,context}=await browser()
+  try{
+    await context.newPage();const h=setup({context,signedIn:false});await serve(context,h.site)
+    assert.equal(await h.reader.turn(),'blocked');assert.match(h.logs.at(-1),/connecte-toi à ton compte SHEIN/)
+    assert.equal(h.calls.at(-1).state,'blocked');assert.equal(context.pages().length,2)
+    const visits=h.site.visits.length,calls=h.calls.length
+    assert.equal(await h.reader.turn(),'blocked');assert.equal(h.site.visits.length,visits,'rien n’est rechargé pendant la connexion');assert.equal(h.calls.length,calls)
+    h.site.signedIn=true;await context.pages()[1].goto('https://fr.shein.com/')
+    assert.equal(await h.reader.turn(),'idle',h.logs.join('\n'));assert.ok(h.calls.some(c=>c.action==='orders_import'))
+  }finally{await app.close()}
+})
+test('la lecture rend la main entre deux tranches et reprend au même endroit ; une pause sur le site est respectée',{skip:!chrome},async()=>{
+  const {app,context}=await browser()
+  try{
+    const h=setup({context});await serve(context,h.site)
+    assert.equal(await h.reader.turn(0),'busy');let turns=1
+    while(await h.reader.turn(0)==='busy'&&turns<30)turns++
+    assert.ok(turns>1);assert.equal(h.calls.filter(c=>c.action==='orders_import').length,1);assert.equal(h.calls.filter(c=>c.action==='orders_context').length,1)
+    h.advance(9000001);h.site.enabled=false
+    assert.equal(await h.reader.turn(),'off');const calls=h.calls.length
+    assert.equal(await h.reader.turn(),'off');assert.equal(h.calls.length,calls)
+    h.site.enabled=true;h.advance(1800001);assert.equal(await h.reader.turn(),'idle')
+  }finally{await app.close()}
+})

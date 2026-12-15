@@ -33,10 +33,12 @@ export function returnInfo(r,today=purchaseDay()){
   const observation=r.article?.return_observation||{}
   const eligible=r.eligible??observation.eligible
   const confirmed=r.return_by||observation.deadline
-  const deadline=confirmed||shiftPurchaseDay(r.delivered_on,30)
-  const day20=shiftPurchaseDay(r.delivered_on,20)
+  // Délai lu sur SHEIN pour cet article (14 jours pour certains), compté depuis la livraison réelle ; 30 jours sinon.
+  const days=observation.basis!=='order'&&observation.days||30
+  const deadline=confirmed||shiftPurchaseDay(r.delivered_on,days)
+  const day20=shiftPurchaseDay(r.delivered_on,Math.min(20,Math.max(0,days-7)))
   const actionDay=day20<deadline?day20:deadline
-  return {deadline,actionDay,eligible,due:eligible!==false&&today>=actionDay,estimated:!confirmed}
+  return {deadline,actionDay,eligible,due:eligible!==false&&today>=actionDay,estimated:!confirmed&&!(observation.days&&observation.basis!=='order')}
 }
 export const orderPage=ref=>'https://fr.shein.com/user/orders/detail/'+encodeURIComponent(ref)
 

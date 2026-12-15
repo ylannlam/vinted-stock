@@ -1,0 +1,19 @@
+.sr-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.65rem;margin:.8rem 0 1.2rem}
+.sr-summary div{border:1px solid #cbdad6;border-radius:.7rem;background:#fff;padding:.7rem .85rem}
+.sr-summary div.alert{border-color:#dfa45c;background:#fff4e2}
+.sr-summary dt{font-size:.82rem;color:#40574e}
+.sr-summary dd{margin:.15rem 0 0;font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}
+.sr-group{margin:1.2rem 0}
+.sr-group summary{cursor:pointer;font-weight:700}
+.sr-list{display:grid;gap:.65rem;margin-top:.6rem}
+.sr-card{display:flex;gap:.85rem;padding:.85rem;border:1px solid #cbdad6;border-radius:.7rem;background:#fff}
+.sr-photo{width:4.2rem;height:5.6rem;flex:none;object-fit:cover;border-radius:.4rem;background:#f4f2ee}
+.sr-body{flex:1;min-width:0}
+.logistics .sr-body h3{font-size:.95rem;font-weight:650;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.logistics .sr-facts{font-size:.82rem;color:#40574e;margin:.2rem 0}
+.sr-left{display:inline-block;border-radius:5px;padding:.15rem .45rem;font-size:.85rem;font-weight:650}
+.sr-left.late{background:#fae9e5;color:#873c2a}.sr-left.soon{background:#fff0cf;color:#724800}
+.sr-left.fine{background:#dcf2e4;color:#205e3b}.sr-left.neutral{background:#edf0ee;color:#495750}
+.sr-actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin-top:.5rem}
+.sr-actions a{font-size:.86rem;text-decoration:underline;color:#087258}
+.logistics button.sr-link{border:0;background:none;padding:0;text-decoration:underline;font-weight:500}

@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {AppError} from './dotb.js'
 import {sheinProduct} from '../src/lib/catalog.js'
+import {noteReturnStages} from './shein-returns.js'
 
 const check=error=>{if(error)throw error}
 const clean=(value,max=200)=>typeof value==='string'?value.trim().slice(0,max):''
@@ -56,6 +57,9 @@ export function validateSheinOrder(body,now=Date.now()) {
     const validDate=typeof deadline==='string'&&/^20\d\d-\d\d-\d\d$/.test(deadline)&&Number.isFinite(Date.parse(deadline))&&new Date(deadline).toISOString().slice(0,10)===deadline
     if(terms&&typeof terms.eligible==='boolean'){
       const observation={eligible:terms.eligible,deadline:validDate?deadline:null}
+      if(Number.isInteger(terms.days)&&terms.days>0&&terms.days<=120){observation.days=terms.days;observation.basis=terms.basis==='order'?'order':'delivery'}
+      if(terms.expired===true)observation.expired=true
+      if(clean(terms.text))observation.text=clean(terms.text,200)
       if(!Object.hasOwn(current,'return_observation'))current.return_observation=observation
       else if(JSON.stringify(current.return_observation)!==JSON.stringify(observation))current.return_observation=null
     }
@@ -92,6 +96,7 @@ export async function importSheinOrder(db,device,body) {
   check(r.error)
   const terms=order.items.filter(i=>Object.hasOwn(i,'return_observation')).map(i=>({id:i.id,observation:i.return_observation}))
   if(terms.length)check((await db.rpc('shein_record_return_terms',{p_ref:order.ref,p_at:order.observed_at,p_terms:terms})).error)
+  await noteReturnStages(db,order.items,order.observed_at)
   return {saved:true}
 }
 export async function readSheinOrders(db,query={}) {

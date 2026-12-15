@@ -10,6 +10,7 @@ import {readSheinPage,readSheinSearch} from './extract.mjs'
 import {mergeGalleryPhotos} from './photos.mjs'
 import {collectGallery} from './gallery.mjs'
 import {openOperaTab} from './opera-session.mjs'
+import {createOrdersReader,ordersInterval} from './orders.mjs'
 import {keepActive,pageVisibility,saveFailure,startJournal} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
@@ -190,6 +191,9 @@ async function main() {
   let readingStarted=0,readingFinished=0,timings={}
   let nextPreparationCheck=0,preparationPending=false,nextScheduledClaim=0
   let stopping=false,currentJob=null,heartbeatBusy=false
+  // Orders and returns: read in their own tab, between two sheets. --once only handles one sheet.
+  const orders=process.argv.includes('--once')?null:createOrdersReader({context:()=>page.context(),allowed:allowedPage,load:loadJSON,save:saveJSON,
+    api:body=>apiCall(connection.token,body),interval:Number(process.env.STOCK_SHEIN_ORDERS_MS)||ordersInterval})
   const wake=queueWake()
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
@@ -277,10 +281,14 @@ async function main() {
             else console.log('Répartition à reprendre lors du prochain passage.')
           }).finally(()=>{preparationPending=false})
         }
+        // A failure here never stops the sheets: the progress is kept in .data/commandes.json and resumes later.
+        const ordersTurn=orders&&!browserClosed&&!currentJob?await orders.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Commandes SHEIN à reprendre plus tard : '+e.message);return 'retry'}):'idle'
+        if(stopping)break
+        if(browserClosed)continue
         const checkSchedule=Date.now()>=nextScheduledClaim
         const {job,paused}=await apiCall(connection.token,{action:'claim',queued_only:!checkSchedule&&!currentJob})
         if(checkSchedule)nextScheduledClaim=Date.now()+60000
-        if(!job){currentJob=null;if(paused)await wait(30000);else await wake.wait();continue}
+        if(!job){currentJob=null;if(paused)await wait(30000);else if(ordersTurn!=='busy')await wake.wait();continue}
         currentJob=job
         readingStarted=performance.now();readingFinished=0;timings={}
         console.log(`Récupération : ${job.expected_sku||job.expected_supplier_id}`)

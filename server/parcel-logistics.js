@@ -3,6 +3,7 @@ import {readShopBoard} from './shop-board.js'
 import {AppError} from './dotb.js'
 import {saleChoices,deliveryDay,transitUnits} from '../src/lib/parcelLogistics.js'
 import {purchaseDay} from '../src/lib/dailyPurchases.js'
+import {readSheinReturns,saveReturnChoice} from './shein-returns.js'
 import {salesStart} from '../src/lib/shopPeriod.js'
 
 const messages={piece_deja_recue:'Cet exemplaire a déjà été reçu dans un autre colis.',quantite_invalide:'Vérifie le numéro de l’exemplaire.',
@@ -85,6 +86,7 @@ async function paidTransit(db){
 }
 export async function parcelLogistics(req,res,{db,user}){
   res.setHeader('Cache-Control','private, no-store')
+  if(req.method==='GET'&&req.query.view==='returns')return res.json(await readSheinReturns(db))
   if(req.method==='GET'){
     const cart=req.query.view==='stock'
     // A failed read of the purchases must not hide the stock: `transit:null` makes the cart warn instead of deducting.
@@ -102,6 +104,7 @@ export async function parcelLogistics(req,res,{db,user}){
     return res.json({pieces,orders,associated,choices:Object.fromEntries(choices),linked:Object.fromEntries(linked),today:purchaseDay()})
   }
   const {op,...params}=req.body||{}
+  if(req.method==='POST'&&op==='return_choice')return res.json(await saveReturnChoice(db,params,user))
   if(req.method!=='POST'||!['receive','assign','send','terms','requested','deposited','refunded','cancel_return'].includes(op))throw new AppError('Action inconnue.')
   // Demande de retour cliquée par erreur : la base remet la pièce en stock seulement si elle est encore « demandée » à cette révision.
   if(op==='cancel_return'){

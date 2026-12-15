@@ -63,7 +63,32 @@ export function readSheinOrders(action='read') {
   // Texte seul : DOMParser n'exécute rien et ne charge aucune image.
   const plain=value=>text(new DOMParser().parseFromString(String(value||''),'text/html').body).slice(0,300)
   // Codes d'article Shein observés sur les pages commande et suivi.
-  const PROCESSING=new Set(['1','11','13','191','23','45','49','52']),SHIPPED=new Set(['16'])
+  const PROCESSING=new Set(['1','11','13','191','23','45','49','52']),SHIPPED=new Set(['16','18'])
+  // Libellés que le site Shein associe lui-même à ces codes. « Retour en cours (…) » garde l'étape lisible.
+  const CLOSED={'5':'Retour en cours (remboursement attendu)','7':'Remboursé','126':'Retour en cours','127':'Retour en cours (reçu par Shein)','220':'Annulé'}
+  // Délai affiché sous chaque colis (« dans les 30 jours suivant la livraison », « avant … », « expiré »)
+  // et étiquette propre à l'article (« remboursable dans un délai de 14 jours », « exclu du retour »).
+  const cleanLine=value=>plain(value).replace(/[\u200b\ufeff]/g,'').trim()
+  const packageTerms=effect=>{
+    if(!effect||typeof effect!=='object')return null
+    const fill=String(effect.descFillTime??'').trim(),stamp=/^\d{10,13}$/.test(fill)?parisDate(fill.length===13?Number(fill)/1000:fill):null
+    const line=cleanLine(effect.desc).replace('{0}',stamp||fill),value=norm(line)
+    if(!line)return null
+    if(/expire|depasse|ne pouvez plus/.test(value))return {eligible:false,deadline:null,expired:true,text:line}
+    const days=Number(value.match(/(\d{1,3})\s*jours/)?.[1])
+    if(days>0&&days<=120)return {eligible:true,deadline:null,days,basis:/achat|commande/.test(value)?'order':'delivery',text:line}
+    const deadline=stamp||date(line)
+    return deadline?{eligible:true,deadline,text:line}:null
+  }
+  const articleTerms=(tag,pack)=>{
+    const line=cleanLine(tag?.bubble_text||tag?.text),value=norm(line)
+    if(!line)return pack
+    if(/exclu|non retournable|non remboursable|ne peut (?:pas )?etre retourne/.test(value))return {eligible:false,deadline:null,text:line}
+    const days=Number(value.match(/(\d{1,3})\s*jours/)?.[1])
+    // Un délai propre à l'article est plus court que celui du colis : il passe avant, même si le colis reste ouvert.
+    if(days>0&&days<=120)return {eligible:true,deadline:null,days,basis:'delivery',text:line}
+    return pack?{...pack,text:line}:null
+  }
   if(url.pathname==='/user/orders/list') {
     const candidates=[...document.querySelectorAll('li.list-item')]
     const rows=candidates.filter(n=>n.querySelector('[class*="order-number__"]'))
@@ -122,6 +147,11 @@ export function readSheinOrders(action='read') {
       }
     }
     const packages=new Map((info.order_package_info_list||[]).map(p=>[p.packageNo,p]))
+    const jsonTerms=new Map()
+    for(const pack of Array.isArray(info.subOrderStatus)?info.subOrderStatus:[]){
+      const terms=packageTerms(pack?.returnEffect)
+      for(const g of Array.isArray(pack?.goodsList)?pack.goodsList:[]){const own=articleTerms(g?.non_returnable_tag,terms);if(g?.id&&own)jsonTerms.set(String(g.id),own)}
+    }
     const items=[],parcels=new Map()
     for(const g of info.orderGoodsList){
       const product=g.product||{},sku=String(product.goods_sn||'').trim(),quantity=Number(g.quantity),goodsId=String(g.goods_id||product.goods_id||'')
@@ -132,13 +162,13 @@ export function readSheinOrders(action='read') {
       const code=String(g.status??'')
       const variantKey=norm(sku+'|'+variant).replace(/\s/g,'')
       const fallback=domStatus.get(variantKey)||''
-      const status_text=SHIPPED.has(code)?'Expédiés':PROCESSING.has(code)?'En cours de traitement':code==='0'?'En attente de paiement':fallback||(g.refund_record_status_list?.length?'Remboursé':`Statut Shein ${code||'inconnu'}`)
+      const status_text=SHIPPED.has(code)?'Expédiés':PROCESSING.has(code)?'En cours de traitement':code==='0'?'En attente de paiement':CLOSED[code]||fallback||(g.refund_record_status_list?.length?'Remboursé':`Statut Shein ${code||'inconnu'}`)
       const pack=packages.get(g.reference_number),eta=etaRange(pack?.transport_info?.sub_transport_time)
       const unit=money(g.avgPrice),total=money(g.totalPrice)
       // Le prix moyen par unité est fiable s'il correspond au total de la ligne : chaque exemplaire porte alors son prix.
       const exact=unit!=null&&(total==null||Math.abs(unit*quantity-total)<0.011)
       const row={sku,product_url,title:String(product.goods_name||'').trim().slice(0,500),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:variant,status_text,photo:httpsImage(product.goods_img),eta,status_code:code}
-      const terms=termsByVariant.get(variantKey)
+      const terms=jsonTerms.get(String(g.id??''))||termsByVariant.get(variantKey)
       if(terms)row.return_terms=terms
       if(exact)for(let k=0;k<quantity;k++)items.push({...row,quantity:1,unit_price:unit})
       else items.push({...row,quantity,unit_price:quantity===1?unit:null})
