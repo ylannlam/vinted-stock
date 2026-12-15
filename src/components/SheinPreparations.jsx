@@ -400,11 +400,6 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.unavailable?'⚠ ':''}{a.login||a.remote_id}{a.unavailable?' · '+a.unavailable:''}{a.count?' · '+a.count+(a.unavailable?' article'+(a.count>1?'s':'')+' à déplacer':' à préparer'):''}{a.fix?' · '+a.fix+' à corriger':''}</option>)}</select></label>
       <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted],...(list.fix||stage==='fix'?[['fix','À corriger',list.fix||0]]:[])].map(([key,label,count])=>
         <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
-    {loaded&&list.groups.some(a=>a.unavailable)&&<section className="sh-warning" role="alert" aria-label="Articles sur un compte bloqué" style={{color:'#b91c1c',borderColor:'#fca5a5',background:'#fef2f2'}}>
-      <strong>Articles bloqués sur un compte indisponible</strong> · ne les achète pas pour ce compte : ouvre-le puis déplace chaque article vers un autre compte, ou retire-le.
-      {list.groups.filter(a=>a.unavailable).map(a=><button key={a.remote_id} type="button" disabled={busy} style={{marginLeft:'.5rem',textDecoration:'underline',fontWeight:600}}
-        onClick={()=>chooseAccount(a.remote_id)}>{a.login} ({a.unavailable}) · {a.count}</button>)}</section>}
-    {loaded&&group?.unavailable&&<p className="sh-warning" role="alert" style={{color:'#b91c1c'}}><strong>{group.login} · {group.unavailable}</strong> — photos et publication impossibles : utilise « Déplacer » ou « Retirer » sur chaque article.</p>}
     {loaded&&list.groups.some(a=>a.fix)&&<section className="sh-warning" role="status" aria-label="Robes à corriger"><strong>À corriger</strong> · ChatGPT n’a pas livré le bon nombre d’images ou l’annonce n’a pas pu être rédigée :
       {list.groups.filter(a=>a.fix).map(a=><button key={a.remote_id} type="button" disabled={busy} style={{marginLeft:'.5rem',textDecoration:'underline',fontWeight:600}}
         onClick={()=>{chooseAccount(a.remote_id);setStage('fix')}}>{a.login||a.remote_id} ({a.fix})</button>)}</section>}
