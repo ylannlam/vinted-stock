@@ -212,7 +212,10 @@
         userSeen:!!lastUser,replyCount:replies.length,candidates:new Set(assets).size,diagnosticSource:matched?source:null,
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
-        mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box)}
+        mayClose:!!currentPath && bound && nextUser<0 && !keepOpen && (voiceReady || empty || !box),
+        // 15/12/2026: once its images are saved on Stock Vinted, the tab of a listing closes, even if ChatGPT Work
+        // still shows a busy control or text in the composer. Only a user's own typing or later message keeps it.
+        closeAfterDeposit:!!currentPath && bound && nextUser<0 && !keepOpen}
     }
     const report=(stage,fields={})=>ask('photo-result',{id:job.id,attemptId:job.attemptId,stage,...fields})
     function clean(){
@@ -339,10 +342,11 @@
           canClose=(attemptId,expectedPath)=>{
             const latest=inspect()
             return !cancelled && attemptId===job.attemptId && !!expectedPath &&
-              stockPhotoThread.id(expectedPath)===stockPhotoThread.id(latest.path) && latest.mayClose &&
-              (job.reference?latest.ownReply && latest.filesReady:returnedToVoice?latest.voiceReady:latest.outputReady && stable===latest.signature)
+              stockPhotoThread.id(expectedPath)===stockPhotoThread.id(latest.path) &&
+              (job.reference?latest.closeAfterDeposit && latest.ownReply:
+                latest.mayClose && (returnedToVoice?latest.voiceReady:latest.outputReady && stable===latest.signature))
           }
-          await report('generated',{path:obs.path,matched:obs.matched,generationActive:sawGeneration,close:obs.mayClose,
+          await report('generated',{path:obs.path,matched:obs.matched,generationActive:sawGeneration,close:job.reference?obs.closeAfterDeposit:obs.mayClose,
             reason:returnedToVoice?'voice_returned':'image_ready'})
           clean();return
         }

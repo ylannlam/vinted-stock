@@ -476,7 +476,8 @@
       await draft.ensure()
       state = sendSnapshot(draft, job, names, baseline, true)
       if (!state || !effort?.confirmed(job.mode, state.edit)) {
-        const level = effort?.work?.(state?.edit || editor()) ? 'GPT-6 Luna — Moyen' : job.mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High'
+        const name = {extra: 'Très élevé', high: 'Élevé', medium: 'Moyen'}[job.mode]
+        const level = effort?.work?.(state?.edit || editor()) ? 'GPT-6 Luna — ' + name : name
         throw Error('Niveau « ' + level + ' » non confirmé. Le brouillon a été conservé. ' + recovery)
       }
     }
@@ -522,7 +523,7 @@
     if (!job || !newChat()) return
     let touched = false, draft
     try {
-      if (!['extra', 'high'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
+      if (!['extra', 'high', 'medium'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
       let restored = false, saved = ''
       // Observe genuine user edits from the start, before any leftover is copied.
       draft = watchDraft(job.prompt)

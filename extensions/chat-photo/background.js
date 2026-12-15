@@ -273,7 +273,7 @@ async function stockRequest(req, sender) {
     await advanceQueues()
     return idle
   }
-  if (req.action !== 'run' || !uuid(req.token) || !['high', 'extra'].includes(req.mode) ||
+  if (req.action !== 'run' || !uuid(req.token) || !['high', 'extra', 'medium'].includes(req.mode) ||
       !Number.isInteger(req.count) || req.count < 2 || req.count > 200 ||
       typeof req.prompt !== 'string' || !req.prompt.trim() || req.prompt.length > 100000) throw Error('Données de préparation incorrectes.')
   if(req.deposit&&(!Number.isInteger(req.deposit.minimum)||req.deposit.minimum<0||req.deposit.minimum>20||!uuid(req.deposit.reference)||typeof req.deposit.sku!=='string'||!req.deposit.sku||
@@ -379,8 +379,11 @@ async function resultRequest(req, sender, path) {
   if (!job.watching) release(job)
   if (final && req.close===true && path && next.verified) {
     const ready=await chrome.tabs.sendMessage(sender.tab.id,{type:'photo-close-ready',attemptId:job.attemptId,path},{frameId:0,documentId:sender.documentId}).catch(()=>false)
-    if (ready===true) await chrome.tabs.remove(sender.tab.id).catch(()=>{})
-  }
+    if (ready===true) {
+      await chrome.tabs.remove(sender.tab.id).catch(()=>{})
+      await trace(job,'finish','closed',{},stage)
+    } else await trace(job,'finish','check',{present:true,match:false},stage)
+  } else if (final) await trace(job,'finish','check',{present:req.close===true,match:false},stage)
   if(final||!job.watching)await advanceQueues()
   return tracking(id,next)
 }

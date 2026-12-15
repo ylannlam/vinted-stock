@@ -1,6 +1,7 @@
 const levelLabels = {
   high: /^(?:high|[eé]lev[eé]e?)$/i,
   extra: /^(?:extra[\s-]*high|tr[eè]s [eé]lev[eé]e?)$/i,
+  medium: /^(?:medium|moyen(?:ne)?)$/i,
 }
 const anyLevel = /^(?:extra[\s-]*high|tr[eè]s [eé]lev[eé]e?|high|[eé]lev[eé]e?|low|faible|medium|moyen(?:ne)?|standard|light|extended|thinking|r[eé]flexion)$/i
 const composerSelector = '#prompt-textarea, main [contenteditable="true"][role="textbox"], main form textarea'
@@ -20,7 +21,7 @@ async function selectLevel(page, composer, mode) {
   if (await visible(byLevel(controls, match))) return
   const opener = await visible(byLevel(controls, anyLevel))
     || await visible(controls.getByRole('button',{name:/thinking (?:time|effort)|temps de r[eé]flexion|niveau de r[eé]flexion/i}))
-  const error = 'Sélectionne '+(mode === 'extra' ? 'Très élevé / Extra High' : 'Élevé / High')+' dans le chat, puis réessaie cet article.'
+  const error = 'Sélectionne '+({extra:'Très élevé / Extra High',high:'Élevé / High',medium:'Moyen / Medium'}[mode])+' dans le chat, puis réessaie cet article.'
   if (!opener) throw Error(error)
   await opener.click()
   const options = page.getByRole('menuitemradio',{name:match}).or(page.getByRole('radio',{name:match})).or(page.getByRole('option',{name:match})).or(page.getByRole('menuitem',{name:match})).or(page.getByText(match))

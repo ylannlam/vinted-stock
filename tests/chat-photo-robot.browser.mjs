@@ -11,10 +11,10 @@ import {createHash} from 'node:crypto'
 import {createController,stockOrigin} from '../tools/chat-photo-robot/robot.mjs'
 
 const {chromium}=createRequire(new URL('../tools/shein-collector/package.json',import.meta.url))('playwright-core')
-const chatFixture='<main><form><button type="button" id="level">High</button><div id="options" hidden><button type="button" role="menuitemradio">Extra High</button></div><div contenteditable="true" id="prompt-textarea"></div><input hidden type="file" multiple accept="image/*"><section></section><button type="button" data-testid="send-button">Envoyer</button></form></main>'+`<script>
+const chatFixture='<main><form><button type="button" id="level">High</button><div id="options" hidden><button type="button" role="menuitemradio">Medium</button><button type="button" role="menuitemradio">Extra High</button></div><div contenteditable="true" id="prompt-textarea"></div><input hidden type="file" multiple accept="image/*"><section></section><button type="button" data-testid="send-button">Envoyer</button></form></main>'+`<script>
   const form=document.querySelector('form'),edit=document.querySelector('[contenteditable]'),items=[]
   document.querySelector('#level').onclick=()=>document.querySelector('#options').hidden=false
-  document.querySelector('[role=menuitemradio]').onclick=()=>{document.querySelector('#level').textContent='Extra High';document.querySelector('#options').hidden=true}
+  for(const item of document.querySelectorAll('[role=menuitemradio]'))item.onclick=()=>{document.querySelector('#level').textContent=item.textContent;document.querySelector('#options').hidden=true}
   form.querySelector('input').onchange=async e=>{
     const f=e.target.files[0],hash=await crypto.subtle.digest('SHA-256',await f.arrayBuffer())
     items.push({name:f.name,data:Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')})
@@ -75,7 +75,7 @@ test('quatre transferts du site au chat, avec ordre, réglage, isolation et déd
     assert.equal(new Set(submissions.map(s=>s.page)).size,4)
     for(const job of submissions) {
       const n=job.text.match(/SKU-(\d+)/)[1]
-      assert.equal(job.level,'Extra High')
+      assert.equal(job.level,'Medium')
       assert.ok(job.text.includes('Face job-'+n) && job.text.includes('Dos job-'+n))
       assert.deepEqual(job.items.map(i=>i.name),['01-fond.png','02-robe.png','03-robe.png'])
       assert.deepEqual(job.items.map(i=>i.data),['/fond.png','/'+n+'-face.png','/'+n+'-dos.png'].map(p=>createHash('sha256').update(image(p)).digest('hex')))

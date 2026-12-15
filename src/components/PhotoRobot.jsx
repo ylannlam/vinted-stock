@@ -10,6 +10,12 @@ import PhotoExtensionJournal from './PhotoExtensionJournal'
 import PhotoChainRemote from './PhotoChainRemote'
 
 const transfers=new Map()
+// Effort chosen for GPT-6 Luna (15/12/2026): « Élevé » or « Moyen », kept from one launch to the next.
+const photoLevels=['high','medium']
+function usePersistedPhotoLevel(){
+  const [saved,setSaved]=usePersistedState('photo-level','medium')
+  return [photoLevels.includes(saved)?saved:'medium',setSaved]
+}
 const extensionDownload='/downloads/extension-photos-chatgpt.zip'
 async function readImage(id,url,index){
   let response
@@ -192,7 +198,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
   const connected=extension||typeof window.stockVintedPhotoRobot==='function'
   const request=extension?requestPhotoExtension:window.stockVintedPhotoRobot
   const [status,setStatus]=useState({}),[local,setLocal]=useState({}),[checked,setChecked]=useState(null)
-  const [mode,setMode]=useState('extra'),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState('')
+  const [mode,setMode]=usePersistedPhotoLevel(),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState('')
   const lock=useRef(false),live=useRef(true),controller=useRef(null)
   const [lastBatch,setLastBatch]=useState({ids:[],startedAt:0})
   const batchIds=lastBatch.ids
@@ -408,7 +414,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     </div>}
     <p>{extension?'Garde Stock Vinted ouvert. Coche autant de robes que tu veux : '+tabLimit+' chats travaillent en même temps, les suivantes partent dès qu’une place se libère. Les photos sont déposées sur l’annonce avant la fermeture du chat.':'Garde Stock Vinted ouvert pendant l’envoi. Récupère ensuite les images dans ChatGPT et dépose-les sur la fiche de chaque robe.'}</p>
     <div className="sh-robot-actions"><label>Réflexion <select value={mode} disabled={needsUpdate||preparing} onChange={e=>setMode(e.target.value)}>
-      <option value="extra">Très élevé</option><option value="high">Élevé</option></select></label>
+      <option value="high">Élevé</option><option value="medium">Moyen</option></select></label>
       {adjustable&&<label>Onglets simultanés <select value={tabLimit} disabled={needsUpdate||preparing} onChange={e=>{
         const limit=Number(e.target.value)
         setPreferredTabs(limit)

@@ -120,7 +120,7 @@ function composerPage(compact){
   const fileInput='<input hidden type="file" multiple accept="image/*">'
   return `<!doctype html><meta charset="utf-8"><main><form>
   <button type="button" id="level" aria-haspopup="menu" ${compact?'hidden':''}>High</button>
-  <section id="levels" role="menu" hidden><button type="button" role="menuitemradio">Extra High</button></section>
+  <section id="levels" role="menu" hidden><button type="button" role="menuitemradio">Medium</button><button type="button" role="menuitemradio">Extra High</button></section>
   <div id="prompt-textarea" contenteditable="true" class="ProseMirror" role="textbox"></div>
   ${compact?'':fileInput}<section id="gallery"></section>
   <button type="button" data-testid="send-button">Envoyer</button>
@@ -129,7 +129,7 @@ function composerPage(compact){
   const form=document.querySelector('form'),level=document.querySelector('#level'),editor=document.querySelector('#prompt-textarea');
   editor.style.minHeight='28px';
   level.onclick=()=>document.querySelector('#levels').hidden=false;
-  document.querySelector('[role=menuitemradio]').onclick=()=>{level.textContent='Extra High';document.querySelector('#levels').hidden=true};
+  for(const item of document.querySelectorAll('[role=menuitemradio]'))item.onclick=()=>{level.textContent=item.textContent;document.querySelector('#levels').hidden=true};
   document.querySelector('input').onchange=async e=>{
     if(window.fixtureMayUpload&&!await window.fixtureMayUpload(editor.innerText))return
     for(const f of e.target.files){
@@ -501,7 +501,7 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
       assert.ok(sku,'le prompt identifie la robe')
       verified.push(sku)
       assert.ok(result.prompt.includes('Vue de face pour '+sku)&&result.prompt.includes('Vue de dos pour '+sku))
-      assert.equal(result.level,'Extra High')
+      assert.equal(result.level,'Medium')
       assert.equal(result.sends,1)
       assert.equal(await p.locator('[data-message-author-role=user]').textContent(),result.prompt)
       assert.deepEqual(result.attachments.map(x=>x.name),['01-fond.png','02-robe.png','03-robe.png'])
@@ -588,6 +588,29 @@ test('14/12/2026 : une photo qui repasse « en cours » après son ajout ne fait
   }finally{await context.close()}
 })
 
+test('15/12/2026 : « Élevé » choisi sur le site règle GPT-6 Luna au cran Élevé dans Work', {timeout:60000},async t=>{
+  const site=await localSite(t,true)
+  site.settings.work=true
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const stockPage=context.pages()[0]
+    await stockPage.goto(stock+'/#alicia/preparations')
+    const level=stockPage.getByLabel('Réflexion')
+    assert.deepEqual(await level.locator('option').allTextContents(),['Élevé','Moyen'])
+    assert.equal(await level.inputValue(),'medium')
+    await level.selectOption('high')
+    const launch=await chooseOne(stockPage,1)
+    const [tab]=await Promise.all([context.waitForEvent('page'),launch.click()])
+    await tab.waitForFunction(()=>window.actions?.sends===1,null,{timeout:40000})
+    assert.deepEqual(await tab.evaluate(()=>window.actions.workReceipt),{mode:'Work',model:'GPT-6 Luna',level:'Élevé',fast:false})
+    const [record]=await localDiagnostics(stockPage,1)
+    assert.ok(record.events.some(e=>e.step==='level'&&e.outcome==='ok'&&e.details?.requested==='high'&&e.details?.actual==='high'),JSON.stringify(record.events.filter(e=>e.step==='level')))
+  }finally{await context.close()}
+})
+
 async function chooseOne(stockPage,n){
   await stockPage.locator('.sh-robot-choices input[type=checkbox]:enabled').first().waitFor()
   for(let index=1;index<=4;index++){
@@ -628,7 +651,7 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
     assert.equal(context.pages().length,2)
     const report=await page.evaluate(()=>({...window.actions,current:window.actions.receipt.prompt,
       scratch:document.querySelector('textarea').value,level:window.actions.receipt.level}))
-    assert.equal(report.level,'Extra High')
+    assert.equal(report.level,'Medium')
     assert.match(report.current,/Vue de face pour 1/)
     assert.match(report.current,/Vue de dos pour 1/)
     assert.ok(report.attachments.every(a=>a.prompt===report.current),'le nouveau rendu a gardé le prompt exact')
@@ -703,7 +726,7 @@ test('neuf photos, dont une vignette générique et un septième aperçu sans im
     const actions=await page.evaluate(()=>window.actions)
     const views=['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet']
     assert.deepEqual(actions.attachments.map(x=>x.hash),['/compte.png',...views.map(v=>'/1-'+v+'.png')].map(p=>hex(site.image(p))))
-    assert.equal(actions.receipt.level,'Extra High')
+    assert.equal(actions.receipt.level,'Medium')
     assert.equal(actions.sends,1)
     const [record]=await localDiagnostics(stockPage,1)
     assert.equal(record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
@@ -764,7 +787,7 @@ test('quatre robes du même compte après restauration du dernier texte et recon
       assert.equal(actions.sends,1)
       assert.equal(actions.receipt.prompt.trim(),prompt(n))
       for (const file of actions.attachments) assert.equal(file.prompt.trim(),prompt(n),file.name)
-      assert.equal(actions.receipt.level,'Extra High')
+      assert.equal(actions.receipt.level,'Medium')
       const paths=['/compte.png',...['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet'].map(v=>'/'+n+'-'+v+'.png')]
       assert.deepEqual(actions.attachments.map(x=>x.hash),paths.map(path=>hex(site.image(path))))
       received.add(n)
@@ -814,7 +837,7 @@ test('reprend le prompt restauré du même SKU, protège les autres brouillons e
     const retried=await start(1,prompt(1))
     assert.equal(retried.record.state,'sent')
     assert.notEqual(retried.record.attemptId,first.record.attemptId)
-    assert.equal(retried.view.sends,1);assert.equal(retried.view.receipt.prompt,prompt(1));assert.equal(retried.view.receipt.level,'Extra High')
+    assert.equal(retried.view.sends,1);assert.equal(retried.view.receipt.prompt,prompt(1));assert.equal(retried.view.receipt.level,'Medium')
     const paths=['/compte.png',...['face','dos','profil','tissu','fermeture'].map(view=>'/1-'+view+'.png')]
     assert.deepEqual(retried.view.attachments.map(x=>x.hash),paths.map(path=>hex(site.image(path))))
     assert.ok(retried.view.attachments.every(x=>x.prompt===prompt(1)))
@@ -858,6 +881,8 @@ test('diagnostic Medium bloqué après six photos : journal partageable, ordonn�
     await page.goto(stock+'/#alicia/preparations')
     await page.locator('.sh-robot-choices input[type=checkbox]:enabled').first().waitFor()
     for(let n=2;n<=4;n++)await page.getByRole('checkbox',{name:new RegExp('Robe '+n)}).uncheck()
+    // 15/12/2026 : « Élevé » demandé, le curseur de ce faux ChatGPT reste bloqué sur Medium.
+    await page.getByLabel('Réflexion').selectOption('high')
     const [paused]=await Promise.all([context.waitForEvent('page'),page.getByRole('button',{name:'Lancer 1 génération',exact:true}).click()])
     await page.getByText(/envoi\(s\) à vérifier dans ChatGPT/).waitFor()
     const draft=await paused.evaluate(()=>({level:document.getElementById('level').innerText,count:window.actions.attachments.length,
@@ -869,7 +894,7 @@ test('diagnostic Medium bloqué après six photos : journal partageable, ordonn�
     const photos=local.events.find(e=>e.step==='attachments'&&e.outcome==='ok'&&e.details?.expected===6&&e.details.observed===6&&!e.details.busy)
     const failed=local.events.findLast(e=>e.step==='level'&&e.outcome==='blocked')
     assert.ok(prompt&&photos&&failed&&prompt.seq<photos.seq&&photos.seq<failed.seq)
-    assert.equal(failed.details.requested,'extra')
+    assert.equal(failed.details.requested,'high')
     assert.equal(failed.details.actual,'medium')
     assert.equal(failed.details.reason,'value_unchanged')
     assert.equal(failed.details.control,'slider')
@@ -887,7 +912,7 @@ test('diagnostic Medium bloqué après six photos : journal partageable, ordonn�
     await page.waitForFunction(async()=>/medium|moyen/i.test(await navigator.clipboard.readText()))
     const copied=await page.evaluate(()=>navigator.clipboard.readText())
     assert.match(copied,/medium|moyen/i)
-    assert.match(copied,/extra|très élevé/i)
+    assert.match(copied,/demandé : élevé/i)
     await assertPrivate(page,site,1,copied)
     site.settings.diagnosticsOffline=false
     await page.getByRole('button',{name:'Actualiser le journal'}).click()
@@ -1508,6 +1533,49 @@ test('dépose les trois originaux de la galerie Modifier avec miniatures vertica
     await closed
     assert.deepEqual(site.settings.submissions.get(taskId(1)),['01','02','03'].map(i=>hex(site.image('/backend-api/files/original-side-'+i+'.png'))))
     t.diagnostic('Galerie affichée → trois originaux déposés et onglet fermé : '+(Date.now()-shownAt)+' ms')
+  }finally{await context.close()}
+})
+
+test('15/12/2026 : images déposées → onglet fermé, même avec du texte resté dans la zone de message de ChatGPT', {timeout:65000},async t=>{
+  const site=await localSite(t,false,false,1,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension]})
+  try{
+    const source=context.pages()[0],tab=await context.newPage()
+    await source.goto(stock+'/#alicia/preparations')
+    await tab.goto(chat+'/c/side-gallery')
+    const shownAt=await tab.evaluate(({reference})=>{
+      const wrapper=document.createElement('article')
+      wrapper.innerHTML='<section data-turn="user"><p></p><button>Afficher plus</button></section>'+
+        '<section><small>Worked for 2m 10s</small><div style="display:flex;gap:12px"><div style="position:relative">'+
+        '<img class="hero" width="400" height="500"><button style="position:absolute;bottom:10px;left:12px">Modifier</button></div>'+
+        '<div class="views" style="display:flex;flex-direction:column;gap:8px"></div></div></section>'
+      wrapper.querySelector('p').textContent='Génère les photos demandées ci-dessous. Repère de génération : '+reference+'. Référence de suivi : SHARED-SKU.'
+      const style=document.createElement('style');style.textContent='.view:before{content:"";display:block;width:100%;height:100%;background-image:var(--thumb)}'
+      document.head.append(style)
+      const hero=wrapper.querySelector('.hero')
+      hero.src='/backend-api/files/original-side-01.png'
+      for(const num of ['01','02','03']){
+        const outer=document.createElement('div'),b=document.createElement('button')
+        b.className='view';b.style.cssText='width:56px;height:56px;padding:0';b.style.setProperty('--thumb','url("/backend-api/files/thumb-'+num+'.png")')
+        b.onclick=()=>{hero.src='/backend-api/files/original-side-'+num+'.png'}
+        outer.append(b);wrapper.querySelector('.views').append(outer)
+      }
+      document.querySelector('main').prepend(wrapper)
+      return Date.now()
+    },{reference:taskId(51)})
+    // ChatGPT Work laisse du texte (pas tapé par l’utilisateur) dans la zone de message après la réponse.
+    await tab.evaluate(()=>{document.querySelector('#prompt-textarea').textContent='Suggestion de ChatGPT'})
+    await source.evaluate(({id,token,reference})=>sessionStorage.setItem('stock-vinted:generated-photo-transfers',JSON.stringify({
+      [token]:{id,account:'shop-0',sku:'SHARED-SKU',size:'L',productId:'p-1',reference,created:Date.now(),minimum:3}
+    })),{id:taskId(1),token:taskId(71),reference:taskId(51)})
+    const closed=tab.waitForEvent('close',{timeout:45000})
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+    await worker.evaluate(async records=>chrome.storage.local.set(records),{
+      ['photo-send:'+taskId(1)]:{state:'sent',at:Date.now(),path:'/c/side-gallery',attemptId:taskId(91)}})
+    await closed
+    assert.deepEqual(site.settings.submissions.get(taskId(1)),['01','02','03'].map(i=>hex(site.image('/backend-api/files/original-side-'+i+'.png'))))
   }finally{await context.close()}
 })
 

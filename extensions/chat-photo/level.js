@@ -177,10 +177,11 @@
     return false
   }
   // ChatGPT « Work » (12/12/2026, abonnement Plus) : one button « Sélectionner le modèle ChatGPT » opens a menu
-  // with the model list and a five-step « Puissance » control. Since 14/12/2026 Stock Vinted uses GPT-6 Luna at
-  // its second step (Moyen, 2 sur 5): Minimal often delivered a collage or the wrong number of photos.
-  // « Rapide » stays off (higher consumption).
-  const workModel = 'GPT-6 Luna', workLevels = ['moyen', 'medium'], workStep = 2
+  // with the model list and a five-step « Puissance » control. Stock Vinted uses GPT-6 Luna at the step chosen on
+  // the site (15/12/2026): « Moyen » (2 sur 5) or « Élevé » (3 sur 5). « Rapide » stays off (higher consumption).
+  const workModel = 'GPT-6 Luna'
+  const workTargets = {medium: {levels: ['moyen', 'medium'], step: 2, name: 'Moyen'}, high: {levels: ['eleve', 'high'], step: 3, name: 'Élevé'},
+    extra: {levels: ['tres eleve', 'very high', 'extra high'], step: 4, name: 'Très élevé'}}
   const workLabel = /^(?:selectionner le modele|select (?:a |the )?model)\b/
   function workTrigger(editor) {
     const edit = liveEditor(editor)
@@ -194,11 +195,11 @@
       .map(e => e.textContent.trim())
     return {model: names[0] || '', level: normalize(names[1])}
   }
-  const workConfirmed = editor => {
-    const trigger = workTrigger(editor)
-    if (!trigger || trigger.matches('[aria-expanded="true"]')) return false
+  const workConfirmed = (editor, mode) => {
+    const trigger = workTrigger(editor), target = workTargets[mode]
+    if (!target || !trigger || trigger.matches('[aria-expanded="true"]')) return false
     const state = workState(trigger)
-    return state.model === workModel && workLevels.includes(state.level)
+    return state.model === workModel && target.levels.includes(state.level)
   }
   function workActual(editor) {
     const trigger = workTrigger(editor)
@@ -207,9 +208,12 @@
     if (state.model !== workModel) return 'other'
     return {minimal: 'low', moyen: 'medium', medium: 'medium', eleve: 'high', high: 'high', 'tres eleve': 'extra'}[state.level] || 'other'
   }
-  async function selectWork(editor) {
-    const stopped = (code, control = 'none') => Object.assign(Error('GPT-6 Luna « Moyen » n’est pas confirmé dans ChatGPT Work.'), {code, control})
-    if (workConfirmed(editor)) return true
+  async function selectWork(mode, editor) {
+    const target = workTargets[mode]
+    const stopped = (code, control = 'none') => Object.assign(Error('GPT-6 Luna « ' + (target?.name || mode) + ' » n’est pas confirmé dans ChatGPT Work.'), {code, control})
+    if (!target) throw stopped('level_unknown')
+    const workLevels = target.levels, workStep = target.step
+    // The closed button cannot tell « Par défaut » from GPT-6 Luna: always open the menu and pick Luna explicitly.
     const trigger = workTrigger(editor)
     if (!trigger) throw stopped('control_missing')
     const menuOf = () => all(document, '[role="menu"]').find(m => m.querySelector('[data-reasoning-slider], [data-model-picker-view-toggle], [role="menuitemradio"]'))
@@ -265,12 +269,12 @@
       }
       if (!workLevels.includes(status())) throw stopped('value_unchanged', 'slider')
     } finally { await close() }
-    if (!await until(() => workConfirmed(editor), 1500)) throw stopped('value_unchanged', 'slider')
+    if (!await until(() => workConfirmed(editor, mode), 1500)) throw stopped('value_unchanged', 'slider')
     return true
   }
   async function select(mode, editor) {
-    if (!['extra', 'high'].includes(mode)) throw Error('Niveau de réflexion inconnu.')
-    if (workTrigger(editor)) return selectWork(editor)
+    if (!['extra', 'high', 'medium'].includes(mode)) throw Error('Niveau de réflexion inconnu.')
+    if (workTrigger(editor)) return selectWork(mode, editor)
     const stopped = (code, control = 'none') => Object.assign(Error('Le niveau de réflexion demandé n’est pas confirmé.'), {code, control})
     if (confirmed(mode, editor)) return true
     const trigger = opener(editor)
@@ -321,7 +325,7 @@
     if (work) return work
     const trigger = opener(editor);return (trigger && elementLevel(trigger)) || 'unknown'
   }
-  const anyConfirmed = (mode, editor) => workTrigger(editor) ? workConfirmed(editor) : confirmed(mode, editor)
+  const anyConfirmed = (mode, editor) => workTrigger(editor) ? workConfirmed(editor, mode) : confirmed(mode, editor)
   const work = editor => !!workTrigger(editor)
   globalThis.stockVintedPhotoLevel = Object.freeze({select, confirmed: anyConfirmed, actual, work})
 })()

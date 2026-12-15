@@ -35,7 +35,7 @@ export function createController(context,dir,{openChat=()=>context.newPage()}={}
       latest.delete(id)
       return
     }
-    if(req.action!=='run' || !isId(req.token) || !['high','extra'].includes(req.mode) ||
+    if(req.action!=='run' || !isId(req.token) || !['high','extra','medium'].includes(req.mode) ||
        !Number.isSafeInteger(req.count) || req.count<2 || req.count>200 ||
        typeof req.prompt!=='string' || !req.prompt.trim() || req.prompt.length>100000) throw Error('Données de génération incomplètes.')
     if(running.size>=4) throw Error('Quatre articles sont déjà en préparation.')
