@@ -103,9 +103,9 @@ function fakeDb(tables){
   return {from,writes,tables,rpc:async()=>({error:null})}
 }
 test('choix Garder / Retourner : enregistré, annulable, et refusé pour un article inconnu',async()=>{
-  const db=fakeDb({shein_orders:[{...order(),shein_order_items:[item(),item({id:'x',present:false})]}],shein_order_items:[{id}],shein_order_links:[],scalency_settings:[],shein_sync_state:[{id:true,last_completed_at:'2026-12-15T10:00:00Z'}],shein_sync_runs:[{state:'blocked'}]})
+  const db=fakeDb({shein_orders:[{...order({ref:'GTEST00001',observed_at:'2026-12-05T15:00:00Z'}),shein_order_items:[]},{...order({observed_at:'2026-12-15T22:01:00Z'}),shein_order_items:[item(),item({id:'x',present:false})]}],shein_order_items:[{id}],shein_order_links:[],scalency_settings:[],shein_sync_runs:[{state:'blocked'}]})
   const first=await readSheinReturns(db,today)
-  assert.equal(first.rows.length,1);assert.equal(first.rows[0].group,'decide');assert.equal(first.sync.blocked,true)
+  assert.equal(first.rows.length,1);assert.equal(first.rows[0].group,'decide');assert.deepEqual(first.sync,{read_at:'2026-12-15T22:01:00Z',blocked:true})
   await saveReturnChoice(db,{item:id,choice:'return'},{id:'u'})
   assert.equal((await readSheinReturns(db,today)).rows[0].group,'toReturn')
   await saveReturnChoice(db,{item:id,choice:null},{id:'u'})
@@ -121,13 +121,20 @@ test('la première date d’un retour est gardée d’un relevé à l’autre, e
   try{assert.deepEqual(await importSheinOrder({rpc:async()=>({error:null}),from(name){if(name==='shein_orders')return {select:()=>({eq:()=>({maybeSingle:async()=>({data:null})})})};throw Error('panne')}},{enabled:true,id:'d'},input),{saved:true})}
   finally{console.warn=warn}
 })
+test('une lecture refusée nomme l’article manquant et celui lu à la place',async()=>{
+  const input=read(),first=validateSheinOrder(input).items[0]
+  const known=validateSheinOrder(input).items.map(i=>i.id===first.id?{...i,id:'ancien',size:'16Y'}:i)
+  const items={select:()=>items,eq:(k)=>k==='present'?Promise.resolve({data:known}):items}
+  const db={rpc:async()=>({error:{message:'shein_items_missing'}}),from:name=>name==='shein_order_items'?items:{select:()=>({eq:()=>({maybeSingle:async()=>({data:null})})})}}
+  await assert.rejects(importSheinOrder(db,{enabled:true,id:'d'},input),e=>e.status===409&&e.message.includes('Manquant : '+first.sku+' / '+first.color+' / 16Y. Lu à la place : '+first.sku))
+})
 test('la page montre l’urgence, le retard de remboursement et le blocage du robot',async()=>{
   const require=createRequire(import.meta.url),React=require('react'),{renderToStaticMarkup}=require('react-dom/server')
   const source=fileURLToPath(new URL('../src/components/SheinReturns.jsx',import.meta.url))
   const compiled=await build({entryPoints:[source],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'},external:['../lib/logisticsRequest']})
   const rows=[row({return_observation:{eligible:true,days:14,basis:'delivery',text:'14 jours'}}),row({id:'r',status:'exception',status_text:'Retour en cours'},{seen:{returning:'2026-11-20T10:00:00Z'}}),row({id:'s'},{linked:1})]
   const mod=new Module(source);let first=true
-  mod.require=name=>name==='../lib/logisticsRequest'?{}:name==='react'?{...React,useState:v=>v===null&&first?(first=false,[{rows,today,sync:{blocked:true,last_completed_at:'2026-12-15T10:00:00Z'}},()=>{}]):[v,()=>{}]}:require(name)
+  mod.require=name=>name==='../lib/logisticsRequest'?{}:name==='react'?{...React,useState:v=>v===null&&first?(first=false,[{rows,today,sync:{blocked:true,read_at:'2026-12-15T10:00:00Z'}},()=>{}]):[v,()=>{}]}:require(name)
   mod._compile(compiled.outputFiles[0].text,source)
   const html=renderToStaticMarkup(React.createElement(mod.exports.default))
   for(const text of [/connecte-toi à SHEIN/,/Dernier jour aujourd’hui/,/Remboursement en retard/,/À décider · 1/,/<summary>Vendus · 1/,/12,50/,/>Retourner</,/>Garder</])assert.match(html,text)

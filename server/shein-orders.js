@@ -83,6 +83,14 @@ export function validateSheinOrder(body,now=Date.now()) {
   const payment=source?{paid_total:p.paid_total,shipping:validMoney(p.shipping)?p.shipping:null,currency:'EUR',source,observed_at:new Date(at).toISOString()}:null
   return {ref:body.ref,order_date:body.order_date,observed_at:new Date(at).toISOString(),items,parcels,payment}
 }
+// Nomme les articles qui diffèrent : un libellé de taille changé par SHEIN se reconnaît tout de suite.
+async function missingItems(db,order){
+  const {data,error}=await db.from('shein_order_items').select('id,sku,size,color').eq('order_ref',order.ref).eq('present',true)
+  if(error||!data)return ''
+  const read=new Set(order.items.map(i=>i.id)),known=new Set(data.map(i=>i.id))
+  const label=list=>list.slice(0,4).map(i=>[i.sku,i.color,i.size].filter(Boolean).join(' / ')).join(', ')||'aucun'
+  return ` Manquant : ${label(data.filter(i=>!read.has(i.id)))}. Lu à la place : ${label(order.items.filter(i=>!known.has(i.id)))}.`
+}
 export async function importSheinOrder(db,device,body) {
   if(!device.enabled)throw new AppError('Ce navigateur est en pause sur le site.',409)
   const order=validateSheinOrder(body)
@@ -92,7 +100,7 @@ export async function importSheinOrder(db,device,body) {
   }
   const r=await db.rpc('import_shein_order_v2',{p_order:order,p_device:device.id})
   if(r.error?.message?.includes('order_outside_period'))throw new AppError('Cette commande est antérieure au début de ton suivi.',409)
-  if(r.error?.message?.includes('shein_items_missing'))throw new AppError('Des articles déjà relevés manquent dans cette lecture (un colis n’a peut-être pas été lu). Le relevé précédent est conservé : vérifie la commande sur Shein puis relis-la.',409)
+  if(r.error?.message?.includes('shein_items_missing'))throw new AppError('Des articles déjà relevés manquent dans cette lecture (un colis n’a peut-être pas été lu). Le relevé précédent est conservé : vérifie la commande sur Shein puis relis-la.'+await missingItems(db,order).catch(()=>''),409)
   check(r.error)
   const terms=order.items.filter(i=>Object.hasOwn(i,'return_observation')).map(i=>({id:i.id,observation:i.return_observation}))
   if(terms.length)check((await db.rpc('shein_record_return_terms',{p_ref:order.ref,p_at:order.observed_at,p_terms:terms})).error)

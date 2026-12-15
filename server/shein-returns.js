@@ -16,11 +16,10 @@ export async function noteReturnStages(db,items,at){
 }
 export async function readSheinReturns(db,today=purchaseDay()){
   const settings=prefix=>readBoardRows(()=>db.from('scalency_settings').select('id,value',{count:'exact'}).like('id',prefix+'%').order('id'))
-  const [orders,links,choices,seen,state,runs]=await Promise.all([
+  const [orders,links,choices,seen,runs]=await Promise.all([
     readBoardRows(()=>db.from('shein_orders').select('ref,order_date,observed_at,shipment_observations,shein_order_items(id,sku,product_url,title,size,color,photo,quantity,unit_price,paid_amounts,status,status_text,present,return_observation)',{count:'exact'}).order('order_date',{ascending:false}).order('ref')),
     readBoardRows(()=>db.from('shein_order_links').select('item_id,line_id',{count:'exact'}).order('item_id').order('line_id')),
     settings(choicePrefix),settings(seenPrefix),
-    db.from('shein_sync_state').select('last_completed_at').eq('id',true).maybeSingle().then(check),
     db.from('shein_sync_runs').select('state,started_at,updated_at').order('started_at',{ascending:false}).limit(1).then(check)
   ])
   const linked=new Map();for(const l of links)linked.set(l.item_id,(linked.get(l.item_id)||0)+1)
@@ -31,7 +30,9 @@ export async function readSheinReturns(db,today=purchaseDay()){
   }
   const rows=orders.flatMap(({shein_order_items,...order})=>(shein_order_items||[]).filter(i=>i.present!==false)
     .map(item=>returnRow({order,item,linked:linked.get(item.id)||0,choice:chosen.get(item.id)||null,seen:stages.get(item.id)||{}},today))).filter(r=>r.group)
-  return {rows,today,sync:{last_completed_at:state?.last_completed_at||null,blocked:runs?.[0]?.state==='blocked'}}
+  // Date du dernier relevé enregistré : une seule commande refusée ne doit pas faire croire que rien n'a été lu.
+  const read_at=orders.map(o=>o.observed_at).filter(Boolean).sort((a,b)=>Date.parse(b)-Date.parse(a))[0]||null
+  return {rows,today,sync:{read_at,blocked:runs?.[0]?.state==='blocked'}}
 }
 export async function saveReturnChoice(db,body,user){
   const id=String(body.item||''),choice=body.choice??null

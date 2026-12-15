@@ -68,7 +68,7 @@ export default function SheinReturns({request=logisticsRequest}){
   if(!data)return error?<p role="alert">{error} <button type="button" onClick={load}>Réessayer</button></p>:<p role="status">Chargement des retours…</p>
   const g=returnGroups(data.rows),late=g.returning.filter(r=>r.late)
   const urgent=[...g.toReturn,...g.decide].filter(r=>r.daysLeft!=null&&r.daysLeft<=7)
-  const read=data.sync?.last_completed_at,props={busy,onChoice:choose}
+  const read=data.sync?.read_at,props={busy,onChoice:choose}
   return <div className="sr">
     {error&&<p role="alert">{error} <button type="button" onClick={load}>Réessayer</button></p>}
     {data.sync?.blocked&&<p role="alert">Le robot attend ton aide : connecte-toi à SHEIN, ou termine la vérification, dans sa fenêtre Edge.</p>}
