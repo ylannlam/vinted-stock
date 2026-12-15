@@ -30,10 +30,10 @@ test('le plafond montre la date de première publication et le nombre de jours',
     '../lib/scalency':{act(){},query(){}}, './ScalencyAccountHealth':{isPublicationProfile:() => true}
   })
   const html = row => renderToStaticMarkup(React.createElement(CadenceSettings, {row, onSaved(){}}))
-  assert.match(html(rows[0]), /Première publication le 12\/12\/2026 · 4 jours de publication/)
+  assert.match(html(rows[0]), /Première publication le 12\/12\/2026 · jour 4</)
   assert.doesNotMatch(html(rows[0]), /3 jours écoulés/)
   assert.match(html(rows[1]), /Aucune publication pour l’instant/)
-  assert.match(html(rows[2]), /Première publication le 15\/12\/2026 · 1 jour de publication/)
+  assert.match(html(rows[2]), /Première publication le 15\/12\/2026 · jour 1</)
 })
 
 test('chaque carte de compte montre depuis quand le compte publie', async () => {
@@ -48,7 +48,7 @@ test('chaque carte de compte montre depuis quand le compte publie', async () => 
     health:{report:{accounts:[]}}, cadence:{rows, loading:false, error:''}, draftCounts:{}
   }))
   const card = login => html.split('class="bs-account-choice"').find(part => part.includes('<strong>' + login))
-  assert.match(card('clea010102'), /class="bs-account-age">Depuis le 12\/12 · 4 jours</)
-  assert.match(card('hier'), /class="bs-account-age">Depuis le 15\/12 · 1 jour</)
+  assert.match(card('clea010102'), /class="bs-account-age">Depuis le 12\/12 · jour 4</)
+  assert.match(card('hier'), /class="bs-account-age">Depuis le 15\/12 · jour 1</)
   assert.match(card('neuf'), /class="bs-account-age">Jamais publié</)
 })

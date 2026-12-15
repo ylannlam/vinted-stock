@@ -35,7 +35,7 @@ export function accountAge(r){
   const [y,m,d]=String(r?.first_day||'').split('-')
   if(!d||!r.starter_day)return null
   const days=r.starter_day
-  return {date:d+'/'+m+'/'+y,short:'Depuis le '+d+'/'+m+' · '+days+(days>1?' jours':' jour'),days}
+  return {date:d+'/'+m+'/'+y,short:'Depuis le '+d+'/'+m+' · jour '+days,days}
 }
 
 export function CadenceSettings({row,onSaved,blocked}){
@@ -65,7 +65,7 @@ export function CadenceSettings({row,onSaved,blocked}){
   return <section className="cadence-card">
     <div><strong>Plafond quotidien de {row.login}</strong>
       <p>{row.day_limit} {row.day_limit===1?'annonce':'annonces'} par jour · {rhythm(row)}</p>
-      <p>{(a=>a?'Première publication le '+a.date+' · '+a.days+(a.days>1?' jours de publication':' jour de publication'):'Aucune publication pour l’instant')(accountAge(row))}</p>
+      <p>{(a=>a?'Première publication le '+a.date+' · jour '+a.days:'Aucune publication pour l’instant')(accountAge(row))}</p>
       <p>{blocked||('Places restantes : '+row.remaining+' · '+row.posted+(row.posted>1?' publiées':' publiée')+' · '+row.reserved+(row.reserved>1?' places réservées':' place réservée'))}</p>
       {saved&&<p role="status">Plafond enregistré.</p>}
     </div>
