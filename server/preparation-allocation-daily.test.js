@@ -9,7 +9,7 @@ listingSource.refresh=async()=>{}
 const now=new Date().toISOString()
 const makeProduct=n=>({id:'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:'SZ'+n,color:'Noir',sold:true,sizes:[{size:'40/42 (L)',availability:'available',price:18,currency:'EUR',price_observed_at:now}],collection_status:'completed',created_at:now,last_checked_at:now})
 
-test('une même robe ne part pas sur plus de deux comptes dans la journée, même en plusieurs clics',async t=>{
+test('une même robe ne part pas sur plus de deux comptes de même taille dans la journée, même en plusieurs clics',async t=>{
  const old=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='fixture'
  t.after(()=>{if(old===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=old})
  const names=[1,2,3,4,5].map(n=>'compte-'+n),owner={id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'}
@@ -61,15 +61,15 @@ test('une même robe ne part pas sur plus de deux comptes dans la journée, mêm
  assert.deepEqual([...perProduct.values()].map(s=>s.size),[2,2])
 })
 
-test('la limite de deux comptes par jour compte les comptes différents du compte servi et les SKU jumeaux',()=>{
+test('la limite de deux comptes par taille et par jour compte les comptes différents du compte servi et les SKU jumeaux',()=>{
  const now=new Date().toISOString()
  const dress=(id,sku)=>({id,supplier_id:'1',supplier_sku:sku,color:'Noir',sizes:[{size:'M',availability:'available',price:18,currency:'EUR',price_observed_at:now}],collection_status:'ok',last_checked_at:now,created_at:now})
  const a=dress('10000000-0000-4000-8000-000000000001','SZ9'),twin=dress('10000000-0000-4000-8000-000000000002','sz9')
  const spread=new Map()
- noteSpread(spread,{account:'A',product_id:a.id,sku:'SZ9'})
+ noteSpread(spread,{account:'A',product_id:a.id,sku:'SZ9',size_label:'M'})
  const pool=(account)=>allocationPool([a],[],'M',undefined,{spread,account})
  assert.equal(pool('B').pool.length,1,'un seul autre compte : encore possible')
- noteSpread(spread,{account:'B',product_id:a.id,sku:'SZ9'})
+ noteSpread(spread,{account:'B',product_id:a.id,sku:'SZ9',size_label:'M'})
  assert.equal(pool('C').pool.length,0,'deux autres comptes : refusée')
  assert.equal(pool('C').skipped.daily,1)
  assert.equal(pool('A').pool.length,1,'le compte qui l’a déjà n’est pas un compte de plus')
@@ -77,4 +77,29 @@ test('la limite de deux comptes par jour compte les comptes différents du compt
  assert.equal(allocationPool([twin],[],'M',undefined,{spread,account:'C'}).skipped.daily,1)
  // Sans relevé du jour (anciens appels), aucune limite.
  assert.equal(allocationPool([a],[],'M',undefined,{account:'C'}).pool.length,1)
+})
+
+test('deux fois la même taille, plus une fois dans une autre taille : trois comptes au plus par jour',()=>{
+ const now=new Date().toISOString()
+ const sizes=['36 (S)','38 (M)','40/42 (L)','44 (XL)'].map(size=>({size,availability:'available',price:18,currency:'EUR',price_observed_at:now}))
+ const dress=(id,sku)=>({id,supplier_id:'1',supplier_sku:sku,color:'Noir',sizes,collection_status:'ok',last_checked_at:now,created_at:now})
+ const a=dress('10000000-0000-4000-8000-000000000001','SZ9'),twin=dress('10000000-0000-4000-8000-000000000002','sz9')
+ const given=list=>{const spread=new Map();for(const [account,size_label] of list)noteSpread(spread,{account,product_id:a.id,sku:'SZ9',size_label});return spread}
+ const pool=(list,size,p=a)=>allocationPool([p],[],size,undefined,{spread:given(list),account:'Z'})
+ const twoM=[['A','M'],['B','M']]
+ const refused=pool(twoM,'M')
+ assert.equal(refused.pool.length,0,'M déjà donnée deux fois : pas une troisième fois en M')
+ assert.match(refused.reasons.daily[0].detail,/2 comptes en M/)
+ assert.equal(pool(twoM,'L').pool.length,1,'M deux fois : encore une fois en L')
+ assert.equal(pool(twoM,'L',twin).pool.length,1,'même règle pour la fiche jumelle')
+ assert.equal(pool(twoM,'M',twin).pool.length,0)
+ const full=pool([...twoM,['C','L']],'XL')
+ assert.equal(full.pool.length,0,'trois comptes servis : plus rien, même dans une autre taille')
+ assert.match(full.reasons.daily[0].detail,/3 comptes/)
+ assert.equal(pool([['A','M'],['B','L']],'M').pool.length,1,'une M et une L : la deuxième M passe')
+ assert.equal(pool([['A','M'],['B','L'],['C','XL']],'S').pool.length,0)
+ // La même taille écrite autrement reste la même taille.
+ assert.equal(pool([['A','38 (M)'],['B','38']],'M').pool.length,0)
+ // Taille inconnue : comptée comme la même, jamais une porte ouverte.
+ assert.equal(pool([['A',null],['B','']],'L').pool.length,0)
 })

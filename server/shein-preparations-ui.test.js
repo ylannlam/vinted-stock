@@ -25,7 +25,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
      if(retrying){
        // No preview: the click sends the planning row as it is.
        assert.deepEqual(body.accounts,[{account:'b',request_id:pendingId}])
-       return [{account:'b',assigned:0,quantity:5,missing:5,lot:pendingId,skipped:{max_price:20}}]
+       return [{account:'b',assigned:0,quantity:5,missing:5,lot:pendingId,skipped:{max_price:20,daily:27,unverified:1},reasons:{unverified:[{sku:'SZ1',detail:'La fiche ne porte pas le SKU attendu.'}]}}]
      }
      assert.deepEqual(body.accounts,[{account:'b',request_id:'11111111-1111-4111-8111-111111111111'}])
      return [{account:'b',assigned:14,quantity:14,missing:0,lot:body.accounts[0].request_id}]
@@ -128,6 +128,8 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>button('Répartir pour tous').click())
    // An empty result is recorded and its shortage stays visible.
    assert.match(document.body.textContent,/5 places non pourvues/)
+   // The headline names what sets most articles aside, not the one unreadable fiche.
+   assert.match(document.querySelector('.sh-shortage summary small').textContent,/^Surtout : Déjà assez répartie aujourd’hui \(27\) · Prix maximum dépassé \(20\)$/)
    // A category fixed on the account is saved at once and stays selected.
    const fixed=()=>[...document.querySelectorAll('[role=group][aria-label="Catégories fixes pour Beta"] label')].find(l=>l.textContent.trim()==='Robe').querySelector('input')
    await act(async()=>props(fixed()).onChange())

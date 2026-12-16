@@ -239,7 +239,7 @@ export async function clearPreparations(db,{account,lot,ids},{includeBlocked=fal
   return {removed}
 }
 
-const reasonText={already:'cet article est déjà utilisé sur ce compte',daily:'cette robe est déjà répartie sur 2 comptes aujourd’hui',size:'la taille n’est pas disponible',identity:'le SKU de la fiche est à confirmer',excluded:'il est exclu de la répartition',ceiling:'il dépasse le plafond d’achat',spread:'l’écart de prix entre tailles dépasse 5 €',unverified:'la fiche SHEIN est à revérifier',max_price:'il dépasse le prix maximum',max_rise:'sa hausse dépasse la limite',missing_price:'son prix d’achat manque',missing_history:'son premier prix manque'}
+const reasonText={already:'cet article est déjà utilisé sur ce compte',daily:'cette robe est déjà répartie 2 fois dans cette taille, ou 3 fois en tout, aujourd’hui',size:'la taille n’est pas disponible',identity:'le SKU de la fiche est à confirmer',excluded:'il est exclu de la répartition',ceiling:'il dépasse le plafond d’achat',spread:'l’écart de prix entre tailles dépasse 5 €',unverified:'la fiche SHEIN est à revérifier',max_price:'il dépasse le prix maximum',max_rise:'sa hausse dépasse la limite',missing_price:'son prix d’achat manque',missing_history:'son premier prix manque'}
 // leaving: the article leaves the account (removed or moved). It stays possible when the account is banned
 // or restricted, otherwise its articles would be stuck there.
 async function pendingTask(db,account,id,{leaving=false}={}){
@@ -319,8 +319,8 @@ export async function movePreparation(db,{account,id,to,size}){
   // The destination's fixed category applies: a top never lands on a dresses-only account.
   if(!catalog.products.length)throw new AppError('Déplacement impossible : la fiche de cet article est introuvable dans le catalogue.',409)
   const [fixed,spread]=await Promise.all([accountCategory(db,to),dailySpread(db)])
-  // Two accounts at most per dress and per day: the article leaves the source account, so only the others count.
-  for(const set of spread.values())set.delete(account)
+  // The daily limit per dress: the article leaves the source account, so only the others count.
+  for(const given of spread.values())given.delete(account)
   const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy,spread,account:to,...(fixed?{scope:{category:fixed}}:{})})
   if(!pool.length){
     if(fixed&&!Object.keys(skipped).length){

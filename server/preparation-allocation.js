@@ -12,23 +12,35 @@ import {parisToUtc} from '../src/lib/publicationPlan.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
-// One dress (same catalogue article or same SKU) goes to two accounts at most per day, Paris time.
-// spread: article key → accounts that received it today (every distribution of the day, this run included).
-export const dailyAccountLimit=2
+// One dress (same catalogue article or same SKU) goes to two accounts at most per day in the same size, plus one
+// more account in a different size: three in all, Paris time.
+// spread: article key → accounts that received it today, with the size given (every distribution of the day, this run included).
+export const dailySizeLimit=2,dailyAccountLimit=3
 const spreadKeys=(id,sku)=>[id&&'p:'+id,normalize(sku)&&'s:'+normalize(sku)].filter(Boolean)
-export function noteSpread(spread,{account,product_id,sku}){
+export function noteSpread(spread,{account,product_id,sku,size_label}){
   if(!spread||!account)return
-  for(const key of spreadKeys(product_id,sku)){const set=spread.get(key)||new Set();set.add(account);spread.set(key,set)}
+  for(const key of spreadKeys(product_id,sku)){const given=spread.get(key)||new Map();given.set(account,size_label||'');spread.set(key,given)}
 }
-export function spreadFull(spread,account,product){
-  if(!spread)return false
-  const others=new Set()
-  for(const key of spreadKeys(product.id,product.supplier_sku))for(const a of spread.get(key)||[])if(a!==account)others.add(a)
-  return others.size>=dailyAccountLimit
+// « L », « 40/42 (L) » and « 40 » may name the same size of a fiche: the fiche decides, then the letter.
+// An unknown size counts as the same one, so a missing label never lets a dress through.
+function sameGivenSize(product,a,b){
+  if(!a||!b)return true
+  const sizes=usableSizes(product),x=variantForSize({sizes},a),y=variantForSize({sizes},b)
+  if(x&&y)return x===y
+  return (letterSize(a)||normalize(a))===(letterSize(b)||normalize(b))
+}
+// The reason why the dress cannot go to one more account today, or null.
+export function spreadFull(spread,account,product,size){
+  if(!spread)return null
+  const others=new Map()
+  for(const key of spreadKeys(product.id,product.supplier_sku))for(const [a,given] of spread.get(key)||[])if(a!==account)others.set(a,given)
+  if(others.size>=dailyAccountLimit)return 'Déjà sur '+dailyAccountLimit+' comptes aujourd’hui.'
+  if([...others.values()].filter(given=>sameGivenSize(product,given,size)).length>=dailySizeLimit)return 'Déjà sur '+dailySizeLimit+' comptes en '+size+' aujourd’hui.'
+  return null
 }
 export async function dailySpread(db,day=todayInParis()){
   const since=new Date(parisToUtc(day,0)).toISOString()
-  const rows=await pages(()=>db.from('shein_preparations').select('id,account,product_id,sku').gte('created_at',since).order('id'))
+  const rows=await pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label').gte('created_at',since).order('id'))
   const spread=new Map()
   for(const row of rows)noteSpread(spread,row)
   return spread
@@ -180,7 +192,8 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
     const sku=normalize(p.supplier_sku)
     if(!sku){skip('identity',p);continue}
     if(usedProducts.has(p.id)||usedSkus.has(sku)){skip('already',p);continue}
-    if(spreadFull(spread,account,p)){skip('daily',p);continue}
+    const full=spreadFull(spread,account,p,size)
+    if(full){skip('daily',p,full);continue}
     const variant=variantForSize({sizes:usableSizes(p)},size)
     if((p.sizes?.length&&!variant)||variant?.availability==='unavailable'){skip('size',p);continue}
     const reason=priceReason(p,variant,filters)
@@ -372,7 +385,7 @@ export async function previewToday(db,body){
   const [inputs,health,catalog,spread]=await Promise.all([dayInputs(db,day),readAccountHealth(db),allocationCatalog(db,scope),dailySpread(db,day)])
   const allowed=new Map(health.accounts.filter(a=>a.linked&&!a.block).map(a=>[a.id,a]))
   const taken=new Map(),report=[]
-  const pick=(account,product)=>{taken.set(product.id,(taken.get(product.id)||0)+1);noteSpread(spread,{account,product_id:product.id,sku:product.supplier_sku})}
+  const pick=(account,product,size)=>{taken.set(product.id,(taken.get(product.id)||0)+1);noteSpread(spread,{account,product_id:product.id,sku:product.supplier_sku,size_label:size})}
   for(const row of accounts){
     const {account}=row
     if(!allowed.has(account)){report.push({account,error:'Ce compte est suspendu ou indisponible.'});continue}
@@ -386,14 +399,14 @@ export async function previewToday(db,body){
       const free=Array.from({length:interrupted.quantity},(_,i)=>allocationSlot(prefix+row.request_id,i)).filter(id=>!owned.has(id)).length
       const left=Math.min(250,plan.needed,free)
       const {pool,skipped,reasons}=allocationPool(source.products,previous,interrupted.size,source.filters,{scope:interrupted.scope||null,plan:interrupted.plan||null,policy:source.policy,taken,spread,account})
-      const items=pool.slice(0,left).map(({product,size})=>{pick(account,product);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
+      const items=pool.slice(0,left).map(({product,size})=>{pick(account,product,size);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
       report.push({account,size:interrupted.size,quantity:left,category:interrupted.scope?.category||null,resume:true,items,missing:left-items.length,skipped,reasons})
       continue
     }
     const quantity=Math.min(250,plan.needed,row.quantity??250)
     const own=accountScope(scope,plan.category)
     const {pool,skipped,reasons}=allocationPool(catalog.products,await priorWork(db,account),size,catalog.filters,{scope:own,policy:catalog.policy,taken,spread,account})
-    const items=pool.slice(0,quantity).map(({product,size})=>{pick(account,product);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
+    const items=pool.slice(0,quantity).map(({product,size})=>{pick(account,product,size);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
     report.push({account,size,quantity,category:own?.category||null,items,missing:quantity-items.length,skipped,reasons})
   }
   return report
