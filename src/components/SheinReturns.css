@@ -17,3 +17,16 @@
 .sr-actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin-top:.5rem}
 .sr-actions a{font-size:.86rem;text-decoration:underline;color:#087258}
 .logistics button.sr-link{border:0;background:none;padding:0;text-decoration:underline;font-weight:500}
+.sr-lot{border:1px solid #087b60;border-radius:.7rem;background:#f3faf7;padding:.85rem;margin:.6rem 0}
+.sr-picks,.sr-mini,ul.sr-list{list-style:none;padding:0;margin:.6rem 0}
+.sr-picks>li{border-top:1px solid #cbdad6;padding:.55rem 0;font-size:.9rem;overflow-wrap:anywhere}
+.sr-reason{display:flex;flex-wrap:wrap;gap:.5rem .8rem;margin:.4rem 0 0 1.4rem;font-size:.82rem}
+.logistics .sr-picks label{display:flex;align-items:center;gap:.4rem}
+.logistics .sr-reason label{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;max-width:100%}
+.sr-reason select,.sr-reason input{border:1px solid #9db3ac;border-radius:.4rem;padding:.35rem .45rem;background:#fff;max-width:100%;min-width:0}
+.sr-mini{display:flex;flex-wrap:wrap;gap:.5rem}
+.sr-mini li{display:flex;gap:.45rem;font-size:.8rem;max-width:15rem;overflow-wrap:anywhere}
+.sr-mini img{width:2.4rem;height:3.2rem;object-fit:cover;border-radius:.3rem;flex:none}
+.sr-warn{background:#fff0cf;color:#724800;border-radius:.4rem;padding:.4rem .55rem;font-size:.85rem;margin:.4rem 0}
+.logistics button.sr-main{background:#087b60;color:#fff;border-color:#087b60}
+.logistics button.sr-main:disabled{opacity:.55}

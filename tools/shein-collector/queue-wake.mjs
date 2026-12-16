@@ -1,7 +1,8 @@
-export function queueWake() {
+export function queueWake(onWork) {
   let pending=false,listener=null,client=null,online=false
   function notify(){
     pending=true
+    onWork?.()
     listener?.()
   }
   async function wait(){

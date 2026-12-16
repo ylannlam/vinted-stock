@@ -11,6 +11,7 @@ import {mergeGalleryPhotos} from './photos.mjs'
 import {collectGallery} from './gallery.mjs'
 import {openOperaTab} from './opera-session.mjs'
 import {createOrdersReader,ordersInterval} from './orders.mjs'
+import {createReturnsRobot} from './returns.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {keepActive,pageVisibility,saveFailure,startJournal} from './diagnostics.mjs'
 
@@ -173,7 +174,7 @@ async function main() {
   const openRobotBrowser=async()=>{
     let context
     for(const channel of ['msedge','chrome']) {
-      try {context=await chromium.launchPersistentContext(path.join(dataDir,'navigateur'),{channel,headless:false,locale:'fr-FR',viewport:{width:1280,height:900},acceptDownloads:false});break}catch{}
+      try {context=await chromium.launchPersistentContext(path.join(dataDir,'navigateur'),{channel,headless:false,locale:'fr-FR',viewport:{width:1280,height:900},acceptDownloads:true});break}catch{}
     }
     if(!context)throw Error('Installe Microsoft Edge ou Google Chrome, ou utilise run.bat --opera avec Opera GX.')
     return {page:context.pages()[0]||await context.newPage(),close:()=>context.close()}
@@ -195,7 +196,9 @@ async function main() {
   // Orders and returns: read in their own tab, between two sheets. --once only handles one sheet.
   const orders=process.argv.includes('--once')?null:createOrdersReader({context:()=>page.context(),allowed:allowedPage,load:loadJSON,save:saveJSON,
     api:body=>apiCall(connection.token,body),interval:Number(process.env.STOCK_SHEIN_ORDERS_MS)||ordersInterval})
-  const wake=queueWake()
+  // Returns: only the lots launched by the user on the site. They come before any reading.
+  const returns=process.argv.includes('--once')?null:createReturnsRobot({context:()=>page.context(),allowed:allowedPage,dir:dataDir,api:body=>apiCall(connection.token,body)})
+  const wake=queueWake(()=>returns?.soon())
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)
@@ -295,6 +298,8 @@ async function main() {
             else console.log('Répartition à reprendre lors du prochain passage.')
           }).finally(()=>{preparationPending=false})
         }
+        // A failure here never stops the sheets: the lot stays on the site and is taken up again at the next turn.
+        if(returns&&!browserClosed&&!currentJob&&await returns.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Retour SHEIN à reprendre : '+e.message);return false}))continue
         // A failure here never stops the sheets: the progress is kept in .data/commandes.json and resumes later.
         const ordersTurn=orders&&!browserClosed&&!currentJob?await orders.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Commandes SHEIN à reprendre plus tard : '+e.message);return 'retry'}):'idle'
         if(stopping)break

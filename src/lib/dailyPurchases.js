@@ -5,7 +5,8 @@ export const PURCHASE_TIME_ZONE='Europe/Paris'
 export const purchaseDay=(value=Date.now())=>new Intl.DateTimeFormat('en-CA',{timeZone:PURCHASE_TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value))
 export const shiftPurchaseDay=(day,offset)=>new Date(Date.parse(day+'T12:00:00Z')+offset*86400000).toISOString().slice(0,10)
 const norm=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,'')
-export const purchaseSize=value=>norm(String(value||'').replace(/^\s*\d+\s*\(([A-Za-z0-9]+)\)\s*$/,'$1'))
+// « 38(M) » vaut « M », et « 40/42(L) » vaut « L ».
+export const purchaseSize=value=>norm(String(value||'').replace(/^\s*\d+(?:\s*\/\s*\d+)*\s*\(([A-Za-z0-9]+)\)\s*$/,'$1'))
 const paidStates=new Set(['processing','shipped','delivered'])
 const boughtStages=new Set(['ordered','in_transit','received','prepared','shipped'])
 

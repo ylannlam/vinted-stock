@@ -1,0 +1,131 @@
+import {randomUUID} from 'node:crypto'
+import {AppError} from './dotb.js'
+import {readBoardRows} from './team-board.js'
+import {notifyCollector} from './collector-wake.js'
+import {returnReasons} from '../src/lib/returnLots.js'
+
+// Un lot = une demande SHEIN = un colis = un bon d'envoi. Rangé dans scalency_settings : aucune migration.
+export const lotPrefix='shein-return-lot:'
+const bucket='bordereaux',leaseMs=10*60000
+const check=r=>{if(r.error)throw r.error;return r.data}
+const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const text=(v,max=300)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
+const stamp=(now,ms=0)=>new Date(now+ms).toISOString()
+const closed=new Set(['cancelled'])
+export async function readLots(db){
+  return (await readBoardRows(()=>db.from('scalency_settings').select('id,value',{count:'exact'}).like('id',lotPrefix+'%').order('id')))
+    .map(r=>({...r.value,id:r.id.slice(lotPrefix.length)})).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)))
+}
+// Ce que l'écran reçoit : ni bail du robot, ni chemin du fichier.
+export const publicLot=({lease,lease_until,baseline,label_path,collector,...lot})=>({...lot,has_label:!!label_path})
+async function readLot(db,id){
+  if(!uuid.test(id||''))throw new AppError('Lot de retour invalide.')
+  const row=check(await db.from('scalency_settings').select('id,value').eq('id',lotPrefix+id).maybeSingle())
+  if(!row)throw new AppError('Ce lot de retour n’existe plus. Actualise la page.',404)
+  return {...row.value,id}
+}
+// Une écriture ne passe que si le lot n'a pas changé depuis sa lecture.
+async function writeLot(db,lot,patch,now){
+  const {id,...old}=lot,value={...old,...patch,rev:old.rev+1,updated_at:stamp(now)}
+  const rows=check(await db.from('scalency_settings').update({value}).eq('id',lotPrefix+id).eq('value->>rev',String(old.rev)).select('id'))
+  if(!rows?.length)throw new AppError('Ce lot vient de changer. Actualise la page.',409)
+  return {...value,id}
+}
+export async function createLot(db,body,user,{readRows,now=Date.now()}){
+  const wanted=Array.isArray(body.items)?body.items:[]
+  if(!wanted.length||wanted.length>40||new Set(wanted.map(i=>i?.id)).size!==wanted.length)throw new AppError('Choisis entre 1 et 40 articles à retourner.')
+  const {rows,sales_unavailable}=await readRows()
+  if(sales_unavailable)throw new AppError('Les ventes sont illisibles pour l’instant : impossible de vérifier que ces articles ne sont pas vendus. Réessaie.',503)
+  const items=wanted.map(w=>{
+    const row=rows.find(r=>r.id===w.id),name=row?.title||'Article'
+    if(!row)throw new AppError('Un article choisi n’est plus dans tes commandes livrées. Actualise la liste.',409)
+    if(row.lot)throw new AppError(name+' : déjà dans un lot de retour.',409)
+    if(!['toReturn','decide','sold'].includes(row.group)||row.refused||row.expired||row.daysLeft!=null&&row.daysLeft<0)throw new AppError(name+' : le retour n’est plus possible.',409)
+    const units=Number(w.units||row.quantity)
+    if(!Number.isInteger(units)||units<1||units>row.quantity)throw new AppError(name+' : quantité invalide.')
+    if(units>row.quantity-row.linked&&w.confirm_sold!==true)throw new AppError(name+' : cet article est vendu. Confirme que tu veux quand même le retourner.',409)
+    const details=returnReasons[w.reason]
+    if(!details||(details.length?!details.includes(w.detail):!!w.detail))throw new AppError(name+' : choisis un motif et sa précision.')
+    return {id:row.id,ref:row.ref,sku:row.sku,size:row.size||'',color:row.color||'',title:row.title||'',photo:row.photo||null,units,expected:row.expected,quantity:row.quantity,
+      reason:w.reason,detail:w.detail||'',comment:text(w.comment,200)}
+  })
+  const id=randomUUID(),value={rev:1,state:'queued',mode:body.mode==='check'?'check':'submit',items,attempts:0,message:'',returns:[],created_at:stamp(now),updated_at:stamp(now),by:user?.id||null}
+  check(await db.from('scalency_settings').insert({id:lotPrefix+id,value}))
+  await notifyCollector(db).catch(()=>{})
+  return publicLot({...value,id})
+}
+// Actions de l'utilisateur : state de départ autorisés → changement.
+const actions={
+  return_lot_cancel:{from:['queued','review','checked'],patch:()=>({state:'cancelled',message:''})},
+  return_lot_submit:{from:['checked','review'],wake:true,patch:()=>({state:'queued',mode:'submit',attempts:0,next_at:null,message:''})},
+  return_lot_deposited:{from:['ready','submitted'],patch:now=>({state:'deposited',deposited_at:stamp(now),message:''})},
+  // Envoi incertain : soit le robot relit l'historique SHEIN, soit l'utilisateur confirme que rien n'est parti.
+  return_lot_recheck:{from:['uncertain'],wake:true,patch:()=>({state:'submitting',attempts:0,next_at:null,lease_until:null,message:''})},
+  return_lot_not_sent:{from:['uncertain'],patch:()=>({state:'review',message:'Tu as confirmé que ce retour n’est pas parti.'})},
+}
+export const lotActions=new Set(['return_lot_create','return_lot_label',...Object.keys(actions)])
+export async function changeLot(db,op,body,now=Date.now()){
+  const lot=await readLot(db,body.id),action=actions[op]
+  if(!action?.from.includes(lot.state))throw new AppError('Cette action n’est plus possible : le lot a changé. Actualise la page.',409)
+  const next=await writeLot(db,lot,action.patch(now),now)
+  if(action.wake)await notifyCollector(db).catch(()=>{})
+  return publicLot(next)
+}
+export async function lotLabel(db,id){
+  const lot=await readLot(db,id)
+  if(!lot.label_path)throw new AppError('Le bon d’envoi n’est pas encore récupéré.',409)
+  return {url:check(await db.storage.from(bucket).createSignedUrl(lot.label_path,300)).signedUrl}
+}
+
+// ——— Robot ———
+export async function claimLot(db,device,now=Date.now()){
+  if(!device.enabled)return {lot:null}
+  const due=l=>!l.next_at||Date.parse(l.next_at)<=now,free=l=>!l.lease_until||Date.parse(l.lease_until)<=now
+  const lots=(await readLots(db)).reverse().filter(l=>due(l)&&free(l))
+  // Ce qui est peut-être déjà parti chez SHEIN passe avant toute nouvelle demande.
+  const lot=lots.find(l=>l.state==='submitting')||lots.find(l=>l.state==='submitted')||lots.find(l=>['queued','running'].includes(l.state))
+  if(!lot)return {lot:null}
+  const phase=lot.state==='submitting'?'verify':lot.state==='submitted'?'label':'fill'
+  let taken
+  try{taken=await writeLot(db,lot,{...(phase==='fill'&&{state:'running'}),lease:randomUUID(),lease_until:stamp(now,leaseMs),collector:device.id},now)}
+  catch(error){if(error.status===409)return {lot:null};throw error}
+  return {lot:{id:taken.id,lease:taken.lease,phase,mode:taken.mode,baseline:taken.baseline||[],returns:taken.returns||[],
+    items:taken.items.map(({id,ref,sku,size,color,title,units,reason,detail,comment})=>({id,ref,sku,size,color,title,units,reason,detail,comment}))}}
+}
+const free={lease:null,lease_until:null}
+const cleanReturns=(list,lot)=>(Array.isArray(list)?list:[]).slice(0,40).filter(r=>lot.items.some(i=>i.ref===r?.ref)&&/^[A-Z0-9_-]{4,60}$/i.test(r.return_order_id||''))
+  .map(r=>({ref:r.ref,return_order_id:r.return_order_id,tracking:/^[A-Z0-9-]{4,40}$/i.test(r.tracking||'')?r.tracking:'',method:text(r.method,80)}))
+export async function reportLot(db,device,body,now=Date.now()){
+  const lot=await readLot(db,body.id)
+  if(!body.lease||lot.lease!==body.lease||lot.collector!==device.id)throw new AppError('Ce lot n’est plus attribué à ce PC.',409)
+  const message=text(body.message),attempts=(lot.attempts||0)+1
+  const only=(...states)=>{if(!states.includes(lot.state))throw new AppError('Étape de retour refusée.',409)}
+  const patch=(()=>{switch(body.event){
+    case 'step':return {message,lease_until:stamp(now,leaseMs)}
+    case 'checked':only('running');if(lot.mode!=='check')throw new AppError('Étape de retour refusée.',409);return {state:'checked',checked_at:stamp(now),message,...free}
+    // Reçu durable écrit AVANT le clic final : après lui, le robot ne remplit plus jamais ce lot.
+    case 'submitting':only('running');if(lot.mode!=='submit')throw new AppError('Étape de retour refusée.',409)
+      return {state:'submitting',submitting_at:stamp(now),attempts:0,message,lease_until:stamp(now,leaseMs),baseline:(Array.isArray(body.baseline)?body.baseline:[]).filter(v=>typeof v==='string').slice(0,200)}
+    case 'submitted':{only('submitting');const returns=cleanReturns(body.returns,lot);if(!returns.length)throw new AppError('Retour SHEIN non confirmé.',409)
+      return {state:'submitted',submitted_at:stamp(now),attempts:0,message,returns,lease_until:stamp(now,leaseMs)}}
+    case 'label_wait':only('submitted');return {attempts,message,next_at:stamp(now,attempts<8?15*60000:3*3600000),...free}
+    // Rien n'est parti : nouvel essai plus tard, puis arrêt. Une connexion demandée n'use pas les essais.
+    case 'retry':only('running','submitting');if(body.waiting===true)return {state:lot.state==='running'?'queued':lot.state,message,next_at:stamp(now,5*60000),...free}
+      if(attempts<4)return {state:lot.state==='running'?'queued':lot.state,attempts,message,next_at:stamp(now,2*60000),...free}
+      return {state:lot.state==='running'?'review':'uncertain',message,...free}
+    case 'review':only('running');return {state:'review',message:message||'Le robot s’est arrêté avant l’envoi.',...free}
+    default:throw new AppError('Étape de retour inconnue.')
+  }})()
+  return {saved:true,state:(await writeLot(db,lot,patch,now)).state}
+}
+export async function saveLotLabel(db,device,body,now=Date.now()){
+  const lot=await readLot(db,body.id)
+  if(!body.lease||lot.lease!==body.lease||lot.collector!==device.id||lot.state!=='submitted')throw new AppError('Ce lot n’est plus attribué à ce PC.',409)
+  if(typeof body.file!=='string'||body.file.length>4000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(body.file))throw new AppError('Bon d’envoi illisible.')
+  const bytes=Buffer.from(body.file,'base64'),pdf=bytes.subarray(0,5).toString()==='%PDF-',png=bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
+  if(!pdf&&!png)throw new AppError('Le bon d’envoi reçu n’est ni un PDF ni une image.')
+  const path='retours-shein/'+lot.id+(pdf?'.pdf':'.png')
+  check(await db.storage.from(bucket).upload(path,bytes,{contentType:pdf?'application/pdf':'image/png',upsert:true}))
+  return {saved:true,state:(await writeLot(db,lot,{state:'ready',label_path:path,label_at:stamp(now),message:'',next_at:null,...free},now)).state}
+}
+export const heldByLot=lots=>new Map(lots.filter(l=>!closed.has(l.state)).flatMap(l=>l.items.map(i=>[i.id,{id:l.id,state:l.state}])))

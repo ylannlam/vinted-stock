@@ -4,6 +4,8 @@ import {AppError} from './dotb.js'
 import {saleChoices,deliveryDay,transitUnits} from '../src/lib/parcelLogistics.js'
 import {purchaseDay} from '../src/lib/dailyPurchases.js'
 import {readSheinReturns,saveReturnChoice} from './shein-returns.js'
+import {linkedOrderLines,matchedTransit,readPurchaseMatches} from './shein-sales.js'
+import {changeLot,createLot,lotActions,lotLabel} from './shein-return-lots.js'
 import {salesStart} from '../src/lib/shopPeriod.js'
 
 const messages={piece_deja_recue:'Cet exemplaire a déjà été reçu dans un autre colis.',quantite_invalide:'Vérifie le numéro de l’exemplaire.',
@@ -44,25 +46,6 @@ async function moveStuck(db,id,values){
   const rows=checked(await db.from('items').update(values).eq('id',id).eq('status','vendu').is('deleted_at',null).select('id'))
   if(!rows.length)throw changed()
 }
-async function linkedOrderLines(db,ids){
-  const result={}
-  for(let start=0;start<ids.length;start+=40){
-    const links=checked(await db.from('shein_order_links').select('item_id,line_id').in('item_id',ids.slice(start,start+40)))
-    for(let j=0;j<links.length;j+=40){
-      const chunk=links.slice(j,j+40),lineIds=chunk.map(l=>l.line_id)
-      const entries=checked(await db.from('scalency_order_entries').select('order_id,account_id,login,line_id,archive_line,order_status').in('archive_line',lineIds))
-      const legacy=checked(await db.from('workspace_sales').select('id,order,source,stage').in('id',lineIds))
-      for(const link of chunk){
-        const bound=entries.filter(e=>e.archive_line===link.line_id)
-        const archived=legacy.find(l=>l.id===link.line_id)
-        const rows=result[link.item_id]??=[]
-        if(bound.length)rows.push(...bound.map(e=>({sale:String(e.order_id),line:String(e.line_id),account:e.account_id,login:e.login,status:e.order_status})))
-        else if(archived)rows.push({sale:archived.order?.transaction_id||archived.id,login:archived.order?.account_login,status:archived.order?.status||archived.stage})
-      }
-    }
-  }
-  return result
-}
 // Panier SHEIN : achats payés, liés à une ligne de vente Scalency encore à envoyer (shein_order_links → ligne archivée → ligne Scalency)
 // et pas encore réceptionnés. Deux lectures : les lignes des ventes ouvertes, puis leurs achats avec les réceptions déjà faites.
 const paid=['processing','shipped','delivered'],done='cancelled,refunded,returning,returned,expired,suspended,completed,shipped,delivered,ready_for_pickup'
@@ -84,15 +67,24 @@ async function paidTransit(db){
   }
   return transitUnits(links)
 }
-export async function parcelLogistics(req,res,{db,user}){
+// L'ancien lien et l'association par SKU peuvent désigner le même exemplaire : il ne compte qu'une fois.
+function mergeTransit([linked,matched]){
+  const key=t=>String(t.sale)+'|'+String(t.sale_line),left=linked.map(key)
+  return [...linked,...matched.filter(t=>{const at=left.indexOf(key(t));if(at<0)return true;left.splice(at,1);return false})]
+}
+export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurchaseMatches}){
   res.setHeader('Cache-Control','private, no-store')
-  if(req.method==='GET'&&req.query.view==='returns')return res.json(await readSheinReturns(db))
+  // Sans les ventes, l'écran le dit : « sans vente associée » serait sinon affiché à tort.
+  const returnRows=async()=>readSheinReturns(db,undefined,{matches:await readMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null})})
+  if(req.method==='GET'&&req.query.view==='returns'){
+    return res.json(await returnRows())
+  }
   if(req.method==='GET'){
     const cart=req.query.view==='stock'
     // A failed read of the purchases must not hide the stock: `transit:null` makes the cart warn instead of deducting.
     const [pieces,board,orders,transit]=await Promise.all([receipts(db),cart?null:readShopBoard(db,user,false),
       !cart&&req.query.tracking?lookup(db,req.query.tracking):[],
-      cart?paidTransit(db).catch(error=>{console.warn('logistics_transit_failed',{code:error.code||'unknown'});return null}):null])
+      cart?Promise.all([paidTransit(db),readMatches(db,user).then(matchedTransit).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return []})]).then(mergeTransit).catch(error=>{console.warn('logistics_transit_failed',{code:error.code||'unknown'});return null}):null])
     if(cart)return res.json({pieces:pieces.filter(p=>!p.return_stage),transit})
     const associated=await linkedOrderLines(db,[...new Set(orders.flatMap(o=>o.articles.map(i=>i.id)))])
     const choices=new Map()
@@ -104,6 +96,12 @@ export async function parcelLogistics(req,res,{db,user}){
     return res.json({pieces,orders,associated,choices:Object.fromEntries(choices),linked:Object.fromEntries(linked),today:purchaseDay()})
   }
   const {op,...params}=req.body||{}
+  if(req.method==='POST'&&lotActions.has(op)){
+    if(op==='return_lot_label')return res.json(await lotLabel(db,params.id))
+    // Une demande envoyée chez SHEIN ne s'annule pas depuis ici : seul l'administrateur la lance.
+    if(op!=='return_lot_deposited'&&role!=='admin')throw new AppError('Seul un administrateur peut lancer ou annuler un retour.',403)
+    return res.json(op==='return_lot_create'?await createLot(db,params,user,{readRows:returnRows}):await changeLot(db,op,params))
+  }
   if(req.method==='POST'&&op==='return_choice')return res.json(await saveReturnChoice(db,params,user))
   if(req.method!=='POST'||!['receive','assign','send','terms','requested','deposited','refunded','cancel_return'].includes(op))throw new AppError('Action inconnue.')
   // Demande de retour cliquée par erreur : la base remet la pièce en stock seulement si elle est encore « demandée » à cette révision.

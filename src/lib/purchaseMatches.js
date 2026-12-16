@@ -1,0 +1,62 @@
+import {purchaseDay,purchaseSize,shiftPurchaseDay} from './dailyPurchases.js'
+import {closedLine} from './scalencyOrderStatus.js'
+import {saleBucket} from './shopView.js'
+
+const norm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,'')
+const paid=new Set(['processing','shipped','delivered'])
+export const purchaseWindow=10
+const lineKey=(sale,line)=>JSON.stringify([String(sale),String(line)])
+// Même article : SKU identique, puis taille identique et connue des deux côtés. Une couleur inconnue ne bloque pas
+// (le SKU SHEIN est propre à une couleur), deux couleurs différentes si.
+export function sameArticle(item,line){
+  if(!item.sku||norm(item.sku)!==norm(line.sku))return 'no'
+  if(item.color&&line.color&&norm(item.color)!==norm(line.color))return 'no'
+  if(!item.size||!line.size)return 'unsure'
+  return purchaseSize(item.size)===purchaseSize(line.size)?'yes':'no'
+}
+// Associe chaque exemplaire acheté chez SHEIN à une ligne de vente encore valable.
+// items : {id,sku,size,color,quantity,status,order_date} ; sales : ventes du tableau Scalency ;
+// fixed : {item,sale,sale_line,origin} déjà établis (réception, ancien lien) ; held : anciens liens dont la vente n’est plus lisible.
+// Une vente annulée ou retournée libère son achat : il redevient « à décider ».
+export function matchPurchases({items,sales,fixed=[],held={}}){
+  const lines=new Map()
+  for(const s of sales){
+    if(saleBucket(s)==='closed')continue
+    for(const l of s.lines||[]){
+      if(l.id==null||closedLine(l))continue
+      const quantity=Number(l.quantity??1)
+      if(quantity>0)lines.set(lineKey(s.id,l.id),{...l,left:quantity,day:purchaseDay(s.date),
+        ref:{sale:String(s.id),sale_line:String(l.id),account:String(s.accountId||s.account),login:s.account,title:l.title||s.title||'',
+          size:l.size||'',date:purchaseDay(s.date),status:s.status||'',label:s.label||'',bucket:saleBucket(s)}})
+    }
+  }
+  const result=new Map(),rows=items.map(i=>({...i,left:Math.max(0,Number(i.quantity||1)-(held[i.id]||0))}))
+  const byId=new Map(rows.map(i=>[i.id,i]))
+  const give=(item,line,origin,before=false)=>{
+    item.left--;line.left--
+    result.set(item.id,[...(result.get(item.id)||[]),{...line.ref,origin,before}])
+  }
+  for(const f of fixed){
+    const item=byId.get(f.item),line=lines.get(lineKey(f.sale,f.sale_line))
+    if(item&&line&&item.left>0&&line.left>0)give(item,line,f.origin)
+  }
+  const buyable=rows.filter(i=>paid.has(i.status)&&i.order_date).sort((a,b)=>a.order_date.localeCompare(b.order_date)||a.id.localeCompare(b.id))
+  const open=[...lines.values()].sort((a,b)=>a.day.localeCompare(b.day)||a.ref.sale.localeCompare(b.ref.sale))
+  // 1. Acheté pour une vente : commande passée le jour même ou dans les jours qui suivent. Les plus anciennes d’abord.
+  for(const item of buyable)for(const line of open){
+    if(item.left<=0)break
+    if(line.left>0&&line.day<=item.order_date&&item.order_date<=shiftPurchaseDay(line.day,purchaseWindow)&&sameArticle(item,line)==='yes')give(item,line,'sku')
+  }
+  // 2. Exemplaire resté libre (vente annulée, achat d’avance), revendu plus tard.
+  for(const item of buyable)for(const line of open){
+    if(item.left<=0)break
+    if(line.left>0&&line.day>item.order_date&&sameArticle(item,line)==='yes')give(item,line,'sku',true)
+  }
+  // Même SKU mais taille inconnue d’un côté : signalé, jamais associé.
+  const unsure=new Map()
+  for(const item of buyable)if(item.left>0){
+    const found=open.filter(l=>l.left>0&&sameArticle(item,l)==='unsure').map(l=>l.ref)
+    if(found.length)unsure.set(item.id,found)
+  }
+  return {matches:result,unsure}
+}

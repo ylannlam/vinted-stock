@@ -1,0 +1,67 @@
+import {readBoardRows} from './team-board.js'
+import {readShopBoard} from './shop-board.js'
+import {matchPurchases} from '../src/lib/purchaseMatches.js'
+import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
+
+const checked=r=>{if(r.error)throw r.error;return r.data}
+export async function linkedOrderLines(db,ids){
+  const result={}
+  for(let start=0;start<ids.length;start+=40){
+    const links=checked(await db.from('shein_order_links').select('item_id,line_id').in('item_id',ids.slice(start,start+40)))
+    for(let j=0;j<links.length;j+=40){
+      const chunk=links.slice(j,j+40),lineIds=chunk.map(l=>l.line_id)
+      const entries=checked(await db.from('scalency_order_entries').select('order_id,account_id,login,line_id,archive_line,order_status').in('archive_line',lineIds))
+      const legacy=checked(await db.from('workspace_sales').select('id,order,source,stage').in('id',lineIds))
+      for(const link of chunk){
+        const bound=entries.filter(e=>e.archive_line===link.line_id)
+        const archived=legacy.find(l=>l.id===link.line_id)
+        const rows=result[link.item_id]??=[]
+        if(bound.length)rows.push(...bound.map(e=>({sale:String(e.order_id),line:String(e.line_id),account:e.account_id,login:e.login,status:e.order_status})))
+        else if(archived)rows.push({sale:archived.order?.transaction_id||archived.id,login:archived.order?.account_login,status:archived.order?.status||archived.stage})
+      }
+    }
+  }
+  return result
+}
+// Achats SHEIN ↔ ventes Scalency. L’ancienne association de la base ne connaît que les ventes d’avant Scalency :
+// celle-ci part du tableau des ventes actuel, sans rien écrire, donc toujours à jour quand une vente est annulée.
+export async function readPurchaseMatches(db,user,{board=readShopBoard,old=linkedOrderLines}={}){
+  const [orders,links,receipts,shop]=await Promise.all([
+    readBoardRows(()=>db.from('shein_orders').select('ref,order_date,shein_order_items(id,sku,size,color,quantity,status,present)',{count:'exact'}).order('ref')),
+    readBoardRows(()=>db.from('shein_order_links').select('item_id,line_id',{count:'exact'}).order('item_id').order('line_id')),
+    readBoardRows(()=>db.from('shein_receipts').select('stock_id,supplier_line,account,sale,sale_line',{count:'exact'}).order('stock_id')),
+    board(db,user,false)
+  ])
+  const items=orders.flatMap(o=>(o.shein_order_items||[]).filter(i=>i.present!==false).map(i=>({...i,order_ref:o.ref,order_date:o.order_date})))
+  const associated=links.length?await old(db,[...new Set(links.map(l=>l.item_id))]):{}
+  const fixed=receipts.filter(r=>r.sale).map(r=>({item:r.supplier_line,sale:r.sale,sale_line:r.sale_line,origin:'reception'})),held={}
+  for(const id of new Set(links.map(l=>l.item_id))){
+    const known=new Map((associated[id]||[]).filter(r=>r.line).map(r=>[r.sale+'|'+r.line,r]))
+    // Vente annulée depuis : son achat redevient libre. Vente introuvable dans Scalency : l’exemplaire reste compté vendu.
+    const open=[...known.values()].filter(r=>!orderClosure({normalized_status:r.status}))
+    for(const r of open)if(!fixed.some(f=>f.item===id&&f.sale===r.sale&&f.sale_line===r.line))fixed.push({item:id,sale:r.sale,sale_line:r.line,origin:'archive'})
+    const missing=links.filter(l=>l.item_id===id).length-known.size
+    if(missing>0)held[id]=missing
+  }
+  const received={};for(const r of receipts)received[r.supplier_line]=(received[r.supplier_line]||0)+1
+  return {...matchPurchases({items,sales:shop.sales,fixed,held}),held,items:new Map(items.map(i=>[i.id,i])),received,
+    nameless:shop.sales.filter(s=>(s.lines||[]).some(l=>!l.sku)).length}
+}
+export const salesCount=(m,id)=>(m.matches.get(id)?.length||0)+(m.held[id]||0)
+// Exemplaires payés et pas encore reçus, achetés après leur vente : le panier n’a pas à les racheter.
+export function matchedTransit(m){
+  const units=[]
+  for(const [id,list] of m.matches){
+    const item=m.items.get(id),fixed=list.filter(s=>s.origin!=='sku').length
+    const free=Math.max(0,Number(item.quantity||1)-(m.held[id]||0)-Math.max(fixed,m.received[id]||0))
+    units.push(...list.filter(s=>s.origin==='sku'&&!s.before).slice(0,free).map(({account,login,sale,sale_line})=>({account,login,sale,sale_line})))
+  }
+  return units
+}
+// Ajoute à chaque article (commande ou colis) les ventes retrouvées par SKU et taille : `matched`.
+export async function attachSales(db,user,data,groups,read=readPurchaseMatches){
+  let m
+  try{m=await read(db,user)}catch(error){console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return data}
+  for(const group of groups(data)||[])group.items=(group.items||[]).map(i=>({...i,matched:m.matches.get(i.id)||[]}))
+  return data
+}

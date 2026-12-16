@@ -1,0 +1,73 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {matchPurchases,sameArticle} from '../src/lib/purchaseMatches.js'
+import {purchaseSize} from '../src/lib/dailyPurchases.js'
+import {attachSales,matchedTransit,readPurchaseMatches,salesCount} from './shein-sales.js'
+import {importSheinOrder,keepKnownItems,splitVariant,validateSheinOrder} from './shein-orders.js'
+
+const item=(id,patch={})=>({id,sku:'sz1',size:'40/42(L)',color:'Vert',quantity:1,status:'delivered',order_date:'2026-12-03',...patch})
+const sale=(id,patch={},line={})=>({id,account:'camille',accountId:'7',status:'label_sent',state:'ready',date:'2026-12-01T10:00:00Z',lines:[{id:'l'+id,sku:'SZ1',size:'L',quantity:1,title:'Robe verte',...line}],...patch})
+const ids=(r,id)=>(r.matches.get(id)||[]).map(s=>s.sale)
+
+test('la taille L de SHEIN « 40/42(L) » vaut L, comme 38(M) vaut M',()=>{
+  assert.deepEqual(['40/42(L)','40/42 (L)','38(M)','44(0XL)','L'].map(purchaseSize),['l','l','m','0xl','l'])
+  assert.deepEqual(splitVariant('Vert / 40/42(L)'),['Vert','40/42(L)']);assert.deepEqual(splitVariant('Noir/Blanc / 38(M)'),['Noir/Blanc','38(M)'])
+  assert.deepEqual(splitVariant('Vert/40/42(L)'),['Vert','40/42(L)']);assert.deepEqual(splitVariant('Noir / S/M'),['Noir','S/M']);assert.deepEqual(splitVariant('Noir'),['',''])
+})
+test('un achat est associé à la vente de même SKU et même taille ; autre taille ou taille inconnue : jamais',()=>{
+  assert.deepEqual(ids(matchPurchases({items:[item('a')],sales:[sale('1')]}),'a'),['1'])
+  assert.deepEqual(ids(matchPurchases({items:[item('a')],sales:[sale('1',{},{size:'M'})]}),'a'),[])
+  const unsure=matchPurchases({items:[item('a')],sales:[sale('1',{},{size:null})]})
+  assert.deepEqual(ids(unsure,'a'),[]);assert.deepEqual(unsure.unsure.get('a').map(s=>s.sale),['1'])
+  assert.equal(sameArticle(item('a'),{sku:'sz1',size:'L',color:'Rouge'}),'no');assert.equal(sameArticle(item('a'),{sku:'sz2',size:'L'}),'no')
+})
+test('une vente annulée libère son achat, et un exemplaire ne couvre qu’une vente',()=>{
+  assert.deepEqual(ids(matchPurchases({items:[item('a')],sales:[sale('1',{status:'cancelled'})]}),'a'),[])
+  const r=matchPurchases({items:[item('a'),item('b',{order_date:'2026-12-04'})],sales:[sale('1'),sale('2',{date:'2026-12-02T10:00:00Z'}),sale('3',{date:'2026-12-02T11:00:00Z'})]})
+  assert.deepEqual([ids(r,'a'),ids(r,'b')],[['1'],['2']])
+  assert.deepEqual(ids(matchPurchases({items:[item('a',{quantity:2})],sales:[sale('1'),sale('2')]}),'a'),['1','2'])
+})
+test('un vieil achat ne prend pas une vente récente déjà couverte, et un exemplaire libre peut servir à une vente plus tardive',()=>{
+  const old=item('a',{order_date:'2026-11-10'}),next=item('b')
+  const r=matchPurchases({items:[old,next],sales:[sale('1')]})
+  assert.deepEqual([ids(r,'a'),ids(r,'b')],[[],['1']])
+  const later=matchPurchases({items:[old],sales:[sale('1')]}).matches.get('a')[0];assert.equal(later.before,true)
+  // Vente trop ancienne pour cet achat : elle a été servie autrement.
+  assert.deepEqual(ids(matchPurchases({items:[next],sales:[sale('1',{date:'2026-11-03T10:00:00Z'})]}),'b'),[])
+  assert.deepEqual(ids(matchPurchases({items:[item('a',{status:'exception'})],sales:[sale('1')]}),'a'),[],'un achat remboursé ne couvre rien')
+})
+function db(tables){return {from:name=>{const q={select:()=>q,order:()=>q,range:(a,b)=>Promise.resolve({data:(tables[name]||[]).slice(a,b+1),count:(tables[name]||[]).length})};return q}}}
+test('réceptions et anciens liens passent avant ; un ancien lien annulé libère l’achat, un lien introuvable reste compté',async()=>{
+  const orders=[{ref:'G1',order_date:'2026-12-03',shein_order_items:['a','b','c','d'].map(id=>item(id,{present:true}))}]
+  const tables={shein_orders:orders,shein_order_links:[{item_id:'b',line_id:'x'},{item_id:'c',line_id:'y'},{item_id:'d',line_id:'z'}],shein_receipts:[{stock_id:'p',supplier_line:'a',account:'7',sale:'2',sale_line:'l2'}]}
+  const old=async()=>({b:[{sale:'1',line:'l1',status:'label_sent'}],c:[{sale:'9',line:'l9',status:'cancelled'}],d:[{sale:'perdu',status:'x'}]})
+  const m=await readPurchaseMatches(db(tables),{id:'u'},{old,board:async()=>({sales:[sale('1'),sale('2'),sale('3')]})})
+  assert.deepEqual([ids(m,'a'),ids(m,'b'),ids(m,'c'),ids(m,'d')],[['2'],['1'],['3'],[]])
+  assert.deepEqual(['a','b','c','d'].map(id=>salesCount(m,id)),[1,1,1,1])
+  assert.deepEqual(matchedTransit(m).map(t=>t.sale),['3'],'seul l’achat pas encore couvert autrement est ajouté au panier')
+  const data=await attachSales(null,null,{orders:[{items:[{id:'c'},{id:'zz'}]}]},d=>d.orders,async()=>m)
+  assert.deepEqual(data.orders[0].items.map(i=>i.matched.length),[1,0])
+})
+
+const url='https://fr.shein.com/robe-p-123456.html'
+const body=(variant,sku='sz1')=>({ref:'GTEST00000',order_date:'2026-12-03',observed_at:new Date().toISOString(),items:[{sku,product_url:url,title:'Robe',quantity:1,unit_price:10,status_text:'Livré',...variant}]})
+test('les anciens robots envoient le libellé complet : couleur et taille sont retrouvées sur le site',()=>{
+  const i=validateSheinOrder(body({size:'',color:'',variant_text:'Vert / 40/42(L)'})).items[0]
+  assert.deepEqual([i.color,i.size],['Vert','40/42(L)'])
+})
+test('un libellé de taille complété ou renommé garde l’article déjà connu ; une autre taille ne le remplace pas',()=>{
+  const known=[{id:'ancien',sku:'sz1',supplier_id:'123456',size:'',color:'',quantity:1}]
+  const fresh=[{id:'nouveau',sku:'sz1',supplier_id:'123456',size:'40/42(L)',color:'Vert',quantity:1}]
+  assert.equal(keepKnownItems(fresh,known)[0].id,'ancien')
+  assert.equal(keepKnownItems([{...fresh[0],size:'16A(16Y)',color:'Gris'}],[{...known[0],size:'16Y',color:'Gris'}])[0].id,'ancien')
+  assert.equal(keepKnownItems(fresh,[{...known[0],size:'38(M)',color:'Vert'}])[0].id,'nouveau')
+  assert.equal(keepKnownItems(fresh,[{...known[0],quantity:2}])[0].id,'nouveau')
+  assert.equal(keepKnownItems([...fresh,{...fresh[0],id:'n2',size:'36(S)'}],known)[0].id,'nouveau','deux candidats : aucun choix au hasard')
+})
+test('à l’import, la taille corrigée est enregistrée sur l’article existant',async()=>{
+  const sent=[],updates=[]
+  const known=[{id:'ancien',sku:'sz1',supplier_id:'123456',size:'',color:'',quantity:1}]
+  const q={select:()=>q,eq:k=>k==='present'?Promise.resolve({data:known}):q,update:v=>({eq:async(_k,id)=>{updates.push([id,v]);return {error:null}}})}
+  await importSheinOrder({from:()=>q,rpc:async(name,args)=>{sent.push([name,args]);return {error:null}}},{enabled:true,id:'d'},body({size:'',color:'',variant_text:'Vert / 40/42(L)'}))
+  assert.equal(sent[0][1].p_order.items[0].id,'ancien');assert.deepEqual(updates,[['ancien',{size:'40/42(L)',color:'Vert'}]])
+})

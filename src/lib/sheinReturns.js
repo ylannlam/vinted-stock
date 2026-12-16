@@ -27,7 +27,7 @@ export function returnDeadline(observation,delivered,ordered){
   if(!start)return {deadline:'',certainty:'unknown'}
   return {deadline:shiftPurchaseDay(start,o.days||30),certainty:o.days?'computed':'estimated'}
 }
-export function returnRow({order,item,linked=0,choice=null,seen={}},today=purchaseDay()){
+export function returnRow({order,item,linked=0,sales=[],maybe=[],choice=null,seen={},lot=null},today=purchaseDay()){
   const observation=item.return_observation||{},stage=returnStage(item.status_text)
   const delivered=receivedDay(item,order.shipment_observations||[])
   const {deadline,certainty}=returnDeadline(observation,delivered,order.order_date)
@@ -40,16 +40,18 @@ export function returnRow({order,item,linked=0,choice=null,seen={}},today=purcha
   else if(stage!=='cancelled'&&(item.status==='delivered'||/livre/.test(plain(item.status_text)))){
     group=choice==='return'?'toReturn':choice==='keep'||refused||daysLeft!=null&&daysLeft<0?'closed':sold?'sold':'decide'
   }
+  // Article confié au robot : il reste dans son lot jusqu'à ce que SHEIN affiche le retour.
+  if(lot&&group!=='returning'&&group!=='refunded')group='lot'
   const since=seen.returning?purchaseDay(seen.returning):''
   return {id:item.id,ref:order.ref,order_date:order.order_date,title:item.title,sku:item.sku,size:item.size,color:item.color,photo:item.photo,url:item.product_url,
-    quantity,expected:expected==null?null:Math.round(expected*100)/100,linked,choice,group,delivered,deadline,certainty,daysLeft,refused,expired:observation.expired===true,
+    quantity,expected:expected==null?null:Math.round(expected*100)/100,linked,sales,maybe,lot,choice,group,delivered,deadline,certainty,daysLeft,refused,expired:observation.expired===true,
     terms:observation.text||'',status_text:item.status_text||'',partial:!stage&&/rembours|retour/.test(plain(item.status_text)),
     since,refundedOn:seen.refunded?purchaseDay(seen.refunded):'',late:stage==='returning'&&!!since&&gap(since,today)>refundLateDays}
 }
 const order=(a,b)=>(a.daysLeft??-1)-(b.daysLeft??-1)||a.order_date.localeCompare(b.order_date)||a.id.localeCompare(b.id)
 export function returnGroups(rows){
   const groups={toReturn:[],decide:[],returning:[],refunded:[],sold:[],closed:[]}
-  for(const row of rows)if(row.group)groups[row.group].push(row)
+  for(const row of rows)if(groups[row.group])groups[row.group].push(row)
   for(const name of ['toReturn','decide','sold'])groups[name].sort(order)
   groups.returning.sort((a,b)=>Number(b.late)-Number(a.late)||a.since.localeCompare(b.since))
   return groups

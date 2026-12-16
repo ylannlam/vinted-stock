@@ -34,6 +34,13 @@ export function readSheinOrders(action='read') {
     return no||yes||deadline?{eligible:!no,deadline}:null
   }
   const price=value=>{const m=value.replace(/\s/g,'').match(/(\d+(?:[,.]\d{2})?)€/);return m?Number(m[1].replace(',','.')):null}
+  // « Vert / 40/42(L) » : la taille L de SHEIN contient elle-même un « / ». On coupe d'abord sur « / » entouré d'espaces.
+  const splitVariant=value=>{
+    const spaced=value.split(/\s+\/\s+/)
+    if(spaced.length===2)return spaced
+    const m=value.match(/^(.+?)\s*\/\s*((?:\d+\s*\/\s*)?[^/]+)$/)
+    return m?[m[1].trim(),m[2].trim()]:['','']
+  }
   const safeProduct=value=>{try{const u=new URL(value,url);return u.protocol==='https:'&&['fr.shein.com','www.shein.com'].includes(u.hostname)&&/-p-\d+\.html$/.test(u.pathname)?u.origin+u.pathname:null}catch{return null}}
   const observed_at=new Date().toISOString()
   // Données que la page Shein embarque elle-même (var gbRawData / var gbOrdersTrackSsrData) : bien plus fiables que l'affichage.
@@ -159,7 +166,7 @@ export function readSheinOrders(action='read') {
       const slug=String(product.goods_url_name||product.goods_name||'article').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,120)||'article'
       const product_url=links.get(goodsId)||(/^\d{1,20}$/.test(goodsId)?`https://${url.hostname}/${slug}-p-${goodsId}.html`:null)
       if(!/^[a-z0-9_-]{1,200}$/i.test(sku)||!Number.isInteger(quantity)||quantity<1||quantity>100||!product_url)return {error:'order_unreadable'}
-      const variant=String(g.goods_attr||g.sku_attrs_contact_str||'').trim(),parts=variant.split(/\s*\/\s*/)
+      const variant=String(g.goods_attr||g.sku_attrs_contact_str||'').trim(),parts=splitVariant(variant)
       const code=String(g.status??'')
       const variantKey=norm(sku+'|'+variant).replace(/\s/g,'')
       const fallback=domStatus.get(variantKey)||''
@@ -168,7 +175,7 @@ export function readSheinOrders(action='read') {
       const unit=money(g.avgPrice),total=money(g.totalPrice)
       // Le prix moyen par unité est fiable s'il correspond au total de la ligne : chaque exemplaire porte alors son prix.
       const exact=unit!=null&&(total==null||Math.abs(unit*quantity-total)<0.011)
-      const row={sku,product_url,title:String(product.goods_name||'').trim().slice(0,500),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:variant,status_text,photo:httpsImage(product.goods_img)||httpsImage(g.goodsImgWithBlindBox)||httpsImage(product.original_img),eta,status_code:code}
+      const row={sku,product_url,title:String(product.goods_name||'').trim().slice(0,500),color:parts[0],size:parts[1],variant_text:variant,status_text,photo:httpsImage(product.goods_img)||httpsImage(g.goodsImgWithBlindBox)||httpsImage(product.original_img),eta,status_code:code}
       const terms=jsonTerms.get(String(g.id??''))||termsByVariant.get(variantKey)
       if(terms)row.return_terms=terms
       if(exact)for(let k=0;k<quantity;k++)items.push({...row,quantity:1,unit_price:unit})
@@ -220,7 +227,7 @@ export function readSheinOrders(action='read') {
       const sku=text(skuCell).replace(/^SKU\s*:?\s*/i,'')
       const quantity=Number(text(cells.find(n=>/^Quantité/i.test(n.getAttribute('aria-label')||''))))
       const product_url=safeProduct(row.querySelector('a.ga-order-goods')?.getAttribute('href'))
-      const sizeText=text(row.querySelector('.size-info')),parts=sizeText.split(/\s*\/\s*/)
+      const sizeText=text(row.querySelector('.size-info')),parts=splitVariant(sizeText)
       const statusCell=cells[4]
       if(statusCell&&cells.length>=6){
         const dedicated=statusCell.querySelector('.status-text,[class*="goods-status"],[class*="order-status"]')
@@ -230,7 +237,7 @@ export function readSheinOrders(action='read') {
       const img=row.querySelector('.img-box img'),src=img?.currentSrc||img?.src||img?.getAttribute('src')||''
       const photo=/^https:\/\/[^/]*ltwebstatic\.com\//.test(src)?src:null
       if(!/^[a-z0-9_-]{1,200}$/i.test(sku)||!Number.isInteger(quantity)||quantity<1||quantity>100||!product_url)return {error:'order_unreadable'}
-      items.push({sku,quantity,product_url,...(returnTerms(row)&&{return_terms:returnTerms(row)}),title:text(row.querySelector('a.ga-order-goods')),color:parts.length===2?parts[0]:'',size:parts.length===2?parts[1]:'',variant_text:sizeText,unit_price:price(text(cells[3])),status_text:inheritedStatus,photo,eta:text(table.querySelector('.delivery-time-item__message'))})
+      items.push({sku,quantity,product_url,...(returnTerms(row)&&{return_terms:returnTerms(row)}),title:text(row.querySelector('a.ga-order-goods')),color:parts[0],size:parts[1],variant_text:sizeText,unit_price:price(text(cells[3])),status_text:inheritedStatus,photo,eta:text(table.querySelector('.delivery-time-item__message'))})
     }
   }
   if(!items.length||items.length>200)return {error:'order_unreadable'}

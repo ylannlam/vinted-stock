@@ -92,11 +92,14 @@ test('le stock du panier renvoie les achats payés en transit des ventes ouverte
     scalency_order_entries:()=>({data:[entry('v1','a1'),entry('v1','a1','acc-1'),entry('v2','a2'),entry('v3','a3')],count:4,error:null}),
     shein_order_links:()=>({data:[{line_id:'a1',item:item('s1',1)},{line_id:'a2',item:item('s2',1,[{account:'acc-1',sale:'v2',sale_line:'l1'}])}],error:null})
   }
+  const sale=id=>({account:'acc-1',login:'vendeur',sale:id,sale_line:'l1'})
   const db=fakeDb(tables),res=reply()
-  await parcelLogistics({method:'GET',query:{view:'stock'}},res,{db})
+  const readMatches=async()=>({matches:new Map([['s1',[{...sale('v1'),origin:'sku'}]],['s9',[{...sale('v9'),origin:'sku'},{...sale('v8'),origin:'sku',before:true}]]]),held:{},received:{},items:new Map([['s1',{quantity:1}],['s9',{quantity:2}]])})
+  await parcelLogistics({method:'GET',query:{view:'stock'}},res,{db,readMatches})
   assert.deepEqual(res.body.pieces.map(p=>p.stock_id),['p1'])
   // v1 : payé, en transit (une seule cible malgré la commande lue deux fois). v2 : déjà réceptionné. v3 : rien d’acheté.
-  assert.deepEqual(res.body.transit,[{account:'acc-1',login:'vendeur',sale:'v1',sale_line:'l1'}])
+  // v9 : retrouvé par SKU et taille. v1 vu des deux façons ne compte qu’une fois. v8 : achat plus ancien que la vente, à vérifier d’abord.
+  assert.deepEqual(res.body.transit,[sale('v1'),sale('v9')])
   const steps=table=>db.calls.find(c=>c.table===table).steps
   assert.ok(steps('scalency_order_entries').some(([name,...args])=>name==='or'&&/order_status\.not\.in\.\(.*cancelled.*shipped/.test(args[0])))
   assert.deepEqual(steps('shein_order_links').filter(([name])=>name!=='select'),[['in','line_id',['a1','a2','a3']],['eq','item.present',true],['in','item.status',['processing','shipped','delivered']]])
@@ -104,7 +107,7 @@ test('le stock du panier renvoie les achats payés en transit des ventes ouverte
   const warn=console.warn;console.warn=()=>{}
   try{
     const broken=fakeDb({...tables,shein_order_links:()=>({data:null,error:{code:'PGRST200',message:'relation'}})}),next=reply()
-    await parcelLogistics({method:'GET',query:{view:'stock'}},next,{db:broken})
+    await parcelLogistics({method:'GET',query:{view:'stock'}},next,{db:broken,readMatches})
     assert.deepEqual(next.body,{pieces:[{stock_id:'p1',return_stage:null}],transit:null})
   }finally{console.warn=warn}
 })

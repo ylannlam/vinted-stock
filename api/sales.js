@@ -19,6 +19,7 @@ import {assistantSummary} from '../server/shein-assistant.js'
 import {readIncompleteOrders} from '../server/incomplete-orders.js'
 import {syncDotbCosts} from '../server/dotb-costs.js'
 import {attachParcels,readParcelBoard} from '../server/parcels.js'
+import {attachSales} from '../server/shein-sales.js'
 
 export const config = { maxDuration: 120 }
 const fail = error => { if (error) throw error }
@@ -75,8 +76,8 @@ async function handler(req, res) {
       if(req.query?.view==='incomplete')return res.json(await readIncompleteOrders(db,req.query.page??0))
       if(req.query?.view==='shein_assistant')return res.json(await assistantSummary(db,req.query))
       if(req.query?.view==='daily_cart')return res.json(await readDailyPurchases(db,req.query))
-      if(req.query?.view==='shein_orders')return res.json(await readSheinOrders(db,req.query))
-      if(req.query?.view==='parcels')return res.json(await readParcelBoard(db))
+      if(req.query?.view==='shein_orders')return res.json(await attachSales(db,user,await readSheinOrders(db,req.query),d=>d.orders))
+      if(req.query?.view==='parcels')return res.json(await attachSales(db,user,await readParcelBoard(db),d=>d.parcels))
       if(req.query?.view==='reception'){const {readReception}=await import('../server/reception.js');return res.json(await readReception(db))}
       if(req.query?.view==='shipments')return res.json(await readShipments(db,req.query))
       if(req.query?.view==='detail'){

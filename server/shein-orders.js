@@ -14,6 +14,28 @@ export const orderStatus=value=>{
   if(/^(emballage|en traitement|en cours de traitement|traitement|en preparation|paye[es]*)$/.test(s))return 'processing'
   return 'unknown'
 }
+// « Vert / 40/42(L) » : couleur, puis taille. Les robots d'avant la 1.7.0 laissaient les deux vides quand la taille contient un « / ».
+export function splitVariant(value){
+  const text=clean(value,160),spaced=text.split(/\s+\/\s+/)
+  if(spaced.length===2)return spaced
+  const m=text.match(/^(.+?)\s*\/\s*((?:\d+\s*\/\s*)?[^/]+)$/)
+  return m?[m[1].trim(),m[2].trim()]:['','']
+}
+const bare=v=>clean(v).normalize('NFD').replace(/[\u0300-\u036f\s]/g,'').toLowerCase()
+// SHEIN change parfois l'écriture d'une taille (« 16Y » devient « 16A(16Y) ») et les anciennes lectures laissaient des tailles vides.
+// L'article garde alors son identifiant déjà enregistré : même SKU, même fiche, même quantité, et un libellé qui contient l'autre.
+export function keepKnownItems(items,known){
+  const read=new Set(items.map(i=>i.id)),left=known.filter(k=>!read.has(k.id)),ids=new Set(known.map(k=>k.id))
+  const compatible=(a,b)=>{const x=bare(a),y=bare(b);return !x||!y||x.includes(y)||y.includes(x)}
+  const fits=(i,k)=>bare(k.sku)===bare(i.sku)&&String(k.supplier_id)===String(i.supplier_id)&&Number(k.quantity)===Number(i.quantity)&&compatible(k.size,i.size)&&compatible(k.color,i.color)
+  const fresh=items.filter(i=>!ids.has(i.id))
+  return items.map(item=>{
+    if(ids.has(item.id))return item
+    const found=left.filter(k=>fits(item,k))
+    if(found.length!==1||fresh.filter(i=>fits(i,found[0])).length!==1)return item
+    return {...item,id:found[0].id}
+  })
+}
 // Un colis tel que lu sur Shein : numéro, transporteur, étape, étapes de suivi datées (page « Suivre »).
 function trackUrl(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&value.length<=300?u.href:null}catch{return null}}
 export function parcelObservation(p,items,at){
@@ -53,7 +75,8 @@ export function validateSheinOrder(body,now=Date.now()) {
   if(!Array.isArray(body.items)||!body.items.length||body.items.length>200)throw new AppError('Articles de la commande illisibles.')
   const grouped=new Map()
   for(const row of body.items) {
-    const sku=clean(row.sku),product=sheinProduct(row.product_url),size=clean(row.size,80),color=clean(row.color,80)
+    const sku=clean(row.sku),product=sheinProduct(row.product_url),variant=row.size||row.color?null:splitVariant(row.variant_text)
+    const size=clean(variant?variant[1]:row.size,80),color=clean(variant?variant[0]:row.color,80)
     if(!/^[a-z0-9_-]{1,200}$/i.test(sku)||!product||!Number.isInteger(row.quantity)||row.quantity<1||row.quantity>100)throw new AppError('Quantité ou référence Shein illisible.')
     const status=orderStatus(row.status_text)
     const key=createHash('sha256').update(JSON.stringify([sku.toLowerCase(),product.supplier_id,size.toLowerCase(),color.toLowerCase()])).digest('hex')
@@ -101,6 +124,13 @@ async function missingItems(db,order){
   const label=list=>list.slice(0,4).map(i=>[i.sku,i.color,i.size].filter(Boolean).join(' / ')).join(', ')||'aucun'
   return ` Manquant : ${label(data.filter(i=>!read.has(i.id)))}. Lu à la place : ${label(order.items.filter(i=>!known.has(i.id)))}.`
 }
+// Lecture manquée : rien n'est rapproché, et la fonction de base garde son propre contrôle des articles absents.
+async function knownItems(db,ref){
+  try{
+    const {data,error}=await db.from('shein_order_items').select('id,sku,supplier_id,size,color,quantity').eq('order_ref',ref).eq('present',true);check(error)
+    return new Map((data||[]).map(i=>[i.id,i]))
+  }catch(error){console.warn('shein_known_items_failed',{code:error.code||'unknown'});return new Map()}
+}
 export async function importSheinOrder(db,device,body) {
   if(!device.enabled)throw new AppError('Ce navigateur est en pause sur le site.',409)
   const order=validateSheinOrder(body)
@@ -109,10 +139,17 @@ export async function importSheinOrder(db,device,body) {
     order.parcels=mergeParcels(order.parcels,data?.shipment_observations)
     order.items=keepDelivered(order.items,order.parcels)
   }
+  const known=await knownItems(db,order.ref)
+  order.items=keepKnownItems(order.items,[...known.values()])
   const r=await db.rpc('import_shein_order_v2',{p_order:order,p_device:device.id})
   if(r.error?.message?.includes('order_outside_period'))throw new AppError('Cette commande est antérieure au début de ton suivi.',409)
   if(r.error?.message?.includes('shein_items_missing'))throw new AppError('Des articles déjà relevés manquent dans cette lecture (un colis n’a peut-être pas été lu). Le relevé précédent est conservé : vérifie la commande sur Shein puis relis-la.'+await missingItems(db,order).catch(()=>''),409)
   check(r.error)
+  // La fonction de base ne modifie jamais la taille d'un article déjà enregistré : le libellé corrigé est écrit ici.
+  for(const i of order.items){
+    const old=known.get(i.id)
+    if(old&&(i.size&&old.size!==i.size||i.color&&old.color!==i.color))check((await db.from('shein_order_items').update({size:i.size||old.size,color:i.color||old.color}).eq('id',i.id)).error)
+  }
   const terms=order.items.filter(i=>Object.hasOwn(i,'return_observation')).map(i=>({id:i.id,observation:i.return_observation}))
   if(terms.length)check((await db.rpc('shein_record_return_terms',{p_ref:order.ref,p_at:order.observed_at,p_terms:terms})).error)
   await noteReturnStages(db,order.items,order.observed_at)

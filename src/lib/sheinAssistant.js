@@ -1,6 +1,6 @@
 export const paidStates=new Set(['processing','shipped','delivered'])
 const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f\s]/g,'').toLowerCase()
-const size=v=>norm(String(v||'').replace(/^\s*\d+\s*\(([^)]+)\)\s*$/,'$1'))
+const size=v=>norm(String(v||'').replace(/^\s*\d+(?:\s*\/\s*\d+)*\s*\(([^)]+)\)\s*$/,'$1'))
 export function associationReasons(item,line,order) {
   const reasons=[]
   if(!item.present||!paidStates.has(item.status))reasons.push('Paiement ou état de l’achat à vérifier')
