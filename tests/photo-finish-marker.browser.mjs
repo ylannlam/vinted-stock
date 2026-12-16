@@ -219,3 +219,28 @@ test('mode Work : 3 vues et FINI mais ChatGPT reste « occupé », la série est
   await page.waitForFunction(()=>window.events.some(e=>e.action==='deposit-submit'),null,{timeout:15000})
   assert.deepEqual((await submits(page)).map(s=>s.digests),[await digests(page,3)])
 })
+
+const failures=page=>page.evaluate(()=>window.events.filter(e=>e.stage==='failed').map(e=>e.reason))
+test('16/12/2026 : limite du forfait annoncée par ChatGPT, la robe est rendue sans attendre 45 minutes',async t=>{
+  const {page}=await openTranscript(t,{clock:true})
+  await page.evaluate(()=>{document.querySelector('#end').textContent='Vous avez atteint votre limite de création d’images. Réessayez plus tard.'})
+  await page.clock.runFor(5000)
+  assert.deepEqual(await failures(page),[],'un message fugitif ne suffit pas')
+  await page.clock.runFor(15000)
+  assert.deepEqual(await failures(page),['usage_limit'])
+})
+
+test('16/12/2026 : erreur ChatGPT sans aucune image, la place est rendue après 2 minutes ; avec une image, le suivi continue',async t=>{
+  const fail=page=>page.evaluate(()=>{const p=document.createElement('p');p.setAttribute('role','alert');p.textContent='Something went wrong.';document.querySelector('#answer').append(p)})
+  const {page}=await openTranscript(t,{clock:true})
+  await fail(page)
+  await page.clock.runFor(60000)
+  assert.deepEqual(await failures(page),[])
+  await page.clock.runFor(80000)
+  assert.deepEqual(await failures(page),['generation_error'])
+  const other=(await openTranscript(t,{clock:true})).page
+  await other.evaluate(()=>{const img=new Image();img.alt='Image générée';img.src=window.pictures[0];document.querySelector('#photos').append(img)})
+  await fail(other)
+  await other.clock.runFor(180000)
+  assert.deepEqual(await failures(other),[])
+})

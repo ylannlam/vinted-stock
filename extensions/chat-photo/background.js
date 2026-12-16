@@ -13,10 +13,19 @@ const receiptText = {
 }
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 const idle = {state: 'ready', text: ''}
-let jobs, tabLimit
+let jobs, tabLimit, pausedUntil=0
 const validTabLimit=n=>Number.isInteger(n)&&n>=1&&n<=10
 const probeRetries=new Map()
-const editorTimeout=300000
+// 16/12/2026 : one slow page held the whole queue for 5 minutes. The tab is brought forward at 20 s, reloaded at 60 s,
+// replaced at 150 s. A sign-in or verification page is different: the queue waits for the user instead of failing robe after robe.
+const editorNudge=20000, editorReload=60000, editorTimeout=150000
+// A robe interrupted before its message left has sent nothing: it starts again by itself in a new tab, three tries in all.
+const maxTries=3
+const limitPause=1800000
+const waitingText={
+  login:'Connecte-toi à ChatGPT dans l’onglet ouvert : la file reprend toute seule ensuite.',
+  verification:'ChatGPT demande une vérification dans l’onglet ouvert. Termine-la : la file reprend toute seule ensuite.',
+}
 // A sent chat with no result after 30 minutes keeps its tab and its watcher (a late result is still deposited)
 // but stops holding a slot: one chat that never ends must not freeze every other robe.
 const stallAfter=1800000
@@ -29,9 +38,10 @@ let pending = Promise.resolve(), nextProbe = 0
 function transaction(fn) {
   const result = pending.then(async () => {
     if(!jobs){
-      const stored=await chrome.storage.session.get([sessionKey,'photoTabLimit'])
+      const stored=await chrome.storage.session.get([sessionKey,'photoTabLimit','photoPausedUntil'])
       jobs=stored[sessionKey]||{}
       tabLimit=validTabLimit(stored.photoTabLimit)?stored.photoTabLimit:4
+      pausedUntil=Number(stored.photoPausedUntil)||0
     }
     return fn()
   })
@@ -47,8 +57,15 @@ async function save(id, job) {
   jobs = next
 }
 
+const closeTab=async tab=>{
+  if(!Number.isInteger(tab))return
+  try{await chrome.tabs.remove(tab)}catch{/* Already closed. */}
+}
+const forgetReceipt=id=>chrome.storage.local.remove(receiptKey(id))
 function publicStatus(job) {
-  return job ? {state: job.state, text: job.text, ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...((job.detached||job.sourceLost)&&!job.deposited ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{}), ...(stalled(job)?{stalled:true}:{})} : idle
+  if(job?.state==='running' && !Number.isInteger(job.tab) && Date.now()<pausedUntil)
+    return {state:'running',attention:true,text:'Limite ChatGPT atteinte. Reprise automatique à '+new Date(pausedUntil).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+'.'}
+  return job ? {state: job.state, text: job.text, ...(job.waiting?{attention:true}:{}), ...(job.again?{again:true}:{}), ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...((job.detached||job.sourceLost)&&!job.deposited ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{}), ...(stalled(job)?{stalled:true}:{})} : idle
 }
 
 function messageSource(job, message) {
@@ -72,13 +89,13 @@ async function trace(job, step, outcome, details, state) {
 const readReceipt = async id => (await chrome.storage.local.get(receiptKey(id)))[receiptKey(id)]
 const writeReceipt = (id, state, path, attemptId,deposited,candidatePath=jobs?.[id]?.candidatePath) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now(), ...(deposited?{deposited}:{}), ...(!path && candidatePath?{candidatePath}:{}), ...(path ? {path} : {}), ...(attemptId ? {attemptId} : {})}})
 
-async function finish(id, job, state, text, reason, advance = true) {
+async function finish(id, job, state, text, reason, advance = true, extra = {}) {
   if (state === 'check' || state === 'sent') {
     const receipt = await readReceipt(id)
     if (receipt?.state === 'sent' && state !== 'sent') {state = 'sent'; text = receiptText.sent}
     if (receipt?.state !== state) await writeReceipt(id, state)
   }
-  const status = {state, text, attemptId: job.attemptId}
+  const status = {state, text, attemptId: job.attemptId, ...extra}
   const outcome = state === 'sent' || state === 'prepared' ? 'ok' : state
   await trace(job, 'finish', outcome, reason ? {reason} : {}, state)
   await save(id, status)
@@ -87,8 +104,35 @@ async function finish(id, job, state, text, reason, advance = true) {
   return status
 }
 
+// Only for a robe whose message has certainly not left: its preparation starts again from zero, behind the others.
+async function retry(id, job, text, reason, advance = true, keepTab = false) {
+  const tries = (job.tries || 1) + 1
+  if (tries > maxTries) return finish(id, job, 'error', text, reason, advance, {again: true})
+  await trace(job, 'run', 'changed', {reason: reason || 'auto_retry'})
+  const {tab, tabOpened, claimedBy, activity, authorized, nudged, waiting, back, ...rest} = job
+  const next = {...rest, tries, queued: Date.now(), notBefore: Date.now() + 2000 * tries, text: ('Nouvel essai automatique (' + tries + ' sur ' + maxTries + '). ' + text).slice(0, 600)}
+  // Saved before the tab is closed: its closure must not be read as the user's decision.
+  await save(id, next)
+  if (!keepTab) await closeTab(tab)
+  if (advance) await advanceQueues()
+  return publicStatus(next)
+}
+// The Stock Vinted page that supplies the photos is gone. An unsent robe goes back to « À préparer » without an error:
+// the next page takes it again. A robe already authorized no longer needs that page to send.
+async function sourceGone(id, job, reason) {
+  if (job.authorized) return save(id, {...job, sourceLost: true})
+  await trace(job, 'finish', 'closed', {reason}, 'error')
+  await save(id, null)
+  await closeTab(job.tab)
+}
+
 async function reconcile(id, receipt) {
   const job = jobs[id]
+  // Earlier versions asked to check a chat in which nothing had been sent. The journal proves it: the robe is free again.
+  if (receipt?.state === 'check' && !job && !receipt.path && !receipt.candidatePath && await stockPhotoDiagnostics.neverSent(id, jobs).catch(() => false)) {
+    await forgetReceipt(id)
+    return job
+  }
   if (!receipt || job?.timedOut) return job
   if (receipt.state === 'sending' && job?.authorized && Date.now() - receipt.at < 120000) return job
   if (job?.watching && ['submitted','sent','check','sending'].includes(receipt.state)) return job
@@ -99,24 +143,43 @@ async function reconcile(id, receipt) {
   return {state, detached:!!receipt.attemptId&&state!=='generated'&&!receipt.deposited, text: receiptText[state], path: receipt.path,candidatePath:receipt.candidatePath, attemptId:receipt.attemptId,deposited:receipt.deposited}
 }
 
+// The tab the user was on before this chat took the foreground; a chat of the queue hands over its own origin.
+async function activeTab(windowId) {
+  try {
+    const id = (await chrome.tabs.query({active: true, windowId}))[0]?.id
+    const chat = Object.values(jobs).find(job => job.tab === id)
+    return chat ? chat.back : id
+  } catch { return undefined }
+}
+// Text typed while a chat is in front lands in ChatGPT: give the screen back as soon as the message has left.
+async function giveBack(job) {
+  if (!Number.isInteger(job.back)) return
+  try { if ((await chrome.tabs.get(job.tab)).active) await chrome.tabs.update(job.back, {active: true}) } catch { /* The user closed or moved it. */ }
+}
+
 // Open the destination only when this job can prepare it. Background tabs that
 // have never loaded ChatGPT cannot restore or write another job's shared draft.
 async function advanceWindow(windowId) {
+  if(Date.now()<pausedUntil)return
   const held=Object.values(jobs).filter(job=>Number.isInteger(job.tab)&&(job.watching||job.state==='running'))
   // Stalled chats free their slots, at most one extra round of tabs: a general outage does not open tabs without end.
   const occupied=held.length-Math.min(held.filter(stalled).length,tabLimit)
   if(occupied>=tabLimit)return
   const running = Object.entries(jobs).filter(([,job]) => job.state === 'running' && job.windowId === windowId)
   if (running.some(([,job]) => Number.isInteger(job.tab))) return
-  for (const [id, job] of running) {
+  // Session storage sorts its keys: the order of the queue is kept in the jobs themselves.
+  const next = running.filter(([,job]) => !(job.notBefore > Date.now())).sort((a, b) => (a[1].queued || 0) - (b[1].queued || 0))
+  for (const [id, job] of next) {
     let tab
+    const back = await activeTab(windowId)
     try {
       tab = await chrome.tabs.create({url: chatOrigin + '/', active: true, windowId})
-      await save(id, {...job, tab: tab.id, tabOpened: Date.now(), text: 'Préparation du chat. Si ChatGPT demande une connexion, termine-la dans cet onglet.'})
+      const {nudged, waiting, ...rest} = job
+      await save(id, {...rest, tab: tab.id, tabOpened: Date.now(), ...(Number.isInteger(back) ? {back} : {}), text: 'Préparation du chat. Si ChatGPT demande une connexion, termine-la dans cet onglet.'})
       await trace(job, 'tab', 'ok')
       return
     } catch {
-      if (Number.isInteger(tab?.id)) await chrome.tabs.remove(tab.id).catch(() => {})
+      await closeTab(tab?.id)
       await finish(id, job, 'error', 'Impossible d’ouvrir ChatGPT.', 'tab_open_failed', false)
     }
   }
@@ -127,8 +190,40 @@ async function advanceQueues(){
   for(const windowId of windows)await advanceWindow(windowId)
 }
 
+// « À vérifier » is kept for a robe whose message may really have left.
 async function interrupt(id, job, message, reason, advance = true) {
-  return finish(id, job, job.claimedBy ? 'check' : 'error', message, reason, advance)
+  return job.authorized ? finish(id, job, 'check', message, reason, advance) : retry(id, job, message, reason, advance)
+}
+// ChatGPT may hold back its pictures in a hidden tab: after 5 minutes without a saved view, the chat is shown once for
+// 20 seconds, never while another robe is being prepared in that window.
+async function showSlowChat(id, job) {
+  if (job.shown === 'done') return
+  if (job.shown) {
+    if (Date.now() - job.shown < 20000) return
+    await save(id, {...job, shown: 'done'})
+    return giveBack(job)
+  }
+  if (Date.now() - job.watchSince < 300000 || Object.keys(job.deposit?.photos || {}).length ||
+      Object.values(jobs).some(j => j.state === 'running' && Number.isInteger(j.tab) && j.windowId === job.windowId)) return
+  const back = await activeTab(job.windowId)
+  if (back === job.tab) return save(id, {...job, shown: 'done'})
+  await save(id, {...job, shown: Date.now(), ...(Number.isInteger(back) ? {back} : {})})
+  try { await chrome.tabs.update(job.tab, {active: true}) } catch { /* Closed: handled by onRemoved. */ }
+}
+async function wakeEditor(id, job) {
+  if (job.waiting) return
+  const age = Date.now() - job.tabOpened, step = job.nudged || 0
+  if (age > editorTimeout) return retry(id, job, 'ChatGPT n’a pas affiché la zone de message.', 'editor_timeout', false)
+  if (!(age > editorNudge && step < 1 || age > editorReload && step < 2)) return
+  let page
+  try { page = await chrome.tabs.get(job.tab) } catch { /* Its closure is handled by onRemoved. */ }
+  // The address is only readable on chatgpt.com: a loaded page without one is the sign-in page.
+  if (page && page.status === 'complete' && !page.url) return save(id, {...job, waiting: 'login', text: waitingText.login})
+  await save(id, {...job, nudged: step + 1})
+  try {
+    if (step < 1) await chrome.tabs.update(job.tab, {active: true})
+    else await chrome.tabs.reload(job.tab)
+  } catch { /* Replaced at the final delay. */ }
 }
 
 const observerFiles=['thread.js','transcript.js','deposit.js','result.js']
@@ -182,7 +277,9 @@ async function recoverDeposit(req,sender){
   const matching=tabs.filter(tab=>tab.url&&stockPhotoThread.id(new URL(tab.url).pathname)===stockPhotoThread.id(path))
   let tab=matching.find(t=>t.id===prior?.tab)||matching.find(t=>t.windowId===sender.tab.windowId)||matching[0]
   if(tab && Object.entries(jobs).some(([id,j])=>id!==req.id&&j.tab===tab.id&&(j.watching||j.state==='running')))throw Error('Cet onglet suit déjà une autre annonce.')
-  if(!tab&&req.openExistingOnly)throw Error('Rouvre la conversation de cette annonce pour reprendre son dépôt.')
+  // After a browser restart the chat of a sent robe is reopened by itself, unless the user closed that tab.
+  const held=Object.values(jobs).filter(j=>Number.isInteger(j.tab)&&(j.watching||j.state==='running')).length
+  if(!tab&&req.openExistingOnly&&!(receipt.path&&!receipt.closed&&held<tabLimit))throw Error('Rouvre la conversation de cette annonce pour reprendre son dépôt.')
   if(!tab)tab=await chrome.tabs.create({url:chatOrigin+path,active:false,windowId:sender.tab.windowId})
   const following=prior?.watching && prior.tab===tab.id && prior.attemptId===receipt.attemptId
   const next={...prior,sourceLost:false,state:following?prior.state:'sent',text:following?prior.text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
@@ -202,16 +299,17 @@ async function expireStale() {
     if (job.watching && !job.watchSince) {await save(id, {...job, watchSince: Date.now()}); continue}
     if (job.watching && !job.deposited && Date.now() - job.watchSince > resultTimeout) {
       changed = true
-      await finish(id, job, 'error', 'ChatGPT n’a pas livré les photos de cette robe en 45 minutes (photos manquantes, en trop ou collage). Vérifie ce chat puis relance la robe.', 'result_timeout', false)
-      // Kept as an error: its « sent » receipt must not bring the robe back to an automatic deposit recovery.
-      await save(id, {...jobs[id], timedOut: true})
+      await trace(job, 'generation', 'timeout', {reason: 'result_timeout'}, 'error')
+      // Without its receipt the robe can really be launched again, and no automatic recovery brings it back here.
+      await forgetReceipt(id)
+      await save(id, {state: 'error', text: 'ChatGPT n’a pas livré les photos de cette robe en 45 minutes (photos manquantes, en trop ou collage). Vérifie ce chat puis relance la robe.',
+        attemptId: job.attemptId, ...(job.path ? {path: job.path} : {}), timedOut: true})
       continue
     }
+    if (job.watching) await showSlowChat(id, job)
     if (job.state !== 'running') continue
-    if (Number.isInteger(job.tab) && !job.claimedBy && job.tabOpened && Date.now() - job.tabOpened > editorTimeout) {
-      // A sign-in or verification page never shows the composer. Free the slot for the next robe.
-      changed = true
-      await finish(id, job, 'error', 'ChatGPT n’a pas affiché la zone de message en 5 minutes (connexion ou vérification ?). Termine-la dans cet onglet puis relance cette robe.', 'editor_timeout', false)
+    if (Number.isInteger(job.tab) && !job.claimedBy && job.tabOpened) {
+      if (await wakeEditor(id, job)) changed = true
     } else if (job.claimedBy && job.activity && Date.now() - job.activity > 240000) {
       changed = true
       await interrupt(id, job, 'Le chat ne répond plus. Vérifie le brouillon de cette robe.', 'chat_stalled', false)
@@ -242,7 +340,8 @@ async function stockRequest(req, sender) {
         // Stock Vinted was refreshed while the chat generates. Its grants are kept by the browser.
         await save(id, {...job, sourceDocument: sender.documentId})
       } else if (job.state === 'running' && job.sourceTab === sender.tab.id && job.sourceDocument !== sender.documentId) {
-        await interrupt(id, job, 'La page Stock Vinted a été rechargée. Vérifie le chat avant de reprendre.', 'source_reloaded', false)
+        if (job.authorized) await save(id, {...job, sourceDocument: sender.documentId})
+        else await sourceGone(id, job, 'source_reloaded')
       }
     }
     for (const windowId of windows) await advanceWindow(windowId)
@@ -267,8 +366,10 @@ async function stockRequest(req, sender) {
     return publicStatus(next)
   }
   if (req.action === 'reset') {
-    if (job?.state === 'running' || job?.state==='submitted') throw Error('Ferme le chat de cette robe pour interrompre sa préparation.')
+    if (job?.state === 'running' && job.authorized || job?.state==='submitted') throw Error('Le message de cette robe est en train de partir. Réessaie dans un instant.')
+    if (job?.state === 'running') await trace(job, 'finish', 'closed', {reason: 'operator_stopped'}, 'error')
     await save(req.id, null)
+    if (job?.state === 'running') {release(job); await closeTab(job.tab)}
     await chrome.storage.local.remove(receiptKey(req.id))
     await advanceQueues()
     return idle
@@ -296,7 +397,7 @@ async function stockRequest(req, sender) {
   // Even a claim received during tabs.create waits for this transaction to persist the association.
   const attemptId = await stockPhotoDiagnostics.start(req.id, req, jobs).catch(() => null)
   const assigned = {...source,...(req.deposit?{deposit:{reference:req.deposit.reference,sku:req.deposit.sku,minimum:req.deposit.minimum,token:req.token,photos:{}}}:{}), windowId: sender.tab.windowId, attemptId, autoSend: true, mode: req.mode, count: req.count, prompt: req.prompt,
-    state: 'running', text: 'En attente du prochain envoi.'}
+    state: 'running', queued: Date.now(), text: 'En attente du prochain envoi.'}
   await save(req.id, assigned)
   await advanceWindow(assigned.windowId)
   return publicStatus(jobs[req.id])
@@ -344,7 +445,7 @@ async function resultRequest(req, sender, path) {
     return true
   }
   if (req.action==='photo-clicked' && !sameDoc) throw Error('Ce document ne peut pas déclarer ce clic.')
-  if (req.action==='photo-result' && (req.id!==id || req.attemptId!==job.attemptId || !['sent','generated','check','paused','stopped'].includes(req.stage) ||
+  if (req.action==='photo-result' && (req.id!==id || req.attemptId!==job.attemptId || !['sent','generated','check','paused','stopped','failed'].includes(req.stage) ||
     (!sameDoc && req.stage!=='paused' && !(path && (stockPhotoThread.id(job.path)===stockPhotoThread.id(path) || req.matched===true))))) throw Error('Résultat sans envoi correspondant.')
   if(req.stage==='paused' || req.stage==='stopped') {
     const stopped=req.stage==='stopped'
@@ -355,17 +456,31 @@ async function resultRequest(req, sender, path) {
     await writeReceipt(id,'check',job.path,job.attemptId)
     await trace(job,'generation','check',{reason},'check')
     const next={state:'check',text,attemptId:job.attemptId,path:job.path}
-    if(!stopped)Object.assign(next,{...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),...(job.watchSince?{watchSince:job.watchSince}:{}),watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
+    if(!stopped)Object.assign(next,{...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),...(job.watchSince?{watchSince:job.watchSince}:{}),...(job.shown?{shown:job.shown,back:job.back}:{}),watching:true,tab:job.tab,windowId:job.windowId,claimedBy:job.claimedBy,
       sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,sku:info.sku,verified:job.verified,messageId:job.messageId,generationActive:job.generationActive})
     await save(id,next)
     if(!job.watching)release(job)
     if(stopped||!job.watching)await advanceQueues()
     return tracking(id,next)
   }
+  if(req.stage==='failed'){
+    // ChatGPT itself gave up on this message: no image will come, the slot and the robe are released.
+    const limited=req.reason==='usage_limit'
+    if(!limited&&req.reason!=='generation_error')throw Error('Motif d’échec inconnu.')
+    await trace(job,'generation','error',{reason:req.reason},'error')
+    await forgetReceipt(id)
+    if(limited){pausedUntil=Date.now()+limitPause;await chrome.storage.session.set({photoPausedUntil:pausedUntil})}
+    await save(id,{state:'error',again:true,attemptId:job.attemptId,...(job.path?{path:job.path}:{}),
+      text:limited?'Limite ChatGPT atteinte : aucune photo produite pour cette robe.':'ChatGPT a signalé une erreur et n’a produit aucune photo.'})
+    if(!job.watching)release(job)
+    await closeTab(job.tab)
+    await advanceQueues()
+    return null
+  }
   if(job.verified && job.path && stockPhotoThread.id(job.path)!==stockPhotoThread.id(path))throw Error('La conversation a changé.')
   const stage=req.action==='photo-clicked'?'submitted':req.stage
   if ((stage==='submitted' && job.watching) || (stage==='check' && job.state==='sent')) return info
-  const next={...(job.candidatePath?{candidatePath:job.candidatePath}:{}),...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),...(job.watchSince?{watchSince:job.watchSince}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
+  const next={...(stage==='submitted'&&Number.isInteger(job.back)?{back:job.back}:{}),...(job.candidatePath?{candidatePath:job.candidatePath}:{}),...(job.deposit?{deposit:job.deposit}:{}),...(job.sourceLost?{sourceLost:true}:{}),...(job.watchSince?{watchSince:job.watchSince}:{}),...(job.shown?{shown:job.shown,back:job.back}:{}),state:stage,text:receiptText[stage],watching:true,tab:job.tab,windowId:job.windowId,claimedBy:sender.documentId,
     messageId:req.matched&&path&&uuid(req.messageId)?req.messageId:job.messageId,
     sourceTab:job.sourceTab,sourceDocument:job.sourceDocument,attemptId:job.attemptId,sku:info.sku,path:(stage==='submitted'?'':path)||job.path,generationActive:!!job.generationActive || (sameDoc && req.generationActive===true),
     verified:!!job.verified || (stage!=='submitted' && !!path && (req.matched===true || (sameDoc && req.generationActive===true)))}
@@ -377,6 +492,7 @@ async function resultRequest(req, sender, path) {
   await trace(job,stage==='submitted'?'send':final?'generation':'ack',stage==='submitted'?'clicked':stage==='check'?'timeout':'ok',reason?{reason}:{},stage)
   await save(id,final?{state:stage,text:next.text,path:next.path,attemptId:job.attemptId,deposited:job.deposit?.committed}:next)
   if (!job.watching) release(job)
+  if (stage==='sent') await giveBack(job)
   if (final && req.close===true && path && next.verified) {
     const ready=await chrome.tabs.sendMessage(sender.tab.id,{type:'photo-close-ready',attemptId:job.attemptId,path},{frameId:0,documentId:sender.documentId}).catch(()=>false)
     if (ready===true) {
@@ -391,11 +507,16 @@ async function resultRequest(req, sender, path) {
 async function chatRequest(req, sender, afterClick) {
   const assignment = assignedTo(sender.tab.id)
   if (!assignment) {
-    if (req.action === 'claim') return null
+    if (req.action === 'claim' || req.action === 'waiting') return null
     throw Error('Ce chat n’a plus de préparation en cours.')
   }
   const [id, job] = assignment
   if (afterClick && !job.authorized) throw Error('Aucun envoi autorisé dans ce document.')
+  if (req.action === 'waiting') {
+    if (job.claimedBy || !Object.hasOwn(waitingText, req.kind)) return null
+    if (job.waiting !== req.kind) await save(id, {...job, waiting: req.kind, text: waitingText[req.kind]})
+    return true
+  }
   if (req.action === 'claim') {
     if (job.claimedBy) {
       if (job.claimedBy !== sender.documentId) {
@@ -404,7 +525,8 @@ async function chatRequest(req, sender, afterClick) {
       return null
     }
     await chrome.tabs.update(job.tab, {active: true})
-    await save(id, {...job, claimedBy: sender.documentId, activity: Date.now(), text: 'Préparation du brouillon ChatGPT.'})
+    const {waiting, ...claimed} = job
+    await save(id, {...claimed, claimedBy: sender.documentId, activity: Date.now(), text: 'Préparation du brouillon ChatGPT.'})
     await trace(job, 'editor', 'ok', {present: true})
     return {id, autoSend: job.autoSend === true, mode: job.mode, count: job.count, prompt: job.prompt}
   }
@@ -425,6 +547,12 @@ async function chatRequest(req, sender, afterClick) {
   if (req.action !== 'progress' || !['running', 'prepared', 'error', 'check', 'sent', 'blocked'].includes(req.state) ||
       typeof req.text !== 'string' || !req.text.trim() || req.text.length > 600) throw Error('État de préparation incorrect.')
   if (req.state === 'sent' && (!job.authorized || (await readReceipt(id))?.state !== 'sending')) throw Error('Cet onglet n’a pas reçu l’autorisation d’envoi.')
+  if (req.state === 'error' && req.unsent === true) {
+    // The chat's own script never reached its click: the reservation protects nothing and is given back.
+    if (job.authorized) await forgetReceipt(id)
+    if (req.retry === true) return retry(id, job, req.text)
+    return finish(id, job, 'error', req.text)
+  }
   if (job.authorized && !['sent', 'check'].includes(req.state)) return finish(id, job, 'check', receiptText.check)
   if (req.state !== 'running') return finish(id, job, req.state, req.text)
   const next = {...job, activity: Date.now(), text: req.text}
@@ -566,7 +694,7 @@ chrome.tabs.onUpdated?.addListener((tabId,change)=>{
     if(receipt&&!receipt.path)await chrome.storage.local.set({[receiptKey(id)]:{...receipt,candidatePath}})
   }).catch(()=>{})
 })
-chrome.tabs.onRemoved.addListener(tab => {
+chrome.tabs.onRemoved.addListener((tab, info) => {
   probeRetries.delete(tab)
   transaction(async () => {
     let changed=false
@@ -580,14 +708,18 @@ chrome.tabs.onRemoved.addListener(tab => {
       if (job.watching && job.tab===tab) {
         changed=true
         await writeReceipt(id,'check',job.path,job.attemptId)
+        if(!info?.isWindowClosing){
+          const receipt=await readReceipt(id)
+          await chrome.storage.local.set({[receiptKey(id)]:{...receipt,closed:true}})
+        }
         await trace(job,'generation','check',{reason:'chat_closed'},'check')
         await save(id,{state:'check',text:'Onglet fermé avant la confirmation des images.',path:job.path,attemptId:job.attemptId})
         continue
       }
       if (job.state !== 'running' || (job.tab !== tab && job.sourceTab !== tab)) continue
       changed=true
-      if (job.tab === tab) await interrupt(id, job, 'L’onglet ChatGPT a été fermé avant la fin de la préparation.', 'chat_closed', false)
-      else await interrupt(id, job, 'La page Stock Vinted a été fermée. Vérifie le chat avant de reprendre.', 'source_closed', false)
+      if (job.tab === tab) await finish(id, job, job.authorized ? 'check' : 'error', job.authorized ? 'L’onglet ChatGPT a été fermé pendant l’envoi.' : 'L’onglet ChatGPT a été fermé avant l’envoi. Rien n’est parti : relance la robe quand tu veux.', 'chat_closed', false)
+      else await sourceGone(id, job, 'source_closed')
     }
     if(changed)await advanceQueues()
   }).catch(console.error)

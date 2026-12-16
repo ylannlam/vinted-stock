@@ -169,6 +169,8 @@ const chainTried=new Set()
 // Robes sent back to « À préparer » (series relaunched): the chain may take them again in this tab.
 export function forgetChainTried(ids){for(const id of ids)chainTried.delete(id)}
 const idleWait=180000
+const againWait=600000
+const chainAgain=new Set(),chainRetries=new Map()
 // A restart asked from another device reloads the driving page once, like a manual refresh. No clock is compared:
 // the request seen at the first reading is the baseline, only a later one counts.
 let restartBaseline
@@ -233,7 +235,8 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     if(remote?.pendingDeposit||remote?.deposited)return {...remote,cost:own?.cost}
     if(remote?.state==='generated'||own?.state==='generated'||rows.some(row=>row.id===id&&row.images_generated))return {state:'generated',text:'Images générées',url:remote?.url||own?.url,cost:own?.cost}
     if(remote?.state==='running'||(own?.tracked&&remote&&remote.state!=='ready'))return {...remote,cost:own?.cost}
-    if(own?.tracked&&remote?.state==='ready'&&Date.now()-own.tracked>5000)return {state:'check',text:'Envoi incertain. Vérifie le chat ouvert avant de recommencer.'}
+    // The extension writes its receipt before any click: a robe it no longer knows has sent nothing (extension updated or restarted).
+    if(own?.tracked&&remote?.state==='ready'&&Date.now()-own.tracked>5000)return {state:'error',again:true,text:'Préparation interrompue avant l’envoi. Rien n’est parti.'}
     return own||remote||{}
   }
   const available=rows.filter(r=>!r.submitted_at&&!['generated','submitted','sent','prepared','running','depositing','check'].includes(state(r.id).state))
@@ -342,7 +345,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     return ()=>{current=false;clearInterval(timer)}
   },[extension,chain,loadAllRows,leader])
   // A chat the extension reports stalled (no result for 30 min) no longer holds the chain: the other robes go on.
-  const inFlight=batchIds.some(id=>{const s=state(id);return ['running','sent','prepared'].includes(s.state)&&!s.stalled})
+  const inFlight=batchIds.some(id=>{const s=state(id);return ['running','submitted','sent','depositing','prepared'].includes(s.state)&&!s.stalled})
   const quietUntil=useRef(0),seenCount=useRef(allCount)
   useEffect(()=>{
     // New robes to prepare: no need to wait for the end of the pause.
@@ -352,6 +355,20 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
     const timer=setTimeout(()=>{void launch(()=>loadAllRows(r=>!chainTried.has(r.id)&&!r.submitted_at&&!r.images_generated))},Math.max(4000,quietUntil.current-Date.now()))
     return ()=>clearTimeout(timer)
   },[automatic,leader,busy,inFlight,allCount])
+  // A robe that certainly sent nothing (or that ChatGPT refused to draw) goes back to the chain after a pause, twice per visit.
+  useEffect(()=>{
+    if(!automatic)return
+    for(const id of batchIds){
+      if(!chainTried.has(id)||chainAgain.has(id)||!state(id).again)continue
+      const tries=(chainRetries.get(id)||0)+1
+      if(tries>2)continue
+      chainRetries.set(id,tries)
+      chainAgain.add(id)
+      setTimeout(()=>{chainAgain.delete(id);chainTried.delete(id);quietUntil.current=0},againWait)
+    }
+  },[automatic,status,local])
+  // The queue waits for the user (sign-in, verification) or for the end of a ChatGPT limit.
+  const attention=batchIds.map(state).find(s=>s.attention&&s.text)?.text
   async function reset(row) {
     if(needsUpdate||!window.confirm('As-tu vérifié le chat de '+row.sku+' ? Autoriser un nouvel envoi peut créer une deuxième génération.')) return
     try {
@@ -436,6 +453,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
       {automatic&&leader===false&&<small>Un autre ordinateur génère déjà : celui-ci attend.</small>}
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
     {extension&&<PriceCoefficient/>}
+    {attention&&<p className="sh-warning" role="alert">{attention}</p>}
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
       <strong>Dernier lot · {counts.generated||0} / {batchIds.length} robes avec images générées</strong>
       <progress aria-label="Robes avec images générées" value={counts.generated||0} max={batchIds.length}/>

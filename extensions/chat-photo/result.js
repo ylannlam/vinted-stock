@@ -35,6 +35,7 @@
   const done = '[data-testid="copy-turn-action-button"],[data-testid="good-response-turn-action-button"],[data-testid="bad-response-turn-action-button"],[data-is-streaming="false"],[data-testid="imagegen-complete"],[data-generation-status="completed"]'
   const visible = el => el.getClientRects().length && !el.closest('[hidden],[aria-hidden="true"]') && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).opacity !== '0'
   const active = (root, selector) => [...root.querySelectorAll(selector)].some(visible)
+  const limitText = /(?:atteint|dépassé|épuisé)[^.]{0,60}\blimite|\blimite[^.]{0,60}(?:atteinte|dépassée|réinitialis)|(?:reached|hit|exceeded) (?:your|the|our)[^.]{0,60}\blimit|\blimit[^.]{0,40}(?:resets|reached)/iu
   const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/gu, ' ').trim()
   function finishReference(reply){
     if(!reply||!reply.textContent.includes('FINI'))return ''
@@ -94,7 +95,7 @@
     let confirmedMessageId=job.messageId||'', recordedMessageId=confirmedMessageId
     const uploaded=new Map()
     let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
-    const shortSeriesWait=180000
+    const shortSeriesWait=180000,failedWait=120000
     // Work mode (13/12/2026): a series without FINI, and a « busy » state that never ends after FINI,
     // kept robes waiting for hours and blocked every tab. After FINI, 4 minutes of « busy » with no new
     // image counts as finished; without FINI, 10 idle minutes with no new image close a short series.
@@ -166,7 +167,10 @@
       const failed=last && (last.matches('[data-testid="generation-error"],[data-testid="conversation-turn-error"]') ||
         active(last,'[data-testid="generation-error"],[data-testid="conversation-turn-error"]') ||
         [...last.querySelectorAll('[role="alert"]')].some(el=>visible(el) && /something went wrong|failed to generate|unable to generate|une erreur est survenue|impossible de générer/i.test(text(el))))
-      if(failed)return {pause:'generation_error'}
+      // ChatGPT says that the plan's limit is reached: no image will come for this message, nor for the next ones.
+      const notices=[last,...document.querySelectorAll('main [role="alert"],[role="status"]')].filter(el=>el&&visible(el)&&!el.closest('form'))
+      if((matched||verified&&sameThread)&&!busy&&!replies.some(root=>outputs(root).length)&&notices.some(el=>limitText.test(text(el).slice(0,600))))return {pause:'usage_limit'}
+      if(failed)return {pause:'generation_error',empty:!replies.some(root=>outputs(root).length)}
 
       let ownReply=!!(job.reference&&matched&&nextUser<0)
       const finalReply=list.at(-1)?.role==='assistant'?list.at(-1).root:null
@@ -240,11 +244,16 @@
         }
         const obs=inspect(),now=Date.now()
         if(obs.pause){
-          if(obs.pause!=='generation_error')needsIdentity=true
+          if(!['generation_error','usage_limit'].includes(obs.pause))needsIdentity=true
           stable='';voiceSince=0
           if(pauseReason!==obs.pause){pauseReason=obs.pause;pausedSince=now}
           // Keep the tab/attempt association, even if a different transcript is shown for several seconds.
-          if(now-pausedSince>=10000 && reportedPause!==pauseReason){
+          // An error or a limit that stays, with no image at all, frees the slot instead of holding it for 45 minutes.
+          if(obs.pause==='usage_limit'&&now-pausedSince>=10000 || obs.pause==='generation_error'&&obs.empty&&now-pausedSince>=failedWait){
+            await report('failed',{path,reason:obs.pause})
+            clean();return
+          }
+          if(obs.pause!=='usage_limit' && now-pausedSince>=10000 && reportedPause!==pauseReason){
             await report('paused',{path,reason:pauseReason})
             reportedPause=pauseReason;uncertain=true;accepted=false
           }

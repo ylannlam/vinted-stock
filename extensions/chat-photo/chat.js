@@ -28,7 +28,11 @@
 
   async function message(action, fields = {}) {
     const response = await chrome.runtime.sendMessage({type: 'chat', action, ...fields})
-    if (!response?.ok) throw Error(response?.error || 'Le transfert depuis Stock Vinted a été interrompu.')
+    if (!response?.ok) {
+      const text = response?.error || 'Le transfert depuis Stock Vinted a été interrompu.'
+      // A refusal (price, size, listing already handled) is final; a slow or interrupted reading is worth another try.
+      throw Object.assign(Error(text), {final: !!response?.error && !/temps|indisponible|inaccessible|interromp|fetch|réseau|network/i.test(text)})
+    }
     return response.value
   }
   // Diagnostics must not delay uploads or a confirmed click. The worker accepts
@@ -248,11 +252,15 @@
     const key = 'photo-recovered:' + Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('')
     try {
       await chrome.storage.local.set({[key]: {text, at: Date.now()}})
+      // A full storage would stop every robe: only the latest copies are kept.
+      const copies = Object.entries(await chrome.storage.local.get(null)).filter(([name]) => name.startsWith('photo-recovered:'))
+        .sort((a, b) => (b[1]?.at || 0) - (a[1]?.at || 0))
+      if (copies.length > 60) await chrome.storage.local.remove(copies.slice(60).map(([name]) => name))
     } catch {
       throw Error('Le navigateur ne peut pas conserver la copie du brouillon. Libère de la place dans les options de l’extension.')
     }
   }
-  function inspectStartingDraft(job, userEdited = false, saved = '') {
+  function inspectStartingDraft(job, saved = '') {
     const {edit, root} = composer()
     const input = promptText(textOf(edit)), expected = promptText(job.prompt)
     const sku = trackedSKU(expected), existingSKU = trackedSKU(input)
@@ -263,13 +271,13 @@
     const selectedFiles = [...root.querySelectorAll('input[type="file"]')].reduce((n, el) => n + (el.files?.length || 0), 0)
     const observed = count(Math.max(snapshot.count, selectedFiles))
     const details = {draftKind, present: !!input, match, observed, busy: snapshot.busy}
-    // A personal text left in ChatGPT's shared new-chat draft (12/12/2026: a lone « t ») was copied to the
-    // extension's saved drafts before the transfer: it may be replaced, otherwise every robe stops on it.
+    // A text left in ChatGPT's shared new-chat draft was copied to the extension's saved drafts before the
+    // transfer: it may be replaced, otherwise every robe of the queue stops on it one after the other.
     const savedCopy = !!saved && !!input && input === saved
     if (savedCopy) details.draftKind = 'saved_custom'
-    if (userEdited || (input && !match && !savedCopy && !replaceableStockDraft(input, expected)) || observed || snapshot.busy) {
+    if ((input && !match && !savedCopy && !replaceableStockDraft(input, expected)) || observed || snapshot.busy) {
       diagnose('editor', 'blocked', {...details, reason: 'existing_draft'})
-      if (observed || snapshot.busy) throw Error('Des pièces jointes sont déjà présentes ou en cours de chargement dans ce chat. Son contenu a été conservé.')
+      if (observed || snapshot.busy) throw Object.assign(Error('Des pièces jointes sont déjà présentes ou en cours de chargement dans ce chat. Son contenu a été conservé.'), {final: true})
       throw Error('Ce chat contient un autre brouillon. Son texte a été conservé.')
     }
     return {edit, root, details}
@@ -343,39 +351,74 @@
   const promptText = value => value.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').replace(/[\u200b\ufeff]/g, '').replace(/\n(?:[ \t]*\n)+/g, '\n').trim()
   const samePrompt = (left, right) => left.normalize('NFC').replace(/\s+/gu, ' ').trim() === right.normalize('NFC').replace(/\s+/gu, ' ').trim()
   const recovery = 'Tu peux relancer cette robe depuis Stock Vinted.'
+  // Robot tabs open in front: words the user was typing elsewhere can land in them. Such a text is copied to the
+  // extension's saved drafts, then the prompt is put back once the keyboard is quiet. A click on Envoyer or a change
+  // of the photos is a real decision: the transfer stops there.
+  const quietTyping = 1200
   function watchDraft(prompt) {
     const expected = promptText(prompt)
-    let saved = ''
-    let writing = false, userEdited = false, writeReports = 0
+    const allowed = new Set()
+    let writing = false, typedAt = 0, entered = false, repairs = 0, writeReports = 0, sentByUser = false, filesByUser = false
     const savedDrafts = new Set()
     const listener = event => {
       if (!event.isTrusted || writing) return
       const el = event.target
       if (event.type === 'click') {
         const button = el?.closest?.('button,[role="button"]')
-        if (el?.closest?.(sendSelector) || (button && removesFile(button))) userEdited = true
+        if (el?.closest?.(sendSelector)) sentByUser = true
+        else if (button && removesFile(button)) filesByUser = true
+      } else if (event.type === 'keydown') {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && editor()?.contains(el)) {typedAt = Date.now(); entered = true}
       } else if (event.type === 'dragstart') {
-        if (el?.closest?.(filePreview + ', img')) userEdited = true
-      } else if (event.type === 'drop' || event.type === 'paste') {
-        if ((event.dataTransfer || event.clipboardData)?.files?.length) userEdited = true
+        if (el?.closest?.(filePreview + ', img')) filesByUser = true
       } else if (event.type === 'change') {
-        if (el?.matches?.('input[type="file"]')) userEdited = true
-      } else if (editor()?.contains(el)) userEdited = true
+        if (el?.matches?.('input[type="file"]')) filesByUser = true
+      } else if ((event.dataTransfer || event.clipboardData)?.files?.length) filesByUser = true
+      else if (editor()?.contains(el)) typedAt = Date.now()
     }
-    const events = ['dragstart', 'beforeinput', 'input', 'click', 'drop', 'paste', 'change']
+    const events = ['dragstart', 'keydown', 'beforeinput', 'input', 'click', 'drop', 'paste', 'change']
     for (const type of events) document.addEventListener(type, listener, true)
+    const acted = () => sentByUser || filesByUser
+    function stopIfActed() {
+      if (!acted()) return
+      diagnose('prompt', 'changed', {match: false, reason: 'prompt_changed'})
+      throw Object.assign(Error(sentByUser ? 'Le message a été envoyé à la main dans ChatGPT. Vérifie ce chat.' : 'Les photos ont été modifiées à la main dans ChatGPT. Vérifie ce chat.'), {final: true})
+    }
+    async function keep(text) {
+      if (savedDrafts.has(text)) return
+      await preserveDraft(text)
+      savedDrafts.add(text)
+    }
     async function ensure() {
       let writes = 0, lastWritten = null
       for (;;) {
-        if (!newChat()) throw Error('Cet onglet a changé de conversation. Vérifie le brouillon de la robe.')
+        stopIfActed()
+        if (!newChat()) throw Object.assign(Error('Cet onglet a changé de conversation. Vérifie le brouillon de la robe.'), {final: true})
         const edit = editor() || await until(() => newChat() && editor(), 2500)
         if (!edit) {
           diagnose('editor', 'blocked', {present: false, reason: 'editor_missing'})
           throw Error('La zone de message a disparu. ' + recovery)
         }
-        if (userEdited) {
-          diagnose('prompt', 'changed', {match: false, reason: 'prompt_changed'})
-          throw Error('Le brouillon a été modifié dans ChatGPT. Vérifie tes saisies avant de continuer.')
+        if (typedAt) {
+          const text = promptText(textOf(edit))
+          if (Date.now() - typedAt < quietTyping) {await wait(200); continue}
+          // Enter sends the message: an emptied composer means that it left.
+          if (entered && !text) {sentByUser = true; continue}
+          entered = false
+          if (!samePrompt(text, expected)) {
+            if (++repairs > 6) {
+              diagnose('prompt', 'blocked', {match: false, present: !!text, reason: 'prompt_changed'})
+              throw Error('Du texte est tapé dans l’onglet de préparation. ' + recovery)
+            }
+            if (text) {
+              const typed = typedAt
+              await keep(textOf(edit))
+              if (typedAt !== typed) continue
+              allowed.add(text)
+            }
+            writes = 0; lastWritten = null
+          }
+          typedAt = 0
         }
         const actual = promptText(textOf(edit))
         if (samePrompt(actual, expected)) {
@@ -386,20 +429,14 @@
         }
         const ownedWrite = lastWritten?.edit === edit && lastWritten.text === actual
         if (actual && !ownedWrite) {
-          // saved: the short leftover already copied to the extension before this transfer.
-          if (!replaceableStockDraft(actual, expected) && !(saved && actual === saved)) {
-            diagnose('prompt', 'blocked', {match: false, present: true, reason: 'prompt_changed'})
-            throw Error('Le texte présent dans ChatGPT diffère du prompt. Vérifie le brouillon. ' + recovery)
-          }
+          // The page can restore its shared draft late, even after a first writing: copied, then replaced.
           const original = textOf(edit)
-          if (!savedDrafts.has(original)) {
-            await preserveDraft(original)
-            savedDrafts.add(original)
-            // The page can hydrate a different draft while the local copy is saved.
-            if (userEdited || editor() !== edit || textOf(edit) !== original) continue
-          }
+          await keep(original)
+          // The page can hydrate a different draft while the local copy is saved.
+          if (typedAt || acted() || editor() !== edit || textOf(edit) !== original) continue
+          allowed.add(actual)
         }
-        if (++writes > 4) {
+        if (++writes > 6) {
           diagnose('prompt', 'blocked', {match: false, present: !!actual, reason: actual ? 'prompt_changed' : 'prompt_missing'})
           throw Error('ChatGPT ne conserve pas le prompt de cette robe. ' + recovery)
         }
@@ -409,14 +446,13 @@
           // preserves the prompt's paragraphs. Switch to native insertion if it persists.
           const native = writes > 2 || (writes > 1 && !replaceableStockDraft(actual, expected))
           writePrompt(edit, prompt, native)
-          // Retry only our own synchronous result, or a separately recognized
-          // Stock draft. Human edits during the wait always stop the transfer.
+          // Retry only our own synchronous result, or a text already copied.
           lastWritten = {edit, text: promptText(textOf(edit))}
         } finally { writing = false }
-        await wait(100)
+        await wait(writes > 3 ? 400 : 100)
       }
     }
-    return {ensure, userEdited: () => userEdited, allow: text => { saved = text },
+    return {ensure, keep, typing: () => typedAt > 0, acted, sentByUser: () => sentByUser || (entered && !newChat()), allow: text => allowed.add(text), allowed: text => allowed.has(text),
       stop: () => {for (const type of events) document.removeEventListener(type, listener, true)}}
   }
 
@@ -444,7 +480,7 @@
       if (report) diagnose(step, 'blocked', {reason, ...details})
       return null
     }
-    if (!newChat() || draft.userEdited()) return blocked('send', 'draft_changed')
+    if (!newChat() || draft.typing() || draft.acted()) return blocked('send', 'draft_changed')
     if (!editor()) return blocked('editor', 'editor_missing', {present: false})
     const {root, edit} = composer()
     const files = attachments(root, baseline)
@@ -465,8 +501,18 @@
       diagnose('reservation', 'blocked', {reason: 'reservation_denied'})
       throw Error('Envoi automatique indisponible pour cette demande. Actualise Stock Vinted et relance la robe.')
     }
-    await draft.ensure()
-    let state = await until(() => sendSnapshot(draft, job, names, baseline), 12000, 200)
+    // A photo can show as uploading again for a while: keep the draft right and wait, up to 45 seconds.
+    const settled = async (read, timeout) => {
+      const end = Date.now() + timeout
+      for (;;) {
+        await draft.ensure()
+        const value = read()
+        if (value) return value
+        if (Date.now() >= end) return null
+        await wait(200)
+      }
+    }
+    let state = await settled(() => sendSnapshot(draft, job, names, baseline), 45000)
     if (!state) state = sendSnapshot(draft, job, names, baseline, true)
     else diagnose('button', 'ok', {present: true, enabled: true, covered: false})
     if (!state) throw Error('Envoi suspendu : ChatGPT ne confirme pas le brouillon complet ou le bouton Envoyer. ' + recovery)
@@ -497,50 +543,68 @@
       const snapshot = sendSnapshot(draft, job, names, baseline)
       return snapshot && effort.confirmed(job.mode, snapshot.edit) ? snapshot : null
     }
-    let final = await until(ready, 45000, 200)
+    const final = await settled(ready, 45000)
     if (!final) sendSnapshot(draft, job, names, baseline, true)
     if (!final) {
       diagnose('send', 'changed', {reason: 'draft_changed'})
       throw Error('Le brouillon a changé pendant le dernier contrôle. Aucun envoi effectué.')
     }
+    draft.clicked = true
     final.button.click()
-    const tracking = await message('photo-clicked',{generationActive:globalThis.stockPhotoResult.generating()})
+    let tracking
+    for (let attempt = 0; !tracking; attempt++) {
+      try { tracking = await message('photo-clicked',{generationActive:globalThis.stockPhotoResult.generating()}) }
+      catch (error) { if (attempt >= 3) throw error; await wait(500) }
+    }
     globalThis.stockPhotoResult.watch(tracking, true)
   }
 
   async function start() {
     if (window !== window.top || !newChat()) return
-    // Only observe the ordinary composer, including when a user signs in by hand.
-    // No challenge, login or CAPTCHA elements are read or operated on.
-    if (!editor()) await new Promise(resolve => {
-      const observer = new MutationObserver(() => {
-        if (!newChat() || editor()) {observer.disconnect(); resolve()}
+    // Only observe the ordinary composer, including when a user signs in by hand. A sign-in button or the title of a
+    // verification page is merely reported, so that the queue waits for the user. Nothing there is ever operated.
+    const blocker = () => selectVisible(document, '[data-testid="login-button"]').length ? 'login' :
+      !editor() && /^(?:just a moment|un instant)/i.test(document.title) ? 'verification' : ''
+    let blockedSince = 0, told = ''
+    while (newChat() && !(editor() && !blocker())) {
+      const kind = blocker()
+      blockedSince = kind ? blockedSince || Date.now() : 0
+      if (kind && kind !== told && Date.now() - blockedSince > 3000) {
+        told = kind
+        // Not a tab of the queue: leave this page alone.
+        if (await message('waiting', {kind}) !== true) return
+      }
+      await new Promise(resolve => {
+        const end = () => {observer.disconnect(); clearTimeout(timer); resolve()}
+        const observer = new MutationObserver(() => {if (!newChat() || (editor() && !blocker())) end()})
+        const timer = setTimeout(end, 1000)
+        observer.observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['contenteditable', 'hidden', 'style', 'class', 'disabled']})
       })
-      observer.observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['contenteditable', 'hidden', 'style', 'class', 'disabled']})
-    })
-    if (!newChat() || !editor()) return
+    }
+    if (!newChat()) return
     const job = await message('claim')
     if (!job || !newChat()) return
-    let touched = false, draft
+    let draft
     try {
-      if (!['extra', 'high', 'medium'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Error('Fiche photo incomplète.')
-      let restored = false, saved = ''
+      if (!['extra', 'high', 'medium'].includes(job.mode) || !Number.isInteger(job.count) || job.count < 2 || job.count > 200 || !job.prompt?.trim()) throw Object.assign(Error('Fiche photo incomplète.'), {final: true})
+      let restored = false
       // Observe genuine user edits from the start, before any leftover is copied.
       draft = watchDraft(job.prompt)
-      // ChatGPT shares one new-chat draft between tabs: a stray keystroke there (« t ») stopped every robe in turn.
-      // A short single-line leftover, even restored late by the page, is copied to the extension (options page,
-      // saved drafts), then replaced. A longer personal text, or one typed during the transfer, still stops it.
+      // ChatGPT shares one new-chat draft between tabs: a text left there (a stray « t », a sentence, the prompt of a
+      // previous robe with a few letters added) stopped every robe in turn. Whatever it is, even restored late by the
+      // page, it is copied to the extension (options page, saved drafts), then replaced.
+      let saved = ''
       async function adoptLeftover() {
-        const raw = textOf(composer().edit).replace(/[\u200b\ufeff]/g, '').replace(/\n$/, '')
+        const raw = textOf(composer().edit)
         const text = promptText(raw)
-        if (!text || text === saved || raw.length > 20 || raw.includes('\n') || trackedSKU(text) || isStockDraft(text) || draft.userEdited()) return
-        await preserveDraft(text)
-        if (draft.userEdited() || promptText(textOf(composer().edit)) !== text) return
+        if (!text || draft.allowed(text) || samePrompt(text, promptText(job.prompt)) || replaceableStockDraft(text, promptText(job.prompt))) return
+        await draft.keep(raw)
         saved = text
         draft.allow(text)
       }
       function admissible(initial = false) {
-        const checked = inspectStartingDraft(job, draft?.userEdited(), saved)
+        const input = promptText(textOf(composer().edit))
+        const checked = inspectStartingDraft(job, draft.allowed(input) ? input : saved)
         if (initial) diagnose('editor', 'ok', checked.details)
         if (checked.details.match && !restored) {
           restored = true
@@ -578,7 +642,6 @@
       await adoptLeftover()
       const clean = admissible()
       const baseline = new Set(selectVisible(clean.root, 'img').map(imageURL))
-      touched = true
       await draft.ensure()
       const names = []
       diagnose('attachments', 'start', {expected: job.count, observed: 0})
@@ -624,7 +687,10 @@
       diagnose('attachments', 'ok', {expected: job.count, observed: count(names.length), ordered: true, busy: false})
       await submitOnce(draft, job, names, baseline)
     } catch (error) {
-      await message('progress', {state: touched ? 'check' : 'error', text: String(error.message || 'Préparation interrompue.').slice(0, 500)})
+      // « À vérifier » only when a message may have left: the extension clicked, or the user pressed Envoyer.
+      const left = !!draft?.clicked || !!draft?.sentByUser()
+      await message('progress', {state: left ? 'check' : 'error', unsent: !left, retry: !left && !error.final && !draft?.acted(),
+        text: String(error.message || 'Préparation interrompue.').slice(0, 500)})
     } finally { draft?.stop() }
   }
   start().catch(() => {}) // The source tab or the extension may have been closed.

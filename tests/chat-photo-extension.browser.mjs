@@ -531,10 +531,13 @@ test('extension MV3 : quatre envois uniques dans les bons chats, vérification h
     // compact editor: the single image input is outside the form and filenames are plain text.
     await stockPage.evaluate(()=>{window.priceChanged=true})
     site.settings.checkpoint=false;site.settings.compact=true
-    const [next]=await Promise.all([context.waitForEvent('page'),checkpoint.reload()])
-    const paused=[checkpoint,next]
+    await Promise.all([context.waitForEvent('page'),checkpoint.reload()])
     await stockPage.getByText(/Prix révisé à 27 €/).first().waitFor()
-    await stockPage.getByText(/envoi\(s\) à vérifier dans ChatGPT/).waitFor()
+    // Le réglage manque sur cette page : trois essais, puis « en erreur ». Rien n’est parti, donc rien n’est « à vérifier ».
+    await stockPage.getByText(/2 en erreur/).waitFor({timeout:60000})
+    assert.equal(await stockPage.getByText(/à vérifier dans ChatGPT/).count(),0)
+    const paused=context.pages().filter(p=>p.url().startsWith(chat+'/')&&p!==unrelated)
+    assert.equal(paused.length,2,'les essais abandonnés ne laissent pas d’onglet')
     assert.match(await stockPage.locator('.sh-robot-result').textContent(),/0\s*\/\s*3 robes avec images générées/)
     const drafts=await Promise.all(paused.map(p=>p.evaluate(()=>({...window.actions,prompt:document.querySelector('#prompt-textarea').innerText}))))
     const fifth=drafts.find(d=>d.prompt.includes('DRESS-5')),seventh=drafts.find(d=>!d.prompt.trim())
@@ -585,6 +588,31 @@ test('14/12/2026 : une photo qui repasse « en cours » après son ajout ne fait
     const [record]=await localDiagnostics(stockPage,1)
     assert.ok(!record.events.some(e=>e.step==='attachments'&&e.outcome==='changed'),JSON.stringify(record.events.filter(e=>e.step==='attachments')))
     assert.ok(record.events.some(e=>e.step==='attachments'&&e.outcome==='ok'))
+  }finally{await context.close()}
+})
+
+test('16/12/2026 : du texte tapé au clavier dans l’onglet pendant la préparation est gardé de côté, la robe part quand même', {timeout:60000},async t=>{
+  const site=await localSite(t,true)
+  site.settings.work=true;site.settings.firstFlicker=true
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const stockPage=context.pages()[0]
+    await stockPage.goto(stock+'/#alicia/preparations')
+    const launch=await chooseOne(stockPage,1)
+    const [tab]=await Promise.all([context.waitForEvent('page'),launch.click()])
+    await tab.waitForFunction(()=>window.actions?.attachments.length>=1,null,{timeout:20000})
+    // De vraies frappes, comme quelqu’un qui écrivait ailleurs quand l’onglet est passé devant.
+    await tab.locator('.ProseMirror').click()
+    await tab.keyboard.type('bonjour je voulais dire',{delay:30})
+    await tab.waitForFunction(()=>window.actions?.sends===1,null,{timeout:40000})
+    const sent=await tab.evaluate(()=>window.actions.receipt)
+    assert.ok(!sent.prompt.includes('bonjour'));assert.match(sent.prompt,/DRESS-1/)
+    assert.equal((sent.prompt.match(/DRESS-1/g)||[]).length,1);assert.equal(sent.files.length,6)
+    assert.equal(await tab.evaluate(()=>window.actions.sends),1);assert.equal(context.pages().length,2)
+    assert.ok(await context.serviceWorkers()[0].evaluate(async()=>Object.values(await chrome.storage.local.get(null)).some(v=>/bonjour/.test(v?.text||''))))
   }finally{await context.close()}
 })
 
@@ -674,10 +702,11 @@ test('éditeur riche : prompt visible, six photos et un seul clic pour la robe a
     const person=await choose(2)
     const [occupied]=await Promise.all([context.waitForEvent('page'),person.click()])
     await occupied.locator('.ProseMirror').waitFor()
-    await checkSummary(/en erreur|à vérifier/)
-    assert.equal(await occupied.locator('.ProseMirror').innerText(),site.settings.savedText)
+    // 16/12/2026 : le texte retrouvé est gardé dans l’extension, puis la robe part normalement.
+    await checkSummary(/1\s*\/\s*1 envoyés à ChatGPT/)
     const actions=await occupied.evaluate(()=>window.actions)
-    assert.equal(actions.sends,0);assert.equal(actions.draftUpdates,0);assert.deepEqual(actions.attachments,[])
+    assert.equal(actions.sends,1);assert.equal(actions.attachments.length,6);assert.ok(!actions.receipt.prompt.includes(site.settings.savedText))
+    assert.ok(await context.serviceWorkers()[0].evaluate(async text=>Object.values(await chrome.storage.local.get(null)).some(v=>v?.text===text),site.settings.savedText))
     assert.equal(context.pages().length,3)
     site.settings.savedText=''
     const changed=await choose(3)
@@ -843,12 +872,19 @@ test('reprend le prompt restauré du même SKU, protège les autres brouillons e
     assert.ok(retried.view.attachments.every(x=>x.prompt===prompt(1)))
     assert.ok(retried.record.events.some(e=>e.step==='prompt'&&e.outcome==='ok'&&e.details?.draftKind==='matching'&&e.details.match))
     assert.equal(retried.record.events.filter(e=>e.step==='send'&&e.outcome==='clicked').length,1)
-    // Same visible text except for the tracking SKU, same SKU with personal text, or an anonymous photo.
-    const unsafeDrafts=[
-      [2,'Note personnelle.\nRéférence de suivi : UNKNOWN-DRESS. Ne pas inscrire cette référence sur les images.',false,'other_stock'],
-      [3,prompt(3).replace(privatePrompt,'Mon ajout personnel.'),false,'same_sku'],
-      [4,prompt(4),true,'matching'],
-    ]
+    // 16/12/2026 : un texte resté dans le brouillon partagé de ChatGPT (note personnelle, ancien prompt modifié par une frappe)
+    // bloquait toutes les robes l’une après l’autre. Il est copié dans l’extension puis remplacé, quelle que soit sa longueur.
+    for(const [n,text] of [
+      [2,'Note personnelle.\nRéférence de suivi : UNKNOWN-DRESS. Ne pas inscrire cette référence sur les images.'],
+      [4,prompt(4).replace(privatePrompt,'Mon ajout personnel.')],
+    ]){
+      const {record,view}=await start(n,text)
+      assert.equal(record.state,'sent',JSON.stringify(record.events));assert.equal(view.sends,1);assert.equal(view.receipt.prompt.trim(),prompt(n))
+      const copies=await context.serviceWorkers()[0].evaluate(async()=>Object.values(await chrome.storage.local.get(null)).map(v=>v?.text).filter(Boolean))
+      assert.ok(copies.some(copy=>copy.trim()===text.trim()),'le texte remplacé est gardé dans l’extension')
+    }
+    // Une photo déjà jointe, elle, ne peut pas être copiée : rien n’est touché.
+    const unsafeDrafts=[[3,prompt(3),true,'matching']]
     for(const [n,text,foreign,kind] of unsafeDrafts){
       const {record,view}=await start(n,text,foreign)
       assert.notEqual(record.state,'sent');assert.equal(view.text,text);assert.equal(view.level,'Medium')
@@ -856,11 +892,6 @@ test('reprend le prompt restauré du même SKU, protège les autres brouillons e
       assert.deepEqual(view.files,foreign?['/opaque-preview.png']:[])
       assert.ok(record.events.some(e=>e.step==='editor'&&e.outcome==='blocked'&&e.details.draftKind===kind&&e.details.observed===(foreign?1:0)))
     }
-    // 12/12/2026 : un « t » isolé dans le brouillon partagé de ChatGPT bloquait toutes les robes l’une après l’autre.
-    // Ce reste court est copié dans l’extension puis remplacé par le prompt.
-    const stray=await start(2,'t')
-    assert.equal(stray.record.state,'sent');assert.equal(stray.view.sends,1);assert.equal(stray.view.receipt.prompt.trim(),prompt(2))
-    assert.ok(stray.record.events.some(e=>e.step==='editor'&&e.outcome==='ok'&&e.details?.draftKind==='saved_custom'))
     const count=context.pages().length
     await page.reload()
     await page.getByRole('button',{name:'Autoriser un nouvel envoi'}).first().waitFor()
@@ -868,7 +899,7 @@ test('reprend le prompt restauré du même SKU, protège les autres brouillons e
   }finally{await context.close()}
 })
 
-test('diagnostic Medium bloqué après six photos : journal partageable, ordonné et conservé', {timeout:80000},async t=>{
+test('diagnostic Medium bloqué après six photos : journal partageable, ordonné et conservé', {timeout:110000},async t=>{
   const site=await localSite(t,true)
   site.settings.fixedLevel=true
   site.settings.diagnosticsOffline=true
@@ -883,13 +914,16 @@ test('diagnostic Medium bloqué après six photos : journal partageable, ordonn�
     for(let n=2;n<=4;n++)await page.getByRole('checkbox',{name:new RegExp('Robe '+n)}).uncheck()
     // 15/12/2026 : « Élevé » demandé, le curseur de ce faux ChatGPT reste bloqué sur Medium.
     await page.getByLabel('Réflexion').selectOption('high')
-    const [paused]=await Promise.all([context.waitForEvent('page'),page.getByRole('button',{name:'Lancer 1 génération',exact:true}).click()])
-    await page.getByText(/envoi\(s\) à vérifier dans ChatGPT/).waitFor()
+    await Promise.all([context.waitForEvent('page'),page.getByRole('button',{name:'Lancer 1 génération',exact:true}).click()])
+    await page.getByText(/1 en erreur/).waitFor({timeout:60000})
+    const paused=context.pages().at(-1)
+    assert.equal(context.pages().length,2,'seul le dernier des trois essais garde son onglet')
     const draft=await paused.evaluate(()=>({level:document.getElementById('level').innerText,count:window.actions.attachments.length,
       prompt:document.querySelector('.ProseMirror').innerText,sends:window.actions.sends}))
     assert.equal(draft.level,'Medium');assert.equal(draft.count,6);assert.ok(draft.prompt.includes(privatePrompt));assert.equal(draft.sends,0)
     const [local]=await localDiagnostics(page,1)
-    assertTimeline(local);assert.equal(local.state,'check')
+    assertTimeline(local);assert.equal(local.state,'error')
+    assert.equal(local.events.filter(e=>e.step==='run'&&e.outcome==='changed').length,2)
     const prompt=local.events.find(e=>e.step==='prompt'&&e.outcome==='ok'&&e.details?.match)
     const photos=local.events.find(e=>e.step==='attachments'&&e.outcome==='ok'&&e.details?.expected===6&&e.details.observed===6&&!e.details.busy)
     const failed=local.events.findLast(e=>e.step==='level'&&e.outcome==='blocked')

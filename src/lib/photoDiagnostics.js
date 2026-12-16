@@ -10,7 +10,7 @@ const reasons={completion_marker:'FINI reconnu pour cette annonce',series_visibl
   generation_error:'Erreur de génération affichée',voice_returned:'Retour du bouton vocal',image_ready:'Image terminée dans la réponse',
   operator_confirmed:'Images confirmées sur Stock Vinted',control_missing:'Réglage introuvable',menu_missing:'Menu introuvable',choice_missing:'Option introuvable',
   value_unchanged:'Le réglage n’a pas changé',level_unknown:'Niveau non reconnu',editor_missing:'Zone de message introuvable',
-  existing_draft:'Le chat contenait déjà un brouillon',prompt_changed:'Le prompt a changé',prompt_missing:'Prompt manquant',
+  auto_retry:'Nouvel essai automatique',usage_limit:'Limite ChatGPT atteinte',existing_draft:'Le chat contenait déjà un brouillon',prompt_changed:'Le prompt a changé',prompt_missing:'Prompt manquant',
   files_changed:'Les pièces jointes ont changé',upload_timeout:'Téléversement trop long',button_missing:'Bouton Envoyer introuvable',
   button_disabled:'Bouton Envoyer désactivé',button_covered:'Bouton Envoyer recouvert',generation_active:'Génération déjà en cours',
   price_unavailable:'Prix non confirmé',first_resource_unavailable:'Vérification du prix ou lecture du fond indisponible',

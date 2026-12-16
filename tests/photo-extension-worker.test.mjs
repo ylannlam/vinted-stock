@@ -15,7 +15,7 @@ const source = {url: 'https://vinted-stock.vercel.app/#alicia/preparations', id:
 const dest = (id, doc = 'chat-' + id) => ({...source, url: 'https://chatgpt.com/', documentId: doc, tab: {id, windowId: 9}})
 
 function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
-  const state = {}, local = {}, opened = [], routed = []
+  const state = {}, local = {}, opened = [], routed = [], closed = [], reloaded = [], pages = {}
   let listen, removed, activeTab
   const api = {
     runtime: {id: 'installed', getManifest: () => ({version:'1.0.4'}), onMessage: {addListener: fn => {listen = fn}}},
@@ -38,7 +38,11 @@ function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
         onCreate?.(id, send)
         return {id}
       },
-      update: async (tab, {active}) => {assert.ok(opened.includes(tab));assert.equal(active,true);activeTab=tab;return {id:tab,active}},
+      update: async (tab, {active}) => {assert.ok(opened.includes(tab)||tab===source.tab.id);assert.equal(active,true);activeTab=tab;return {id:tab,active}},
+      remove: async id => {closed.push(id);delete pages[id];removed(id,{isWindowClosing:false})},
+      get: async id => ({id,windowId:9,status:'complete',url:'https://chatgpt.com/',active:activeTab===id,...pages[id]}),
+      query: async () => activeTab===undefined?[]:[{id:activeTab}],
+      reload: async id => {reloaded.push(id)},
       sendMessage: async (tab, message, options) => {
         routed.push({tab, message, options})
         if (message.type === 'confirm-send') return confirm(message.token)
@@ -56,7 +60,7 @@ function browser(onCreate, confirm = async () => ({ok: true, value: true})) {
   restart()
   const send = (req, sender = source) => new Promise(resolve => listen(req, sender, result => resolve(structuredClone(result))))
   const restartBrowser = () => {delete state.stockVintedPhotoJobs; restart()}
-  return {state, local, opened, routed, send, active:()=>activeTab, close: id => removed(id), restart, restartBrowser}
+  return {state, local, opened, routed, closed, reloaded, pages, send, active:()=>activeTab, look: id => {activeTab=id}, close: (id,info={isWindowClosing:false}) => removed(id,info), restart, restartBrowser}
 }
 
 test('four stock jobs keep distinct photos; duplicate runs and unrelated documents cannot take or reset a slot', async () => {
@@ -85,7 +89,6 @@ test('four stock jobs keep distinct photos; duplicate runs and unrelated documen
   assert.equal(read.tab, source.tab.id)
   assert.equal(read.options.documentId, source.documentId)
   assert.equal(read.message.token, uid(51))
-  assert.equal((await app.send({type: 'stock', request: {action: 'reset', id: uid(1)}})).ok, false)
   app.restart()
   assert.equal((await app.send(chat('photo', {index: 1}), dest(100))).ok, true)
   await app.send(chat('progress', {state: 'prepared', text: 'Prêt à envoyer.'}), dest(100))
@@ -108,7 +111,10 @@ test('a stalled chat releases the next tab without granting the old draft anothe
   app.state.stockVintedPhotoJobs[uid(1)].activity = Date.now() - 241000
   app.restart()
   const poll = await app.send(status([1, 2]))
-  assert.equal(poll.value[uid(1)].state, 'check')
+  // Nothing had been sent: the robe waits for its second try behind the next one, without « À vérifier ».
+  assert.equal(poll.value[uid(1)].state, 'running')
+  assert.match(poll.value[uid(1)].text, /2 sur 3/)
+  assert.deepEqual(app.closed, [100])
   assert.equal(poll.value[uid(2)].state, 'running')
   assert.equal(app.active(), 101)
   assert.equal((await app.send(chat('before-send'), dest(100))).ok, false)
@@ -164,7 +170,7 @@ test('failed or late price checks cannot authorize a click and an interrupted au
   const grant = app.send(chat('before-send'), dest(100))
   await waiting
   app.close(100)
-  assert.equal((await app.send(status([1]))).value[uid(1)].state, 'check')
+  assert.equal((await app.send(status([1]))).value[uid(1)].state, 'error')
   finishValidation()
   assert.equal((await grant).ok, false)
   await app.send(run(2))
@@ -172,27 +178,165 @@ test('failed or late price checks cannot authorize a click and an interrupted au
   assert.equal((await app.send(chat('before-send'), dest(101))).value, true)
   app.restartBrowser()
   assert.equal((await app.send(run(2))).value.state, 'check')
-  assert.equal((await app.send(status([1, 2]))).value[uid(1)].state, 'check')
+  assert.equal((await app.send(status([1, 2]))).value[uid(1)].state, 'ready')
   assert.equal(app.opened.length, 2)
 })
 
-test('manual login precedes the claim; closure and reload preserve ambiguous drafts and free available slots', async () => {
+test('un chat rechargé ou une page Stock Vinted rechargée avant l’envoi ne laisse ni erreur ni robe à vérifier', async () => {
   const app = browser()
   await Promise.all([1, 2, 3, 4].map(n => app.send(run(n))))
   assert.deepEqual(app.opened,[100])
   await app.send(chat('claim'), dest(100))
+  // The reloaded document gets nothing: the robe goes behind the others, in a new tab.
   assert.equal((await app.send(chat('claim'), dest(100, 'reloaded'))).value, null)
-  assert.deepEqual(app.opened,[100,101])
-  app.close(101)
-  const s = await app.send(status([1, 2, 3, 4]), {...source, documentId: 'site-new'})
-  assert.deepEqual(Object.values(s.value).map(j => j.state), ['check', 'error', 'error', 'error'])
-  assert.deepEqual(app.opened,[100,101,102])
-  assert.equal((await app.send(chat('claim'), dest(102))).value, null)
-  assert.equal((await app.send(run(1))).value.state, 'check')
-  await app.send({type: 'stock', request: {action: 'reset', id: uid(1)}})
-  assert.equal((await app.send(run(1))).value.state, 'running')
+  assert.deepEqual(app.opened,[100,101]);assert.deepEqual(app.closed,[100])
+  assert.equal((await app.send(chat('claim'), dest(101))).value.id, uid(2))
+  // Refreshing Stock Vinted gives every unsent robe back to « À préparer ».
+  const refreshed = {...source, documentId: 'site-new'}
+  const s = await app.send(status([1, 2, 3, 4]), refreshed)
+  assert.deepEqual(Object.values(s.value).map(j => j.state), ['ready', 'ready', 'ready', 'ready'])
+  assert.deepEqual(app.closed,[100,101])
+  assert.deepEqual(Object.keys(app.local).filter(k => k.startsWith('photo-send:')), [])
+  assert.equal((await app.send(run(1), refreshed)).value.state, 'running')
   app.close(source.tab.id)
-  assert.equal((await app.send(status([1]))).value[uid(1)].state, 'error')
+  assert.equal((await app.send(status([1]))).value[uid(1)].state, 'ready')
+  assert.deepEqual(app.closed,[100,101,102])
+})
+
+test('une robe non envoyée repart seule, trois essais en tout, puis attend une nouvelle relance', async () => {
+  const app = browser(), id = uid(1)
+  const failed = chat('progress', {state:'error', unsent:true, retry:true, text:'ChatGPT n’a pas confirmé le chargement.'})
+  await app.send(run(1))
+  for (const tab of [100, 101, 102]) {
+    assert.equal((await app.send(chat('claim'), dest(tab))).value.id, id)
+    // Even after the reservation: the chat itself certifies that it has not clicked.
+    assert.equal((await app.send(chat('before-send'), dest(tab))).value, true)
+    await app.send(failed, dest(tab))
+    assert.equal(app.local['photo-send:' + id], undefined)
+    if (tab < 102) {
+      app.state.stockVintedPhotoJobs[id].notBefore = 0
+      app.restart()
+      await app.send(status([1]))
+    }
+  }
+  const end = (await app.send(status([1]))).value[id]
+  assert.equal(end.state, 'error'); assert.equal(end.again, true)
+  assert.deepEqual(app.opened, [100, 101, 102]); assert.deepEqual(app.closed, [100, 101])
+  // A refused price is final: no second try.
+  await app.send(run(2))
+  await app.send(chat('claim'), dest(103))
+  await app.send(chat('progress', {state:'error', unsent:true, retry:false, text:'Prix révisé à 27 €'}), dest(103))
+  const refused = (await app.send(status([2]))).value[uid(2)]
+  assert.equal(refused.state, 'error'); assert.equal(refused.again, undefined)
+  assert.equal(app.opened.length, 4)
+})
+
+test('un clic déjà parti n’est jamais refait', async () => {
+  const app = browser()
+  await app.send(run(1))
+  await app.send(chat('claim'), dest(100))
+  await app.send(chat('before-send'), dest(100))
+  assert.equal((await app.send({type:'stock',request:{action:'reset',id:uid(1)}})).ok, false)
+  await app.send(chat('progress', {state:'check', unsent:false, retry:false, text:'Vérifie ce chat.'}), dest(100))
+  assert.equal((await app.send(run(1))).value.state, 'check')
+  assert.deepEqual(app.opened, [100])
+})
+
+test('connexion à ChatGPT : la file attend l’utilisateur au lieu d’échouer robe après robe', async () => {
+  const app = browser()
+  await app.send(run(1)); await app.send(run(2))
+  assert.equal((await app.send(chat('waiting', {kind:'login'}), dest(451))).value, null)
+  assert.equal((await app.send(chat('waiting', {kind:'login'}), dest(100))).value, true)
+  app.state.stockVintedPhotoJobs[uid(1)].tabOpened = Date.now() - 3600000
+  app.restart()
+  const poll = (await app.send(status([1, 2]))).value
+  assert.equal(poll[uid(1)].state, 'running'); assert.equal(poll[uid(1)].attention, true)
+  assert.match(poll[uid(1)].text, /Connecte-toi/)
+  assert.deepEqual(app.opened, [100]); assert.deepEqual(app.reloaded, [])
+  assert.equal((await app.send(chat('claim'), dest(100, 'signed-in'))).value.id, uid(1))
+  assert.equal((await app.send(status([1]))).value[uid(1)].attention, undefined)
+  // The sign-in page of another site has no readable address.
+  const other = browser()
+  await other.send(run(1))
+  other.pages[100] = {url: undefined}
+  other.state.stockVintedPhotoJobs[uid(1)].tabOpened = Date.now() - 21000
+  other.restart()
+  assert.equal((await other.send(status([1]))).value[uid(1)].attention, true)
+})
+
+test('limite ChatGPT : la file se met en pause, la robe pourra repartir et rien ne reste « en cours »', async () => {
+  const app = browser(), id = uid(1), launch = run(1)
+  launch.request.prompt = 'Référence de suivi : DRESS-1.'
+  await app.send(launch); await app.send(run(2))
+  await app.send(chat('claim'), dest(100)); await app.send(chat('before-send'), dest(100))
+  app.pages[100] = {}
+  const {attemptId} = (await app.send(chat('photo-clicked', {generationActive:true}), dest(100))).value
+  await app.send(chat('photo-result', {id, attemptId, stage:'sent', path:'/c/one', matched:true}), dest(100))
+  app.look(101)
+  await app.send(chat('photo-result', {id, attemptId, stage:'failed', path:'/c/one', reason:'usage_limit'}), dest(100))
+  app.restart()
+  const poll = (await app.send(status([1, 2]))).value
+  assert.equal(poll[id].state, 'error'); assert.equal(poll[id].again, true)
+  assert.equal(app.local['photo-send:' + id], undefined)
+  assert.ok(app.closed.includes(100))
+  const opened = app.opened.length
+  await app.send(chat('progress', {state:'error', unsent:true, retry:true, text:'x'}), {...dest(101), documentId:'chat-101'})
+  await app.send(run(3))
+  assert.equal(app.opened.length, opened, 'aucun nouveau chat pendant la pause')
+  assert.match((await app.send(status([3]))).value[uid(3)].text, /Limite ChatGPT atteinte/)
+})
+
+test('l’écran est rendu à l’utilisateur dès que le message est parti', async () => {
+  const app = browser(), id = uid(1), launch = run(1)
+  launch.request.prompt = 'Référence de suivi : DRESS-1.'
+  app.look(source.tab.id)
+  await app.send(launch)
+  assert.equal(app.active(), 100)
+  await app.send(chat('claim'), dest(100)); await app.send(chat('before-send'), dest(100))
+  const {attemptId} = (await app.send(chat('photo-clicked', {generationActive:true}), dest(100))).value
+  assert.equal(app.active(), 100)
+  await app.send(chat('photo-result', {id, attemptId, stage:'sent', path:'/c/one', matched:true}), dest(100))
+  assert.equal(app.active(), source.tab.id)
+})
+
+test('un chat sans image depuis 5 minutes est montré une fois 20 secondes, puis l’écran est rendu', async () => {
+  const app = browser(), id = uid(1)
+  await app.send(run(1)); await app.send(chat('claim'), dest(100)); await app.send(chat('before-send'), dest(100))
+  await app.send(chat('photo-clicked', {generationActive:true}), dest(100))
+  app.look(source.tab.id)
+  const at = async change => {Object.assign(app.state.stockVintedPhotoJobs[id], change); app.restart(); await app.send(status([1]))}
+  await at({watchSince: Date.now() - 200000})
+  assert.equal(app.active(), source.tab.id)
+  await at({watchSince: Date.now() - 301000})
+  assert.equal(app.active(), 100)
+  await at({shown: Date.now() - 21000})
+  assert.equal(app.active(), source.tab.id)
+  await at({watchSince: Date.now() - 900000})
+  assert.equal(app.active(), source.tab.id, 'une seule fois')
+})
+
+test('les anciennes robes « à vérifier » jamais envoyées sont libérées, les autres restent protégées', async () => {
+  const app = browser()
+  await app.send(run(1)); await app.send(chat('claim'), dest(100)); app.close(100)
+  await app.send(run(2)); await app.send(chat('claim'), dest(101)); await app.send(chat('before-send'), dest(101)); app.close(101)
+  for (const n of [1, 2, 3]) app.local['photo-send:' + uid(n)] = {state:'check', at: Date.now()}
+  app.restartBrowser()
+  const poll = (await app.send(status([1, 2, 3]))).value
+  assert.equal(poll[uid(1)].state, 'ready')
+  assert.equal(poll[uid(2)].state, 'check')
+  assert.equal(poll[uid(3)].state, 'check', 'sans journal, rien ne prouve que rien n’est parti')
+})
+
+test('l’ordre de la file est gardé quand le stockage trie ses clés', async () => {
+  const app = browser()
+  for (const n of [3, 1, 2]) {await app.send(run(n)); await new Promise(resolve => setTimeout(resolve, 3))}
+  const jobs = app.state.stockVintedPhotoJobs
+  app.state.stockVintedPhotoJobs = Object.fromEntries(Object.keys(jobs).sort().map(k => [k, jobs[k]]))
+  app.restart()
+  await app.send(chat('claim'), dest(100))
+  app.close(100)
+  await app.send(status([1]))
+  assert.equal((await app.send(chat('claim'), dest(101))).value.id, uid(1))
 })
 
 test('diagnostic snapshots are isolated to the assigned chat, bounded and replayed until the specific revision is acknowledged', async () => {
@@ -304,18 +448,20 @@ test('le plafond inclut les générations en cours, même après un redémarrage
   assert.equal((await app.send(chat('claim'),dest(103))).value.id,uid(4))
 })
 
-test('un onglet ChatGPT sans zone de message libère sa place au bout de 5 minutes',async()=>{
+test('un onglet ChatGPT sans zone de message est ramené devant, rechargé, puis remplacé',async()=>{
   const app=browser()
   await app.send(run(1));await app.send(run(2))
-  assert.deepEqual(app.opened,[100])
-  app.state.stockVintedPhotoJobs[uid(1)].tabOpened=Date.now()-301000
-  app.restart()
-  const poll=await app.send(status([1,2]))
-  assert.equal(poll.value[uid(1)].state,'error')
-  assert.match(poll.value[uid(1)].text,/5 minutes/)
-  assert.equal(poll.value[uid(2)].state,'running')
-  assert.deepEqual(app.opened,[100,101])
-  // The sign-in finished later in the old tab cannot take a robe back.
+  const later=async ms=>{app.state.stockVintedPhotoJobs[uid(1)].tabOpened=Date.now()-ms;app.restart();return (await app.send(status([1,2]))).value}
+  app.look(source.tab.id)
+  await later(21000)
+  assert.equal(app.active(),100);assert.deepEqual(app.reloaded,[])
+  await later(61000)
+  assert.deepEqual(app.reloaded,[100])
+  await later(70000)
+  assert.deepEqual(app.reloaded,[100],'un seul rechargement')
+  const poll=await later(151000)
+  assert.equal(poll[uid(1)].state,'running');assert.match(poll[uid(1)].text,/2 sur 3/)
+  assert.deepEqual(app.closed,[100]);assert.deepEqual(app.opened,[100,101])
   assert.equal((await app.send(chat('claim'),dest(100))).value,null)
   assert.equal((await app.send(chat('claim'),dest(101))).value.id,uid(2))
 })
@@ -436,4 +582,12 @@ test('13/12/2026 : un chat suivi sans photos livrées depuis 45 minutes est arr�
   // Lue plus tard, la robe arrêtée reste en erreur : aucune reprise automatique ne reprend sa place.
   const later=(await app.send(status([1]))).value[uid(1)]
   assert.equal(later.state,'error');assert.equal(later.needsDepositRecovery,undefined)
+  // Relancée, elle repart vraiment : l’ancien reçu ne refuse plus l’envoi.
+  const held=app.state.stockVintedPhotoJobs
+  for(const n of [3,4,5])delete held[uid(n)]
+  app.restart()
+  assert.equal((await launch(1)).value.state,'running')
+  const tab=app.opened.at(-1)
+  assert.equal((await app.send(chat('claim'),dest(tab))).value.id,uid(1))
+  assert.equal((await app.send(chat('before-send'),dest(tab))).value,true)
 })
