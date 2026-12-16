@@ -50,6 +50,7 @@ test('jamais plus de deux photos de robe, jamais deux fois la même',()=>{
   const thumb='https://img.ltwebstatic.com/images/face.webp'
   assert.ok(samePhoto(gallery[0],thumb));assert.deepEqual(viewFiles({front:gallery[0],back:thumb}),[gallery[0]])
   assert.deepEqual(viewFiles(usualViews(gallery)),gallery.slice(0,2));assert.deepEqual(viewFiles(usualViews([])),[])
-  assert.equal(savedViews({front:gallery[0],back:null,by:'gemini',photos:3},gallery),null,'galerie agrandie : dos recherché à nouveau')
+  assert.equal(savedViews({front:gallery[0],back:null,by:'gemini',photos:3,version:2},gallery),null,'galerie agrandie : dos recherché à nouveau')
+  assert.equal(savedViews({front:gallery[0],back:gallery[2],by:'gemini',photos:4},gallery),null,'ancienne consigne : repérage refait');assert.equal(savedViews({front:gallery[0],back:gallery[2],by:'user'},gallery).back,gallery[2])
   assert.match(accountGenerationPrompt({front:'x'},2),/« 02-robe » est sa vue de face, « 03-robe » sa vue de dos/);assert.match(accountGenerationPrompt({front:'x'},1),/aucune photo de dos/)
 })

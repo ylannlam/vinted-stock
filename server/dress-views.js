@@ -1,7 +1,7 @@
 import {AppError,isId} from './dotb.js'
 import {sheinPhotoUrl} from '../src/lib/catalog.js'
 import {mergeGalleryPhotos} from '../tools/shein-collector/photos.mjs'
-import {savedViews,usualViews} from '../src/lib/dressViews.js'
+import {savedViews,usualViews,viewsVersion} from '../src/lib/dressViews.js'
 import {pickDressViews} from './listing-gemini-free.js'
 
 // Choix rangé par fiche SHEIN : une seule demande à Gemini par robe, pour tous les comptes.
@@ -38,7 +38,7 @@ export async function readDressViews(db,id,{peek=false,pick=pickDressViews,reque
   const found=small.length>1?await pick({photos:small}).catch(error=>{console.warn('dress_views_failed',{status:error.status||0});return null}):null
   // Gemini absent ou quota atteint : ordre habituel de SHEIN, non enregistré pour être revu la prochaine fois.
   if(!found)return usualViews(photos)
-  const views={front:photos[found.front-1],back:found.back?photos[found.back-1]:null,by:'gemini',photos:photos.length}
+  const views={front:photos[found.front-1],back:found.back?photos[found.back-1]:null,by:'gemini',photos:photos.length,version:viewsVersion}
   const now=await stored(db,product)
   // Choix fait à la main pendant la lecture : il passe avant.
   if(now?.by==='user'&&savedViews(now,photos))return savedViews(now,photos)

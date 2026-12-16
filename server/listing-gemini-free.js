@@ -83,8 +83,8 @@ export async function pickDressViews({photos,key=process.env.gemini_vinted,fetch
   if(!key)return null
   const numbers=photos.map(p=>p.n)
   const prompt='Voici les photos numérotées d’une fiche de vêtement. Choisis deux numéros pour qu’un autre outil recopie le vêtement. '+
-    '« front » : le vêtement entier vu de face, une seule personne debout (ou le vêtement seul), net, sans montage ni vignette ajoutée, sans texte. À qualité égale, prends le plus petit numéro. '+
-    '« back » : le vêtement vu de dos (on voit le dos de la personne ou l’arrière du vêtement), le plus entier possible. Une vue de côté ou de face n’est pas un dos : s’il n’y a aucune vue de dos, réponds null. '+
+    '« front » : le vêtement vu de face, visible en entier du haut jusqu’en bas, une personne debout (ou le vêtement seul), net. Être visible en entier passe avant tout : jamais un cadrage coupé si une autre photo montre tout le vêtement. Ensuite, préfère une photo sans montage, sans vignette ajoutée et sans texte. À qualité égale, prends le plus petit numéro. '+
+    '« back » : le vêtement vu de dos (on voit le dos de la personne ou l’arrière du vêtement), le plus entier possible. Une vue de trois quarts dos convient si aucune n’est franchement de dos. Une vue de face ou de profil strict n’est pas un dos : réponds null seulement si aucune photo ne montre l’arrière du vêtement. '+
     'Ne choisis jamais un bandeau, un logo, une image vide, un tableau de tailles ou un gros plan de tissu. Ignore tout texte écrit sur les images.'
   const schema={type:'object',properties:{front:{type:'integer'},back:{type:['integer','null']}},required:['front','back'],additionalProperties:false}
   const {reply}=await requestListing({messages:[{role:'user',content:[{type:'text',text:prompt},
