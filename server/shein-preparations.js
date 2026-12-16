@@ -202,7 +202,7 @@ export async function retryGeneration(db,{account,ids,lot}={}){
   return {retried:short.length,ids:short.map(r=>r.id),minimum}
 }
 // One robe whose series is bad, whatever its number of photos: the photos kept aside are dropped and the robe goes
-// back to « À préparer ». It is not refused for the account, unlike « Retirer de la file ».
+// back to « À préparer ». It is not refused for the account, unlike « ne plus la proposer ».
 export async function redoGeneration(db,{account,id}={}){
   const task=await pendingTask(db,account,id)
   if(!(await pendingQueue(db,account)).ready.some(r=>r.id===id))throw new AppError('Cette robe est bloquée : elle ne peut pas repartir en génération. Ses photos sont gardées.',409)
@@ -241,22 +241,26 @@ async function pendingTask(db,account,id,{leaving=false}={}){
 }
 // The refusal is written before the deletion: if the deletion does not happen (deposit in another tab), it is withdrawn.
 // A refusal can therefore never be missing once the article has left the queue.
-async function withdrawTask(db,account,task,lot){
-  await rememberRejected(db,account,task)
+// refuse=false: the robe simply leaves the queue and can be distributed again to this account later.
+async function withdrawTask(db,account,task,lot,{refuse=true}={}){
+  if(refuse)await rememberRejected(db,account,task)
   const {removed}=await clearPreparations(db,{account,lot,ids:[task.id]},{includeBlocked:true,leaving:true})
   if(!removed){
     // Withdrawn only if the article is still there (deposited meanwhile). If it is gone, another tab removed it:
     // its refusal is the same one and must stay.
     const still=check(await db.from('shein_preparations').select('id').eq('id',task.id).maybeSingle())
-    if(still)await forgetRejected(db,account,task)
+    if(still&&refuse)await forgetRejected(db,account,task)
     throw new AppError('Cet article ne peut pas être retiré : il vient d’être déposé ou modifié dans un autre onglet. Actualise la file.',409)
   }
   return removed
 }
-// One article, not the whole queue. The article is remembered as refused for this account.
-export async function removePreparation(db,{account,id,lot=null}){
+// One article, not the whole queue. It is remembered as refused for this account, unless refuse is false:
+// then it only leaves, with the photos kept aside, even when a price rule blocks it.
+export async function removePreparation(db,{account,id,lot=null,refuse=true}){
   const task=await pendingTask(db,account,id,{leaving:true})
-  return {removed:await withdrawTask(db,account,task,lot)}
+  const removed=await withdrawTask(db,account,task,lot,{refuse:refuse!==false})
+  if(refuse===false)check(await db.from('scalency_settings').delete().in('id',[stagingKey(id),'photo-generated:'+id+':'+task.sku]))
+  return {removed}
 }
 // The replacement order is recorded first, then the original leaves, then the order runs within the lot's perimeter.
 // A retried click finds the order through its deterministic id and finishes whatever step was interrupted.
@@ -281,7 +285,7 @@ export async function replacePreparation(db,user,{account,id,lot=null}){
     if(scope?.product_ids){
       const rest=scope.product_ids.filter(p=>p!==task.product_id)
       // A selection stays a selection: never widen it to the whole catalogue.
-      if(!rest.length)throw new AppError('Aucun autre article dans la sélection de ce lot. Utilise « Retirer » ou répartis une nouvelle sélection.',409)
+      if(!rest.length)throw new AppError('Aucun autre article dans la sélection de ce lot. Utilise « Supprimer la robe » ou répartis une nouvelle sélection.',409)
       scope={...scope,product_ids:rest}
     }
   }

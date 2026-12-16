@@ -73,16 +73,17 @@ function AccountResources({id}){
 }
 // One wrong article: remove it, replace it or move it, without touching the rest of the queue.
 function TaskActions({row,actions,disabled,hasPhotos=false}){
-  const [to,setTo]=useState(''),[size,setSize]=useState(''),[running,setRunning]=useState(''),[message,setMessage]=useState('')
+  const [to,setTo]=useState(''),[size,setSize]=useState(''),[running,setRunning]=useState(''),[message,setMessage]=useState(''),[ask,setAsk]=useState('')
   const others=actions.accounts.filter(a=>a.remote_id!==row.account)
   async function run(kind,fn){
     if(running)return
     setRunning(kind);setMessage('')
     try{await fn()}catch(e){setMessage(e.message)}finally{setRunning('')}
   }
+  function confirm(kind,fn){setAsk('');return run(kind,fn)}
   return <div className="sh-task-actions" style={{display:'flex',flexWrap:'wrap',gap:'.4rem .8rem',alignItems:'center',fontSize:'.82rem',margin:'.4rem 0 .6rem'}}>
-    <button type="button" className="sh-secondary" disabled={disabled||!!running} onClick={()=>{if(window.confirm('Retirer cet article de la file ? Il ne sera plus proposé à ce compte.'))run('remove',()=>actions.remove(row))}}>{running==='remove'?'Retrait…':'Retirer de la file'}</button>
-    {row.problem==='staged'&&!row.blocked&&<button type="button" className="sh-secondary" disabled={disabled||!!running} onClick={()=>{if(window.confirm('Supprimer les photos de cette robe et la générer à nouveau ?\n\nLes photos actuelles sont perdues. La robe repasse dans « À préparer » sur le même compte.'))run('redo',()=>actions.redo(row))}}>{running==='redo'?'Remise en file…':'Supprimer les photos et refaire'}</button>}
+    <button type="button" className="sh-secondary" disabled={disabled||!!running} aria-expanded={ask==='remove'} onClick={()=>setAsk(ask==='remove'?'':'remove')}>{running==='remove'?'Retrait…':'Supprimer la robe'}</button>
+    {row.problem==='staged'&&!row.blocked&&<button type="button" className="sh-secondary" disabled={disabled||!!running} aria-expanded={ask==='redo'} onClick={()=>setAsk(ask==='redo'?'':'redo')}>{running==='redo'?'Remise en file…':'Supprimer les photos et refaire'}</button>}
     {actions.canAllocate&&<button type="button" className="sh-secondary" disabled={disabled||!!running||hasPhotos} title={hasPhotos?'Cette fiche a déjà des photos : retire-les avant de la remplacer.':undefined} onClick={()=>run('replace',()=>actions.replace(row))}>{running==='replace'?'Remplacement…':'Remplacer par un autre article'}</button>}
     {actions.canAllocate&&others.length>0&&<details><summary style={{cursor:'pointer'}}>Déplacer vers un autre compte</summary>
       <div style={{display:'flex',flexWrap:'wrap',gap:'.4rem',alignItems:'end',marginTop:'.35rem'}}>
@@ -90,6 +91,13 @@ function TaskActions({row,actions,disabled,hasPhotos=false}){
         <label>Taille <input value={size} maxLength={80} placeholder="Taille du compte" onChange={e=>setSize(e.target.value)} style={{maxWidth:'8rem'}}/></label>
         <button type="button" className="sh-secondary" disabled={disabled||!!running||!to||hasPhotos} onClick={()=>run('move',()=>actions.move(row,to,size.trim()||null))}>{running==='move'?'Déplacement…':'Déplacer'}</button></div>
       <small>{hasPhotos?'Cette fiche a déjà des photos : retire-les d’abord, ou retire l’article de la file puis répartis-le sur l’autre compte.':'Seul un article sans photo peut être déplacé. Sans taille saisie, la taille enregistrée du compte est utilisée.'}</small></details>}
+    {/* Asked on the page: the browser can silence its own confirm windows, and the click would then do nothing. */}
+    {ask&&!running&&<div className="sh-notice" role="group" aria-label="Confirmation" style={{flexBasis:'100%',display:'flex',flexWrap:'wrap',gap:'.5rem .8rem',alignItems:'center'}}>
+      <span>{ask==='redo'?'Les photos actuelles sont perdues et la robe repasse dans « À préparer ».':'La robe quitte la file de ce compte'+(hasPhotos?' avec ses photos':'')+'.'}</span>
+      {ask==='redo'?<button type="button" className="sh-secondary" disabled={disabled} onClick={()=>confirm('redo',()=>actions.redo(row))}>Oui, refaire</button>:<>
+        <button type="button" className="sh-secondary" disabled={disabled} onClick={()=>confirm('remove',()=>actions.remove(row,false))}>Oui, supprimer</button>
+        <button type="button" className="sh-secondary" disabled={disabled} onClick={()=>confirm('remove',()=>actions.remove(row))}>Supprimer et ne plus la proposer à ce compte</button></>}
+      <button type="button" style={{textDecoration:'underline'}} onClick={()=>setAsk('')}>Annuler</button></div>}
     {message&&<small role="alert">{message}</small>}
   </div>
 }
@@ -103,7 +111,7 @@ function ExcludedActions({item,actions,disabled}){
     try{await fn(row)}catch(e){setMessage(e.message)}finally{setRunning(false)}
   }
   return <span style={{display:'inline-flex',gap:'.5rem',alignItems:'center'}}>
-    <button type="button" style={{textDecoration:'underline'}} disabled={disabled||running} onClick={()=>run(actions.remove)}>Retirer</button>
+    <button type="button" style={{textDecoration:'underline'}} disabled={disabled||running} onClick={()=>run(r=>actions.remove(r))}>Retirer</button>
     {actions.canAllocate&&<button type="button" style={{textDecoration:'underline'}} disabled={disabled||running} onClick={()=>run(actions.replace)}>Remplacer</button>}
     {message&&<small role="alert">{message}</small>}</span>
 }
@@ -330,7 +338,10 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   }
   const releaseNote='L’extension photo n’a pas confirmé la remise à zéro : fais-le depuis le navigateur du PC qui génère les photos.'
   const taskActions=loaded&&{canAllocate:!!list.can_allocate,accounts:(list.groups||[]).filter(a=>!a.unavailable),
-    remove:async r=>{await post('remove-preparation',{account:active,id:r.id,lot:order||null});afterChange(r,(r.sku||'L’article')+' retiré de la file de '+login+'. Il ne lui sera plus proposé.')},
+    remove:async(r,refuse=true)=>{
+      await post('remove-preparation',{account:active,id:r.id,lot:order||null,refuse})
+      afterChange(r,(r.sku||'L’article')+(refuse?' retiré de la file de '+login+'. Il ne lui sera plus proposé.':' supprimé de la file de '+login+'.'))
+    },
     redo:async r=>{
       await post('redo-generation',{account:active,id:r.id})
       const missed=await releaseRobes([r.id])

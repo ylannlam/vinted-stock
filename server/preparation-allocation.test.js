@@ -234,6 +234,14 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.ok(settings.has('preparation-photos:'+other),'les autres robes gardent leurs photos')
  assert.ok(!settings.has('allocation-rejected:'+account+':'+freshTask.product_id))
  assert.deepEqual((await preparationList(db,account)).pendingIds,[fresh])
+ // Suppression simple : la robe part avec ses photos, même bloquée, et pourra être proposée à nouveau.
+ const plain=makeProduct(102).id
+ tasks.set(plain,{...freshTask,id:plain,size_label:'taille introuvable'})
+ settings.set('preparation-photos:'+plain,{id:'preparation-photos:'+plain,value:{photos:['a.jpg']}})
+ assert.ok(!(await preparationList(db,account)).pendingIds.includes(plain),'la robe est bloquée')
+ assert.deepEqual(await removePreparation(db,{account,id:plain,refuse:false}),{removed:1})
+ assert.ok(!tasks.has(plain)&&!settings.has('preparation-photos:'+plain))
+ assert.ok(!settings.has('allocation-rejected:'+account+':'+freshTask.product_id))
  assert.deepEqual(await removePreparation(db,{account,id:fresh}),{removed:1})
  assert.ok(!tasks.has(fresh));assert.equal(settings.get('allocation-rejected:'+account+':'+freshTask.product_id).value.sku,freshTask.sku)
  await assert.rejects(removePreparation(db,{account,id:fresh}),/plus à préparer/)
