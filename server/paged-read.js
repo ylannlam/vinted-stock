@@ -1,0 +1,24 @@
+// Every request to the base crosses a tunnel (~0.1 s). A long list read page after page adds up to seconds, so once
+// the first page is full the next ones leave together. Pages keep the size every installation answers in full:
+// a larger one could be cut short by the server's own limit and silently lose the end of the list.
+const waves=[1,3,6]
+export async function readAll(query,size=250){
+  const rows=[]
+  for(let offset=0,wave=0;;wave++){
+    const starts=Array.from({length:waves[Math.min(wave,waves.length-1)]},(_,i)=>offset+i*size)
+    const pages=await Promise.all(starts.map(start=>query().range(start,start+size-1)))
+    for(const [i,page] of pages.entries()){
+      if(starts[i]&&page.error?.code==='PGRST103')return rows
+      if(page.error)throw page.error
+      rows.push(...page.data)
+      if(page.data.length<size)return rows
+    }
+    offset+=starts.length*size
+  }
+}
+// Long id lists are cut to fit the address of the request; the parts leave together and come back in order.
+export function readParts(ids,read,size=75){
+  const parts=[]
+  for(let i=0;i<ids.length;i+=size)parts.push(ids.slice(i,i+size))
+  return Promise.all(parts.map(read))
+}

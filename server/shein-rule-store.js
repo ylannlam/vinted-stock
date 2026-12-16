@@ -1,5 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {AppError} from './dotb.js'
+import {readAll} from './paged-read.js'
 import {CATEGORIES} from '../src/lib/library.js'
 import {norm,ruleDefaults,priceWindows} from '../src/lib/sheinRules.js'
 import {parisDay,validDay} from '../src/lib/publications.js'
@@ -8,15 +9,7 @@ export const checked=r=>{if(r.error)throw r.error;return r.data}
 export const digest=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 const table='scalency_settings',policyId='shein-distribution-rules-v1',excludePrefix='shein-exclusion:'
 
-export async function allRows(make){
-  const rows=[]
-  for(let n=0;;n+=250){
-    const r=await make().range(n,n+249)
-    if(n&&r.error?.code==='PGRST103')return rows
-    const page=checked(r);rows.push(...page)
-    if(page.length<250)return rows
-  }
-}
+export const allRows=make=>readAll(make)
 function number(value,min,max,integer=false){
   if(value==null||value==='')return null
   const n=Number(String(value).replace(',','.'))

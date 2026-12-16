@@ -1,7 +1,8 @@
 import {addGenerationStatus} from './photo-extension-diagnostics.js'
-import {preparationTerms,priceEligibleTasks} from './catalog-allocation-filters.js'
+import {preparationTerms,priceEligibleTasks,readLimits} from './catalog-allocation-filters.js'
 import {activePreparationRows,pages,replacementId,rememberReplacedPreparations,replaceablePreparations} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
+import {readParts} from './paged-read.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {prepareQuickDraft} from './scalency-quick.js'
 import {reviewMetadata} from './scalency-batch.js'
@@ -19,12 +20,14 @@ import {allocationCatalog} from './catalog-allocation-filters.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
 export async function pendingQueue(db,account){
+  // Read alongside the queue, not after it. Its failure is reported where it is awaited.
+  const limits=readLimits(db);limits.catch(()=>{})
   const rows=await pages(()=>{
     const q=db.from('shein_preparations').select('id,account,product_id,sku,size_label,created_at').is('submitted_at',null).order('created_at').order('id')
     return account?q.eq('account',account):q
   })
   const active=await activePreparationRows(db,rows)
-  const {ready,blocked}=await priceEligibleTasks(db,active)
+  const {ready,blocked}=await priceEligibleTasks(db,active,limits)
   const counts=new Map(),paused=new Map()
   for(const row of ready)counts.set(row.account,(counts.get(row.account)||0)+1)
   for(const row of blocked)paused.set(row.account,(paused.get(row.account)||0)+1)
@@ -54,17 +57,15 @@ const getTask=async(db,id)=>{
 // Robes that need a person: photos kept aside on the fiche (count differs, no price, rule), or a listing whose
 // automatic writing failed. They leave "À préparer" so the generation chain never stops on them.
 async function stagedAmong(db,rows,staged=new Set()){
-  for(let i=0;i<rows.length;i+=75){
-    const keys=rows.slice(i,i+75).map(r=>stagingKey(r.id))
-    for(const row of check(await db.from('scalency_settings').select('id').in('id',keys)))staged.add(row.id.slice(stagingKey('').length))
-  }
+  const found=await readParts(rows.map(r=>stagingKey(r.id)),async keys=>check(await db.from('scalency_settings').select('id').in('id',keys)))
+  for(const row of found.flat())staged.add(row.id.slice(stagingKey('').length))
   return staged
 }
 export async function needsFixing(db,ready){
-  const staged=await stagedAmong(db,ready)
   // A writing still "running" after its 210 s was cut short: it is to be resumed like a failed one (same rule as the fiche).
-  const failed=check(await db.from('listing_drafts').select('id,account:fields->>account_id,missing:payload->batch->missing,status:payload->batch->>status,started:payload->batch->>started')
-    .eq('state','draft').in('payload->batch->>status',['error','running']).limit(500)).filter(d=>writingFailed(d.status,d.started))
+  const [staged,drafts]=await Promise.all([stagedAmong(db,ready),db.from('listing_drafts').select('id,account:fields->>account_id,missing:payload->batch->missing,status:payload->batch->>status,started:payload->batch->>started')
+    .eq('state','draft').in('payload->batch->>status',['error','running']).limit(500)])
+  const failed=check(drafts).filter(d=>writingFailed(d.status,d.started))
   const ids=failed.length?new Set(check(await db.from('shein_preparations').select('id').in('id',failed.map(d=>d.id))).map(r=>r.id)):new Set()
   const listings=failed.filter(d=>ids.has(d.id))
   const fix=new Map()
@@ -72,11 +73,18 @@ export async function needsFixing(db,ready){
   for(const row of listings)fix.set(row.account,(fix.get(row.account)||0)+1)
   return {staged,listings,fix}
 }
+// The fiche and its "images generated" mark are read together, then joined in the order of the queue.
+function withGeneration(ids,details,generated){
+  const byId=new Map(details.map(r=>[r.id,r])),marks=new Map(generated.map(r=>[r.id,r.images_generated]))
+  return ids.filter(id=>byId.has(id)).map(id=>({...byId.get(id),images_generated:!!marks.get(id)}))
+}
 export async function preparationList(db,account,page=0,stage='pending',editorId=null,orderId=null){
   if(!Number.isSafeInteger(page)||page<0||page>10000)throw new AppError('Page invalide.')
   if(!['pending','submitted','fix'].includes(stage))throw new AppError('Étape de préparation invalide.')
   const [health,queue]=await Promise.all([readAccountHealth(db),pendingQueue(db)])
-  const flagged=await needsFixing(db,queue.ready)
+  const pausedOf=id=>stagedAmong(db,queue.blocked.filter(r=>r.account===id))
+  // The account asked for is almost always the one shown: its blocked robes are looked up at the same time.
+  const [flagged,expected]=await Promise.all([needsFixing(db,queue.ready),account?pausedOf(account):null])
   const accounts=health.accounts.filter(a=>a.linked&&!a.block).map(a=>({remote_id:a.id,login:a.login}))
   const waitingCount=id=>queue.ready.filter(r=>r.account===id&&!flagged.staged.has(r.id)).length
   // Articles still waiting on an account that became banned or restricted: listed last, to be moved elsewhere.
@@ -92,10 +100,10 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
   // Photos kept aside are looked up on this account's blocked robes too: a dress that passed the ceiling during the
   // generation keeps its photos, and must show up in "À corriger" instead of hiding among the discarded articles.
   // Only the open account: one small read, whatever the number of robes blocked elsewhere.
-  const before=flagged.staged.size
-  await stagedAmong(db,queue.blocked.filter(r=>r.account===selected),flagged.staged)
+  const pausedStaged=selected===account?expected:await pausedOf(selected)
+  for(const id of pausedStaged)flagged.staged.add(id)
   const own=groups.find(g=>g.remote_id===selected)
-  if(own)own.fix+=flagged.staged.size-before
+  if(own)own.fix+=pausedStaged.size
   const lot=orderId&&selected===account?await allocationDetail(db,selected,orderId):null
   const ids=lot?.ids
   const waitingLots=[]
@@ -110,9 +118,9 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     pending.sort((a,b)=>positions.get(a.id)-positions.get(b.id))
   }
   const submitted=stage==='submitted',history=()=>db.from('shein_preparations').select(queueColumns,{count:'exact'}).eq('account',selected).not('submitted_at','is',null)
-  let historyRows=[],historyCount=0
+  let historyRows=[],historyCount=0,counting=null
   if(ids){
-    for(let i=0;i<ids.length;i+=75)historyRows.push(...check(await history().in('id',ids.slice(i,i+75))))
+    historyRows=(await readParts(ids,async part=>check(await history().in('id',part)))).flat()
     historyCount=historyRows.length
     historyRows.sort((a,b)=>String(b.submitted_at).localeCompare(String(a.submitted_at))||a.id.localeCompare(b.id))
     historyRows=historyRows.slice(page*24,page*24+24)
@@ -120,8 +128,9 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     const result=await history().order('submitted_at',{ascending:false}).order('id').range(page*24,page*24+23)
     historyRows=check(result);historyCount=result.count
   }else{
-    const result=await db.from('shein_preparations').select('id',{head:true,count:'exact'}).eq('account',selected).not('submitted_at','is',null)
-    check(result);historyCount=result.count
+    // Sent now, awaited once the page of robes has left too.
+    counting=db.from('shein_preparations').select('id',{head:true,count:'exact'}).eq('account',selected).not('submitted_at','is',null).then(result=>{check(result);return result.count})
+    counting.catch(()=>{})
   }
   const fixing=stage==='fix'
   const total=submitted?historyCount:fixing?toFix.length:pending.length
@@ -135,11 +144,13 @@ export async function preparationList(db,account,page=0,stage='pending',editorId
     const byId=new Map(details.map(r=>[r.id,r]))
     rows=pageRows.filter(r=>byId.has(r.id)).map(r=>({...byId.get(r.id),problem:r.problem,...(r.missing?{missing:r.missing}:{}),...(r.blocked?{blocked:r.blocked}:{})}))
   }else if(!submitted){
-    const pageIds=pending.slice(page*24,page*24+24).map(t=>t.id)
-    const details=pageIds.length?check(await db.from('shein_preparations').select(queueColumns).eq('account',selected).is('submitted_at',null).in('id',pageIds)):[]
-    const byId=new Map(details.map(r=>[r.id,r]))
-    rows=await addGenerationStatus(db,pageIds.map(id=>byId.get(id)).filter(Boolean))
+    const shown=pending.slice(page*24,page*24+24),pageIds=shown.map(t=>t.id)
+    const [details,generated]=await Promise.all([
+      pageIds.length?db.from('shein_preparations').select(queueColumns).eq('account',selected).is('submitted_at',null).in('id',pageIds).then(check):[],
+      addGenerationStatus(db,shown)])
+    rows=withGeneration(pageIds,details,generated)
   }
+  if(counting)historyCount=await counting
   if((submitted||fixing)&&rows.some(r=>r.submitted_at)){
     const drafts=check(await db.from('listing_drafts').select('id,owner_id,state,batch_status:payload->batch->>status,batch_started:payload->batch->>started').in('id',rows.filter(r=>r.submitted_at).map(r=>r.id)))
     const byId=new Map(drafts.map(d=>[d.id,d]))
@@ -159,14 +170,13 @@ export async function preparationAll(db,limit=150){
   const flagged=await needsFixing(db,queue.ready)
   const accounts=health.accounts.filter(a=>a.linked&&!a.block).sort((a,b)=>String(a.login||a.id).localeCompare(String(b.login||b.id),'fr'))
   const pending=accounts.flatMap(a=>queue.ready.filter(r=>r.account===a.id&&!flagged.staged.has(r.id)))
-  const ids=pending.slice(0,limit).map(r=>r.id),rows=[]
-  for(let i=0;i<ids.length;i+=50){
-    const part=ids.slice(i,i+50)
-    const details=check(await db.from('shein_preparations').select(queueColumns).is('submitted_at',null).in('id',part))
-    const byId=new Map(details.map(r=>[r.id,r]))
-    rows.push(...await addGenerationStatus(db,part.map(id=>byId.get(id)).filter(Boolean)))
-  }
-  return {rows,total:pending.length}
+  const rows=await readParts(pending.slice(0,limit),async part=>{
+    const ids=part.map(r=>r.id)
+    const [details,generated]=await Promise.all([
+      db.from('shein_preparations').select(queueColumns).is('submitted_at',null).in('id',ids).then(check),addGenerationStatus(db,part)])
+    return withGeneration(ids,details,generated)
+  },50)
+  return {rows:rows.flat(),total:pending.length}
 }
 // A series kept aside for the same robe (same SKU, size, account) with fewer photos than the account asks.
 export function shortSeries(rows,staged,minimum){
@@ -372,22 +382,24 @@ async function stagedPhotos(db,task){
 }
 export async function taskDetails(db,id,includeResources=true,includeStaged=false){
   const t=await getTask(db,id)
-  const [item,meta,settings,photo,draft]=await Promise.all([
+  const pending=!t.submitted_at
+  const [item,meta,settings,photo,draft,active,terms,staged]=await Promise.all([
     taskProduct(db,t),
     db.from('catalog_product_meta').select('sale_price,category').eq('product_id',t.product_id).maybeSingle(),
     db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle(),
-    includeResources?photoResources(db,t.account).catch(()=>null):null,t.submitted_at?draftByTask(db,t):null
+    includeResources?photoResources(db,t.account).catch(()=>null):null,t.submitted_at?draftByTask(db,t):null,
+    pending?activePreparationRows(db,[t]).then(rows=>rows.length>0):true,pending?preparationTerms(db,t):{},
+    includeStaged&&pending?stagedPhotos(db,t):null
   ])
   const p={...reconcileCatalogMeasures(item),category:item.category??null,...check(meta)}
   const pricing=check(settings)?.pricing
-  const active=t.submitted_at||!!(await activePreparationRows(db,[t])).length
-  const assessment=t.submitted_at?{}:active?await preparationTerms(db,t):{reason:'replaced',detail:'Une autre robe a été attribuée à cette place.'}
+  const assessment=active?terms:{reason:'replaced',detail:'Une autre robe a été attribuée à cette place.'}
   // Without a SHEIN price for this size, the recorded purchase price goes through the same grid (coefficient).
   const suggested=salePriceOf(p,pricing,t.size_label)?.price??gridPrice(assessment.cost,pricing)??null
   const measured=measurementAssessment(p,t.size_label)
   return {rule_reason:assessment.reason||null,rule_warning:assessment.reason?assessment.detail:null,
     recorded_purchase_price:assessment.cost??null,account:t.account,sku:t.sku,size:t.size_label,draft:t.submitted_at?{...receipt(draft),...(includeStaged?{previews:await photoPreviews(db,draft?.photos)}:{})}:null,price:suggested,
-    product:p,...(includeStaged&&!t.submitted_at?{stagedPhotos:await stagedPhotos(db,t)}:{}),measures:measured.measures,measure_conflicts:measured.conflicts,...(photo||{})}
+    product:p,...(staged?{stagedPhotos:staged}:{}),measures:measured.measures,measure_conflicts:measured.conflicts,...(photo||{})}
 }
 // Older installations reject otherwise valid submissions just because their SHEIN observation has aged.
 async function savePreparedDraft(db,task,photos,price){

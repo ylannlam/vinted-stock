@@ -114,9 +114,10 @@ async function handler(req, res) {
       }
       const offset=Number(req.query?.offset || 0)
       if (!Number.isSafeInteger(offset) || offset<0 || offset>1000000) throw new AppError('Page invalide.')
-      const ids=await manualProductIds(db)
-      const [rows,removals,settings,tracking]=await Promise.all([
-        manualCatalogRows(db,ids.slice(offset,offset+250)),removalPage(db,offset),
+      // The fiches need the list of ids; nothing else has to wait for it.
+      const listed=manualProductIds(db)
+      const [ids,rows,removals,settings,tracking]=await Promise.all([
+        listed,listed.then(found=>manualCatalogRows(db,found.slice(offset,offset+250))),removalPage(db,offset),
         offset?{data:null}:db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle(),
         offset?null:readTrackingPeriod(db),
       ])

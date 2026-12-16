@@ -1,3 +1,5 @@
+import {readAll} from './paged-read.js'
+
 // Membership is explicit. Collector observations, sales and historical library
 // rows do not create an entry, even when they arrive after the catalog reset.
 const prefix='supplier-catalog-entry:'
@@ -34,16 +36,7 @@ export async function registerCatalogRefs(db,refs){
   })),{onConflict:'id',ignoreDuplicates:true}))
 }
 
-async function all(query){
-  const rows=[]
-  for(let offset=0;;offset+=250){
-    const r=await query().range(offset,offset+249)
-    if(offset&&r.error?.code==='PGRST103')return rows
-    const page=check(r)
-    rows.push(...page)
-    if(page.length<250)return rows
-  }
-}
+const all=query=>readAll(query)
 
 async function matching(db,table,columns,column,values,order,bySku=false){
   const keys=unique(bySku?values.map(normalize):values)

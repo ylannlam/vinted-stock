@@ -2,6 +2,7 @@ import {attachPerformance} from './allocation-performance.js'
 import {AppError} from './dotb.js'
 import {manualProductIds} from './manual-catalog.js'
 import {pages} from './preparation-eligibility.js'
+import {readParts} from './paged-read.js'
 import {productCategory,variantForSize} from '../src/lib/library.js'
 import {norm,dressPurchaseLimit,moneyCents,priceWindows} from '../src/lib/sheinRules.js'
 import {parisDay} from '../src/lib/publications.js'
@@ -106,10 +107,12 @@ export async function allocationCatalog(db,scope=null){
 }
 
 export async function allocationProducts(db,ids,filters){
-  const products=[]
-  for(let offset=0;offset<ids.length;offset+=75){
-    const batch=ids.slice(offset,offset+75)
-    const rows=check(await db.from('scalency_product_library').select('id,supplier_id,supplier_sku,color,title,category,price,currency,price_scope,observed_at,sizes,created_at,sold,collection_status,collection_message,photo_url').in('id',batch))
+  const limited=filters.maxRise!==null||filters.maxPrice!==null
+  const products=await readParts(ids,async batch=>{
+    // The price history only counts for dresses, but it leaves with the fiches: waiting for them doubled the delay.
+    const [found,history]=await Promise.all([db.from('scalency_product_library').select('id,supplier_id,supplier_sku,color,title,category,price,currency,price_scope,observed_at,sizes,created_at,sold,collection_status,collection_message,photo_url').in('id',batch),
+      limited?pages(()=>db.from('catalog_observations').select('id,product_id,price_scope,size,color,price,observed_at').in('product_id',batch).eq('currency','EUR').gt('price',0).order('observed_at').order('created_at').order('id')):[]])
+    const rows=check(found)
     const missing=rows.filter(p=>!p.supplier_sku).map(p=>p.id)
     const aliases=missing.length?await pages(()=>db.from('scalency_product_keys').select('product_id,sku').in('product_id',missing).order('product_id').order('sku')):[]
     const byId=new Map(rows.map(p=>[p.id,p]))
@@ -117,12 +120,11 @@ export async function allocationProducts(db,ids,filters){
       const sku=[...new Set(aliases.filter(a=>a.product_id===p.id).map(a=>a.sku).filter(Boolean))]
       if(!p.supplier_sku&&sku.length===1)p.supplier_sku=sku[0]
     }
-    const dresses=rows.filter(p=>productCategory(p)==='robe').map(p=>p.id)
-    if(dresses.length&&(filters.maxRise!==null||filters.maxPrice!==null)){
-      const history=await pages(()=>db.from('catalog_observations').select('id,product_id,price_scope,size,color,price,observed_at').in('product_id',dresses).eq('currency','EUR').gt('price',0).order('observed_at').order('created_at').order('id'))
+    const dresses=new Set(rows.filter(p=>productCategory(p)==='robe').map(p=>p.id))
+    if(dresses.size&&limited){
       for(const obs of history){
         const p=byId.get(obs.product_id),amount=cents(obs.price)
-        if(!p||!amount)continue
+        if(!p||!amount||!dresses.has(p.id))continue
         if(obs.color&&p.color&&obs.color.trim().toLowerCase()!==p.color.trim().toLowerCase())continue
         if(obs.price_scope==='variant'){
           const row=variantForSize(p,obs.size)
@@ -134,16 +136,17 @@ export async function allocationProducts(db,ids,filters){
         }
       }
     }
-    products.push(...rows)
-  }
-  return products
+    return rows
+  })
+  return products.flat()
 }
 
 // Apply the same saved limits to outstanding work, including tasks assigned before a settings change.
 // The queue counter, the task sheet and the allocation share one verdict: a task blocked here is neither counted nor offered.
-export async function priceEligibleTasks(db,rows){
+export const readLimits=db=>Promise.all([readAllocationFilters(db),readRules(db)])
+export async function priceEligibleTasks(db,rows,limits=null){
   if(!rows.length)return {ready:[],blocked:[]}
-  const [filters,policy]=await Promise.all([readAllocationFilters(db),readRules(db)])
+  const [filters,policy]=await(limits||readLimits(db))
   const products=await allocationProducts(db,[...new Set(rows.map(r=>r.product_id).filter(Boolean))],filters)
   const byId=new Map(products.map(p=>[p.id,p]))
   const ready=[],blocked=[]

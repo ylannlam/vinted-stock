@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {readAll,readParts} from './paged-read.js'
 import {manualProductIds} from './manual-catalog.js'
 import {salePriceOf} from '../src/lib/library.js'
 import {checkVariant,norm,priceWindows} from '../src/lib/sheinRules.js'
@@ -6,25 +7,14 @@ import {readRules} from './shein-rule-store.js'
 import {variantObservations,attachObservations} from './shein-quotes.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
-export async function pages(query){
-  const result=[]
-  for(let offset=0;;offset+=250){
-    const page=await query().range(offset,offset+249)
-    if(offset&&page.error?.code==='PGRST103')return result
-    const rows=check(page)
-    result.push(...rows)
-    if(rows.length<250)return result
-  }
-}
+export const pages=query=>readAll(query)
 
 
 export async function catalogCandidates(db,requested=null){
   if(requested&&!requested.size)return []
   const [manualIds,policy,pricing]=await Promise.all([manualProductIds(db),readRules(db),db.from('catalog_settings').select('pricing').eq('id',true).maybeSingle().then(check)])
   const ids=requested?manualIds.filter(id=>requested.has(id)):manualIds
-  const products=[]
-  for(let i=0;i<ids.length;i+=75){
-    const batch=ids.slice(i,i+75)
+  const products=await readParts(ids,async batch=>{
     const [rows,uses,observations]=await Promise.all([
       db.from('scalency_product_library').select('id,supplier_id,supplier_url,supplier_sku,color,price_scope,title,category,sale_price,sold,sizes,collection_status,collection_message,last_checked_at,created_at').in('id',batch).then(check),
       requested?[]:pages(()=>db.from('shein_preparations').select('product_id').in('product_id',batch).order('id')),
@@ -37,9 +27,9 @@ export async function catalogCandidates(db,requested=null){
       const keys=await pages(()=>db.from('scalency_product_keys').select('product_id,sku').in('product_id',missing).order('sku'))
       for(const row of keys){const values=aliases.get(row.product_id)||[];values.push(row.sku);aliases.set(row.product_id,values)}
     }
-    products.push(...rows.map(p=>({...attachObservations(p,observations),policy,pricing:pricing?.pricing,supplier_sku:p.supplier_sku||(aliases.get(p.id)?.length===1?aliases.get(p.id)[0]:null),uses:counts.get(p.id)||0})))
-  }
-  return products
+    return rows.map(p=>({...attachObservations(p,observations),policy,pricing:pricing?.pricing,supplier_sku:p.supplier_sku||(aliases.get(p.id)?.length===1?aliases.get(p.id)[0]:null),uses:counts.get(p.id)||0}))
+  })
+  return products.flat()
 }
 
 
@@ -66,12 +56,8 @@ export function allocationSlot(key,index){
 
 export const replacementId=id=>allocationSlot('shein-preparation-replacement:'+id,0)
 async function matchingIds(db,table,column,ids){
-  const matches=new Set()
-  for(let i=0;i<ids.length;i+=75){
-    const part=ids.slice(i,i+75)
-    for(const row of await pages(()=>db.from(table).select(column).in(column,part).order(column)))matches.add(row[column])
-  }
-  return matches
+  const found=await readParts(ids,part=>pages(()=>db.from(table).select(column).in(column,part).order(column)))
+  return new Set(found.flat().map(row=>row[column]))
 }
 const replacedKey=id=>'shein-replaced:'+id
 export async function rememberReplacedPreparations(db,rows){
