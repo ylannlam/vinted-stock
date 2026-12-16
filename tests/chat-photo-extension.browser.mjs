@@ -54,7 +54,10 @@ async function assertPrivate(page,site,n,value){
 }
 
 async function siteBundle(modern=false,nine=false,total,deposit=false,withStorage=false){
-  const views=nine?['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet']:modern?['face','dos','profil','tissu','fermeture']:['face','dos']
+  const views=nine?['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet']:modern?['face','dos','profil','tissu','fermeture']:['face','profil','dos','tissu','fermeture']
+  // modern et nine : la robustesse de l’extension aux gros envois reste testée, avec toute la galerie.
+  // Sinon, cas réel : la galerie compte cinq photos, le dos est en troisième, et seules la face et le dos partent.
+  const everything=modern||nine
   const {outputFiles}=await build({
     stdin:{resolveDir:root,loader:'jsx',contents:`
       import React from 'react'
@@ -79,10 +82,15 @@ async function siteBundle(modern=false,nine=false,total,deposit=false,withStorag
         if(e.source!==window || e.origin!==location.origin || e.data?.from!=='site' || e.data?.request?.action!=='run')return
         sessionStorage.setItem('test-transfer:'+e.data.request.id,e.data.request.token)
       })
-      createRoot(document.querySelector('main')).render(<PhotoRobot rows={rows} getTask={getTask} getResources={getResources}/>)
+      createRoot(document.querySelector('main')).render(<PhotoRobot rows={rows} getTask={getTask} getResources={getResources}
+        getViews={${everything}?undefined:async id=>{const n=Number(id.slice(-12)),photo=view=>'https://img.ltwebstatic.com/'+n+'-'+view+'.png';return {front:photo('face'),back:photo('dos'),by:'gemini'}}}/>)
     `},
     bundle:true,write:false,jsx:'automatic',define:{'import.meta.env':'{}'},
     plugins:[{name:'fixture-api',setup(b){
+      if(everything){
+        b.onResolve({filter:/\/dressViews$/},()=>({path:'whole-gallery',namespace:'gallery'}))
+        b.onLoad({filter:/.*/,namespace:'gallery'},()=>({contents:'export const usualViews=all=>({front:all[0],all});export const viewFiles=v=>v.all'}))
+      }
       if(withStorage){
         b.onResolve({filter:/^\.\/supabase$/},()=>({path:'storage-client',namespace:'storage-fixture'}))
         b.onLoad({filter:/.*/,namespace:'storage-fixture'},()=>({resolveDir:root,contents:`

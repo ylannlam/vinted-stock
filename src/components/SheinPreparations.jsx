@@ -6,6 +6,7 @@ import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
 import PhotoRobot,{forgetChainTried} from './PhotoRobot'
 import {requestPhotoExtension} from '../lib/chatPhotoExtension'
+import {samePhoto} from '../lib/dressViews'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {preparationLink} from './PreparationGoals'
 import {Shortage} from './SupplierRules'
@@ -35,6 +36,7 @@ async function loadAllRows(accept=()=>true){
   return rows
 }
 const getTaskResources=id=>get('task-resources',{id})
+const getTaskViews=id=>get('task-views',{id})
 const post=(action,body)=>catalogRequest('POST',{...body,action})
 const trayKey=row=>JSON.stringify([row.id,row.sku,row.size_label])
 const draftStatus={ready:'Brouillon prêt',review:'Brouillon à compléter',error:'Rédaction à reprendre',running:'Rédaction en cours',interrupted:'Rédaction interrompue',absent:'Brouillon supprimé',transferred:'Transmis'}
@@ -71,6 +73,31 @@ function AccountResources({id}){
     {safeUrl(resources.background)&&<a href={resources.background} target="_blank" rel="noreferrer">Ouvrir le fond photo ↗</a>}
     {resources.front&&<><h4>Vue de face</h4><p>{resources.front}</p></>}{resources.back&&<><h4>Vue de dos</h4><p>{resources.back}</p></>}
     {!resources.front&&!resources.back&&!resources.background&&<p>Aucun fond ou prompt enregistré pour ce compte.</p>}</>}</details>
+}
+// Only the front and back views go to ChatGPT. The automatic choice can be corrected here; it is kept for every account.
+function SupplierPhotos({id,refs,children}){
+  const [open,setOpen]=useState(false),[views,setViews]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  useEffect(()=>{
+    if(!open)return
+    let current=true
+    get('task-views',{id,peek:'1'}).then(v=>{if(current)setViews(v)}).catch(e=>{if(current)setError(e.message)})
+    return ()=>{current=false}
+  },[open,id])
+  async function choose(patch){
+    if(busy)return
+    const next={front:views.front,back:views.back,...patch}
+    if(patch.front&&samePhoto(patch.front,next.back))next.back=null
+    if(patch.back&&samePhoto(patch.back,next.front))return setError('Choisis d’abord une autre photo de face.')
+    setBusy(true);setError('')
+    try{setViews(await post('dress-views',{id,...next}))}catch(e){setError(e.message)}finally{setBusy(false)}
+  }
+  const tag=url=>samePhoto(url,views?.front)?'Face':samePhoto(url,views?.back)?'Dos':''
+  return <details className="sh-source" onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open)}}><summary>Photos SHEIN <span>{refs.length}</span></summary>
+    {views&&<p>Seules la face et le dos partent à ChatGPT, avec le fond du compte.{views.by==='usual'?' Choix provisoire : il sera vérifié au lancement.':''}{!views.back&&' Aucune photo de dos choisie.'}</p>}
+    <div className="sh-references">{refs.map((url,i)=><div key={url} className="sh-view"><a href={url} target="_blank" rel="noreferrer"><img src={url} alt={'Vue fournisseur '+(i+1)} loading="lazy" referrerPolicy="no-referrer"/></a>
+      {views&&['Face','Dos'].map(name=><button key={name} type="button" disabled={busy} aria-pressed={tag(url)===name} aria-label={name+' : photo '+(i+1)}
+        onClick={()=>tag(url)!==name&&choose(name==='Face'?{front:url}:{back:url})}>{name}</button>)}</div>)}</div>
+    {error&&<p role="alert">{error}</p>}{children}</details>
 }
 // One wrong article: remove it, replace it or move it, without touching the rest of the queue.
 function TaskActions({row,actions,disabled,hasPhotos=false}){
@@ -201,9 +228,8 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
         <button className="sh-primary" disabled={busy||importing||retained||!!info.rule_reason||!!info.rule_warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et passer au suivant'}</button></div>
     </form>}
     {error&&<p role="alert">{error}</p>}
-    <details className="sh-source"><summary>Photos SHEIN <span>{refs.length}</span></summary>
-      <div className="sh-references">{refs.map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer"><img src={url} alt={'Vue fournisseur '+(i+1)} loading="lazy" referrerPolicy="no-referrer"/></a>)}</div>
-      {safeUrl(info.product.supplier_url)&&<a href={info.product.supplier_url} target="_blank" rel="noreferrer">Ouvrir la fiche SHEIN ↗</a>}</details>
+    <SupplierPhotos id={row.id} refs={refs}>
+      {safeUrl(info.product.supplier_url)&&<a href={info.product.supplier_url} target="_blank" rel="noreferrer">Ouvrir la fiche SHEIN ↗</a>}</SupplierPhotos>
     <AccountResources id={row.id}/>
   </article>
 }
@@ -441,7 +467,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
         {!order&&<a href={preparationLink(active,lot.lot)}>Suivre ce lot →</a>}
       </Shortage>)}
     </section>}
-    {stage==='pending'&&loaded&&!list.stale&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}
+    {stage==='pending'&&loaded&&!list.stale&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} getViews={getTaskViews}
       loadAllRows={allRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='fix'&&rows.some(r=>r.problem==='staged'&&!r.blocked)&&<p className="sh-notice" style={{display:'flex',flexWrap:'wrap',gap:'.5rem 1rem',alignItems:'center'}}>

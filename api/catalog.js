@@ -19,6 +19,7 @@ import {readAllocationFilters,saveAllocationFilters} from '../server/catalog-all
 import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
 import {dailyGoals,distributeToday,previewToday,saveAccountCategory,warmListings} from '../server/preparation-allocation.js'
 
+import {chooseDressViews,readDressViews} from '../server/dress-views.js'
 export const config = { maxDuration: 180 }
 const check = error => { if (error) throw error }
 const check2 = result => { if (result.error) throw result.error; return result.data }
@@ -73,6 +74,11 @@ async function handler(req, res) {
       res.setHeader('Cache-Control','private, no-store')
       return res.json(await taskDetails(db,req.query.id,req.query.resources!=='lazy',req.query.photos==='staged'))
     }
+    if(req.method==='GET'&&req.query?.view==='task-views'){
+      res.setHeader('Cache-Control','private, no-store')
+      return res.json(await readDressViews(db,req.query.id,{peek:req.query.peek==='1'}))
+    }
+    if(req.method==='POST'&&req.body?.action==='dress-views')return res.json(await chooseDressViews(db,req.body))
     if(req.method==='GET'&&req.query?.view==='task-resources')return res.json(await taskResources(db,req.query.id))
     if(req.method==='POST'&&['task-upload','task-submit','task-stage-photos','task-recheck'].includes(req.body?.action))return res.json(await taskAction(db,req,req.body))
     if(req.method==='GET'&&req.query?.view==='allocation-filters'){

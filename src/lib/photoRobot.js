@@ -1,11 +1,12 @@
 const types={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'}
 
-export function accountGenerationPrompt(resources={}){
+export function accountGenerationPrompt(resources={},robes=0){
   const front=String(resources.front||'').trim(),back=String(resources.back||'').trim()
   if(!front&&!back)return ''
   return [
     'Génère les photos demandées ci-dessous avec les images jointes.',
-    'Le fichier dont le nom contient « -fond » est le fond de référence du compte. Les fichiers « -robe » montrent le vêtement à reproduire.',
+    'Le fichier dont le nom contient « -fond » est le fond de référence du compte. Les fichiers « -robe » montrent le vêtement à reproduire.'+
+      (robes===2?' « 02-robe » est sa vue de face, « 03-robe » sa vue de dos.':robes===1?' « 02-robe » est sa vue de face ; aucune photo de dos n’est disponible.':''),
     front&&'Consigne du compte — vue de face\n'+front,
     back&&'Consigne du compte — vue de dos\n'+back,
   ].filter(Boolean).join('\n\n')

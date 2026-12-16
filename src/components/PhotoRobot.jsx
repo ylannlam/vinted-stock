@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {accountGenerationPrompt,originalPhoto,photoFile,requestedPhotoCount} from '../lib/photoRobot'
+import {usualViews,viewFiles} from '../lib/dressViews'
 import {usePersistedState} from '../lib/usePersistedState'
 import {safeUrl} from '../lib/fulfillment'
 import {authenticatedFetch,catalogRequest} from '../lib/api'
@@ -53,8 +54,8 @@ function sameTask(row,detail) {
 }
 // The extension imports exactly this many views. Extra or missing views are kept aside for sorting.
 export const MAX_QUEUE=50
-function trackingPrompt(row,resources,count){
-  const prompt=accountGenerationPrompt(resources||{})
+function trackingPrompt(row,resources,count,robes){
+  const prompt=accountGenerationPrompt(resources||{},robes)
   if(!prompt)throw Error('Renseigne le prompt de ce compte.')
   return prompt+(count?'\n\nLivre exactement '+count+' image'+(count>1?'s':'')+' finale'+(count>1?'s':'')+', ni plus ni moins.':'')+
     '\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'
@@ -76,12 +77,16 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   update({state:'running',text:confirmed+' · préparation du chat…'})
   const resources=await early(()=>api.getResources(row.id),signal)
   signal.throwIfAborted()
-  const photos=mergeGalleryPhotos([detail.product.photo_url],detail.product.photos)
+  const gallery=mergeGalleryPhotos([detail.product.photo_url],detail.product.photos)
+  // ChatGPT limite les fichiers joints : le fond, la face et le dos, rien d'autre. Repérage en panne : ordre habituel de SHEIN.
+  const views=gallery.length&&api.getViews?await api.getViews(row.id).catch(()=>null):null
+  signal.throwIfAborted()
+  const photos=viewFiles(views?.front?views:usualViews(gallery))
   // The automatic deposit needs the listing's account and product, and the number of views to import.
   const depositing=!!extension&&!!row.account&&!!detail.product?.id
   const minimum=requestedPhotoCount(resources)
   if(depositing&&!minimum)throw Error('Écris dans le prompt du compte combien de photos générer, par exemple « Génère 3 photos ». L’extension dépose exactement ce nombre.')
-  let prompt=trackingPrompt(row,resources,depositing?minimum:0)
+  let prompt=trackingPrompt(row,resources,depositing?minimum:0,photos.length)
   if(!resources?.background) throw Error('Renseigne le fond de ce compte.')
   if(!photos.length) throw Error('Aucune photo fournisseur disponible.')
   const urls=[resources.background,...photos]
@@ -189,7 +194,7 @@ async function followRestart(){
     return true
   }catch{return false}
 }
-export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAllRows=null,allCount=0}) {
+export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerated,loadAllRows=null,allCount=0}) {
   const [extension,setExtension]=useState(false)
   const olderThan=version=>Boolean(extension&&extension.localeCompare(version,'en',{numeric:true})<0)
   // 1.4.8 is the oldest release still in use. It imports the views and reads the FINI marker.
@@ -204,7 +209,7 @@ export default function PhotoRobot({rows,getTask,getResources,onGenerated,loadAl
   const lock=useRef(false),live=useRef(true),controller=useRef(null)
   const [lastBatch,setLastBatch]=useState({ids:[],startedAt:0})
   const batchIds=lastBatch.ids
-  const api={getTask,getResources}
+  const api={getTask,getResources,getViews}
   const ids=JSON.stringify([...new Set([...rows.map(r=>r.id),...batchIds])])
   useEffect(()=>watchPhotoExtension(setExtension),[])
   useEffect(()=>{

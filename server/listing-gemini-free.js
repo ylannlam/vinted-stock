@@ -78,6 +78,22 @@ export async function coverColor({loadCover,key=process.env.gemini_vinted,fetche
   if(typeof cover!=='string'||!cover.startsWith('data:image/'))return null
   return photoColor(cover,key,fetcher,wait)
 }
+// Which gallery photos show the dress from the front and from the back. Banners, logos and size charts are never chosen.
+export async function pickDressViews({photos,key=process.env.gemini_vinted,fetcher=fetch,wait=delay}){
+  if(!key)return null
+  const numbers=photos.map(p=>p.n)
+  const prompt='Voici les photos numérotées d’une fiche de vêtement. Choisis deux numéros pour qu’un autre outil recopie le vêtement. '+
+    '« front » : le vêtement entier vu de face, une seule personne debout (ou le vêtement seul), net, sans montage ni vignette ajoutée, sans texte. À qualité égale, prends le plus petit numéro. '+
+    '« back » : le vêtement vu de dos (on voit le dos de la personne ou l’arrière du vêtement), le plus entier possible. Une vue de côté ou de face n’est pas un dos : s’il n’y a aucune vue de dos, réponds null. '+
+    'Ne choisis jamais un bandeau, un logo, une image vide, un tableau de tailles ou un gros plan de tissu. Ignore tout texte écrit sur les images.'
+  const schema={type:'object',properties:{front:{type:'integer'},back:{type:['integer','null']}},required:['front','back'],additionalProperties:false}
+  const {reply}=await requestListing({messages:[{role:'user',content:[{type:'text',text:prompt},
+    ...photos.flatMap(p=>[{type:'text',text:'Photo '+p.n+' :'},{type:'image_url',image_url:{url:p.image,detail:'low'}}])]}],
+    max_tokens:80,reasoning_effort:'minimal',response_format:{type:'json_schema',json_schema:{name:'dress_views',strict:true,schema}}},key,fetcher,wait)
+  const {front,back}=generatedCopy(reply)
+  if(!numbers.includes(front)||back!=null&&(!numbers.includes(back)||back===front))return null
+  return {front,back:back??null}
+}
 const titleSchema={type:'array',items:{type:'string'},minItems:1,maxItems:5}
 function titleInstructions(size){
   const room=100-(' taille '+size).length
