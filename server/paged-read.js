@@ -16,6 +16,8 @@ export async function readAll(query,size=250){
     offset+=starts.length*size
   }
 }
+// The library view computes every fiche it returns (~12 ms each): small parts answered side by side are far quicker.
+export const libraryPart=25
 // Long id lists are cut to fit the address of the request; the parts leave together and come back in order.
 export function readParts(ids,read,size=75){
   const parts=[]

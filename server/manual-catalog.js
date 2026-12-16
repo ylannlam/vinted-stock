@@ -1,4 +1,4 @@
-import {readAll} from './paged-read.js'
+import {readAll,libraryPart} from './paged-read.js'
 
 // Membership is explicit. Collector observations, sales and historical library
 // rows do not create an entry, even when they arrive after the catalog reset.
@@ -38,11 +38,11 @@ export async function registerCatalogRefs(db,refs){
 
 const all=query=>readAll(query)
 
-async function matching(db,table,columns,column,values,order,bySku=false){
+async function matching(db,table,columns,column,values,order,bySku=false,most=bySku?60:80){
   const keys=unique(bySku?values.map(normalize):values)
   // Fewer, larger lookups sent together: each one is a request through the relay, and they used to wait for each other.
   // A batch is bounded by its count and by the length of its filter in the address (long SKUs, escaped « _ »).
-  const size=bySku?60:80,room=3500,batches=[]
+  const size=most,room=3500,batches=[]
   let batch=[],used=0
   for(const key of keys){
     const cost=new URLSearchParams({v:bySku?column+'.ilike.'+JSON.stringify(String(key).replace(/[\\%_]/g,c=>'\\'+c)):String(key)}).toString().length+3
@@ -115,7 +115,7 @@ export async function manualPriceCheckInputs(db,cutoff){
 const dedupe=(rows,key)=>[...new Map(rows.map(r=>[key(r),r])).values()]
 export async function manualCatalogRows(db,ids){
   const [products,links]=await Promise.all([
-    matching(db,'scalency_product_library','*','id',ids,['id']),
+    matching(db,'scalency_product_library','*','id',ids,['id'],false,libraryPart),
     matching(db,'catalog_sku_links','*','product_id',ids,['sku']),
   ])
   const skus=unique([...products.map(p=>p.supplier_sku),...links.map(l=>l.sku)])

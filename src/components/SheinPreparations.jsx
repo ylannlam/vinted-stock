@@ -10,6 +10,7 @@ import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
 import {preparationLink} from './PreparationGoals'
 import {Shortage} from './SupplierRules'
 export {default as PreparationGoals} from './PreparationGoals'
+import {readViewCache,viewCacheEpoch,writeViewCache} from '../lib/viewCache'
 import './SheinPreparations.css'
 
 const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchParams({view,...fields}))
@@ -275,6 +276,9 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   useEffect(()=>{if(initialAccount){setAccount(initialAccount);setOrder(initialOrder);setId('');setStage('pending');setPage(0)}},[initialAccount,initialOrder])
   useEffect(()=>{
     let live=true;setError('')
+    // A list seen less than a minute ago shows at once while it is read again. The photo chain waits for the fresh one.
+    const shown=JSON.stringify([account,order,page,stage]),epoch=viewCacheEpoch(),seen=readViewCache(get,shown)
+    if(seen)setList(current=>current&&current.requestAccount===account&&current.requestOrder===order&&current.page===page&&current.stage===stage?current:{...seen,stale:true})
     get('tasks',{account,page:String(page),stage,...(order?{lot:order}:{})}).then(r=>{
       if(!live)return
       if(account&&r.account&&r.account!==account){
@@ -285,7 +289,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       }
       const last=Math.max(0,Math.ceil(r.total/24)-1)
       if(page>last)setPage(last)
-      else{setList({...r,requestAccount:account,requestOrder:order,page,stage});if(r.account)setStored(r.account)}
+      else{const fresh={...r,requestAccount:account,requestOrder:order,page,stage};writeViewCache(get,shown,fresh,epoch);setList(fresh);if(r.account)setStored(r.account)}
     }).catch(e=>{if(live)setError(e.message)})
     return ()=>{live=false}
   },[account,order,page,stage,revision,setStored])
@@ -437,7 +441,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
         {!order&&<a href={preparationLink(active,lot.lot)}>Suivre ce lot →</a>}
       </Shortage>)}
     </section>}
-    {stage==='pending'&&loaded&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}
+    {stage==='pending'&&loaded&&!list.stale&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources}
       loadAllRows={allRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='fix'&&rows.some(r=>r.problem==='staged'&&!r.blocked)&&<p className="sh-notice" style={{display:'flex',flexWrap:'wrap',gap:'.5rem 1rem',alignItems:'center'}}>

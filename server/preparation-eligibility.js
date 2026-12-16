@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import {readAll,readParts} from './paged-read.js'
+import {readAll,readParts,libraryPart} from './paged-read.js'
 import {manualProductIds} from './manual-catalog.js'
 import {salePriceOf} from '../src/lib/library.js'
 import {checkVariant,norm,priceWindows} from '../src/lib/sheinRules.js'
@@ -28,7 +28,7 @@ export async function catalogCandidates(db,requested=null){
       for(const row of keys){const values=aliases.get(row.product_id)||[];values.push(row.sku);aliases.set(row.product_id,values)}
     }
     return rows.map(p=>({...attachObservations(p,observations),policy,pricing:pricing?.pricing,supplier_sku:p.supplier_sku||(aliases.get(p.id)?.length===1?aliases.get(p.id)[0]:null),uses:counts.get(p.id)||0}))
-  })
+  },libraryPart)
   return products.flat()
 }
 

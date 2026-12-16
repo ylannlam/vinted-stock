@@ -164,6 +164,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>button('Oui, supprimer').click())
    assert.deepEqual(dropped,{action:'remove-preparation',account:'b',id:row.id,lot:null,refuse:false})
    assert.match(document.body.textContent,/SKU-B supprimé de la file de Beta/)
+   assert.equal(button('Oui, supprimer'),undefined);assert.equal(document.querySelector('.sh-focus'),null,'la robe supprimée ne revient pas de la mémoire de la page')
    dropped=null;blockedSeries=false
    await act(async()=>button('Actualiser').click())
    await act(async()=>button('Supprimer les photos et refaire').click())

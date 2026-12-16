@@ -2,7 +2,7 @@ import {attachPerformance} from './allocation-performance.js'
 import {AppError} from './dotb.js'
 import {manualProductIds} from './manual-catalog.js'
 import {pages} from './preparation-eligibility.js'
-import {readParts} from './paged-read.js'
+import {readParts,libraryPart} from './paged-read.js'
 import {productCategory,variantForSize} from '../src/lib/library.js'
 import {norm,dressPurchaseLimit,moneyCents,priceWindows} from '../src/lib/sheinRules.js'
 import {parisDay} from '../src/lib/publications.js'
@@ -100,17 +100,18 @@ export async function allocationCatalog(db,scope=null){
   const [manual,filters,policy]=await Promise.all([manualProductIds(db),readAllocationFilters(db),readRules(db)])
   const wanted=scope?.product_ids?.length?new Set(scope.product_ids):null
   const ids=wanted?manual.filter(id=>wanted.has(id)):manual
-  const products=await allocationProducts(db,ids,filters)
+  const products=await allocationProducts(db,ids,filters,{sold:true})
   const scored=scope?.order==='performance'
   if(scored)await attachPerformance(db,products)
   return {products,filters,policy,scored}
 }
 
-export async function allocationProducts(db,ids,filters){
+// sold: asks the view whether each fiche was already sold, its costliest column. Only a distribution ranks by it.
+export async function allocationProducts(db,ids,filters,{sold=false}={}){
   const limited=filters.maxRise!==null||filters.maxPrice!==null
   const products=await readParts(ids,async batch=>{
     // The price history only counts for dresses, but it leaves with the fiches: waiting for them doubled the delay.
-    const [found,history]=await Promise.all([db.from('scalency_product_library').select('id,supplier_id,supplier_sku,color,title,category,price,currency,price_scope,observed_at,sizes,created_at,sold,collection_status,collection_message,photo_url').in('id',batch),
+    const [found,history]=await Promise.all([db.from('scalency_product_library').select('id,supplier_id,supplier_sku,color,title,category,price,currency,price_scope,observed_at,sizes,created_at,collection_status,collection_message,photo_url'+(sold?',sold':'')).in('id',batch),
       limited?pages(()=>db.from('catalog_observations').select('id,product_id,price_scope,size,color,price,observed_at').in('product_id',batch).eq('currency','EUR').gt('price',0).order('observed_at').order('created_at').order('id')):[]])
     const rows=check(found)
     const missing=rows.filter(p=>!p.supplier_sku).map(p=>p.id)
@@ -137,7 +138,7 @@ export async function allocationProducts(db,ids,filters){
       }
     }
     return rows
-  })
+  },libraryPart)
   return products.flat()
 }
 
