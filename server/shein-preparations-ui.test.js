@@ -13,7 +13,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
  const product={title:'Robe bleue',sizes:[{size:'L',availability:'available'}],last_checked_at:new Date().toISOString()}
  const row={id:'robe-b',sku:'SKU-B',account:'b',size_label:'L',product}
  const clearIds=Array.from({length:25},(_,i)=>'article-'+i)
- let clearingFixture=false,cleared=false
+ let clearingFixture=false,cleared=false,fixFixture=false,blockedSeries=true,redone=null
  let saved=false,blocked=false,retrying=false,categorySaved=false
  const pendingId='22222222-2222-4222-8222-222222222222'
  const bio='Taille : L | État : Neuf | Mesures : Buste 98 cm'
@@ -34,6 +34,7 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
      assert.deepEqual(body,{action:'account-category',account:'b',category:'robe'})
      categorySaved=true;return {account:'b',category:'robe'}
    }
+   if(body?.action==='redo-generation'){redone=body;return {retried:1,ids:[body.id]}}
    if(body?.action==='clear-preparations'){
      assert.equal(body.account,'b');assert.equal(body.lot,null);assert.deepEqual(body.ids,clearIds)
      cleared=true;return {removed:clearIds.length}
@@ -47,6 +48,8 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
      {account:'b',login:'Beta',size:'L',needed:14,pending:0,drafts:0,waiting:0,request_id:'11111111-1111-4111-8111-111111111111'}]}
    if(q.get('view')==='task')return {product,sku:row.sku,size:row.size_label,price:42,verified_purchase_price:blocked?null:25,rule_reason:blocked?'ceiling':null,rule_warning:blocked?'Prix de 26 € supérieur au plafond de 25 €':null,draft:saved?draft:null,measures:[{name:'Buste',value:'98 cm'}]}
    const account=q.get('account')||'a',submitted=q.get('stage')==='submitted'
+   if(fixFixture&&account==='b')return {account,groups:[{remote_id:'b',login:'Beta',count:0,fix:redone?0:1}],pendingIds:[],blocked:0,submitted:0,fix:redone?0:1,waitingLots:[],
+     rows:q.get('stage')==='fix'&&!redone?[{...row,submitted_at:null,problem:'staged',...(blockedSeries?{blocked:'Prix trop haut'}:{})}]:[],total:redone?0:1}
    if(clearingFixture&&account==='b'&&!submitted){
      return {account,groups:[{remote_id:'b',login:'Beta',count:cleared?0:25}],rows:cleared?[]:[{...row,id:clearIds[0]}],pendingIds:cleared?[]:clearIds,
        total:cleared?0:25,blocked:0,submitted:1,waitingLots:[]}
@@ -145,6 +148,21 @@ test('après le dépôt, Alicia reste sur le même compte et retrouve la fiche d
    await act(async()=>button('Photos déposées').click())
    assert.equal(button('Tout supprimer'),undefined)
    assert.equal(document.querySelector('.sh-bio').textContent,bio)
+   // Série ratée : une robe bloquée ne peut pas repartir ; une robe à trier se refait sans être retirée du compte.
+   fixFixture=true;saved=false
+   await act(async()=>button('Actualiser').click())
+   await act(async()=>button('À corriger').click())
+   assert.ok(button('Retirer de la file'));assert.equal(button('Supprimer les photos et refaire'),undefined)
+   blockedSeries=false
+   await act(async()=>button('Actualiser').click())
+   window.confirm=message=>{assert.match(message,/photos actuelles sont perdues/);return false}
+   await act(async()=>button('Supprimer les photos et refaire').click())
+   assert.equal(redone,null)
+   window.confirm=()=>true
+   const timer=globalThis.setTimeout;globalThis.setTimeout=(fn,ms,...args)=>ms===20000?0:timer(fn,ms,...args)
+   try{await act(async()=>button('Supprimer les photos et refaire').click())}finally{globalThis.setTimeout=timer}
+   assert.deepEqual(redone,{action:'redo-generation',account:'b',id:row.id})
+   assert.match(document.body.textContent,/SKU-B repasse dans « À préparer » sur Beta/)
  }finally{
    await act(async()=>root.unmount())
    delete globalThis.window;delete globalThis.document;delete globalThis.preparationRequest;delete globalThis.IS_REACT_ACT_ENVIRONMENT

@@ -201,6 +201,14 @@ export async function retryGeneration(db,{account,ids,lot}={}){
   }
   return {retried:short.length,ids:short.map(r=>r.id),minimum}
 }
+// One robe whose series is bad, whatever its number of photos: the photos kept aside are dropped and the robe goes
+// back to « À préparer ». It is not refused for the account, unlike « Retirer de la file ».
+export async function redoGeneration(db,{account,id}={}){
+  const task=await pendingTask(db,account,id)
+  if(!(await pendingQueue(db,account)).ready.some(r=>r.id===id))throw new AppError('Cette robe est bloquée : elle ne peut pas repartir en génération. Ses photos sont gardées.',409)
+  check(await db.from('scalency_settings').delete().in('id',[stagingKey(id),'photo-generated:'+id+':'+task.sku]))
+  return {retried:1,ids:[id]}
+}
 export async function clearPreparations(db,{account,lot,ids},{includeBlocked=false,leaving=false}={}){
   if(typeof account!=='string'||!account.trim()||account.length>150||!Array.isArray(ids)||!ids.length||!ids.every(isId))
     throw new AppError('Sélection de préparations invalide.')

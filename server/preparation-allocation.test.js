@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
 import {distribute,allocatePreparations,allocationPool,allocationScope,dailyGoals,distributeToday,previewToday,listingSource,priorWork} from './preparation-allocation.js'
 import {replacementId} from './preparation-eligibility.js'
-import {clearPreparations,preparationList,removePreparation} from './shein-preparations.js'
+import {clearPreparations,preparationList,redoGeneration,removePreparation} from './shein-preparations.js'
 import {variantForSize,measuresForSize} from '../src/lib/library.js'
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 
@@ -80,6 +80,7 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      if(method==='POST'){for(const item of Array.isArray(body)?body:[body])if(!settings.has(item.id))settings.set(item.id,item);return new Response(null,{status:201})}
      if(method==='PATCH'){settings.set(key,{id:key,value:body.value});return new Response(null,{status:204})}
      if(key)return response(settings.get(key)||null)
+     if(method==='DELETE'&&q.get('id')?.startsWith('in.')){for(const id of [...settings.keys()])if(inside('id').includes(id))settings.delete(id);return new Response(null,{status:204})}
      if(q.get('id')?.startsWith('in.'))return response([...settings.values()].filter(r=>inside('id').includes(r.id)))
      if(q.get('id')?.includes('allocation-rejected:'))return response([...settings.values()].filter(r=>r.id.startsWith('allocation-rejected:')))
      if(q.get('id')?.includes('listing-size:'))return response([{id:'listing-size:'+account,value:{size:'L'}}])
@@ -223,6 +224,16 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  const [seen]=await previewToday(db,{day:plan.day,accounts:[{account,request_id:'33333333-3333-4333-8333-333333333333',quantity:2}],scope:{order:'newest'}})
  assert.equal(seen.account,account);assert.ok(Array.isArray(seen.items));assert.equal(tasks.size,before)
  const freshTask=tasks.get(fresh)
+ // Série ratée : les photos de cette robe seulement partent, et la robe reste sur le compte sans être refusée.
+ for(const id of [fresh,other])settings.set('preparation-photos:'+id,{id:'preparation-photos:'+id,value:{photos:['a.jpg']}})
+ settings.set('photo-generated:'+fresh+':'+freshTask.sku,{id:'photo-generated:'+fresh+':'+freshTask.sku,value:{}})
+ assert.equal((await preparationList(db,account,0,'fix')).fix,1)
+ await assert.rejects(redoGeneration(db,{account,id:other}),/plus à préparer/)
+ assert.deepEqual(await redoGeneration(db,{account,id:fresh}),{retried:1,ids:[fresh]})
+ assert.ok(!settings.has('preparation-photos:'+fresh)&&!settings.has('photo-generated:'+fresh+':'+freshTask.sku))
+ assert.ok(settings.has('preparation-photos:'+other),'les autres robes gardent leurs photos')
+ assert.ok(!settings.has('allocation-rejected:'+account+':'+freshTask.product_id))
+ assert.deepEqual((await preparationList(db,account)).pendingIds,[fresh])
  assert.deepEqual(await removePreparation(db,{account,id:fresh}),{removed:1})
  assert.ok(!tasks.has(fresh));assert.equal(settings.get('allocation-rejected:'+account+':'+freshTask.product_id).value.sku,freshTask.sku)
  await assert.rejects(removePreparation(db,{account,id:fresh}),/plus à préparer/)

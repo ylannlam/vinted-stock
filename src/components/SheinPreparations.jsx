@@ -82,6 +82,7 @@ function TaskActions({row,actions,disabled,hasPhotos=false}){
   }
   return <div className="sh-task-actions" style={{display:'flex',flexWrap:'wrap',gap:'.4rem .8rem',alignItems:'center',fontSize:'.82rem',margin:'.4rem 0 .6rem'}}>
     <button type="button" className="sh-secondary" disabled={disabled||!!running} onClick={()=>{if(window.confirm('Retirer cet article de la file ? Il ne sera plus proposé à ce compte.'))run('remove',()=>actions.remove(row))}}>{running==='remove'?'Retrait…':'Retirer de la file'}</button>
+    {row.problem==='staged'&&!row.blocked&&<button type="button" className="sh-secondary" disabled={disabled||!!running} onClick={()=>{if(window.confirm('Supprimer les photos de cette robe et la générer à nouveau ?\n\nLes photos actuelles sont perdues. La robe repasse dans « À préparer » sur le même compte.'))run('redo',()=>actions.redo(row))}}>{running==='redo'?'Remise en file…':'Supprimer les photos et refaire'}</button>}
     {actions.canAllocate&&<button type="button" className="sh-secondary" disabled={disabled||!!running||hasPhotos} title={hasPhotos?'Cette fiche a déjà des photos : retire-les avant de la remplacer.':undefined} onClick={()=>run('replace',()=>actions.replace(row))}>{running==='replace'?'Remplacement…':'Remplacer par un autre article'}</button>}
     {actions.canAllocate&&others.length>0&&<details><summary style={{cursor:'pointer'}}>Déplacer vers un autre compte</summary>
       <div style={{display:'flex',flexWrap:'wrap',gap:'.4rem',alignItems:'end',marginTop:'.35rem'}}>
@@ -320,8 +321,21 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     trays.current.delete(trayKey(r));focus.current=null;advanceFocus.current=false
     setId(next?.id||'');setMobileList(false);setNotice(message);setRevision(n=>n+1)
   }
+  // The chain and the extension of this browser forget that these robes were generated, so they are sent again.
+  async function releaseRobes(ids){
+    forgetChainTried(ids)
+    let missed=0
+    for(const id of ids)await requestPhotoExtension({action:'reset',id}).catch(()=>{missed++})
+    return missed
+  }
+  const releaseNote='L’extension photo n’a pas confirmé la remise à zéro : fais-le depuis le navigateur du PC qui génère les photos.'
   const taskActions=loaded&&{canAllocate:!!list.can_allocate,accounts:(list.groups||[]).filter(a=>!a.unavailable),
     remove:async r=>{await post('remove-preparation',{account:active,id:r.id,lot:order||null});afterChange(r,(r.sku||'L’article')+' retiré de la file de '+login+'. Il ne lui sera plus proposé.')},
+    redo:async r=>{
+      await post('redo-generation',{account:active,id:r.id})
+      const missed=await releaseRobes([r.id])
+      afterChange(r,r.sku+' repasse dans « À préparer » sur '+login+'. Ses photos sont supprimées.'+(missed?' '+releaseNote:''))
+    },
     replace:async r=>{
       const {replacement}=await post('replace-preparation',{account:active,id:r.id,lot:order||null})
       // Dans un lot, le remplaçant arrive dans un lot à part : sans lien, il est introuvable depuis l'ancien.
@@ -355,10 +369,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     setClearing(true);setClearError('');setNotice('')
     try{
       const {retried,ids}=await post('retry-generation',{account:active,lot:order||null})
-      forgetChainTried(ids||[])
-      // The extension of this browser forgets that these robes were generated, so the chain sends them again.
-      let missed=0
-      for(const id of ids||[])await requestPhotoExtension({action:'reset',id}).catch(()=>{missed++})
+      const missed=await releaseRobes(ids||[])
       for(const key of trays.current.keys())if((ids||[]).includes(JSON.parse(key)[0]))trays.current.delete(key)
       focus.current=null;advanceFocus.current=false;setId('');setPage(0);setStage('pending')
       setNotice(!retried?'Aucune robe avec une série incomplète à relancer sur '+login+'.':(retried===1?'1 robe repasse':retried+' robes repassent')+' dans « À préparer » sur '+login+'.'
