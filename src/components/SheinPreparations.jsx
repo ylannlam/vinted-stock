@@ -12,6 +12,7 @@ import {preparationLink} from './PreparationGoals'
 import {Shortage} from './SupplierRules'
 export {default as PreparationGoals} from './PreparationGoals'
 import {readViewCache,viewCacheEpoch,writeViewCache} from '../lib/viewCache'
+import SmallPhoto from './SmallPhoto'
 import './SheinPreparations.css'
 
 const get=(view,fields={})=>catalogRequest('GET',undefined,'?'+new URLSearchParams({view,...fields}))
@@ -485,7 +486,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
         <button type="button" className="sh-mobile-toggle" aria-expanded={mobileList} onClick={()=>setMobileList(!mobileList)}>{mobileList?'Fermer':'Changer d’article'}</button></div>
       <div className="sh-queue-body">{rows.map(r=><button type="button" key={r.id} disabled={busy} className="sh-queue-item" aria-pressed={r.id===row.id}
         onClick={()=>{advanceFocus.current=false;focus.current=null;setId(r.id);setMobileList(false);setNotice('')}}>
-        {imageOf(r.product)?<img src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
+        {imageOf(r.product)?<SmallPhoto src={imageOf(r.product)} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span className="sh-no-photo" aria-label="Photo fournisseur manquante">◇</span>}
         <span><strong>{r.product?.title||r.sku}</strong><small>Taille {r.size_label} · {r.sku}</small>{!r.submitted_at&&r.images_generated&&<em>Images générées</em>}{r.problem?<em title={r.blocked||undefined}>{r.problem==='staged'?(r.blocked?'Robe bloquée · photos gardées':'Photos à trier'):'Annonce à reprendre'}</em>:r.submitted_at&&draftStatus[r.draft_status]&&<em>{draftStatus[r.draft_status]}</em>}</span></button>)}
       {list.total>24&&<nav aria-label="Pages des préparations"><button disabled={busy||!page} onClick={()=>setPage(n=>n-1)}>←</button><span>{page+1} / {Math.ceil(list.total/24)}</span><button disabled={busy||(page+1)*24>=list.total} onClick={()=>setPage(n=>n+1)}>→</button></nav>}</div>
     </aside><Task key={trayKey(row)} row={row} login={login} priceRevision={revision} focusDrop={advanceFocus.current&&stage==='pending'}

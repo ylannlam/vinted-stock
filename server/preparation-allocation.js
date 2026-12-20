@@ -3,6 +3,7 @@ import {pages,allocationSlot,replacementId} from './preparation-eligibility.js'
 export {allocationSlot} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {remote} from './scalency-api.js'
+import {dailyCapacities} from './scalency-cadence.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {variantForSize,productCategory,CATEGORIES,letterSize} from '../src/lib/library.js'
 import {byPerformance,ensurePerformance} from './allocation-performance.js'
@@ -333,6 +334,9 @@ export async function dailyGoals(db,user=null,{ready=null}={}){
   const day=todayInParis()
   const [inputs,health]=await Promise.all([dayInputs(db,day),readAccountHealth(db),ready])
   const active=health.accounts.filter(a=>a.linked&&!a.block)
+  // Places of every account in one request; an account missing from it is read on its own, as before.
+  const places=await dailyCapacities(db,user?.id,day).catch(()=>[])
+  inputs.capacities=new Map(places.map(a=>[a.account,a.capacity]))
   const accounts=[]
   for(let i=0;i<active.length;i+=25){
     const cards=await Promise.all(active.slice(i,i+25).map(async a=>{

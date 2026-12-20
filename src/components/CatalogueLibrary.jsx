@@ -3,6 +3,7 @@ import {bestSellers,measuresForSize} from '../lib/library'
 import ArticlePhotos from './ArticlePhotos'
 import {observationChange,missingProductFields} from '../lib/catalog'
 import {safeUrl,money} from '../lib/fulfillment'
+import SmallPhoto from './SmallPhoto'
 const date=value=>value?new Date(value).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}):'Pas encore vérifié'
 const button='rounded-lg border px-3 py-2 text-sm bg-white hover:bg-gray-50 disabled:opacity-40'
 export function ProductDetails({product,items,onPreparePhoto,onRefresh,refreshing=false,progress}) {
@@ -20,7 +21,7 @@ export function ProductDetails({product,items,onPreparePhoto,onRefresh,refreshin
         <tbody>{product.sizes.map(s=><tr key={s.size} className="border-b align-top"><th className="p-2">{s.size}{s.availability==='unavailable'&&<small className="block font-normal">Épuisée</small>}</th><td className="p-2 whitespace-nowrap">{s.price!=null&&s.currency==='EUR'?money(s.price):'Non relevé'}{s.price_observed_at&&<small className="block text-slate-500">{date(s.price_observed_at)}</small>}</td><td className="p-2">{measuresForSize(product,s.size).map(m=>m.name+' : '+m.value).join(' · ')||'Non relevées'}</td></tr>)}</tbody>
       </table></div>:<p className="text-sm text-gray-500">Tailles à récupérer.</p>}</div>
     {photos.length>0&&<section aria-label="Photos du produit"><h3 className="font-semibold text-sm mb-2">Photos ({photos.length})</h3>
-      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{photos.map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer"><img loading="lazy" decoding="async" src={url} className="w-full aspect-[3/4] rounded-lg object-cover" alt={`${product.title||'Article'} · Photo ${i+1} sur ${photos.length}`} referrerPolicy="no-referrer"/></a>)}</div>
+      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{photos.map((url,i)=><a key={url} href={url} target="_blank" rel="noreferrer"><SmallPhoto src={url} className="w-full aspect-[3/4] rounded-lg object-cover" alt={`${product.title||'Article'} · Photo ${i+1} sur ${photos.length}`} referrerPolicy="no-referrer"/></a>)}</div>
     </section>}
     {product.description&&<div><h3 className="font-semibold text-sm mb-2">Description Shein</h3><p className="text-sm whitespace-pre-wrap text-gray-600">{product.description}</p></div>}
     <div><h3 className="font-semibold text-sm mb-2">Détails du produit</h3>{product.details?.length?<dl className="text-sm divide-y">{product.details.map((d,i)=><div key={i} className="py-2"><dt className="text-gray-500">{d.name}</dt><dd>{d.value}</dd></div>)}</dl>:<p className="text-sm text-gray-500">Aucun détail supplémentaire récupéré.</p>}</div>
@@ -58,7 +59,7 @@ export function BestSellerList({data,search,onDetails,onCreateListing}) {
     <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-gray-500">Les SKU les plus vendus (annulations et retours exclus). Un clic sur « Reposter » prépare une annonce avec le SKU.</p>
       <div className="flex flex-wrap gap-1.5">{PERIODS.map(([d,label])=><button key={label} aria-pressed={days===d} onClick={()=>setDays(d)} className={`rounded-full px-3 py-1.5 text-xs font-medium ${days===d?'bg-teal-700 text-white':'border bg-white text-gray-600'}`}>{label}</button>)}</div></div>
     {rows.length?<div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">{rows.slice(0,60).map((r,i)=><article key={r.sku} className="rounded-xl border bg-white overflow-hidden flex flex-col">
-      <div className="relative aspect-[3/4] bg-stone-100">{safeUrl(r.photo)?<img src={safeUrl(r.photo)} alt="" loading="lazy" className="h-full w-full object-cover"/>:null}
+      <div className="relative aspect-[3/4] bg-stone-100">{safeUrl(r.photo)?<SmallPhoto src={safeUrl(r.photo)} alt="" loading="lazy" className="h-full w-full object-cover"/>:null}
         <span className="absolute left-2 top-2 rounded-full bg-white/95 px-2 py-0.5 text-xs font-bold">#{i+1}</span>
         <span className="absolute right-2 top-2 rounded-full bg-teal-700 px-2.5 py-0.5 text-xs font-semibold text-white">{r.count} vente{r.count>1?'s':''}</span></div>
       <div className="p-3 flex flex-col gap-1.5 flex-1"><p className="text-sm font-medium line-clamp-2">{r.title}</p><p className="font-mono text-[11px] text-gray-500 truncate">{r.sku}</p>

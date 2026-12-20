@@ -5,8 +5,10 @@ import {PageBoundary,reloadStaleScreen} from './components/WorkspaceUI'
 import './index.css'
 import './workspace.css'
 
+import {startPhotoCache} from './lib/photoCache'
 import {connectPhotoBridge} from './lib/chatPhotoExtension'
 connectPhotoBridge()
+if(import.meta.env.PROD)startPhotoCache()
 window.addEventListener('vite:preloadError',event=>{if(reloadStaleScreen(event.payload))event.preventDefault()})
 
 const App=lazy(()=>import('./App'))

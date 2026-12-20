@@ -1,24 +1,30 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {act,query} from '../lib/scalency'
 import {isPublicationProfile} from './ScalencyAccountHealth'
+import {useCachedState} from '../lib/useCachedState'
 import './PublicationCadence.css'
 
 export function useCadence(){
-  const [rows,setRows]=useState(null),[error,setError]=useState(''),[revision,setRevision]=useState(0)
+  // Le dernier relevé s'affiche tout de suite. En ouvrant la page, ce que la base sait déjà (quick) arrive avant
+  // le relevé complet, qui attend Scalency. Le plafond est toujours revérifié par le serveur à l'envoi.
+  const [rows,setRows]=useCachedState(query,'cadence',null),[error,setError]=useState(''),[revision,setRevision]=useState(0)
   const saveVersion=useRef(0)
   const applySaved=useCallback((account,capacity)=>{
     saveVersion.current++
     setRows(previous=>previous?.map(row=>row.account===account?{...row,...capacity}:row)??null)
-  },[])
+  },[setRows])
   const refresh=useCallback(()=>setRevision(n=>n+1),[])
   useEffect(()=>{
-    let live=true,reading=false
+    let live=true,reading=false,first=true
     async function read(){
       if(reading)return
       reading=true
       const version=saveVersion.current
-      try{const result=await query('cadence');if(live&&version===saveVersion.current){setRows(result);setError('')}}
-      catch(e){if(live&&version===saveVersion.current)setError(e.message)}
+      let settled=false
+      if(first)query('cadence',{quick:'1'}).then(result=>{if(live&&!settled&&version===saveVersion.current)setRows(result)}).catch(()=>{})
+      first=false
+      try{const result=await query('cadence');settled=true;if(live&&version===saveVersion.current){setRows(result);setError('')}}
+      catch(e){settled=true;if(live&&version===saveVersion.current)setError(e.message)}
       finally{reading=false}
     }
     const tick=()=>{if(document.visibilityState==='visible')read()}

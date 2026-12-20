@@ -2,25 +2,31 @@ import {useEffect,useRef,useState} from 'react'
 import {query} from '../lib/scalency'
 import {supabase} from '../lib/supabase'
 import {parisDay} from '../lib/publications'
+import {useCachedState} from '../lib/useCachedState'
 import './DailyPublicationCount.css'
 
 export default function DailyPublicationCount(){
   const [selected,setSelected]=useState('')
-  const [data,setData]=useState(null)
+  const [data,setData]=useCachedState(query,'daily-publications',null)
   const [error,setError]=useState('')
   const [today,setToday]=useState(()=>parisDay())
   const onPublication=useRef(null)
 
   useEffect(()=>{
-    let active=true,reading=false,again=false,wakeup
+    let active=true,reading=false,again=false,first=true,wakeup
     async function refresh(reconcile=false){
       if(!active||document.visibilityState==='hidden')return
       if(reading){again=true;return}
       reading=true
       const currentDay=parisDay()
       setToday(currentDay)
+      let settled=false
+      const day=selected||currentDay
+      // Première lecture : le total déjà connu s'affiche sans attendre la vérification chez Scalency.
+      if(reconcile&&first){first=false;query('daily-publications',{day,reconcile:'0'}).then(early=>{if(active&&!settled)setData(early)}).catch(()=>{})}
       try{
-        const report=await query('daily-publications',{day:selected||currentDay,reconcile:reconcile?'1':'0'})
+        const report=await query('daily-publications',{day,reconcile:reconcile?'1':'0'})
+        settled=true
         if(active){setData(report);setError('')}
       }catch(e){if(active)setError(e.message)}
       finally{

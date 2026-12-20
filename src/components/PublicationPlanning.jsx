@@ -26,14 +26,19 @@ export default function PublicationPlanning({account,health,revision,focused=fal
   const day=selectedDay||today,key=JSON.stringify(['planning',account,day,filter,page])
   const [data,setData]=useCachedState(query,key,null)
   useEffect(()=>{
-    let active=true,reading=false
+    let active=true,reading=false,first=true
     async function read(){
       if(reading||document.visibilityState==='hidden')return
       const now=parisDay()
       if(today!==now){setToday(now);return}
       reading=true
+      let settled=false
+      // À l'ouverture : ce que la base sait déjà arrive avant le relevé complet, qui attend Scalency.
+      if(first)query('publication-planning',{account,day,filter,page,quick:'1'}).then(early=>{if(active&&!settled)setData(early)}).catch(()=>{})
+      first=false
       try{
         const data=await query('publication-planning',{account,day,filter,page})
+        settled=true
         if(active){
           if(page>0&&page>=Math.ceil(data.total/data.pageSize))setPage(Math.max(0,Math.ceil(data.total/data.pageSize)-1))
           setData(data);setFailure(null)

@@ -11,6 +11,7 @@ import DailyPublicationCount from './DailyPublicationCount'
 import PostAllAccounts from './PostAllAccounts'
 import {useCadence} from './PublicationCadence'
 import {isPublicationProfile,useAccountHealth} from './ScalencyAccountHealth'
+import {useCachedState} from '../lib/useCachedState'
 import './PublicationTracker.css'
 
 const tabs=[['planning','Planning'],['queue','À publier'],['drafts','Brouillons'],['live','Mises en ligne'],['history','Historique'],['lots','Par lot']]
@@ -88,13 +89,15 @@ export default function PublicationTracker({params}){
   useEffect(()=>{
     if(showAccountFilter&&directoryReady&&account&&!accountAvailable)window.location.replace(pageLink(tab,'',stage))
   },[showAccountFilter,directoryReady,account,accountAvailable,tab,stage])
-  const [data,setData]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(false)
+  const [error,setError]=useState(''),[loading,setLoading]=useState(false)
   const [input,setInput]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(0),[cursors,setCursors]=useState([''])
   const [selection,setSelection]=useState({}),[choice,setChoice]=useState(null),[busy,setBusy]=useState(false),[receipt,setReceipt]=useState(null),[revision,setRevision]=useState(0)
   const lock=useRef(false),scope=[tab,account,job,draft,stage].join('|'),[viewScope,setViewScope]=useState(scope)
-  if(scope!==viewScope){setViewScope(scope);setSearch('');setInput('');setPage(0);setCursors(['']);setSelection({});setChoice(null);setReceipt(null);setData(null)}
+  if(scope!==viewScope){setViewScope(scope);setSearch('');setInput('');setPage(0);setCursors(['']);setSelection({});setChoice(null);setReceipt(null)}
   const cursor=cursors[cursors.length-1]
-  useEffect(()=>{setData(null);setError('')},[scope,search,page,cursor])
+  // Chaque liste garde son dernier contenu : y revenir l'affiche tout de suite, puis il est relu.
+  const [data,setData]=useCachedState(query,JSON.stringify(['publication-tracking',scope,search,page,cursor]),null)
+  useEffect(()=>{setError('')},[scope,search,page,cursor])
   useEffect(()=>{const t=setTimeout(()=>{setSearch(input.trim());setPage(0);setCursors(['']);setSelection({})},280);return ()=>clearTimeout(t)},[input])
   useEffect(()=>{
     if(tab==='planning')return

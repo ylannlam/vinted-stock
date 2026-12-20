@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {AppError,isId} from './dotb.js'
 import {accountBlock} from './scalency-account-health.js'
+import {previewPath,createPreview} from './listing-covers.js'
 import {uploadTarget,ownedAsset,ASSET_BUCKET,checkAssetInfo,ensureAssetBucket} from './resources.js'
 
 const checked=result=>{if(result.error)throw result.error;return result.data}
@@ -68,17 +69,20 @@ async function signedImages(db,rows){
   for(const path of new Set(rows.map(row=>row.image_path))){
     const key=JSON.stringify([db.supabaseUrl,ASSET_BUCKET,path])
     const entry=previewLinks.get(key)
-    if(entry&&entry.until>now)urls.set(path,entry.url)
+    if(entry&&entry.until>now)urls.set(path,entry)
     else missing.push(path)
   }
   if(missing.length){
-    const links=checked(await db.storage.from(ASSET_BUCKET).createSignedUrls(missing,3600))
-    for(const link of links){
-      if(!link.signedUrl)continue
-      urls.set(link.path,link.signedUrl)
-      const key=JSON.stringify([db.supabaseUrl,ASSET_BUCKET,link.path])
+    const links=checked(await db.storage.from(ASSET_BUCKET).createSignedUrls([...missing,...missing.map(previewPath)],3600))
+    const signed=new Map(links.map(link=>[link.path,link.signedUrl]))
+    for(const path of missing){
+      if(!signed.get(path))continue
+      // Without a light preview yet, the pair is asked again a minute later: the preview may have been made.
+      const entry={url:signed.get(path),preview:signed.get(previewPath(path))||'',until:now+(signed.get(previewPath(path))?30*60000:60000)}
+      urls.set(path,entry)
+      const key=JSON.stringify([db.supabaseUrl,ASSET_BUCKET,path])
       previewLinks.delete(key)
-      previewLinks.set(key,{url:link.signedUrl,until:now+30*60000})
+      previewLinks.set(key,entry)
       if(previewLinks.size>500)previewLinks.delete(previewLinks.keys().next().value)
     }
   }
@@ -92,18 +96,18 @@ async function backgrounds(db,ids){
   })
   if(!rows.length)return []
   const urls=await signedImages(db,rows)
-  return rows.map(r=>({...r,image_url:urls.get(r.image_path)||''}))
+  return rows.map(r=>({...r,image_url:urls.get(r.image_path)?.url||'',thumb_url:urls.get(r.image_path)?.preview||''}))
 }
 function present(group,bg,detail=false){
   const p=group.profile||{},prompts={front:p.prompt_front||'',back:p.prompt_back||''}
   return {id:group.id,login:group.login,linked:group.linked,remote:group.remote||null,
-    ...(!detail&&{aliases:[...group.aliases]}),
+    ...(!detail&&{aliases:[...group.aliases],preview:!!bg?.thumb_url}),
     name:p.photo_label||bg?.title||'',image:bg?.thumb_url||bg?.image_url||'',hasImage:!!bg?.image_path,hasPrompt:!!prompts.front.trim(),
     ...(detail?{version:p.version||0,label:p.photo_label||'',background_id:bg?.id||null,original:bg?.image_url||'',
       front:prompts.front,back:prompts.back,customFront:p.prompt_front??null,customBack:p.prompt_back??null}:{})}
 }
 export async function readPhotos(db,account,options=false){
-  if(options)return {backgrounds:(await backgrounds(db)).map(b=>({id:b.id,title:b.title,image:b.image_url}))}
+  if(options)return {backgrounds:(await backgrounds(db)).map(b=>({id:b.id,title:b.title,image:b.thumb_url||b.image_url,original:b.image_url}))}
   if(account){
     const group=findAccount(await directory(db),account)
     if(!group.profile)return {account:present(group,null,true)}
@@ -120,6 +124,15 @@ export async function readPhotos(db,account,options=false){
   const ids=[...new Set(groups.map(r=>r.profile?.background_id).filter(Boolean))]
   const assets=new Map((await backgrounds(db,ids)).map(b=>[b.id,b]))
   return {accounts:groups.map(g=>present(g,assets.get(g.profile?.background_id)))}
+}
+// Light previews of the backgrounds, made a few at a time. The originals are only read: the photo robot keeps using them.
+export async function fillBackgroundPreviews(db,{most=3,make=createPreview}={}){
+  const missing=(await backgrounds(db)).filter(b=>b.image_url&&!b.thumb_url)
+  const todo=[...new Set(missing.map(b=>b.image_path))],bucket=db.storage.from(ASSET_BUCKET)
+  if(todo.length)await ensureAssetBucket(db)
+  const made=await Promise.all(todo.slice(0,most).map(path=>make(bucket,path).catch(()=>null)))
+  for(const [i,url] of made.entries())if(url)previewLinks.delete(JSON.stringify([db.supabaseUrl,ASSET_BUCKET,todo[i]]))
+  return {created:made.filter(Boolean).length,remaining:todo.length-made.filter(Boolean).length}
 }
 export function photoPatch(body){
   if(!Number.isInteger(body.version)||body.version<0||typeof body.label!=='string'||body.label.length>120||

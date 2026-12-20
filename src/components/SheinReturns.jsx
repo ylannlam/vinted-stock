@@ -3,6 +3,7 @@ import {logisticsRequest} from '../lib/logisticsRequest'
 import {orderPage} from '../lib/parcelLogistics'
 import {returnGroups} from '../lib/sheinReturns'
 import {LotBuilder,ReturnLots} from './ReturnLots'
+import SmallPhoto from './SmallPhoto'
 import './SheinReturns.css'
 
 const day=value=>value?value.split('-').reverse().join('/'):''
@@ -21,7 +22,7 @@ function remaining(r){
 function Article({row,busy,onChoice,noSales}){
   const left=remaining(row),open=['decide','sold','toReturn','closed'].includes(row.group)
   return <article className="sr-card">
-    {row.photo?<img className="sr-photo" src={row.photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<div className="sr-photo" aria-hidden="true"/>}
+    {row.photo?<SmallPhoto className="sr-photo" src={row.photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<div className="sr-photo" aria-hidden="true"/>}
     <div className="sr-body">
       <h3><a href={row.url} target="_blank" rel="noopener noreferrer">{row.title||row.sku}</a></h3>
       <p className="sr-facts">{[row.color,row.size,row.quantity>1?row.quantity+' exemplaires':'',euro(row.expected)].filter(Boolean).join(' · ')}</p>

@@ -14,6 +14,7 @@ import {AddReferencesPanel,CategoryChips,LibraryCard,PostedCard,PricingPanel} fr
 import {collectorBridge as wakeBridge} from '../lib/collectorBridge'
 import {groupPosted,productCategory,bestSellers} from '../lib/library'
 import {visibleCatalog} from '../lib/catalogRemoval'
+import SmallPhoto from './SmallPhoto'
 const defaultRequest = (...args) => import('../lib/api').then(m => m.catalogRequest(...args))
 const defaultCollectorRequest = (...args) => import('../lib/api').then(m => m.collectorRequest(...args))
 const input = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-teal-600 bg-white'
@@ -71,7 +72,7 @@ function Dialog({ title, close, busy, children }) {
   </div>
 }
 
-function Photo({url}) {return safeUrl(url) ? <img className="w-14 h-16 rounded-lg object-cover bg-gray-100 shrink-0" src={url} alt="" referrerPolicy="no-referrer" loading="lazy" onError={e=>{e.currentTarget.style.visibility='hidden'}}/> : <div className="w-14 h-16 rounded-lg bg-gray-100 grid place-items-center text-gray-400 shrink-0" aria-hidden="true">◇</div>}
+function Photo({url}) {return safeUrl(url) ? <SmallPhoto className="w-14 h-16 rounded-lg object-cover bg-gray-100 shrink-0" src={url} alt="" referrerPolicy="no-referrer" loading="lazy" onError={e=>{e.currentTarget.style.visibility='hidden'}}/> : <div className="w-14 h-16 rounded-lg bg-gray-100 grid place-items-center text-gray-400 shrink-0" aria-hidden="true">◇</div>}
 function Delta({product}) {
   const delta=observationChange(product)
   return <span className={`text-xs ${delta?.amount>0?'text-rose-700':delta?.amount<0?'text-teal-700':'text-gray-500'}`}>{delta ? delta.amount===0 ? 'Prix stable · même variante' : `${delta.amount>0?'+':''}${money(delta.amount)} · même variante` : 'Pas encore de comparaison'}</span>

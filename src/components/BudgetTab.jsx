@@ -18,7 +18,16 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
   const file=useRef(null)
   async function load() {
     setBusy(true);setError('')
-    try {const response=await request('/api/drop-tracker');const data=await response.json();if(!response.ok)throw Error(data.error);setRecord(data);setBudget(String(data.payload.settings.budget))}
+    const read=async part=>{const response=await request('/api/drop-tracker?part='+part);const data=await response.json();if(!response.ok)throw Error(data.error);return data}
+    // Les revenus demandent un long calcul : le reste s'affiche sans les attendre. Les derniers revenus connus restent
+    // visibles pendant la relecture ; à la première visite, les totaux qui en dépendent disent qu'ils arrivent.
+    const income=read('income');income.catch(()=>{})
+    try {
+      const base=await read('base')
+      setRecord(old=>({...base,automatic_income:old?.automatic_income}));setBudget(String(base.payload.settings.budget))
+      const {automatic_income}=await income
+      setRecord(old=>({...old,automatic_income}))
+    }
     catch(e){setError(e.message)}finally{setBusy(false)}
   }
   useEffect(()=>{load()},[])
@@ -45,6 +54,7 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
       if(await save({...record.payload,expenses,settings:incoming.settings}))setBudget(String(incoming.settings.budget))
     }catch(e){setError(e.message)}
   }
+  const incomeKnown=Array.isArray(record?.automatic_income)
   const combined=combinedBudgetRows(record?.payload.expenses,record?.automatic_expenses,record?.automatic_income)
   const periodRows=budgetPeriodRows(combined.rows,month)
   const totals=budgetTotals(periodRows)
@@ -53,7 +63,7 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
   const categories=[...new Set(['Stock Shein','Comptes Vinted','Emballage','Frais de port','Employés','Outils / abonnements',...(record?.payload.expenses||[]).map(e=>e.cat)])]
   return <main className="workspace-page max-w-screen-2xl mx-auto p-4 space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-bold text-gray-900">Budget</h1><p className="text-sm text-gray-500">Ventes, dépenses et solde prévisionnel.</p></div>
-      <div className="flex flex-wrap gap-2"><button aria-expanded={aiOpen} onClick={()=>setAiOpen(v=>!v)} className={button}>Dépenses IA</button><button disabled={busy} onClick={load} className={button}>Actualiser</button><button disabled={!record||busy} onClick={exportBudget} className={button}>Exporter</button><button disabled={!record||busy} onClick={()=>file.current.click()} className={button}>Importer le budget</button><input hidden ref={file} type="file" accept="application/json" onChange={importBudget}/><button disabled={!record||busy} onClick={()=>setDraft({id:crypto.randomUUID(),date:today(),type:'out',cat:'',label:'',amount:''})} className="px-4 py-2 text-sm font-semibold rounded-lg bg-teal-500 text-white disabled:opacity-50">+ Ajouter une opération</button></div>
+      <div className="flex flex-wrap gap-2"><button aria-expanded={aiOpen} onClick={()=>setAiOpen(v=>!v)} className={button}>Dépenses IA</button><button disabled={busy} onClick={load} className={button}>Actualiser</button><button disabled={!record||!incomeKnown||busy} onClick={exportBudget} className={button}>Exporter</button><button disabled={!record||busy} onClick={()=>file.current.click()} className={button}>Importer le budget</button><input hidden ref={file} type="file" accept="application/json" onChange={importBudget}/><button disabled={!record||busy} onClick={()=>setDraft({id:crypto.randomUUID(),date:today(),type:'out',cat:'',label:'',amount:''})} className="px-4 py-2 text-sm font-semibold rounded-lg bg-teal-500 text-white disabled:opacity-50">+ Ajouter une opération</button></div>
     </div>
     {aiOpen&&<AiSpending request={listingStudioRequest}/>}
     {error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 text-red-700 p-3 text-sm">{error}</p>}
@@ -61,7 +71,8 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
     {!record?<p className="text-sm text-gray-400 py-10 text-center">{busy?'Chargement du budget…':'Le budget n’a pas pu être chargé.'}</p>:<>
       <div className="flex flex-wrap gap-3 items-center"><label className="text-xs font-semibold text-gray-500">Période <input aria-label="Période" type="month" value={month} onChange={e=>setMonth(e.target.value)} className="ml-2 border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800"/></label><button className={button} onClick={()=>setMonth('')}>Toutes les périodes</button></div>
       <div><h2 className="font-semibold text-lg">Revenus des ventes et dépenses</h2><p className="text-xs text-slate-500 mt-1">Les ventes Vinted sont ajoutées automatiquement à leur date de vente, après les frais et remboursements renseignés. Les achats Shein incluent la livraison. Le solde est prévisionnel : il ne représente pas l’argent déjà disponible sur Vinted. Les retours en cours et ventes annulées ou suspendues sont exclus.</p></div>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[['Dépenses',totals.expenses,'text-red-600'],['Revenus',totals.income,'text-teal-600'],['Solde prévisionnel',totals.balance,totals.balance<0?'text-red-600':'text-teal-600'],['Budget mensuel',limit,'text-gray-900']].map(([label,value,color])=><div key={label} className="bg-white border border-gray-200 rounded-xl p-4"><p className="text-xs text-gray-500">{label}</p><p className={`text-2xl font-semibold mt-1 ${color}`}>{euro(value)}</p></div>)}</div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[['Dépenses',totals.expenses,'text-red-600'],['Revenus',incomeKnown?totals.income:null,'text-teal-600'],['Solde prévisionnel',incomeKnown?totals.balance:null,totals.balance<0?'text-red-600':'text-teal-600'],['Budget mensuel',limit,'text-gray-900']].map(([label,value,color])=><div key={label} className="bg-white border border-gray-200 rounded-xl p-4"><p className="text-xs text-gray-500">{label}</p><p className={`text-2xl font-semibold mt-1 ${color}`}>{value===null?'…':euro(value)}</p></div>)}</div>
+      {!incomeKnown&&busy&&<p role="status" className="text-xs text-slate-500">Calcul des revenus des ventes en cours. Les dépenses sont déjà à jour.</p>}
       {record.automatic_expenses?.some(r=>r.review_required&&(!month||r.date.startsWith(month)))&&<p className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm">Une commande Shein comporte une annulation ou un remboursement à vérifier. Le paiement initial reste compté. <a href="#ventes?view=orders" className="underline">Vérifier les commandes</a> puis saisir séparément le remboursement reçu, sans recréer la dépense.</p>}
       {combined.duplicates.length>0&&<p className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm">{combined.duplicates.length} commande(s) portent déjà une référence présente dans tes dépenses manuelles. Seule la saisie manuelle est comptée : vérifie son montant ({combined.duplicates.map(r=>r.order_ref).join(', ')}).</p>}
       {combined.incomeDuplicates.length>0&&<p className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm">{combined.incomeDuplicates.length} vente(s) ont leur référence dans un revenu manuel. Seule la saisie manuelle est comptée : vérifie son montant.</p>}

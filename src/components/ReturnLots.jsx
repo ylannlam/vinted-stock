@@ -1,5 +1,6 @@
 import {useState} from 'react'
 import {defaultReason,lotStates,lotUnits,returnPage,returnReasons} from '../lib/returnLots'
+import SmallPhoto from './SmallPhoto'
 
 const count=n=>n+' article'+(n>1?'s':'')
 const when=value=>value?new Date(value).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''
@@ -42,7 +43,7 @@ function Lot({lot,busy,onAction,onLabel}){
     <p><span className={'sr-left '+state.tone}>{state.label}</span>{lot.mode==='check'&&['queued','running'].includes(lot.state)?' Essai : rien ne sera envoyé.':''}</p>
     {lot.message&&<p className="sr-facts">{lot.message}</p>}
     {lot.state==='uncertain'&&<p className="sr-warn">Le robot a cliqué sur « Soumettre » mais n’a pas retrouvé le retour. Regarde sur SHEIN : il ne recommencera jamais tout seul.</p>}
-    <ul className="sr-mini">{lot.items.map(i=><li key={i.id}>{i.photo&&<img src={i.photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}<span>{i.title||i.sku}<br/>{[i.color,i.size,i.units>1?'× '+i.units:''].filter(Boolean).join(' · ')}</span></li>)}</ul>
+    <ul className="sr-mini">{lot.items.map(i=><li key={i.id}>{i.photo&&<SmallPhoto src={i.photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}<span>{i.title||i.sku}<br/>{[i.color,i.size,i.units>1?'× '+i.units:''].filter(Boolean).join(' · ')}</span></li>)}</ul>
     {lot.returns?.some(r=>r.tracking)&&<p className="sr-facts">Suivi : {[...new Set(lot.returns.map(r=>r.tracking).filter(Boolean))].join(', ')}</p>}
     <div className="sr-actions">
       {lot.has_label&&<button type="button" className="sr-main" disabled={busy} onClick={()=>onLabel(lot)}>Imprimer le bon d’envoi</button>}

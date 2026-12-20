@@ -12,6 +12,8 @@ import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import {useNavigation} from './lib/navigation'
 import {readAllRows} from './lib/workspace'
 import {clearViewCache,setViewCacheScope} from './lib/viewCache'
+import {forgetPhotos} from './lib/photoCache'
+import {preloadScreens} from './lib/preloadScreens'
 import {ErrorNotice,PageBoundary} from './components/WorkspaceUI'
 import ServerAlert from './components/ServerAlert'
 import {workspaceErrors} from '../server/workspace'
@@ -90,6 +92,7 @@ export default function App() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
         clearViewCache()
+        void forgetPhotos()
         setActiveTab(TAB_HOME)
         setUser(null)
       } else if (session?.user) {
@@ -143,6 +146,8 @@ export default function App() {
       setActiveTab(TAB_WORKSPACE)
     }
   }, [profile,activeTab,user?.id])
+
+  useEffect(()=>preloadScreens(profile?.role),[profile?.role])
 
   async function fetchItems() {
     setItemsLoading(true);setStockError('')

@@ -32,8 +32,8 @@ const sessions = new Map()
 const SESSION_TTL = 60000
 export const _resetAuthCache = () => { client = null; sessions.clear() }
 
-function tokenExpiry(token) {
-  try { return Number(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).exp) * 1000 || 0 } catch { return 0 }
+function tokenClaims(token) {
+  try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) || {} } catch { return {} }
 }
 
 export async function authorize(req, res, roles = ['admin'], { now = Date.now } = {}) {
@@ -51,11 +51,16 @@ export async function authorize(req, res, roles = ['admin'], { now = Date.now } 
   let known = sessions.get(id)
   if (!known || known.until <= now()) {
     sessions.delete(id)
+    const claims = tokenClaims(token), profileOf = userId => db.from('profiles').select('role').eq('id', userId).single().then(r => r)
+    // The profile announced by the token is read while the token is checked: one wait instead of two.
+    // It only counts when the checked user is that same person.
+    const guess = typeof claims.sub === 'string' && /^[0-9a-f-]{36}$/i.test(claims.sub) ? claims.sub : null
+    const early = guess && profileOf(guess).catch(() => null)
     const { data, error } = await db.auth.getUser(token)
     if (error || !data.user) { res.status(401).json({ error: 'Session expirée. Reconnectez-vous.' }); return null }
-    const { data: profile, error: profileError } = await db.from('profiles').select('role').eq('id', data.user.id).single()
+    const { data: profile, error: profileError } = (guess === data.user.id && await early) || await profileOf(data.user.id)
     if (profileError || !profile?.role) { res.status(403).json({ error: 'Votre rôle ne permet pas cette action.' }); return null }
-    const expiry = tokenExpiry(token)
+    const expiry = Number(claims.exp) * 1000 || 0
     known = { user: data.user, role: profile.role, until: Math.min(now() + SESSION_TTL, expiry || now() + SESSION_TTL) }
     if (sessions.size > 500) sessions.clear()
     if (known.until > now()) sessions.set(id, known)

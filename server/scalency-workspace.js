@@ -283,8 +283,11 @@ export async function scalencyHandler(req,res,{db,user,role}){
     }
     if(action==='cadence'){
       res.setHeader('Cache-Control','private, no-store')
+      // quick: what the database already knows, at once. The page asks for the full report at the same time,
+      // which waits for Scalency (up to several seconds) and replaces it.
+      if(q.quick==='1')return res.json(await cadenceReport(db,user.id))
       const [rows,counts]=await Promise.all([
-        syncPage(db,'jobs').then(()=>cadenceReport(db)),activePublicationCounts()
+        syncPage(db,'jobs').then(()=>cadenceReport(db,user.id)),activePublicationCounts()
       ])
       return res.json(rows.map(row=>({...row,queued:counts?(counts.get(row.account)??0):null})))
     }
@@ -294,6 +297,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       let syncDelayed=false
       const params={p_owner:user.id,p_day:q.day,p_filter:q.filter,p_account:q.account?remoteId(q.account):null,
         p_page:Math.min(100000,Math.max(0,parseInt(q.page,10)||0))}
+      if(q.quick==='1')return res.json({...checked(await db.rpc('scalency_publication_planning',params)),syncDelayed:false,quick:true})
       const [result,counts]=await Promise.all([
         syncPage(db,'jobs').catch(()=>{syncDelayed=true}).then(()=>db.rpc('scalency_publication_planning',params)),
         activePublicationCounts()

@@ -1,11 +1,13 @@
 import {useEffect,useRef,useState} from 'react'
 import {ErrorNotice,Pagination,buttonClass,fieldClass} from './WorkspaceUI'
 import {fieldLabels} from '../lib/workspace'
+import {useCachedState} from '../lib/useCachedState'
+const nothing={rows:[],count:0}
 const defaultRequest=(...args)=>import('../lib/api').then(m=>m.workspaceRequest(...args))
 const verbs={created:'Ajout',updated:'Modification',trashed:'Mise à la corbeille',restored:'Restauration',deleted:'Suppression'}
 const value=v=>v==null?'—':typeof v==='boolean'?(v?'Oui':'Non'):String(v)
 export default function HistoryTab({isAdmin,onRestored,request=defaultRequest}){
- const [view,setView]=useState('activity'),[kind,setKind]=useState('items'),[page,setPage]=useState(0),[data,setData]=useState({rows:[],count:0}),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
+ const [view,setView]=useState('activity'),[kind,setKind]=useState('items'),[page,setPage]=useState(0),[data,setData]=useCachedState(request,JSON.stringify(['history',view,kind,page]),nothing),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
  const sequence=useRef(0)
  async function load(){const seq=++sequence.current;setBusy(true);try{const next=await request(view,{kind,page});if(seq===sequence.current){setData(next);setError('')}}catch(e){if(seq===sequence.current)setError(e.message)}finally{if(seq===sequence.current)setBusy(false)}}
  useEffect(()=>{load();return()=>{sequence.current++}},[view,kind,page])

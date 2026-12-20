@@ -49,9 +49,9 @@ test('display snapshots expire, stay separate by filter and cannot cross users o
  const request=()=>{},now=1000
  setViewCacheScope('first:admin');const version=viewCacheEpoch()
  writeViewCache(request,'sales/all',{count:3},version,now)
- assert.deepEqual(readViewCache(request,'sales/all',now+59000),{count:3})
+ assert.deepEqual(readViewCache(request,'sales/all',now+29*60000),{count:3})
  assert.equal(readViewCache(request,'sales/pending',now),undefined)
- assert.equal(readViewCache(request,'sales/all',now+60000),undefined)
+ assert.equal(readViewCache(request,'sales/all',now+30*60000),undefined)
  setViewCacheScope('second:stock')
  assert.equal(readViewCache(request,'sales/all',now),undefined)
  writeViewCache(request,'sales/all',{count:99},version,now)

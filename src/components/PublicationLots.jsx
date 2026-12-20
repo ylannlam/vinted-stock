@@ -3,6 +3,7 @@ import {act,query} from '../lib/scalency'
 import {publicationDate} from '../lib/publicationTracking'
 import {lotProgress} from '../lib/lotProgress'
 import {scalencyQueueUrl,transferConfirmedLot,transferMessage} from '../lib/lotTransfer'
+import {useCachedState} from '../lib/useCachedState'
 import './PublicationLots.css'
 
 const groups={waiting:'en préparation',queue:'en file ou en cours',live:'publiée',problem:'à corriger',check:'à vérifier',stopped:'arrêtée(s)'}
@@ -37,7 +38,8 @@ function Lot({lot,open,onRetry,onResume,onCopy,busy,focused}){
 }
 
 export default function PublicationLots({account,lotId,focused=false}){
-  const [data,setData]=useState(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[page,setPage]=useState(0),[busy,setBusy]=useState(false)
+  const [error,setError]=useState(''),[revision,setRevision]=useState(0),[page,setPage]=useState(0),[busy,setBusy]=useState(false)
+  const [data,setData]=useCachedState(query,JSON.stringify(['publication-lots',account,lotId,page]),null)
   const [transfer,setTransfer]=useState('')
   useEffect(()=>{
     let active=true,running=false

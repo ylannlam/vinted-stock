@@ -1,7 +1,9 @@
 import {ASSET_BUCKET, MAX_ASSET_BYTES, ownedAsset} from './resources.js'
 import {makeThumbnail} from './resource-thumbnails.js'
 
-const previewPath = path => 'listing-thumbs/v1/' + path + '.webp'
+export const previewPath = path => 'listing-thumbs/v1/' + path + '.webp'
+// A page may show its last content for half an hour: a link handed out must outlive that.
+const SIGNED_FOR = 3600
 const cache = new Map()
 const creating = new Map()
 
@@ -11,14 +13,14 @@ function remember(path, entry) {
   if (cache.size > 1500) cache.delete(cache.keys().next().value)
 }
 
-async function createPreview(bucket, path) {
+export async function createPreview(bucket, path) {
   const file = await bucket.download(path)
   if (file.error || !file.data || file.data.size > MAX_ASSET_BYTES) return
   const bytes = await makeThumbnail(await file.data.arrayBuffer(), 384)
   const key = previewPath(path)
   const upload = await bucket.upload(key, bytes, {contentType:'image/webp', cacheControl:'31536000', upsert:false})
   if (upload.error && !/exist|duplicate/i.test(upload.error.message || '') && String(upload.error.statusCode) !== '409') return
-  const signed = await bucket.createSignedUrl(key, 1800)
+  const signed = await bucket.createSignedUrl(key, SIGNED_FOR)
   return signed.data?.signedUrl
 }
 
@@ -37,13 +39,13 @@ export async function listingCovers(db, owner, paths) {
   }
   for (let start = 0; start < missing.length; start += 64) {
     const paths = missing.slice(start, start + 64)
-    const signed = await bucket.createSignedUrls([...paths, ...paths.map(previewPath)], 1800)
+    const signed = await bucket.createSignedUrls([...paths, ...paths.map(previewPath)], SIGNED_FOR)
     if (signed.error) throw signed.error
     const links = new Map((signed.data || []).map(row => [row.path, row.signedUrl]))
     for (const path of paths) {
       const original = links.get(path)
       if (!original) continue
-      const entry = {original, preview:links.get(previewPath(path)), expires:now + 20 * 60000}
+      const entry = {original, preview:links.get(previewPath(path)), expires:now + 25 * 60000}
       result.set(path, entry)
       remember(path, entry)
     }

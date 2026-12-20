@@ -72,7 +72,7 @@ const shortageOf=order=>{
 
 export async function accountDay(db,input,account,userId=null){
   const {day,counts,draftCounts,draftDetail,orders,sizes,categories}=input
-  const capacity=check(await db.rpc('scalency_daily_capacity',{p_account:account,p_day:day}))
+  const capacity=input.capacities?.get(account)||check(await db.rpc('scalency_daily_capacity',{p_account:account,p_day:day}))
   if(capacity?.day!==day||!Number.isSafeInteger(capacity?.remaining)||capacity.remaining<0)throw new AppError('Le planning du jour est indisponible.',503)
   const mine=orders.filter(o=>o.value.account===account&&(!o.value.day||o.value.day===day))
   const latest=mine.filter(o=>o.value.day===day).sort((a,b)=>b.value.sequence-a.value.sequence)[0]

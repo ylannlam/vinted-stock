@@ -4,9 +4,11 @@ import {validateImage} from '../lib/resources'
 import {readBackgroundFile} from '../lib/backgroundDownload'
 import {downloadListingFile} from '../lib/listingExport'
 import {requestedPhotoCount} from '../lib/photoRobot'
+import {useCachedState} from '../lib/useCachedState'
 import ResourceDialog from './ResourceDialog'
 import './AccountPhotos.css'
 
+const noRows=[]
 const read=(view,account)=>creativeAccountsRequest('GET',undefined,'?'+new URLSearchParams({view,...(account?{account}:{})}))
 
 const normalize=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
@@ -20,7 +22,7 @@ function PhotoEditor({profile,onClose,onSaved}){
   const lock=useRef(false),pending=useRef(null)
   useEffect(()=>{let alive=true;read('photo-options').then(r=>{if(alive){setOptions(r.backgrounds);setLoaded(true);setError('')}}).catch(e=>{if(alive)setError(e.message)});return()=>{alive=false}},[revision])
   useEffect(()=>{if(!file){setPreview('');return}const url=URL.createObjectURL(file);setPreview(url);return()=>URL.revokeObjectURL(url)},[file])
-  const bg=options.find(b=>b.id===selected),shown=file?preview:bg?.image
+  const bg=options.find(b=>b.id===selected),shown=file?preview:bg?.original||bg?.image
   function choose(id){setSelected(id);setFile(null);pending.current=null;setError('')}
   function upload(next){
     if(!next)return
@@ -98,13 +100,27 @@ export function PhotoAccountPanel({account,login,onSaved,autoEdit=false}){
 
 export default function AccountPhotos({account,base='#comptes/fonds'}){
   const photosLink=id=>base+(id?'?account='+encodeURIComponent(id):'')
-  const [rows,setRows]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[search,setSearch]=useState(''),[scope,setScope]=useState('linked'),[incomplete,setIncomplete]=useState(false),[revision,setRevision]=useState(0)
+  const [rows,setRows]=useCachedState(read,'photos',noRows),[loading,setLoading]=useState(true),[error,setError]=useState(''),[search,setSearch]=useState(''),[scope,setScope]=useState('linked'),[incomplete,setIncomplete]=useState(false),[revision,setRevision]=useState(0)
   useEffect(()=>{let live=true;setLoading(true);read('photos').then(r=>{if(live){setRows(r.accounts);setError('');if(!r.accounts.some(a=>a.linked))setScope('all')}}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[revision])
   useEffect(()=>{
     const refresh=()=>{if(document.visibilityState==='visible')setRevision(r=>r+1)}
     document.addEventListener('visibilitychange',refresh)
     return ()=>document.removeEventListener('visibilitychange',refresh)
   },[])
+  // Les fonds sans aperçu léger en reçoivent un en arrière-plan, quelques-uns à la fois ; la grille est relue à la fin.
+  useEffect(()=>{
+    if(!rows.some(r=>r.hasImage&&!r.preview))return
+    let live=true
+    async function fill(){
+      for(let turn=0;live&&turn<15;turn++){
+        const left=await creativeAccountsRequest('POST',{action:'photo-previews'})
+        if(!left.created)break
+        if(!left.remaining){if(live)setRevision(r=>r+1);break}
+      }
+    }
+    fill().catch(()=>{})
+    return()=>{live=false}
+  },[rows.length>0])
   const selected=account&&rows.find(r=>r.id===account||r.remote===account||r.aliases?.includes(account))
   const linked=rows.filter(a=>a.linked)
   const shown=rows.filter(r=>(scope==='all'||r.linked)&&(!incomplete||!ready(r))&&normalize([r.login,r.name].join(' ')).includes(normalize(search.trim())))

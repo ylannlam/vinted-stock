@@ -1,6 +1,7 @@
 import {useId,useState} from 'react'
 import {calendar} from '../lib/shopView'
 import {act} from '../lib/scalency'
+import SmallPhoto from './SmallPhoto'
 import './SkuActivity.css'
 
 const number=n=>n.toLocaleString('fr-FR')
@@ -28,7 +29,7 @@ export function SkuDetail({row,orders=[],onLink,salesOnly=false,skuOptions=[]}){
       const isAd=!orders.length&&listings
       const dest=isAd?('https://www.vinted.fr/items/'+encodeURIComponent(r.id)):(r.id?'#ventes?'+new URLSearchParams({id:r.id,account:r.account}):'')
       const match=!!onLink&&!orders.length&&!row.sku&&(isAd||r.lineId||r.listingId)
-      return <div className="sku-line" key={JSON.stringify([r.account,r.id,r.lineId,i])}>{salesOnly&&r.photo&&<img className="h-16 w-12 rounded object-cover" src={r.photo} alt="" loading="lazy"/>}<div className={salesOnly?'flex-1':undefined}><strong>{r.title||r.id||'Article'}</strong>
+      return <div className="sku-line" key={JSON.stringify([r.account,r.id,r.lineId,i])}>{salesOnly&&r.photo&&<SmallPhoto className="h-16 w-12 rounded object-cover" src={r.photo} alt="" loading="lazy"/>}<div className={salesOnly?'flex-1':undefined}><strong>{r.title||r.id||'Article'}</strong>
         <small>{[r.account,isAd?r.status:r.stage==='completed'?'Vente terminée':'Vente en cours',!isAd&&calendar(r.date),!isAd&&r.qty>1&&('Quantité '+r.qty)].filter(Boolean).join(' · ')}</small></div>
         <div>{dest&&<a href={dest} {...(isAd?{target:'_blank',rel:'noreferrer'}:{})}>{isAd?'Voir sur Vinted':'Voir la vente'}</a>}
         {match&&<button disabled={busy} onClick={()=>{const byListing=isAd||!r.lineId;setEditing({kind:byListing?'listing':'sale',account:r.account,id:byListing&&!isAd?r.listingId:r.id,line:byListing?'':r.lineId,title:r.title});setSku('');setError('')}}>Associer un SKU</button>}</div></div>

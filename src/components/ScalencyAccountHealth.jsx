@@ -2,10 +2,10 @@ import {useCallback,useEffect,useState} from 'react'
 import {query,act} from '../lib/scalency'
 import {readViewCache,viewCacheEpoch,writeViewCache} from '../lib/viewCache'
 
-// Le dernier rapport est partagé 30 s entre les écrans (accueil, atelier, publications) : en passant de l'un à l'autre,
+// Le dernier rapport est partagé 5 min (la durée admise par le serveur) entre les écrans (accueil, atelier, publications) : en passant de l'un à l'autre,
 // la liste des comptes s'affiche tout de suite, puis elle est relue. Si cette relecture échoue, le rapport repris de
 // l'autre écran est retiré (comme avant : annuaire indisponible). Les contrôles avant publication restent côté serveur.
-const sharedHealth=()=>{const entry=readViewCache(query,'account-health');return entry&&Date.now()-entry.at<30000?entry.value:null}
+const sharedHealth=()=>{const entry=readViewCache(query,'account-health');return entry&&Date.now()-entry.at<300000?entry.value:null}
 export function useAccountHealth(enabled=true){
   const [report,setReport]=useState(sharedHealth),[error,setError]=useState(''),[revision,setRevision]=useState(0)
   const refresh=useCallback(()=>setRevision(v=>v+1),[])

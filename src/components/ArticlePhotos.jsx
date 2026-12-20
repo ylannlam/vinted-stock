@@ -1,8 +1,9 @@
 import FallbackImage from './FallbackImage'
 import {safeUrl} from '../lib/fulfillment'
+import {smallPhoto} from '../lib/smallPhoto'
 
 function ArticleImage({src,title,label,fallbacks=[]}) {
-  return <div className="article-photo"><FallbackImage urls={[src,...fallbacks]} alt={title} loading="lazy" referrerPolicy="no-referrer" empty={<span className="article-photo-empty">Photo indisponible</span>}/>{label&&<span className="article-photo-label">{label}</span>}</div>
+  return <div className="article-photo"><FallbackImage urls={[...new Set([src,...fallbacks].flatMap(url=>[smallPhoto(url),url]))]} decoding="async" alt={title} loading="lazy" referrerPolicy="no-referrer" empty={<span className="article-photo-empty">Photo indisponible</span>}/>{label&&<span className="article-photo-label">{label}</span>}</div>
 }
 
 export default function ArticlePhotos({photos=[],title='',onOpen,label,badge,fallbacks=[]}) {

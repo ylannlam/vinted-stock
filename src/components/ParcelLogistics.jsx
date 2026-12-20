@@ -3,9 +3,11 @@ import {logisticsRequest} from '../lib/logisticsRequest'
 import {deliveryDay,orderPage,returnInfo,saleKey} from '../lib/parcelLogistics'
 import {purchaseSize} from '../lib/dailyPurchases'
 import {query} from '../lib/scalency'
+import {useCachedState} from '../lib/useCachedState'
 import {collectorBridge} from '../lib/collectorBridge'
 import BatchLabelsDialog from './BatchLabelsDialog'
 import SheinReturns from './SheinReturns'
+import SmallPhoto from './SmallPhoto'
 import './ParcelLogistics.css'
 
 const statuses={requested:'Demandé',deposited:'Déposé',refunded:'Remboursé'}
@@ -19,7 +21,7 @@ function group(piece,today){
   return returnInfo(piece,today).due?'returns':'stock'
 }
 function Photo({article}){
-  return article.photo?<img className="log-photo" loading="lazy" src={article.photo} alt=""/>:null
+  return article.photo?<SmallPhoto className="log-photo" loading="lazy" src={article.photo} alt=""/>:null
 }
 function Choices({choices=[],value,onChange,required=false}){
   return <label>Vente Vinted<select required={required} value={value} onChange={e=>onChange(e.target.value)}>
@@ -107,7 +109,8 @@ export default function ParcelLogistics({canSync=false}){
   const initial=/^[A-Z0-9-]{6,40}$/i.test(code)?code.toUpperCase():''
   const focus=initial?'':params.get('piece')||''
   const [tracking,setTracking]=useState(initial),[search,setSearch]=useState(initial),[tab,setTab]=useState(()=>!initial&&(focus||params.get('view')==='stock')?'stock':!initial&&params.get('view')==='returns'?'returns':'receive')
-  const [data,setData]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[label,setLabel]=useState(null)
+  const [data,setData]=useCachedState(logisticsRequest,'logistics/'+search,null)
+  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[label,setLabel]=useState(null)
   const serial=useRef(0),write=useRef(false),located=useRef(false)
   async function sync(){
     if(write.current)return
@@ -125,7 +128,7 @@ export default function ParcelLogistics({canSync=false}){
     try{const next=await logisticsRequest(search?{tracking:search}:{},null,new AbortController().signal)
       if(id===serial.current){setData(next);setError('')}
     }catch(e){if(id===serial.current)setError(e.message)}
-  },[search])
+  },[search,setData])
   useEffect(()=>{load();const refresh=()=>{if(document.visibilityState==='visible'&&!write.current)load()}
     const timer=setInterval(refresh,60000);window.addEventListener('focus',refresh)
     return ()=>{serial.current++;clearInterval(timer);window.removeEventListener('focus',refresh)}

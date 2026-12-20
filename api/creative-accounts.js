@@ -1,5 +1,5 @@
 import {meter} from '../server/db-meter.js'
-import {readPhotos,savePhotos,downloadPhoto,photoUpload,addPhotoBackground} from '../server/account-photos.js'
+import {fillBackgroundPreviews,readPhotos,savePhotos,downloadPhoto,photoUpload,addPhotoBackground} from '../server/account-photos.js'
 import {authorize} from '../server/auth.js'
 import {AppError} from '../server/dotb.js'
 import {readPage} from '../server/pagination.js'
@@ -16,6 +16,7 @@ export function creativeAccountsHandler(authorizer=authorize,readAccounts=readDo
    if(req.method==='GET'&&req.query?.view==='photos')return res.json(await readPhotos(db,req.query.account))
    if(req.method==='GET'&&req.query?.view==='photo-options')return res.json(await readPhotos(db,null,true))
    if(req.method==='PATCH'&&req.body?.action==='photo-save')return res.json(await savePhotos(db,req.body))
+   if(req.method==='POST'&&req.body?.action==='photo-previews')return res.json(await fillBackgroundPreviews(db))
    if(req.method==='POST'&&req.body?.action==='photo-upload')return res.json(await photoUpload(db,auth.user,req.body))
    if(req.method==='POST'&&req.body?.action==='photo-background')return res.json(await addPhotoBackground(db,auth.user,req.body))
    if(req.method==='POST'&&req.body?.action==='photo-download')return res.json(await downloadPhoto(db,req.body))

@@ -4,6 +4,7 @@ import BatchLabelsDialog from './BatchLabelsDialog'
 import {ErrorNotice,buttonClass,primaryClass,fieldClass} from './WorkspaceUI'
 import {safeUrl} from '../lib/fulfillment'
 import {candidatesFor,codeKey,daySummary,deadlineOf,expectedItems,lotState,matchCode,nextSlot,orderLines,skuOfLine,variantOf,variantsFor,WAITING} from '../lib/reception'
+import SmallPhoto from './SmallPhoto'
 
 const ALIASES='vs-reception-codes'
 const readAliases=()=>{try{return JSON.parse(localStorage.getItem(ALIASES)||'{}')||{}}catch{return {}}}
@@ -12,7 +13,7 @@ const urgency=v=>{const h=(Date.parse(v)-Date.now())/3600000;return !Number.isFi
 
 function Photo({src,label,className='h-40'}){
  const url=safeUrl(src)
- return <figure className={`relative ${className} rounded-xl overflow-hidden bg-stone-100`}>{url?<img src={url} alt="" loading="lazy" className="h-full w-full object-cover"/>:<span className="grid h-full place-items-center text-xs text-slate-400">Pas de photo</span>}{label&&<figcaption className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold">{label}</figcaption>}</figure>
+ return <figure className={`relative ${className} rounded-xl overflow-hidden bg-stone-100`}>{url?<SmallPhoto src={url} alt="" loading="lazy" className="h-full w-full object-cover"/>:<span className="grid h-full place-items-center text-xs text-slate-400">Pas de photo</span>}{label&&<figcaption className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold">{label}</figcaption>}</figure>
 }
 
 // Lecture du code-barres par la caméra (Chrome Android / ordinateur). Sur iPhone, la saisie reste possible.
