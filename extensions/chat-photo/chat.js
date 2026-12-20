@@ -106,12 +106,13 @@
   const outsideFiles = '[contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], [role="listbox"], [role="dialog"], [data-message-author-role], nav, aside, [hidden], [inert]'
   const composerRegion = 'form, [data-type="unified-composer"], [data-testid="composer-container"], [data-testid="composer"]'
   const plainFileName = /^[^<>:"/\\|?*\r\n]{1,180}\.(?:png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|pdf|txt|docx?|pptx?|xlsx?|csv|zip)$/i
-  const stockKey = name => name.match(/^(\d{2,3}-(?:fond|robe))\.(?:png|jpe?g|gif|webp|avif)$/i)?.[1]?.toLowerCase()
+  // Since 20/12/2026 ChatGPT renames an upload: « 01-fond(20261220-161651).webp ».
+  const stockKey = name => name.match(/^(\d{2,3}-(?:fond|robe))(?:\(\d{8}-\d{6}\))?\.(?:png|jpe?g|gif|webp|avif)$/i)?.[1]?.toLowerCase()
   function fileName(label, inTile) {
     const text = String(label || '').trim()
     // A filename in a sentence about a reference image is not an attachment.
     // Stock filenames can also appear in descriptive accessibility labels on the tile.
-    const annotated = text.match(/^(?:(?:remove|delete|supprimer|retirer|aperçu|preview|téléversé|uploaded)(?:[^\n]{0,40})\s+)(\d{2,3}-(?:fond|robe)\.(?:png|jpe?g|gif|webp))$/i)
+    const annotated = text.match(/^(?:(?:remove|delete|supprimer|retirer|aperçu|preview|téléversé|uploaded)(?:[^\n]{0,40})\s+)(\d{2,3}-(?:fond|robe)(?:\(\d{8}-\d{6}\))?\.(?:png|jpe?g|gif|webp))$/i)
     if (annotated) return annotated[1].toLowerCase()
     return plainFileName.test(text) && (inTile || !/\s/.test(text)) ? text.toLowerCase() : null
   }

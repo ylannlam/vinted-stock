@@ -243,13 +243,15 @@ function modernComposer(savedText,silent,fixedLevel,foreignPreview){
 
 // ChatGPT « Work » relevé le 12/12/2026 (abonnement Plus) : sélecteur Chat/Work, bouton « Sélectionner le modèle ChatGPT »,
 // menu avec liste des modèles et rangée « Puissance » à cinq crans pilotée par les flèches.
-function workScript(fast){
+// 20/12/2026 (merged) : Chat et Work réunis, plus de sélecteur de mode ; le bouton fermé écrit « 6 Luna » ou « Instantané »
+// et la liste « GPT-6 Luna ». ChatGPT renomme aussi chaque fichier joint avec la date.
+function workScript(fast,merged=false){
   // Une fonction isolée : le premier script de la page déclare déjà menu, level, form…
   return `<script>(()=>{
     document.querySelector('#level').remove();document.querySelector('#effort').remove()
     const group=document.createElement('div');group.setAttribute('role','group');group.setAttribute('aria-label','Mode de composition')
     const toggle=name=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.setAttribute('aria-pressed',String(name==='Chat'));return b}
-    const chatMode=toggle('Chat'),workMode=toggle('Work');group.append(chatMode,workMode);document.body.prepend(group)
+    const chatMode=toggle('Chat'),workMode=toggle('Work');group.append(chatMode,workMode);if(!${merged})document.body.prepend(group)
     for(const b of [chatMode,workMode])b.onclick=()=>{chatMode.setAttribute('aria-pressed',String(b===chatMode));workMode.setAttribute('aria-pressed',String(b===workMode))}
     const steps={default:['Élevé','Très élevé','Max','Ultra','Continu'],'GPT-6 Luna':['Minimal','Moyen','Élevé','Très élevé','Max'],'GPT-6 Sol':['Moyen','Élevé','Très élevé','Max','Ultra']}
     const work={model:'default',step:0,fast:${!!fast}}
@@ -257,8 +259,15 @@ function workScript(fast){
     const button=document.createElement('button');button.type='button';button.setAttribute('aria-haspopup','menu');button.setAttribute('aria-expanded','false')
     button.setAttribute('aria-label','Sélectionner le modèle ChatGPT')
     function renderButton(){
+      if(${merged}){button.innerHTML=work.model==='default'?'<span>Instantané</span>':'<span>'+modelName().replace('GPT-','')+'</span><span>'+levelName()+'</span>';return}
       button.innerHTML='<span>'+modelName()+'</span><span style="position:absolute;width:1px;height:1px;overflow:hidden">'+levelName()+'</span>'+
         ['Aucun','Minimal','Moyen','Élevé','Très élevé','Max'].map(n=>'<span aria-hidden="true">'+n+'</span>').join('')
+    }
+    if(${merged}){
+      const gallery=document.querySelector('#gallery')
+      new MutationObserver(()=>[...gallery.querySelectorAll('img')].forEach((img,i)=>{
+        const file=window.actions.attachments[i];if(file&&!img.alt)img.alt=file.name.replace(/\\.\\w+$/,'(20261220-161651).webp')
+      })).observe(gallery,{childList:true})
     }
     renderButton();document.querySelector('form').append(button)
     let menu=null,view='main'
@@ -439,7 +448,7 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
           }
         }).observe(gallery,{childList:true})
       </script>`)
-      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel,settings.foreignPreview)+(settings.work?workScript(settings.fast):'')+(settings.firstFlicker?firstFlickerScript:''):composerPage(settings.compact))
+      return send('text/html',settings.checkpoint?checkpointPage:modern?modernComposer(settings.savedText,settings.silent,settings.fixedLevel,settings.foreignPreview)+(settings.work?workScript(settings.fast,settings.work==='merged'):'')+(settings.firstFlicker?firstFlickerScript:''):composerPage(settings.compact))
     }
     res.writeHead(404);res.end()
   })
@@ -645,6 +654,29 @@ test('15/12/2026 : « Élevé » choisi sur le site règle GPT-6 Luna au cran É
     const [record]=await localDiagnostics(stockPage,1)
     assert.ok(record.events.some(e=>e.step==='level'&&e.outcome==='ok'&&e.details?.requested==='high'&&e.details?.actual==='high'),JSON.stringify(record.events.filter(e=>e.step==='level')))
   }finally{await context.close()}
+})
+
+test('20/12/2026 : Chat et Work réunis, « 6 Luna » sur le bouton : les niveaux Moyen et Élevé partent une seule fois', {timeout:90000},async t=>{
+  for(const [value,name] of [['medium','Moyen'],['high','Élevé']]){
+    const site=await localSite(t,true)
+    site.settings.work='merged';site.settings.fast=true
+    const context=await chromium.launchPersistentContext('',{
+      executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+      args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+    })
+    try{
+      const stockPage=context.pages()[0]
+      await stockPage.goto(stock+'/#alicia/preparations')
+      await stockPage.getByLabel('Réflexion').selectOption(value)
+      const launch=await chooseOne(stockPage,1)
+      const [tab]=await Promise.all([context.waitForEvent('page'),launch.click()])
+      await tab.waitForFunction(()=>window.actions?.sends===1,null,{timeout:40000})
+      const {model,level,fast}=await tab.evaluate(()=>window.actions.workReceipt)
+      assert.deepEqual({model,level,fast},{model:'GPT-6 Luna',level:name,fast:false})
+      const [record]=await localDiagnostics(stockPage,1)
+      assert.ok(record.events.some(e=>e.step==='level'&&e.outcome==='ok'&&e.details?.actual===value),JSON.stringify(record.events.filter(e=>e.step==='level')))
+    }finally{await context.close()}
+  }
 })
 
 async function chooseOne(stockPage,n){

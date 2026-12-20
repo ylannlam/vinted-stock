@@ -179,7 +179,9 @@
   // ChatGPT « Work » (12/12/2026, abonnement Plus) : one button « Sélectionner le modèle ChatGPT » opens a menu
   // with the model list and a five-step « Puissance » control. Stock Vinted uses GPT-6 Luna at the step chosen on
   // the site (15/12/2026): « Moyen » (2 sur 5) or « Élevé » (3 sur 5). « Rapide » stays off (higher consumption).
-  const workModel = 'GPT-6 Luna'
+  // 20/12/2026: « Chat » and « Work » are merged into one page. The list still says « GPT-6 Luna », but the closed
+  // button now says « 6 Luna ». Both names are the same model; « 6 » alone (Instantané) is another one.
+  const workModel = name => /^(?:gpt )?6 luna$/.test(normalize(name))
   const workTargets = {medium: {levels: ['moyen', 'medium'], step: 2, name: 'Moyen'}, high: {levels: ['eleve', 'high'], step: 3, name: 'Élevé'},
     extra: {levels: ['tres eleve', 'very high', 'extra high'], step: 4, name: 'Très élevé'}}
   const workLabel = /^(?:selectionner le modele|select (?:a |the )?model)\b/
@@ -199,13 +201,13 @@
     const trigger = workTrigger(editor), target = workTargets[mode]
     if (!target || !trigger || trigger.matches('[aria-expanded="true"]')) return false
     const state = workState(trigger)
-    return state.model === workModel && target.levels.includes(state.level)
+    return workModel(state.model) && target.levels.includes(state.level)
   }
   function workActual(editor) {
     const trigger = workTrigger(editor)
     if (!trigger) return null
     const state = workState(trigger)
-    if (state.model !== workModel) return 'other'
+    if (!workModel(state.model)) return 'other'
     return {minimal: 'low', moyen: 'medium', medium: 'medium', eleve: 'high', high: 'high', 'tres eleve': 'extra'}[state.level] || 'other'
   }
   async function selectWork(mode, editor) {
@@ -231,7 +233,7 @@
       if (!menu) throw stopped('menu_missing')
       // 1. The model: open the list in the same menu, then choose GPT-6 Luna explicitly (« Par défaut » can change model).
       const luna = () => [...(menuOf()?.querySelectorAll('[role="menuitemradio"]') || [])].find(r =>
-        [...r.querySelectorAll('*')].find(e => !e.childElementCount && e.textContent.trim())?.textContent.trim() === workModel)
+        workModel([...r.querySelectorAll('*')].find(e => !e.childElementCount && e.textContent.trim())?.textContent))
       if (luna()?.getAttribute('aria-checked') !== 'true') {
         const picker = menu.querySelector('[role="menuitem"][data-model-picker-view-toggle]')
         if (!picker || !shown(picker) || !activate(picker)) throw stopped('choice_missing', 'choice')
