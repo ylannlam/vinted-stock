@@ -17,10 +17,24 @@ function pngDecodeBuffer(bytes) {
   return changed&&offset===bytes.length?Buffer.concat(parts):bytes
 }
 
+// Same provenance data in a JPEG: it sits in APP11 segments, before the image itself.
+function jpegDecodeBuffer(bytes) {
+  if(bytes[0]!==0xff||bytes[1]!==0xd8)return bytes
+  const parts=[bytes.subarray(0,2)];let offset=2,changed=false
+  while(offset+4<=bytes.length&&bytes[offset]===0xff&&bytes[offset+1]!==0xda){
+    const end=offset+2+bytes.readUInt16BE(offset+2)
+    if(end<offset+4||end>bytes.length)return bytes
+    if(bytes[offset+1]===0xeb)changed=true
+    else parts.push(bytes.subarray(offset,end))
+    offset=end
+  }
+  return changed?Buffer.concat([...parts,bytes.subarray(offset)]):bytes
+}
+
 // Loaded on demand so the native image library only starts when thumbnails are made.
 export async function makeThumbnail(bytes,max=THUMB_MAX) {
   const {createCanvas,loadImage}=await import('@napi-rs/canvas')
-  const image=await loadImage(pngDecodeBuffer(Buffer.from(bytes)))
+  const image=await loadImage(jpegDecodeBuffer(pngDecodeBuffer(Buffer.from(bytes))))
   if(!image.width||!image.height)throw new AppError('Image illisible.')
   const scale=Math.min(1,max/Math.max(image.width,image.height))
   const width=Math.max(1,Math.round(image.width*scale)),height=Math.max(1,Math.round(image.height*scale))

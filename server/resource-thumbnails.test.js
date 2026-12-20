@@ -142,3 +142,11 @@ test('the Atelier shows previews in the list, the full image in the detail view,
   assert.ok(srcs().includes('https://example.test/full-b.jpg'),'full image in the detail view')
  }finally{await act(async()=>root.unmount());delete globalThis.window;delete globalThis.document;delete globalThis.IS_REACT_ACT_ENVIRONMENT}
 })
+
+test('a JPEG carrying provenance data with an embedded SVG still gets its preview',async()=>{
+  const {createCanvas,loadImage}=await import('@napi-rs/canvas')
+  const jpeg=await createCanvas(800,600).encode('jpeg'),note=Buffer.from('JP jumb c2pa <svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"></svg>')
+  const head=Buffer.from([0xff,0xeb,0,0]);head.writeUInt16BE(note.length+2,2)
+  const image=await loadImage(await makeThumbnail(Buffer.concat([jpeg.subarray(0,2),head,note,jpeg.subarray(2)]),400))
+  assert.deepEqual([image.width,image.height],[400,300])
+})
