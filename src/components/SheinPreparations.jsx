@@ -4,6 +4,7 @@ import {queuePreparation,recoverPreparation,retryIntake,watchIntake} from '../li
 import {safeUrl} from '../lib/fulfillment'
 import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
+import TitleAiNotice from './TitleAiNotice'
 import PhotoRobot,{forgetChainTried} from './PhotoRobot'
 import {requestPhotoExtension} from '../lib/chatPhotoExtension'
 import {samePhoto} from '../lib/dressViews'
@@ -447,6 +448,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     <div className="sh-heading-buttons"><button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
       {stage==='pending'&&!group?.unavailable&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
     {(error||clearError)&&<p role="alert">{error||clearError}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
+    <TitleAiNotice/>
     {gone&&<p className="sh-warning" role="alert">Le compte {gone.account} demandé par ce lien n’est plus disponible (suspendu ou délié){gone.lot&&', ses articles de répartition ne peuvent pas s’afficher'}. La file affichée est celle de {login||'un autre compte'} : vérifie le compte avant de déposer des photos.
       <button type="button" style={{marginLeft:'.5rem',textDecoration:'underline'}} onClick={()=>setGone(null)}>Compris</button></p>}
     {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={active} onChange={e=>chooseAccount(e.target.value)}>

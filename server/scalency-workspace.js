@@ -319,6 +319,19 @@ export async function scalencyHandler(req,res,{db,user,role}){
       if(q.account)return res.json(await requireWorkspaceAccount(db,q.account))
       return res.json(q.quick==='1'?await readStoredHealth(db):await readAccountHealth(db))
     }
+    if(action==='title-ai'){
+      const {titleAiStatus,writeAiTitle}=await import('./listing-ai-title.js')
+      res.setHeader('Cache-Control','private, no-store')
+      // Both titles of one listing side by side. Nothing is saved.
+      if(q.draft){
+        const row=await getDraft(db,user,q.draft),product=row.catalog_product_id?await catalogProduct(db,row.catalog_product_id):null
+        const fields={...row.fields,title:''},facts=listingFacts(product,fields.size_text||'')
+        const site=generateListingText({fields},[],[],listingColors,{quick:true,shein:facts}).title
+        const {title,model,failed}=await writeAiTitle(db,{facts,fields,draft:site,loadCover:async()=>(await batchImages(db,user.id,row.photos.slice(0,1)))[0]})
+        return res.json({current:row.fields.title,site,ai:title||null,model:model||null,failed:failed||null})
+      }
+      return res.json(await titleAiStatus(db))
+    }
     if(action==='quick-profiles')return res.json({...await quickProfiles(db,user),private_gemini:privateGeminiAvailable(user)})
     if(action==='relations')return res.json(await connectedRecords(db,user,role,q))
     if(action==='product')return res.json(await catalogProduct(db,q.id))

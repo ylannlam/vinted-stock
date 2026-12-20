@@ -11,6 +11,7 @@ import {CadenceSettings,useCadence} from './PublicationCadence'
 import {AccountHealthNotice,excludedPublicationAccount,preparationBlock,publicationProfiles,useAccountHealth} from './ScalencyAccountHealth'
 import BatchEntry from './BatchEntry'
 import ScalencyDraft from './ScalencyDraft'
+import TitleAiNotice from './TitleAiNotice'
 import ScalencyQuickAccount from './ScalencyQuickAccount'
 import PublicationAccountPicker from './PublicationAccountPicker'
 import PostAllAccounts from './PostAllAccounts'
@@ -321,6 +322,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
       {login&&<ScalencyQuickAccount fixed readOnly={focused} accounts={availableProfiles} health={health} account={account} onSaved={updateProfile}/>}
     </fieldset>
     {profileError&&<p role="alert" className="sc-error">{profileError} <button onClick={()=>retryProfiles(n=>n+1)}>Recharger les comptes</button></p>}
+    {!editor&&<TitleAiNotice/>}
     {!editor&&health.error&&<AccountHealthNotice health={health}/>}
     {focused&&login&&!login.brand&&<p role="status">La marque de ce compte doit être renseignée par l’administrateur pour le remplissage automatique.</p>}
     {focused&&quota&&!editor&&<p className="bs-meta">{quota.remaining} place(s) disponible(s) aujourd’hui sur ce compte.</p>}
@@ -378,6 +380,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
           return <article className="bs-row bs-draft-row" key={row.id} aria-busy={state==='running'}><input type="checkbox" aria-label={'Sélectionner '+(f.sku||f.title||'ce brouillon')} checked={!!selected[row.id]} disabled={!account||f.account_id!==account||state==='running'} onChange={()=>toggle(row)}/>
             <Cover row={row}/><div className="bs-row-body"><h3>{f.title||f.sku||'Brouillon sans titre'}</h3>
             <p className="bs-meta">{[f.sku&&'SKU '+f.sku,f.size_text&&'Taille '+f.size_text,f.price&&formatMoney(f.price),!account&&profiles.find(a=>a.id===f.account_id)?.login].filter(Boolean).join(' · ')}</p>
+              {row.batch?.writing?.title_by&&f.title===row.batch.writing.title&&<p className="bs-meta">{row.batch.writing.title_by==='ai'?'Titre écrit par l’IA':row.batch.writing.title_reason==='quota'?'Titre écrit par le site (quota de l’IA atteint)':'Titre écrit par le site'}</p>}
               {row.batch?.writing?.free_test&&<p className="bs-meta">Gemini · {(f.color_ids||[]).map(id=>listingColors.find(c=>c.id===id)?.title).filter(Boolean).join(' / ')||'Couleur à vérifier'}</p>}
               {row.batch?.category&&<p className="bs-meta">Catégorie Vinted · {row.batch.category}</p>}
             <span className={'bs-badge '+state}>{state==='running'&&row.batch?.catalog_pending?'Vérification de la catégorie…':labels[state]}</span>

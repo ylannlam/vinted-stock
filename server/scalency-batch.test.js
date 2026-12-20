@@ -179,3 +179,35 @@ test('Remplir avec Gemini sauvegarde une robe violette et laisse les autres util
   assert.equal(reads,1);assert.equal(requests,3)
 
 })
+
+test('remplissage automatique : l’IA écrit le titre ; quota atteint, le site prend le relais et l’annonce est prête quand même',async t=>{
+  const owner='79eafe37-47f9-42eb-835b-de39800f5288',account='vt-28',keys=['gemini_vinted','SCALENCY_API_KEY'],old={...process.env}
+  Object.assign(process.env,{gemini_vinted:'fixture',SCALENCY_API_KEY:'fixture'})
+  t.after(()=>{for(const key of keys){if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key]}})
+  const row={id:'draft-auto',owner_id:owner,state:'draft',version:1,photos:[{path:owner+'/d130e154-92e7-4bd9-92e4-2f38db67d3a7.png'}],
+    fields:{account_id:account,size_text:'L',price:'74.90',title:'',sku:'violette'},payload:{batch:{status:'draft'}}}
+  const options={catalog:{id:1778,title:'Robes de soirée'},conditions:[{id:2,title:'Très bon état'}],size_groups:[{sizes:[{id:1740,title:'L'}]}],package_sizes:[{id:1,title:'Petit'}],attributes:[]}
+  const db=database({listing_drafts:[row],listing_settings:[],vinted_accounts:[],scalency_product_keys:[{sku:'violette',product_id:'p-violette'}],
+    scalency_product_library:[{id:'p-violette',title:'Robe de soirée longue à col en V',color:'Violet',sizes:[{size:'L',availability:'available',measures:[{name:'Poitrine',value:'92 cm'}]}]}],
+    scalency_records:[{kind:'accounts',remote_id:account,payload:{linked:true}}],scalency_settings:[{id:'category-options-fr:1778',value:{options,at:new Date().toISOString()}}]})
+  const {createCanvas}=await import('@napi-rs/canvas'),png=await createCanvas(8,8).encode('png')
+  db.storage.from=()=>({download:async()=>({data:new Blob([png])})})
+  let quota=false,asked=0
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(new URL(url).pathname.endsWith('/accounts'))return Response.json({data:[{id:account,linked:true,agent:{publication_pause:null}}]})
+    asked++
+    return quota?new Response('PerDay',{status:429}):Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:['Robe de soirée longue','violette','à col en V plongeant','et dos nu'],color:'Violet'})}}]})
+  })
+  const run=()=>scalencyHandler({method:'POST',query:{},body:{action:'batch-generate',id:row.id,version:row.version}},{json:r=>r},{db,user:{id:owner},role:'admin'})
+  await run()
+  assert.equal(row.fields.title,'Robe de soirée longue violette à col en V plongeant et dos nu taille L')
+  assert.equal(row.payload.batch.writing.title_by,'ai');assert.equal(row.payload.batch.status,'ready')
+  quota=true
+  await run()
+  assert.equal(row.fields.title,'Robe de soirée longue violette à col en V taille L')
+  assert.deepEqual([row.payload.batch.writing.title_by,row.payload.batch.writing.title_reason,row.payload.batch.status],['site','quota','ready'])
+  // A title typed by hand is neither sent nor replaced.
+  row.fields.title='Ma robe préférée taille L';asked=0;quota=false
+  await run()
+  assert.equal(row.fields.title,'Ma robe préférée taille L');assert.equal(asked,0)
+})

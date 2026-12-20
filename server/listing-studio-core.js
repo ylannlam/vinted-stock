@@ -134,7 +134,7 @@ function rankedChoices(choices,title){
 }
 
 // Titles and descriptions are assembled only from this draft and its supplier facts.
-export function generateListingText(row,_photos,catalogs=[],colors=[],{settings=DEFAULT_LISTING_SETTINGS,roots=null,shein=null,quick=false}={}){
+export function generateListingText(row,_photos,catalogs=[],colors=[],{settings=DEFAULT_LISTING_SETTINGS,roots=null,shein=null,quick=false,title:written=''}={}){
  const fields=row.fields||{}
  const leaves=rootChoices(catalogs,roots)
  const staleGeneric=/^article(?: taille .+)?$/i.test(String(fields.title||'').trim())&&row.payload?.batch?.writing?.local
@@ -142,6 +142,7 @@ export function generateListingText(row,_photos,catalogs=[],colors=[],{settings=
  // A title this site wrote by itself is written again; a title typed by hand is kept.
  const last=row.payload?.batch?.writing,own=last?.local&&last.title&&last.title===fields.title
  const copy=localCopy(own?{...fields,title:''}:fields,shein,colors,selected?.title)
+ if(written)copy.title=written
  let catalog=selected?.id||null
  if(!catalog){
    if(copy.category==='robe'&&!copy.audienceExcluded)catalog=dressCatalogId(catalogs,{ball:copy.ball,roots})??(quick?(copy.ball?1777:1778):null)

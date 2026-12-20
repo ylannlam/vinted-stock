@@ -8,6 +8,7 @@ import {accountBrandIssue,listingColors,quickIssues,vintedCondition,bioCondition
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 import {listingFacts,listingSizeLabel} from '../src/lib/library.js'
 import {coverColor} from './listing-gemini-free.js'
+import {writeAiTitle} from './listing-ai-title.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const profileKey=id=>'listing-brand:'+remoteId(id)
@@ -72,19 +73,23 @@ async function generateQuickFields(db,row,settings,assignedProduct,writer){
   }
   const facts=listingFacts(product,sizeText)
   const writingFields={...fields,size_text:sizeText,seo_condition:bioCondition}
-  const write=color_ids=>generateListingText({...row,fields:{...writingFields,...(color_ids?{color_ids}:{})}},[],catalogs,listingColors,{settings,quick:true,shein:facts})
-  let result=writer?await writer({row,fields:writingFields,facts}):write()
-  // No colour named anywhere: one short question on the cover photo, so the draft never waits on « Couleur ».
-  if(!writer&&!result.color_ids?.length&&row.photos?.length&&row.owner_id){
-    const {batchImages}=await import('./scalency-batch.js')
-    const color=await coverColor({loadCover:async()=>(await batchImages(db,row.owner_id,row.photos.slice(0,1)))[0]})
-    // Written again with it: the colour is one of the first words buyers type.
-    if(color)result=write([color.id])
+  const write=(color_ids,title)=>generateListingText({...row,fields:{...writingFields,...(color_ids?{color_ids}:{})}},[],catalogs,listingColors,{settings,quick:true,shein:facts,title})
+  let result=writer?await writer({row,fields:writingFields,facts}):write(),titleBy=null
+  if(!writer&&row.photos?.length&&row.owner_id){
+    const loadCover=async()=>{const {batchImages}=await import('./scalency-batch.js');return (await batchImages(db,row.owner_id,row.photos.slice(0,1)))[0]}
+    // A title typed by hand is never sent: « writing.title » exists only when the site wrote it.
+    const ai=result.writing?.title&&process.env.gemini_vinted?await writeAiTitle(db,{facts,fields:writingFields,draft:result.title,loadCover}):null
+    // No colour named anywhere: the same answer gives it, otherwise one short question on the cover photo.
+    let colors=result.color_ids?.length?undefined:ai?.color?[ai.color.id]:undefined
+    if(!result.color_ids?.length&&!colors){const color=await coverColor({loadCover});if(color)colors=[color.id]}
+    // Written again with them, so that the title, the bio and the hashtags agree.
+    if(ai?.title||colors)result=write(colors,ai?.title)
+    if(ai)titleBy=ai.title?{title_by:'ai',title_model:ai.model}:{title_by:'site',title_reason:ai.failed}
   }
   return {fields:{...fields,title:result.title,description:result.description,seo_condition:bioCondition,
     catalog_id:result.catalog_id,status_id:null,size_id:null,package_size_id:null,size_text:sizeText,color_ids:result.color_ids,item_attributes:[]},
     productId:product?.id||null,model:result.ai_model||null,
-    writing:result.writing}
+    writing:titleBy?{...result.writing,...titleBy}:result.writing}
 }
 
 export function describeDraftCatalogIssues(fields,options,issues){
