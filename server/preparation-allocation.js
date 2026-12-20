@@ -63,28 +63,37 @@ export async function forgetRejected(db,account,task){
 // Vinted listings change outside this site (manual posts, Scalency, other tools). Before any choice the local
 // copy is refreshed from Scalency when it is older than 10 minutes. The time is kept in the database so every
 // server instance shares it, and the distribution screen starts the read in the background when it opens.
+// Reading every account takes a minute or more: a click only waits for the accounts it distributes to.
 const listingFreshness=600000,listingMarker='listings-refreshed-at'
-let listingsReading=null
-async function refreshListings(db){
+const listingsReading=new Map()
+// The base links the listings to the stock after each save: several accounts are saved one after the other.
+let listingsSaving=Promise.resolve()
+async function readListings(db,account){
+  const {saveRecords}=await import('./scalency-workspace.js')
+  const rows=[],started=new Date().toISOString()
+  let cursor=null,count=0
+  do{
+    const page=await remote('items',{query:{limit:100,cursor,...(account?{account_id:account}:{})},timeoutMs:account?20000:45000})
+    if(!Array.isArray(page.data)||(page.has_more&&(!page.next_cursor||page.next_cursor===cursor)))throw Error('incomplete')
+    // An answer that ignores the account would be taken for the whole of its listings.
+    if(account&&page.data.some(r=>String(r.account_id)!==account))throw Error('incomplete')
+    rows.push(...page.data)
+    cursor=page.has_more?page.next_cursor:null
+  }while(cursor&&++count<100)
+  if(cursor)throw Error('incomplete')
+  const saved=listingsSaving.then(()=>saveRecords(db,'items',rows))
+  listingsSaving=saved.catch(()=>{})
+  await saved
+  // The start time counts: a listing posted during the read is caught by the next one.
+  check(await db.from('scalency_settings').upsert({id:account?listingMarker+':'+account:listingMarker,value:{at:started,count:rows.length}},{onConflict:'id'}))
+}
+export async function refreshListings(db,account=null){
   if(!process.env.SCALENCY_API_KEY)return
-  const marker=check(await db.from('scalency_settings').select('value').eq('id',listingMarker).maybeSingle())?.value
-  if(marker?.at&&Date.now()-Date.parse(marker.at)<listingFreshness)return
-  listingsReading||=(async()=>{
-    const {saveRecords}=await import('./scalency-workspace.js')
-    const rows=[],started=new Date().toISOString()
-    let cursor=null,count=0
-    do{
-      const page=await remote('items',{query:{limit:100,cursor},timeoutMs:45000})
-      if(!Array.isArray(page.data)||(page.has_more&&(!page.next_cursor||page.next_cursor===cursor)))throw Error('incomplete')
-      rows.push(...page.data)
-      cursor=page.has_more?page.next_cursor:null
-    }while(cursor&&++count<100)
-    if(cursor)throw Error('incomplete')
-    await saveRecords(db,'items',rows)
-    // The start time counts: a listing posted during the read is caught by the next one.
-    check(await db.from('scalency_settings').upsert({id:listingMarker,value:{at:started,count:rows.length}},{onConflict:'id'}))
-  })().finally(()=>{listingsReading=null})
-  try{await listingsReading}
+  const markers=check(await db.from('scalency_settings').select('value').in('id',[listingMarker,...(account?[listingMarker+':'+account]:[])]))
+  if(markers.some(m=>Date.now()-Date.parse(m.value?.at)<listingFreshness))return
+  const key=account||''
+  if(!listingsReading.has(key))listingsReading.set(key,readListings(db,account).finally(()=>listingsReading.delete(key)))
+  try{await listingsReading.get(key)}
   catch{throw new AppError('Scalency ne répond pas : impossible de vérifier les annonces déjà en ligne sur les comptes. Réessaie dans une minute.',503)}
 }
 // Opening the distribution screen: read in advance, errors are reported at the click.
@@ -97,7 +106,7 @@ export const listingSource={refresh:refreshListings}
 const settleDelay=48*3600e3
 const settled=(at,now=Date.now())=>!!at&&now-Date.parse(at)>settleDelay
 export async function priorWork(db,account){
-  await listingSource.refresh(db)
+  await listingSource.refresh(db,account)
   const results=await Promise.all([
     // "_" and "%" are wildcards for LIKE: the account is checked exactly on the stored value.
     pages(()=>db.from('scalency_settings').select('value').like('id',rejectedPrefix+'%').eq('value->>account',account).order('id')).then(rows=>rows.map(r=>r.value)),
@@ -420,6 +429,8 @@ export async function previewToday(db,body){
 
 export async function distributeToday(db,user,body){
   const {day,accounts,scope,taken}=dayRows(body)
+  // Started now, next to the other reads; each account waits for its own, and a failure is reported on it alone.
+  for(const {account} of accounts.slice(0,3))listingSource.refresh(db,account).catch(()=>{})
   const [inputs,health]=await Promise.all([dayInputs(db,day),readAccountHealth(db)])
   const allowed=new Set(health.accounts.filter(a=>a.linked&&!a.block).map(a=>a.id))
   const known=new Map(inputs.orders.map(o=>[o.id,o])),commands=[],results=new Map()

@@ -18,7 +18,7 @@ async function open(t){
   const waiting={quick:[],full:[]},sent=[],patience=[]
   globalThis.preparationRequest=(method,body,query)=>{
     if(body?.action==='warm-listings')return Promise.resolve({ready:true})
-    if(body?.action==='distribute-today'){sent.push(body);return Promise.resolve(body.accounts.map(a=>({account:a.account,quantity:1,assigned:1,missing:0,lot:a.request_id,product_ids:[]})))}
+    if(body?.action==='distribute-today'){sent.push(body);if(globalThis.preparationCut?.())return Promise.reject(Object.assign(Error('Le serveur met trop de temps à répondre.'),{transient:true}));return Promise.resolve(body.accounts.map(a=>({account:a.account,quantity:1,assigned:1,missing:0,lot:a.request_id,product_ids:[]})))}
     return new Promise((resolve,reject)=>waiting[query.includes('quick=1')?'quick':'full'].push({resolve,reject}))
   }
   // The six seconds left to Scalency are run by hand.
@@ -108,4 +108,16 @@ test('Scalency en erreur avant la base : le planning s’affiche quand même, av
   await ui.act(async()=>ui.waiting.full[0].reject(Error('État du compte indisponible')))
   await ui.act(async()=>ui.waiting.quick[0].resolve(planOf(3,{partial:true})))
   assert.match(ui.text(),/sur 3/);assert.match(ui.text(),/État du compte indisponible/)
+})
+
+test('réponse trop longue : la même demande est renvoyée une fois, sans message d’erreur',async t=>{
+  const ui=await open(t)
+  await ui.act(async()=>ui.waiting.full[0].resolve(planOf(3)))
+  let cuts=1
+  globalThis.preparationCut=()=>cuts-->0
+  t.after(()=>{delete globalThis.preparationCut})
+  await ui.act(async()=>ui.all().click())
+  assert.equal(ui.sent.length,2);assert.deepEqual(ui.sent[0],ui.sent[1],'même demande, même numéro : jamais une seconde répartition')
+  await ui.act(async()=>ui.waiting.quick[1].resolve(planOf(0,{partial:true})))
+  assert.doesNotMatch(ui.text(),/trop de temps/);assert.match(ui.text(),/1 compte complet/)
 })

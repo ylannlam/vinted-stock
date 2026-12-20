@@ -146,7 +146,9 @@ export default function PreparationGoals({selection=[],onClearSelection}){
       for(let offset=0;offset<entries.length;offset+=3){
         const part=entries.slice(offset,offset+3)
         try{
-          const report=await catalogRequest('POST',{action:'distribute-today',day:plan.day,accounts:part,scope:chosen,...(Object.keys(taken).length?{taken}:{})})
+          const body={action:'distribute-today',day:plan.day,accounts:part,scope:chosen,...(Object.keys(taken).length?{taken}:{})}
+          // No answer in time: the server went on working. The same request picks up its order, never a second one.
+          const report=await catalogRequest('POST',body).catch(e=>{if(!e.transient||!mounted.current)throw e;return catalogRequest('POST',body)})
           for(const result of report)for(const id of result?.product_ids||[])taken[id]=(taken[id]||0)+1
           if(!mounted.current)return
           const byId=new Map(rows.map(row=>[row.account,row]))
