@@ -82,6 +82,19 @@ export async function saveRecords(db,kind,rows,stamp=now()){
     }
   }
 }
+// The regular reading only sees the latest requests. An older one that ended since then (failure after several
+// tries, cancellation) would keep its place of the day forever: the copies still open are read again by number.
+export async function settleOpenJobs(db,read=remote){
+  const open=checked(await db.from(table).select('account,remote_id').eq('kind','jobs').eq('payload->>type','publish')
+    .not('payload->>status','in','(done,failed,skipped,cancelled)').lt('seen_at',new Date(Date.now()-60000).toISOString())
+    .order('seen_at').limit(100))||[]
+  if(!open.length)return 0
+  const known=new Set(open.map(r=>r.account+' '+r.remote_id))
+  const page=await read('jobs',{query:{ids:open.map(r=>r.remote_id).join(','),limit:open.length}})
+  const jobs=(page.data||[]).filter(j=>j.type==='publish'&&known.has(String(j.account_id)+' '+String(j.id)))
+  await saveRecords(db,'jobs',jobs)
+  return jobs.length
+}
 export async function syncPage(db,kind,{older=false,force=false}={}){
   if(!collections.includes(kind))fail('Collection inconnue.')
   if(older)return nextHistoryPage(db,kind)
@@ -94,6 +107,8 @@ export async function syncPage(db,kind,{older=false,force=false}={}){
   const page=await remote(kind,{query:options})
   const result=kind==='orders'?restrictOrderPage(page):page
   await saveRecords(db,kind,result.data||[],stamp)
+  // A missed check is made again at the next reading; it never hides the page just received.
+  if(kind==='jobs')await settleOpenJobs(db).catch(e=>console.warn('Demandes Scalency à relire :',e.message))
   const next={kind,updated_at:stamp,...(!state||older?{cursor_value:result.next_cursor||null,complete:!result.has_more}:{})}
   if(!state)checked(await db.from('scalency_sync').upsert(next,{onConflict:'kind',ignoreDuplicates:true}))
   else {
