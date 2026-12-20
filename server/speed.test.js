@@ -95,12 +95,15 @@ test('les aperçus des fonds sont faits trois par trois et l’original reste di
   const rows=[1,2,3,4].map(n=>({id:String(n),title:'Fond '+n,image_path:'account-photos/speed'+n+'.png'})),made=new Set()
   const bucket={createSignedUrls:async paths=>({data:paths.map(path=>({path,signedUrl:!path.startsWith('listing-thumbs/')||made.has(path)?'https://test/'+path:null}))})}
   const db={supabaseUrl:'https://apercus.test',storage:{from:()=>bucket,getBucket:async()=>({data:{public:false}})},
-    from:()=>{const b={select:()=>b,order:()=>b,range:async()=>({data:rows})};return b}}
-  const make=async(_bucket,path)=>{const key='listing-thumbs/v1/'+path+'.webp';made.add(key);return 'https://test/'+key}
-  assert.deepEqual(await fillBackgroundPreviews(db,{make}),{created:3,remaining:1})
+    from:name=>{const b={select:()=>b,order:()=>b,range:async()=>({data:name==='account_photo_profiles'?[{id:'c',background_id:'4'}]:rows})};return b}}
+  const make=async(_bucket,path)=>{if(path.includes('speed1'))throw Error('fichier illisible');const key='listing-thumbs/v1/'+path+'.webp';made.add(key);return 'https://test/'+key}
+  // The background of an account first, then the others; the unreadable file is skipped.
+  const first=await fillBackgroundPreviews(db,0,{make,most:2})
+  assert.deepEqual(first,{created:1,failed:1,next:2});assert.deepEqual([...made],['listing-thumbs/v1/account-photos/speed4.png.webp'])
+  assert.deepEqual(await fillBackgroundPreviews(db,first.next,{make}),{created:2,failed:0,next:null})
   const {backgrounds}=await readPhotos(db,null,true)
-  assert.match(backgrounds[0].image,/listing-thumbs/);assert.doesNotMatch(backgrounds[0].original,/listing-thumbs/)
-  assert.doesNotMatch(backgrounds[3].image,/listing-thumbs/)
+  assert.match(backgrounds[3].image,/listing-thumbs/);assert.doesNotMatch(backgrounds[3].original,/listing-thumbs/)
+  assert.doesNotMatch(backgrounds[0].image,/listing-thumbs/)
 })
 
 function worker(){

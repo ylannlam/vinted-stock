@@ -66,11 +66,12 @@ function PhotoEditor({profile,onClose,onSaved}){
 }
 
 export function PhotoAccountPanel({account,login,onSaved,autoEdit=false}){
-  const [data,setData]=useState(null),[error,setError]=useState(''),[revision,setRevision]=useState(0)
+  // La dernière fiche connue s'affiche tout de suite ; la modifier attend sa relecture, pour partir de la bonne version.
+  const [data,setData]=useCachedState(read,'panel/'+account,null),[fresh,setFresh]=useState(''),[error,setError]=useState(''),[revision,setRevision]=useState(0)
   const [edit,setEdit]=useState(autoEdit),[zoom,setZoom]=useState(false),[message,setMessage]=useState(''),[download,setDownload]=useState(false)
   const alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
-  useEffect(()=>{let active=true;setError('');read('photos',account).then(r=>{if(active)setData(r.account)}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[account,revision])
+  useEffect(()=>{let active=true;setError('');read('photos',account).then(r=>{if(active){setData(r.account);setFresh(account)}}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[account,revision])
   if(!data)return <section className="ap-loading" role="status">{error?<>{error} <button onClick={()=>setRevision(r=>r+1)}>Réessayer</button></>:'Chargement du fond de '+(login||'ce compte')+'…'}</section>
   async function copy(value){
     try{await navigator.clipboard.writeText(value);if(alive.current)setMessage('Prompt copié.')}catch{if(alive.current)setMessage('Sélectionne le texte dans « Voir le prompt » pour le copier.')}
@@ -93,7 +94,7 @@ export function PhotoAccountPanel({account,login,onSaved,autoEdit=false}){
         <button type="button" className="ap-link" onClick={()=>{setEdit(true);setError('')}}>{ready(data)?'Modifier la fiche photo':'Configurer la fiche photo'}</button></div>
       {(data.front.trim()||data.back.trim())&&<details><summary>Voir le prompt{data.back.trim()?' et sa version dos':''}</summary>{data.front.trim()&&<pre>{data.front}</pre>}{data.back.trim()&&<><strong>Dos</strong><pre>{data.back}</pre><button type="button" className="ap-button" onClick={()=>copy(data.back)}>Copier le prompt dos</button></>}</details>}
       {message&&<small role="status">{message}</small>}{error&&<p role="alert" className="ap-error">{error} <button type="button" onClick={()=>setRevision(r=>r+1)}>Actualiser</button></p>}
-    </div>{edit&&<PhotoEditor profile={data} onClose={()=>setEdit(false)} onSaved={saved}/>}
+    </div>{edit&&fresh===account&&<PhotoEditor profile={data} onClose={()=>setEdit(false)} onSaved={saved}/>}
     {zoom&&<ResourceDialog title={data.name||data.login} onClose={()=>setZoom(false)}><img className="ap-full" src={data.original||data.image} alt={'Fond de '+data.login}/></ResourceDialog>}
   </section>
 }
@@ -112,11 +113,12 @@ export default function AccountPhotos({account,base='#comptes/fonds'}){
     if(!rows.some(r=>r.hasImage&&!r.preview))return
     let live=true
     async function fill(){
-      for(let turn=0;live&&turn<15;turn++){
-        const left=await creativeAccountsRequest('POST',{action:'photo-previews'})
-        if(!left.created)break
-        if(!left.remaining){if(live)setRevision(r=>r+1);break}
+      let made=0
+      for(let start=0;live&&start!==null;){
+        const step=await creativeAccountsRequest('POST',{action:'photo-previews',start})
+        made+=step.created;start=step.next
       }
+      if(live&&made)setRevision(r=>r+1)
     }
     fill().catch(()=>{})
     return()=>{live=false}

@@ -125,14 +125,21 @@ export async function readPhotos(db,account,options=false){
   const assets=new Map((await backgrounds(db,ids)).map(b=>[b.id,b]))
   return {accounts:groups.map(g=>present(g,assets.get(g.profile?.background_id)))}
 }
-// Light previews of the backgrounds, made a few at a time. The originals are only read: the photo robot keeps using them.
-export async function fillBackgroundPreviews(db,{most=3,make=createPreview}={}){
-  const missing=(await backgrounds(db)).filter(b=>b.image_url&&!b.thumb_url)
-  const todo=[...new Set(missing.map(b=>b.image_path))],bucket=db.storage.from(ASSET_BUCKET)
+// Light previews of the backgrounds, made a few at a time, those of an account first. The originals are only read:
+// the photo robot keeps using them. `start` walks through the whole list, so an unreadable file never blocks the next ones.
+export async function fillBackgroundPreviews(db,start=0,{most=3,make=createPreview}={}){
+  if(!Number.isSafeInteger(start)||start<0)throw new AppError('Page invalide.')
+  const [rows,profiles]=await Promise.all([backgrounds(db),all(()=>db.from('account_photo_profiles').select('id,background_id').order('id'))])
+  const used=new Set(profiles.map(p=>p.background_id)),seen=new Set()
+  const list=[...rows.filter(b=>used.has(b.id)),...rows.filter(b=>!used.has(b.id))].filter(b=>!seen.has(b.image_path)&&seen.add(b.image_path))
+  const todo=[]
+  let next=start
+  for(;next<list.length&&todo.length<most;next++)if(list[next].image_url&&!list[next].thumb_url)todo.push(list[next].image_path)
+  const bucket=db.storage.from(ASSET_BUCKET)
   if(todo.length)await ensureAssetBucket(db)
-  const made=await Promise.all(todo.slice(0,most).map(path=>make(bucket,path).catch(()=>null)))
+  const made=await Promise.all(todo.map(path=>make(bucket,path).catch(()=>null)))
   for(const [i,url] of made.entries())if(url)previewLinks.delete(JSON.stringify([db.supabaseUrl,ASSET_BUCKET,todo[i]]))
-  return {created:made.filter(Boolean).length,remaining:todo.length-made.filter(Boolean).length}
+  return {created:made.filter(Boolean).length,failed:made.filter(url=>!url).length,next:next<list.length?next:null}
 }
 export function photoPatch(body){
   if(!Number.isInteger(body.version)||body.version<0||typeof body.label!=='string'||body.label.length>120||
