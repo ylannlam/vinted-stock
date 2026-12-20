@@ -1,0 +1,156 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {build} from 'esbuild'
+import {parseHTML} from 'linkedom'
+import {Module,createRequire} from 'node:module'
+import {fileURLToPath} from 'node:url'
+
+const file=fileURLToPath(import.meta.url),require=createRequire(file)
+const uid=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0')
+// The site talks to a fake extension: a queue, one robe being prepared, robes already in ChatGPT.
+async function load(entry){
+  const compiled=await build({entryPoints:[fileURLToPath(new URL(entry,import.meta.url))],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',
+    loader:{'.css':'empty'},define:{'import.meta.env':'{}'},plugins:[{name:'fixture',setup(b){
+      b.onResolve({filter:/^(\.\.\/lib|\.)\/api$/},()=>({path:'api',namespace:'fixture'}))
+      b.onResolve({filter:/\/chatPhotoExtension$/},()=>({path:'extension',namespace:'fixture'}))
+      b.onResolve({filter:/^\.\/PhotoExtensionJournal$/},()=>({path:'journal',namespace:'fixture'}))
+      b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:path==='journal'?'export default ()=>null'
+        :path==='api'?'export const catalogRequest=(...a)=>globalThis.siteRequest(...a);export const authenticatedFetch=()=>{throw Error("image")};export const uploadListingPhoto=async()=>({})'
+        :'export const requestPhotoExtension=r=>globalThis.extensionRequest(r);export const watchPhotoExtension=n=>{n("1.7.1");return ()=>{}};export const registerExtensionPhotos=()=>({started(){},release(){}});export const watchPhotoDiagnostics=()=>()=>{}'}))
+    }}]})
+  const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
+  return mod.exports
+}
+function fakeExtension(states){
+  const reset=[],calls=[]
+  globalThis.extensionRequest=async req=>{
+    calls.push(req)
+    if(req.action==='status'){assert.ok(req.ids.length<=100);return Object.fromEntries(req.ids.map(id=>[id,{...(states[id]||{state:'ready'})}]))}
+    if(req.action==='reset'){
+      if(states[req.id]?.leaving){states[req.id].leaving--;throw Error('Le message de cette robe est en train de partir.')}
+      assert.equal(states[req.id]?.state,'running','une robe déjà envoyée ne doit jamais être remise à zéro')
+      reset.push(req.id);delete states[req.id];return {state:'ready'}
+    }
+    if(req.action==='run'){states[req.id]={state:'running'};return {state:'running'}}
+    throw Error('action '+req.action)
+  }
+  return {reset,calls}
+}
+const now={wait:async()=>{}}
+
+test('arrêt : toute la file est reprise, la dernière robe d’abord ; les robes déjà dans ChatGPT ne sont pas touchées',async()=>{
+  const {stopQueue,noteAccepted}=await load('../src/lib/photoStop.js')
+  const states={[uid(1)]:{state:'sent'},[uid(2)]:{state:'running'},[uid(3)]:{state:'running'},[uid(4)]:{state:'running'}},ext=fakeExtension(states)
+  for(let n=1;n<=4;n++)noteAccepted(uid(n))
+  assert.deepEqual(await stopQueue([],now),[uid(4),uid(3),uid(2)])
+  assert.deepEqual(ext.reset,[uid(4),uid(3),uid(2)])
+  assert.deepEqual(states,{[uid(1)]:{state:'sent'}})
+})
+
+test('une robe en train de partir est revue : envoyée, elle est laissée ; non partie, elle est arrêtée',async()=>{
+  const {stopQueue,noteAccepted}=await load('../src/lib/photoStop.js')
+  const states={[uid(1)]:{state:'running',leaving:99},[uid(2)]:{state:'running',leaving:2}};fakeExtension(states)
+  noteAccepted(uid(1));noteAccepted(uid(2))
+  let turns=0
+  const stopped=await stopQueue([],{wait:async()=>{if(++turns===3)states[uid(1)]={state:'submitted'}}})
+  assert.deepEqual(stopped,[uid(2)]);assert.equal(states[uid(1)].state,'submitted')
+})
+
+test('une robe remise à l’extension au moment même de l’arrêt est reprise aussi',async()=>{
+  const {stopQueue,noteAccepted,trackLaunch}=await load('../src/lib/photoStop.js')
+  const states={},ext=fakeExtension(states)
+  let hand
+  trackLaunch(new Promise(resolve=>{hand=()=>{states[uid(9)]={state:'running'};noteAccepted(uid(9));resolve()}}))
+  const done=stopQueue([],now)
+  hand()
+  assert.deepEqual(await done,[uid(9)]);assert.deepEqual(ext.reset,[uid(9)])
+})
+
+test('seul un arrêt postérieur à la première lecture compte',async()=>{
+  const {newStop,knownStop}=await load('../src/lib/photoStop.js')
+  assert.equal(newStop('2026-12-20T10:00:00Z'),false);assert.equal(newStop('2026-12-20T10:00:00Z'),false)
+  assert.equal(newStop('2026-12-20T11:00:00Z'),true);assert.equal(newStop('2026-12-20T11:00:00Z'),false)
+  assert.equal(newStop(null),false)
+  knownStop('2026-12-20T12:00:00Z');assert.equal(newStop('2026-12-20T12:00:00Z'),false)
+})
+
+async function screen(t,{states={},chain=true,rows=[1,2,3],site}={}){
+  const {window}=parseHTML('<html><body><main id="root"></main></body></html>'),store=new Map([['photo-chain',JSON.stringify(chain)]])
+  window.location={hash:'#alicia/preparations',reload(){throw Error('rechargement')}}
+  const keep={setInterval:globalThis.setInterval,setTimeout:globalThis.setTimeout}
+  Object.assign(globalThis,{window,document:window.document,CustomEvent:window.CustomEvent,IS_REACT_ACT_ENVIRONMENT:true,
+    localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},sessionStorage:{getItem:()=>null,setItem(){}}})
+  const ext=fakeExtension(states),posts=[],ticks=[]
+  globalThis.setInterval=(run,ms)=>{ticks.push({run,ms});return ticks.length}
+  const server={stop_at:null}
+  globalThis.siteRequest=async(method,body,query)=>{
+    if(method==='POST')posts.push(body)
+    const own=await site?.(method,body,query,server)
+    if(own)return own
+    if(query?.includes('view=photo-chain'))return {restart_at:null,stop_at:server.stop_at}
+    if(query?.includes('view=pricing'))return {pricing:null}
+    if(body?.action==='photo-chain-lease')return server.stop_at?{mine:false,stopped:server.stop_at}:{mine:true}
+    if(body?.action==='photo-chain-stop'){
+      if(body.resume){server.stop_at=null;return {stop_at:null}}
+      if(body.ack)return {ok:true}
+      server.stop_at='2026-12-20T18:00:00.000Z';return {stop_at:server.stop_at}
+    }
+    throw Error('requête '+JSON.stringify(body||query))
+  }
+  const {act,createElement}=require('react'),{createRoot}=require('react-dom/client'),root=createRoot(document.getElementById('root'))
+  const robot=await load('../src/components/PhotoRobot.jsx')
+  const list=rows.map(n=>({id:uid(n),sku:'SKU-'+n,size_label:'L',account:'a',product:{title:'Robe '+n}})),read=[]
+  const settle=async(ms=30)=>{await act(async()=>{await new Promise(r=>keep.setTimeout(r,ms))})}
+  await act(async()=>root.render(createElement(robot.default,{rows:list,allCount:rows.length,getTask:async id=>{read.push(id);return {sku:list.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:'https://img.test/a.jpg',photos:[]}}},
+    getResources:async()=>({background:'/fond.png',front:'Génère 2 photos'}),loadAllRows:async()=>list})))
+  await settle()
+  t.after(async()=>{await act(async()=>root.unmount());Object.assign(globalThis,keep)
+    for(const k of ['window','document','CustomEvent','IS_REACT_ACT_ENVIRONMENT','localStorage','sessionStorage','siteRequest','extensionRequest'])delete globalThis[k]})
+  const button=name=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(name))
+  return {act,settle,ext,posts,ticks,read,store,server,states,button,text:()=>document.body.textContent,click:async name=>{await act(async()=>button(name).click());await settle()}}
+}
+
+test('bouton « Arrêter la génération » : la file s’arrête, l’automatique se coupe partout, puis on peut reprendre',async t=>{
+  const ui=await screen(t,{states:{[uid(1)]:{state:'sent'},[uid(2)]:{state:'running'},[uid(3)]:{state:'running'}}})
+  assert.ok(ui.button('Arrêter la génération'))
+  await ui.click('Arrêter la génération')
+  assert.deepEqual([...ui.ext.reset].sort(),[uid(2),uid(3)])
+  assert.equal(JSON.parse(ui.store.get('photo-chain')),false)
+  assert.deepEqual(ui.posts.filter(p=>p.action==='photo-chain-stop'),[{action:'photo-chain-stop'},{action:'photo-chain-stop',ack:ui.server.stop_at}])
+  assert.match(ui.text(),/Génération arrêtée\. 2 robes pas encore envoyées restent à préparer\. 1 robe déjà envoyée à ChatGPT se termine/)
+  await ui.settle(1100)
+  assert.equal(ui.button('Arrêter la génération'),undefined,'plus rien à arrêter')
+  await ui.click('Reprendre la génération automatique')
+  assert.equal(ui.server.stop_at,null);assert.equal(JSON.parse(ui.store.get('photo-chain')),true)
+  assert.ok(ui.button('Arrêter la génération'))
+})
+
+test('lancement à la main, automatique coupé : le bouton apparaît et arrête les robes en attente',async t=>{
+  const ui=await screen(t,{chain:false})
+  assert.equal(ui.button('Arrêter la génération'),undefined)
+  ui.states[uid(1)]={state:'running'}
+  await ui.settle(1100)
+  await ui.click('Arrêter la génération')
+  assert.deepEqual(ui.ext.reset,[uid(1)])
+})
+
+test('arrêt demandé depuis le téléphone ou un autre ordinateur : cette page s’arrête et le confirme',async t=>{
+  const ui=await screen(t,{states:{[uid(2)]:{state:'running'}}})
+  ui.server.stop_at='2026-12-20T19:00:00.000Z'
+  await ui.act(async()=>{await Promise.all(ui.ticks.filter(x=>x.ms===20000).map(x=>x.run()))});await ui.settle()
+  assert.deepEqual(ui.ext.reset,[uid(2)]);assert.equal(JSON.parse(ui.store.get('photo-chain')),false)
+  assert.deepEqual(ui.posts.filter(p=>p.action==='photo-chain-stop'),[{action:'photo-chain-stop',ack:'2026-12-20T19:00:00.000Z'}],'l’arrêt reçu n’est pas redemandé')
+})
+
+test('une page ouverte après un arrêt ne relance rien',async t=>{
+  const ui=await screen(t,{site:(m,b,q,server)=>{server.stop_at||='2026-12-20T19:00:00.000Z'}})
+  assert.match(ui.text(),/Génération arrêtée/);assert.equal(JSON.parse(ui.store.get('photo-chain')),false)
+  await ui.settle(4300)
+  assert.equal(ui.ext.calls.some(c=>c.action==='run'),false);assert.deepEqual(ui.read,[])
+})
+
+test('serveur injoignable : l’arrêt agit quand même ici et le dit pour les autres ordinateurs',async t=>{
+  const ui=await screen(t,{states:{[uid(1)]:{state:'running'}},site:(m,b)=>{if(b?.action==='photo-chain-stop')throw Error('réseau')}})
+  await ui.click('Arrêter la génération')
+  assert.deepEqual(ui.ext.reset,[uid(1)]);assert.match(ui.text(),/autres ordinateurs n’ont pas pu être prévenus/)
+})

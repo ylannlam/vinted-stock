@@ -591,3 +591,17 @@ test('13/12/2026 : un chat suivi sans photos livrées depuis 45 minutes est arr�
   assert.equal((await app.send(chat('claim'),dest(tab))).value.id,uid(1))
   assert.equal((await app.send(chat('before-send'),dest(tab))).value,true)
 })
+
+test('arrêt depuis le site : la file rendue de la dernière à la première n’ouvre aucun nouvel onglet, la robe envoyée reste suivie',async()=>{
+  const app=browser(),reset=n=>app.send({type:'stock',request:{action:'reset',id:uid(n)}})
+  for(let n=1;n<=4;n++)await app.send({...run(n),request:{...run(n).request,tabLimit:4}})
+  await app.send(chat('claim'),dest(100))
+  assert.equal((await app.send(chat('before-send'),dest(100))).value,true)
+  assert.equal((await reset(1)).ok,false,'message en train de partir : refus')
+  await app.send(chat('photo-clicked'),dest(100));await app.send(status([1,2,3,4]))
+  assert.deepEqual(app.opened,[100,101])
+  for(const n of [4,3,2])assert.equal((await reset(n)).value.state,'ready')
+  assert.deepEqual(app.opened,[100,101]);assert.deepEqual(app.closed,[101])
+  const seen=(await app.send(status([1,2,3,4]))).value
+  assert.deepEqual([1,2,3,4].map(n=>seen[uid(n)].state),['submitted','ready','ready','ready'])
+})

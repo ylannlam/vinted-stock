@@ -54,6 +54,10 @@ async function handler(req, res) {
       const {requestChainRestart}=await import('../server/photo-chain-lease.js')
       return res.json(await requestChainRestart(db,req.body))
     }
+    if(req.method==='POST'&&req.body?.action==='photo-chain-stop'){
+      const {requestChainStop}=await import('../server/photo-chain-lease.js')
+      return res.json(await requestChainStop(db,req.body))
+    }
     if(req.method==='POST'&&req.body?.action==='photo-chain-lease'){
       const {claimChainLease}=await import('../server/photo-chain-lease.js')
       return res.json(await claimChainLease(db,req.body))

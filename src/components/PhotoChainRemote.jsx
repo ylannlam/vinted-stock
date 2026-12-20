@@ -31,7 +31,7 @@ export default function PhotoChainRemote({waiting=null}){
   const same=!!asked&&info?.restart_at===asked
   const done=same&&!!(info.restart_ack||seen&&info.active_since&&Date.parse(info.active_since)>=Date.parse(asked))
   const opened=same&&!!info.opened_at,late=opened&&Date.now()-Date.parse(info.opened_at)>4*60000
-  pending.current=!!asked&&!done
+  pending.current=!!asked&&!done||!!info?.stop_at&&!info.stop_ack&&!!recent(info.stop_at)
   async function start(){
     if(busy||!window.confirm(seen?'Recharger la page Stock Vinted ouverte sur le PC pour relancer la génération ?'
       :'Ouvrir la page de génération sur le PC et lancer les robes en attente ?'))return
@@ -39,6 +39,13 @@ export default function PhotoChainRemote({waiting=null}){
     try{const r=await catalogRequest('POST',{action:'photo-chain-restart'});setSent(r.restart_at);setError('');pending.current=true;reload.current()}
     catch(e){setError(e.message)}finally{setBusy(false)}
   }
+  async function stop(){
+    if(busy)return
+    setBusy(true)
+    try{const r=await catalogRequest('POST',{action:'photo-chain-stop'});setSent('');setInfo(old=>({...old,active:false,restart_at:null,opened_at:null,stop_at:r.stop_at,stop_ack:null}));setError('');pending.current=true;reload.current()}
+    catch(e){setError(e.message)}finally{setBusy(false)}
+  }
+  const halted=info?.stop_at,unheard=halted&&!info.stop_ack&&recent(halted)
   // Page active, robes en attente, mais plus aucun dépôt depuis 30 min : la chaîne est bloquée (le 11/12/2026,
   // ChatGPT avait changé sa page et l'extension attendait sans fin, sans aucun signal sur le téléphone).
   // Les 30 min partent du dernier dépôt ou de la prise en main de la page, le plus récent des deux : pas d'alerte
@@ -57,8 +64,10 @@ export default function PhotoChainRemote({waiting=null}){
       {left!=null&&' · '+left+' robe'+(left>1?'s':'')+' à préparer'}</p>}
     {stuck&&<p role="alert"><strong>Génération bloquée :</strong> aucune robe déposée depuis 30 min alors que {left} attend{left>1?'ent':''}. Essaie « Relancer ». Si rien ne bouge, mets à jour l’extension photo sur le PC (ChatGPT change parfois sa page).</p>}
     <button type="button" className="sh-primary" disabled={busy||!info} onClick={start}>{seen?'Relancer la génération sur le PC':'Lancer la génération sur le PC'}</button>
+    {info&&(seen||asked&&!done)&&<button type="button" className="sh-stop" disabled={busy} onClick={stop}>Arrêter la génération</button>}
+    {halted&&<p>{unheard?'Arrêt demandé : plus aucune robe ne part. La page ouverte sur le PC s’arrête dans la minute.':'Génération arrêtée. Elle reprendra quand tu la relanceras.'} Les robes déjà envoyées à ChatGPT se terminent.</p>}
     {asked&&info&&!(done&&!seen)&&<p>{follow}</p>}
-    {!seen&&info&&(!asked||done)&&<p className="sh-muted">{info.pc_ready?'PC prêt : il ouvrira la page tout seul.':'Le PC ne répond pas : il doit être allumé, avec le robot SHEIN ouvert.'}</p>}
+    {!seen&&!halted&&info&&(!asked||done)&&<p className="sh-muted">{info.pc_ready?'PC prêt : il ouvrira la page tout seul.':'Le PC ne répond pas : il doit être allumé, avec le robot SHEIN ouvert.'}</p>}
     {error&&<p role="alert">{error}</p>}
   </div>
 }

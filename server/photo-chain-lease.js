@@ -11,6 +11,9 @@ export async function claimChainLease(db,{holder,release}={},now=Date.now()){
     if(current?.holder===holder){const {error}=await db.from('scalency_settings').delete().eq('id',key).eq('value->>holder',holder);if(error)throw error}
     return {mine:false}
   }
+  // Generation stopped by hand: no page of any computer takes the lead until someone starts it again.
+  const stopped=await stopOrder(db)
+  if(stopped)return {mine:false,stopped}
   if(current&&current.holder!==holder&&now-Date.parse(current.at)<ttl)return {mine:false}
   // since: when this page took the lead (kept across its renewals) — the phone counts a stall from there.
   const at=new Date(now).toISOString(),since=current?.holder===holder&&current.since&&now-Date.parse(current.at)<ttl?current.since:at
@@ -23,6 +26,32 @@ export async function claimChainLease(db,{holder,release}={},now=Date.now()){
 // Restart from another device (a phone): the PC page driving the generation sees the request and reloads itself,
 // exactly like a manual refresh. The status tells the phone whether a PC page is alive and when the last robe left.
 const restartKey='photo-chain-restart'
+// Stop and start share one row: the last request wins. A stop stays until the generation is started again.
+async function stopOrder(db){
+  const {data,error}=await db.from('scalency_settings').select('value').eq('id',restartKey).maybeSingle()
+  if(error)throw error
+  return data?.value?.stop_at||null
+}
+export async function requestChainStop(db,{ack,resume}={},now=Date.now()){
+  if(resume){
+    const {error}=await db.from('scalency_settings').delete().eq('id',restartKey).not('value->>stop_at','is',null)
+    if(error)throw error
+    return {stop_at:null}
+  }
+  if(ack!==undefined){
+    if(typeof ack!=='string'||Number.isNaN(Date.parse(ack)))throw new AppError('Arrêt inconnu.')
+    const {error}=await db.from('scalency_settings').update({value:{stop_at:ack,stop_ack:new Date(now).toISOString()}}).eq('id',restartKey).eq('value->>stop_at',ack)
+    if(error)throw error
+    return {ok:true}
+  }
+  const stop_at=new Date(now).toISOString()
+  const {error}=await db.from('scalency_settings').upsert({id:restartKey,value:{stop_at}},{onConflict:'id'})
+  if(error)throw error
+  // Nobody drives any more: the phone sees it at once instead of after 90 s.
+  const freed=await db.from('scalency_settings').delete().eq('id',key)
+  if(freed.error)throw freed.error
+  return {stop_at}
+}
 // ack: the reloaded PC page confirms it took the request (only that same request).
 export async function requestChainRestart(db,{ack}={},now=Date.now()){
   if(ack!==undefined){
@@ -55,7 +84,7 @@ export async function claimChainOpen(db,now=Date.now()){
 export async function chainRestartAt(db){
   const {data,error}=await db.from('scalency_settings').select('value').eq('id',restartKey).maybeSingle()
   if(error)throw error
-  return {restart_at:data?.value?.at||null}
+  return {restart_at:data?.value?.at||null,stop_at:data?.value?.stop_at||null}
 }
 export async function chainStatus(db,now=Date.now()){
   const [lease,restart,last,pending,robots]=await Promise.all([
@@ -68,6 +97,7 @@ export async function chainStatus(db,now=Date.now()){
   for(const r of [restart,last,pending,robots])if(r.error)throw r.error
   const age=lease?.at?now-Date.parse(lease.at):null
   return {active:age!=null&&age<ttl,lease_at:lease?.at||null,active_since:lease?.since||null,restart_at:restart.data?.value?.at||null,restart_ack:restart.data?.value?.ack_at||null,opened_at:restart.data?.value?.opened_at||null,
+    stop_at:restart.data?.value?.stop_at||null,stop_ack:restart.data?.value?.stop_ack||null,
     // The robot notes its contact every 5 minutes.
     pc_ready:(robots.data||[]).some(r=>r.value?.photos===true&&now-Date.parse(r.value.seen_at)<8*60000),
     

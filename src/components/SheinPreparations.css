@@ -99,6 +99,7 @@
 .sh-prep .sh-clear:hover:enabled{background:#fcf1ee;border-color:#bd746a}
 @media(max-width:540px){.sh-work>.sh-heading{flex-wrap:wrap}.sh-heading-buttons{margin-left:auto}}
 
+.sh-prep button.sh-stop{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:.5rem 1rem;border:1px solid #b91c1c;border-radius:10px;background:#fff;color:#b91c1c;font-weight:650;line-height:1.2}.sh-prep button.sh-stop:hover:enabled{background:#fef2f2}.sh-prep button.sh-stop:disabled{opacity:.6}
 .sh-chain-remote{display:grid;gap:6px;margin:8px 0 12px;padding:12px;border-radius:12px;background:#eef6f1}
 .sh-chain-remote p{margin:0}
 

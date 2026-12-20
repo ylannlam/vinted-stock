@@ -44,7 +44,7 @@ test('relance depuis le téléphone : demande datée, état du poste PC et derni
   const t0=Date.parse('2026-12-11T08:10:00Z')
   settings.set('photo-chain-lease',{value:{holder:'x',at:'2026-12-11T08:09:40Z'}})
   assert.deepEqual(await requestChainRestart(db,{},t0),{restart_at:'2026-12-11T08:10:00.000Z'})
-  assert.deepEqual(await chainStatus(db,t0),{active:true,lease_at:'2026-12-11T08:09:40Z',active_since:null,restart_at:'2026-12-11T08:10:00.000Z',restart_ack:null,opened_at:null,pc_ready:true,last_deposit:'2026-12-11T07:35:28Z',waiting:38})
+  assert.deepEqual(await chainStatus(db,t0),{active:true,lease_at:'2026-12-11T08:09:40Z',active_since:null,restart_at:'2026-12-11T08:10:00.000Z',restart_ack:null,opened_at:null,stop_at:null,stop_ack:null,pc_ready:true,last_deposit:'2026-12-11T07:35:28Z',waiting:38})
   assert.equal((await chainStatus(db,t0+600000)).pc_ready,false,'robot muet depuis plus de 8 min')
   assert.equal((await chainStatus(db,t0+120000)).active,false)   // plus de signe du PC depuis 2 min
   // Le PC rechargé confirme la demande ; une confirmation d'une ancienne demande ne change rien.
@@ -79,4 +79,34 @@ test('téléphone sans page ouverte : un seul robot reçoit l’ordre d’ouvrir
   assert.equal(await open(260000),true,'la page ne répond plus depuis 90 s : le robot en ouvre une autre')
   await requestChainRestart(db,{},t0+300000)
   assert.equal(await open(300000+31*60000),false,'PC allumé trop tard : rien ne part tout seul')
+})
+
+test('arrêt : plus aucune page ne prend la main, sur aucun poste, jusqu’à la reprise ou un nouveau lancement',async()=>{
+  const {requestChainStop,requestChainRestart,claimChainOpen,chainRestartAt}=await import('./photo-chain-lease.js')
+  const rows=new Map()
+  const db={from:()=>{
+    const f=[],q={op:null,select:()=>q,eq:(k,v)=>{f.push(r=>k==='id'||(r?.[k.split('->>')[1]]??null)===v);if(k==='id')q.id=v;return q},is:(k,v)=>q.eq(k,v),
+      not:(k,o,v)=>{f.push(r=>(r?.[k.split('->>')[1]]??null)!==v);return q},delete:()=>{q.op='delete';return q},update:row=>{q.op='update';q.next=row.value;return q},
+      upsert:async row=>{rows.set(row.id,row.value);return {error:null}},
+      run:()=>{const row=rows.get(q.id),hit=row&&f.every(m=>m(row));if(hit&&q.op==='delete')rows.delete(q.id);if(hit&&q.op==='update')rows.set(q.id,q.next);return {data:hit?{id:q.id,value:row}:null,error:null}},
+      maybeSingle:async()=>q.run(),then:(ok,ko)=>Promise.resolve(q.run()).then(ok,ko)}
+    return q
+  }}
+  const t0=Date.parse('2026-12-20T18:00:00Z')
+  assert.equal((await claimChainLease(db,{holder:a},t0)).mine,true)
+  const {stop_at}=await requestChainStop(db,{},t0+1000)
+  assert.equal(rows.has('photo-chain-lease'),false)
+  for(const holder of [a,b])assert.deepEqual(await claimChainLease(db,{holder},t0+200000),{mine:false,stopped:stop_at})
+  assert.deepEqual(await chainRestartAt(db),{restart_at:null,stop_at})
+  assert.equal(await claimChainOpen(db,t0+5000),false,'le robot Windows n’ouvre rien')
+  await requestChainStop(db,{ack:'2026-12-20T10:00:00.000Z'},t0+2000)
+  assert.equal(rows.get('photo-chain-restart').stop_ack,undefined,'confirmation d’un ancien arrêt ignorée')
+  await requestChainStop(db,{ack:stop_at},t0+2000)
+  assert.deepEqual(rows.get('photo-chain-restart'),{stop_at,stop_ack:'2026-12-20T18:00:02.000Z'})
+  await requestChainStop(db,{resume:true})
+  assert.deepEqual(await claimChainLease(db,{holder:b},t0+210000),{mine:true})
+  // A start from the phone replaces the stop; resuming never erases a start.
+  await requestChainStop(db,{},t0+220000);await requestChainRestart(db,{},t0+230000);await requestChainStop(db,{resume:true})
+  assert.equal(await claimChainOpen(db,t0+240000),true)
+  await assert.rejects(requestChainStop(db,{ack:'x'}),/inconnu/)
 })

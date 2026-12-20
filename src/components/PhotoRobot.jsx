@@ -6,6 +6,7 @@ import {usePersistedState} from '../lib/usePersistedState'
 import {safeUrl} from '../lib/fulfillment'
 import {authenticatedFetch,catalogRequest} from '../lib/api'
 import {watchPhotoExtension,requestPhotoExtension,registerExtensionPhotos} from '../lib/chatPhotoExtension'
+import {acceptedIds,confirmStop,forgetFinished,knownStop,newStop,noteAccepted,readOrders,screenFollows,stopQueue,trackLaunch,watchStop} from '../lib/photoStop'
 import photoManifest from '../../extensions/chat-photo/manifest.json'
 import PhotoExtensionJournal from './PhotoExtensionJournal'
 import PhotoChainRemote from './PhotoChainRemote'
@@ -123,10 +124,11 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   }
   const request={action:'run',id:row.id,token,mode,count:urls.length,prompt}
   if(extension){
+    signal.throwIfAborted()
     const reader=registerExtensionPhotos(token,row.id,read,confirm)
     try {
       const result=await requestPhotoExtension({...request,autoSend:true,tabLimit,...(deposit?{deposit}:{})})
-      if(result.state==='running')reader.started()
+      if(result.state==='running'){reader.started();noteAccepted(row.id);watchStop()}
       else reader.release()
       return {...result,tracked:result.state==='running'?Date.now():null,cost:confirmed}
     }catch(error){reader.release();throw error}
@@ -180,19 +182,22 @@ const chainAgain=new Set(),chainRetries=new Map()
 // the request seen at the first reading is the baseline, only a later one counts.
 let restartBaseline
 let restarting=false
-async function followRestart(){
+// Answers « stop » with its date, « restart », or null. A tab used by hand follows the stops only.
+async function followOrders(restarts){
   try{
-    const {restart_at:at}=await catalogRequest('GET',undefined,'?view=photo-chain&light=1')
+    const {restart_at:at,stop_at:stop}=await readOrders()
+    if(newStop(stop))return {stop}
+    if(!restarts)return null
     if(restartBaseline===undefined){
       restartBaseline=at||null
       // Reloaded for this request: tell the phone the PC took it.
       if(at&&sessionStorage.getItem('photo-chain-restart')===at)void laterRequest('POST',{action:'photo-chain-restart',ack:at}).catch(()=>{})
-      return false
+      return null
     }
-    if(!at||at===restartBaseline||sessionStorage.getItem('photo-chain-restart')===at)return false
+    if(!at||at===restartBaseline||sessionStorage.getItem('photo-chain-restart')===at)return null
     sessionStorage.setItem('photo-chain-restart',at)
-    return true
-  }catch{return false}
+    return {restart:true}
+  }catch{return null}
 }
 export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerated,loadAllRows=null,allCount=0}) {
   const [extension,setExtension]=useState(false)
@@ -210,7 +215,9 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
   const [lastBatch,setLastBatch]=useState({ids:[],startedAt:0})
   const batchIds=lastBatch.ids
   const api={getTask,getResources,getViews}
-  const ids=JSON.stringify([...new Set([...rows.map(r=>r.id),...batchIds])])
+  // The robes still queued from another account are followed too: the stop button must know about them.
+  const ids=JSON.stringify([...new Set([...rows.map(r=>r.id),...batchIds,...(extension?acceptedIds():[])])].slice(0,100))
+  const [stopping,setStopping]=useState(false),[halted,setHalted]=useState(null)
   useEffect(()=>watchPhotoExtension(setExtension),[])
   useEffect(()=>{
     live.current=true
@@ -223,6 +230,7 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     async function refresh() {
       try {
         const next=await request({action:'status',ids:JSON.parse(ids)})
+        forgetFinished(next)
         if(current){setStatus(next);setReady(true);setError('')}
       } catch(e){if(current){setReady(false);setError(e.message)}}
       if(current) timer=setTimeout(refresh,1000)
@@ -245,6 +253,9 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     return own||remote||{}
   }
   const available=rows.filter(r=>!r.submitted_at&&!['generated','submitted','sent','prepared','running','depositing','check'].includes(state(r.id).state))
+  // Not sent yet, on any account: what the stop button can still take back.
+  const waitingToSend=!!extension&&(busy||JSON.parse(ids).some(id=>status[id]?.state==='running'))
+  const inChat=JSON.parse(ids).filter(id=>['submitted','sent','depositing'].includes(status[id]?.state)).length
   const preparing=busy||(extension&&batchIds.some(id=>state(id).state==='running'))
   // Beyond the simultaneous tabs, the extension keeps the robes queued and opens each chat when a slot frees up.
   const queueLimit=extension?MAX_QUEUE:tabLimit
@@ -278,14 +289,21 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     return ()=>{window.removeEventListener('stock-vinted:photos-deposited',deposited);window.removeEventListener('stock-vinted:photos-deposited',listingAfterDeposit)}
   },[])
   // source: every account's queue, account after account. Otherwise the robes ticked on this page.
-  async function launch(source=null) {
-    if(lock.current||preparing||needsUpdate||!ready||(!source&&!picked.length)) return
-    lock.current=true;setBusy(true)
+  function launch(source=null) {
+    if(lock.current||stopping||preparing||needsUpdate||!ready||(!source&&!picked.length)) return
+    lock.current=true;setBusy(true);setHalted(null)
+    controller.current=new AbortController()
+    return trackLaunch(run(source,controller.current.signal))
+  }
+  async function run(source,signal) {
     let batch
     if(source){
       try{
         const busyStates=['generated','submitted','sent','prepared','running','depositing','check']
-        batch=(await source()).filter(r=>!r.submitted_at&&!r.images_generated&&!busyStates.includes(state(r.id).state)).slice(0,MAX_QUEUE)
+        batch=(await source())
+        // Stopped while the list was being read: nothing is launched.
+        if(signal.aborted)batch=[]
+        batch=batch.filter(r=>!r.submitted_at&&!r.images_generated&&!busyStates.includes(state(r.id).state)).slice(0,MAX_QUEUE)
       }catch(e){setError(e.message);batch=[]}
       // Nothing new to send: the next full reading waits a few minutes (each one costs dozens of database requests).
       if(!batch.length){quietUntil.current=Date.now()+idleWait;lock.current=false;if(live.current)setBusy(false);return}
@@ -293,8 +311,6 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     }else batch=rows.filter(r=>picked.includes(r.id))
     for(const r of batch)chainTried.add(r.id)
     setLastBatch({ids:batch.map(r=>r.id),startedAt:Date.now()})
-    controller.current=new AbortController()
-    const signal=controller.current.signal
     setLocal(old=>({...old,...Object.fromEntries(batch.map(r=>[r.id,{state:'running',text:'Lecture de la fiche…'}]))}))
     // Read the listings a few at a time. The extension then queues every robe in this order.
     const queue=[...batch]
@@ -302,9 +318,11 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       for(let row=queue.shift();row;row=queue.shift()){
         let result
         const update=value=>{if(live.current)setLocal(old=>({...old,[row.id]:value}))}
-        try {result=await submit(row,mode,api,signal,update,extension,tabLimit)}
+        try {signal.throwIfAborted();result=await submit(row,mode,api,signal,update,extension,tabLimit)}
         catch(e){
           result=e.name==='AbortError'?{state:'cancelled',text:'Attente arrêtée'}:{state:'error',text:e.message||'Transfert interrompu.'}
+          // Nothing left for this robe: the next launch may take it.
+          if(signal.aborted)chainTried.delete(row.id)
           if(e.beforeChat){const id=row.id;setTimeout(()=>chainTried.delete(id),90000)}
         }
         update(result)
@@ -325,10 +343,39 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     window.history.replaceState(null,'',hash.split('?')[0])
   },[])
   const automatic=chain&&!!loadAllRows&&!!extension&&!needsUpdate&&ready
+  // Stop: nothing new leaves, on this computer or another one, and the robes not sent yet go back to « À préparer ».
+  // The messages already in ChatGPT cannot be taken back: their photos arrive and are saved as usual.
+  const halting=useRef(false)
+  async function stop(asked=null){
+    if(halting.current)return
+    halting.current=true;setStopping(true);setHalted(null)
+    if(loadAllRows)setChain(false)
+    controller.current?.abort()
+    if(asked)knownStop(asked)
+    const told=asked?Promise.resolve(asked):laterRequest('POST',{action:'photo-chain-stop'}).then(r=>{knownStop(r.stop_at);return r.stop_at})
+    told.catch(()=>{})
+    const result={count:0}
+    try{
+      const stopped=await stopQueue(JSON.parse(ids))
+      for(const id of stopped){chainTried.delete(id);chainRetries.delete(id)}
+      result.count=stopped.length
+      if(live.current)setLocal(old=>({...old,...Object.fromEntries(stopped.map(id=>[id,{state:'cancelled',text:'Arrêtée avant l’envoi.'}]))}))
+      try{await confirmStop(await told)}
+      catch{result.problem='Les autres ordinateurs n’ont pas pu être prévenus : s’il y en a un qui génère, arrête-le aussi.'}
+    }catch(e){result.problem='L’arrêt n’est pas confirmé. '+(e.message||'')+' Réessaie.'}
+    halting.current=false
+    if(live.current){setStopping(false);setHalted(result)}
+  }
+  const stopNow=useRef(stop)
+  stopNow.current=stop
+  async function resume(){
+    try{await laterRequest('POST',{action:'photo-chain-stop',resume:true});quietUntil.current=0;setHalted(null);setChain(true)}
+    catch(e){setHalted({count:0,problem:'La génération n’a pas pu reprendre. '+(e.message||'')})}
+  }
   useEffect(()=>{
     if(!automatic){setLeader(null);return}
     let current=true
-    const claim=()=>laterRequest('POST',{action:'photo-chain-lease',holder:chainHolder}).then(r=>{if(current)setLeader(!!r.mine)}).catch(()=>{if(current)setLeader(false)})
+    const claim=()=>laterRequest('POST',{action:'photo-chain-lease',holder:chainHolder}).then(r=>{if(!current)return;setLeader(!!r.mine);if(r.stopped)void stopNow.current(r.stopped)}).catch(()=>{if(current)setLeader(false)})
     claim()
     const timer=setInterval(claim,30000)
     return ()=>{current=false;clearInterval(timer)}
@@ -341,14 +388,22 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
   },[])
   // The page driving the generation (or waiting to, automatic mode on) listens for a restart asked from the phone.
   // A tab used by hand, automatic mode off, is never reloaded.
+  const restarts=chain&&leader!==false,follows=!!extension&&!!loadAllRows&&(restarts||waitingToSend)
   useEffect(()=>{
-    if(!extension||!chain||!loadAllRows||leader===false)return
+    if(!follows)return
     let current=true
-    const check=async()=>{if(await followRestart()&&current){restarting=true;window.location.reload()}}
+    const unfollow=screenFollows()
+    const check=async()=>{
+      const order=await followOrders(restarts)
+      // A stop is announced once only: it counts even if this effect was renewed during the reading.
+      if(order?.stop)return stopNow.current(order.stop)
+      if(!order||!current)return
+      restarting=true;window.location.reload()
+    }
     check()
     const timer=setInterval(check,20000)
-    return ()=>{current=false;clearInterval(timer)}
-  },[extension,chain,loadAllRows,leader])
+    return ()=>{current=false;unfollow();clearInterval(timer)}
+  },[follows,restarts])
   // A chat the extension reports stalled (no result for 30 min) no longer holds the chain: the other robes go on.
   const inFlight=batchIds.some(id=>{const s=state(id);return ['running','submitted','sent','depositing','prepared'].includes(s.state)&&!s.stalled})
   const quietUntil=useRef(0),seenCount=useRef(allCount)
@@ -448,17 +503,22 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
         const limit=Number(e.target.value)
         setPreferredTabs(limit)
       }}>{Array.from({length:10},(_,i)=><option key={i+1} value={i+1}>{i+1}</option>)}</select></label>}
-      <button className="sh-primary" type="button" disabled={needsUpdate||preparing||!ready||!picked.length} onClick={()=>launch()}>
+      <button className="sh-primary" type="button" disabled={needsUpdate||stopping||preparing||!ready||!picked.length} onClick={()=>launch()}>
         {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button>
+      {extension&&!needsUpdate&&(stopping||waitingToSend||automatic)&&<button type="button" className="sh-stop" disabled={stopping} onClick={()=>stop()}>
+        {stopping?'Arrêt en cours…':'Arrêter la génération'}</button>}
       {extension&&!preparing&&available.length>picked.length&&<button type="button" disabled={needsUpdate||!ready}
         onClick={()=>setChecked(available.slice(0,queueLimit).map(r=>r.id))}>Tout cocher ({Math.min(available.length,queueLimit)})</button>}
-      {extension&&loadAllRows&&allCount>0&&<button type="button" disabled={needsUpdate||preparing||!ready} onClick={()=>launch(loadAllRows)}
+      {extension&&loadAllRows&&allCount>0&&<button type="button" disabled={needsUpdate||stopping||preparing||!ready} onClick={()=>launch(loadAllRows)}
         title="Toutes les robes à préparer, compte après compte (50 au maximum par lancement)">Tous les comptes ({Math.min(allCount,MAX_QUEUE)})</button>}
-      {extension&&loadAllRows&&<label title="Page ouverte : toutes les robes à préparer partent seules, compte après compte."><input type="checkbox" checked={chain} onChange={e=>setChain(e.target.checked)}/> Génération automatique</label>}
+      {extension&&loadAllRows&&<label title="Page ouverte : toutes les robes à préparer partent seules, compte après compte."><input type="checkbox" checked={chain} disabled={stopping} onChange={e=>e.target.checked?resume():setChain(false)}/> Génération automatique</label>}
       {automatic&&leader===false&&<small>Un autre ordinateur génère déjà : celui-ci attend.</small>}
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
     {extension&&<PriceCoefficient/>}
     {attention&&<p className="sh-warning" role="alert">{attention}</p>}
+    {halted&&<p className={halted.problem?'sh-warning':'sh-notice'} role="status">{halted.problem||<><strong>Génération arrêtée.</strong>{halted.count>0&&' '+(halted.count>1?halted.count+' robes pas encore envoyées restent':'1 robe pas encore envoyée reste')+' à préparer.'}
+      {inChat>0&&' '+(inChat>1?inChat+' robes déjà envoyées':'1 robe déjà envoyée')+' à ChatGPT se termine'+(inChat>1?'nt':'')+' : garde cette page ouverte pour enregistrer les photos.'}</>}
+      {loadAllRows&&!chain&&!halted.problem&&<> <button type="button" style={{textDecoration:'underline',fontWeight:650}} onClick={resume}>Reprendre la génération automatique</button></>}</p>}
     {batchIds.length>0&&<div className="sh-robot-result" role="status">
       <strong>Dernier lot · {counts.generated||0} / {batchIds.length} robes avec images générées</strong>
       <progress aria-label="Robes avec images générées" value={counts.generated||0} max={batchIds.length}/>
