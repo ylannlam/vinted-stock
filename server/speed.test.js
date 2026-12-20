@@ -8,6 +8,7 @@ import {cadenceReport} from './scalency-cadence.js'
 import {scalencyHandler} from './scalency-workspace.js'
 import {smallPhoto} from '../src/lib/smallPhoto.js'
 import {fillBackgroundPreviews,readPhotos} from './account-photos.js'
+import {readStoredHealth} from './scalency-account-health.js'
 import {preloadScreens} from '../src/lib/preloadScreens.js'
 
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
@@ -65,6 +66,22 @@ test('la première réponse du rythme et du planning n’attend pas Scalency',as
     const res=answer();await scalencyHandler({method:'GET',query},res,{db,user:{id:uid},role:'admin'})
     assert.equal((res.body.accounts||res.body).length,2)
   }
+})
+
+test('la liste provisoire des comptes vient de la base, garde les bannissements et n’écrit rien',async t=>{
+  const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original});globalThis.fetch=async()=>{throw Error('Scalency ne doit pas être appelé')}
+  const agent={paused:false,paused_until:null},checked_at='2026-12-20T10:00:00Z'
+  const tables={scalency_records:[{remote_id:'vt-1',payload:{login:'ok',linked:true,agent}},{remote_id:'vt-2',payload:{login:'banni',linked:true,agent}}],
+    scalency_sync:{updated_at:checked_at},vinted_accounts:[{id:uid,pseudo:'banni',statut:'actif'}]}
+  const db={from(name){let prefix='';const b={like:(k,p)=>{prefix=p;return b},maybeSingle:async()=>({data:tables[name]}),
+      range:async()=>({data:tables[name],count:tables[name].length}),
+      then:(ok,ko)=>Promise.resolve({data:name==='scalency_settings'?(prefix.startsWith('profile-ban:')?[{id:'profile-ban:vt-2',value:{status:'banned',checked_at}}]:[]):tables[name],count:tables[name]?.length}).then(ok,ko)}
+    for(const k of ['select','eq','is','in','order','limit'])b[k]=()=>b
+    for(const k of ['update','insert','upsert','delete'])b[k]=()=>{throw Error('aucune écriture')}
+    return b}}
+  const report=await readStoredHealth(db)
+  assert.equal(report.partial,true);assert.equal(report.checkedAt,checked_at)
+  assert.deepEqual(report.accounts.map(a=>[a.id,a.block?.kind||null]),[['vt-1',null],['vt-2','banned']])
 })
 
 test('les photos SHEIN sont demandées en taille moyenne, les autres restent telles quelles',()=>{

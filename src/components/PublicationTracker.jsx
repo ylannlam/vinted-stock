@@ -87,7 +87,7 @@ export default function PublicationTracker({params}){
   const linkedAccounts=directoryReady?directory.report.accounts.filter(isPublicationProfile).sort((a,b)=>a.login.localeCompare(b.login,'fr')):[]
   const accountAvailable=linkedAccounts.some(a=>a.id===account)
   useEffect(()=>{
-    if(showAccountFilter&&directoryReady&&account&&!accountAvailable)window.location.replace(pageLink(tab,'',stage))
+    if(showAccountFilter&&directoryReady&&!directory.report.partial&&account&&!accountAvailable)window.location.replace(pageLink(tab,'',stage))
   },[showAccountFilter,directoryReady,account,accountAvailable,tab,stage])
   const [error,setError]=useState(''),[loading,setLoading]=useState(false)
   const [input,setInput]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(0),[cursors,setCursors]=useState([''])

@@ -122,7 +122,20 @@ function observedOnly(ban,restriction,now){
   return {...block('restricted',restriction.until||null),observedAt:restriction.checked_at,observed:true}
 }
 const username=value=>String(value||'').trim().toLowerCase()
-export async function readAccountHealth(db,read=readPublicAccounts){
+// The accounts as last copied from Scalency, for a display that does not wait for it (the live list can take 5 to 10 s).
+// Marked partial: the page asks for the live one at the same time, and no check before preparing or publishing reads this.
+export async function readStoredHealth(db){
+  const report=await readAccountHealth(db,async()=>{
+    const [rows,stamp]=await Promise.all([
+      db.from('scalency_records').select('remote_id,payload').eq('kind','accounts').eq('payload->>linked','true').order('remote_id'),
+      db.from('scalency_sync').select('updated_at').eq('kind','accounts').maybeSingle(),
+    ])
+    if(rows.error||stamp.error||!stamp.data)throw new ScalencyError(unavailable,503)
+    return {checkedAt:stamp.data.updated_at,accounts:rows.data.map(r=>({id:String(r.remote_id),login:r.payload.login||String(r.remote_id),linked:true,block:accountBlock(r.payload)}))}
+  },{record:false})
+  return {...report,partial:true}
+}
+export async function readAccountHealth(db,read=readPublicAccounts,{record=true}={}){
   const getRecords=prefix=>db.from('scalency_settings').select('id,value').like('id',prefix+':%')
   const registered=readBoardRows(()=>db.from('vinted_accounts').select('id,pseudo,statut,creation_stage,deban_at,blocked_at,is_shadowbanned,deleted_at',{count:'exact'})
     .is('deleted_at',null).order('id'))
@@ -151,8 +164,8 @@ export async function readAccountHealth(db,read=readPublicAccounts){
     const chosen=strongest(account.block,observedBlock(observations.get('profile-ban:'+account.id),observations.get('profile-restriction:'+account.id),now),...fiches.map(f=>nativeBlock(f,now)))
     return {...account,block:chosen,...(fiches.length?{}:{without_fiche:true})}
   })}
-  if(toSync.length)await syncObservedBans(db,toSync).catch(()=>{})
-  if(toRemember.length)await rememberRestrictions(db,toRemember).catch(()=>{})
+  if(record&&toSync.length)await syncObservedBans(db,toSync).catch(()=>{})
+  if(record&&toRemember.length)await rememberRestrictions(db,toRemember).catch(()=>{})
   return result
 }
 // A ban seen by the robot is written once in the Comptes tab (Banni déf.). If someone then puts the account

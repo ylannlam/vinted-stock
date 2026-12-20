@@ -3,7 +3,7 @@ import {saveOrderPage} from './scalency-order-store.js'
 import {orderClosure,closedLine} from '../src/lib/scalencyOrderStatus.js'
 import {sizeFromLabel} from '../src/lib/soldSize.js'
 import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
-import {readAccountHealth,requireWorkspaceAccount,confirmAccountWorks} from './scalency-account-health.js'
+import {readAccountHealth,readStoredHealth,requireWorkspaceAccount,confirmAccountWorks} from './scalency-account-health.js'
 import {isId} from './dotb.js'
 import {createHash} from 'node:crypto'
 import {collections,remote,remoteId,ScalencyError,snapshot,shippable,draftPayload} from './scalency-api.js'
@@ -317,7 +317,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(action==='account-health'){
       res.setHeader('Cache-Control','private, no-store')
       if(q.account)return res.json(await requireWorkspaceAccount(db,q.account))
-      return res.json(await readAccountHealth(db))
+      return res.json(q.quick==='1'?await readStoredHealth(db):await readAccountHealth(db))
     }
     if(action==='quick-profiles')return res.json({...await quickProfiles(db,user),private_gemini:privateGeminiAvailable(user)})
     if(action==='relations')return res.json(await connectedRecords(db,user,role,q))

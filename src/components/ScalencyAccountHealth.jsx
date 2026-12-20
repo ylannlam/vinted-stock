@@ -11,20 +11,25 @@ export function useAccountHealth(enabled=true){
   const refresh=useCallback(()=>setRevision(v=>v+1),[])
   useEffect(()=>{
     if(!enabled)return
-    let live=true,reading=false,confirmed=revision>0
+    let live=true,reading=false,confirmed=revision>0,settled=false
     async function read(){
       if(reading)return
       reading=true
       const epoch=viewCacheEpoch()
       try{
         const value=await query('account-health')
+        settled=true
         if(!Array.isArray(value?.accounts))throw new Error('Liste des comptes indisponible.')
         writeViewCache(query,'account-health',{at:Date.now(),value},epoch)
         if(live){confirmed=true;setReport(value);setError('')}
-      }catch(e){if(live){if(!confirmed)setReport(null);setError(e.message||'Scalency est indisponible.')}}
+      }catch(e){settled=true;if(live){if(!confirmed)setReport(null);setError(e.message||'Scalency est indisponible.')}}
       finally{reading=false}
     }
     const tick=()=>{if(document.visibilityState==='visible')read()}
+    // Aucun rapport encore : la dernière copie connue s'affiche sans attendre Scalency, qui la remplace juste après.
+    if(!sharedHealth())query('account-health',{quick:'1'}).then(value=>{
+      if(live&&!settled&&Array.isArray(value?.accounts))setReport(current=>current||value)
+    }).catch(()=>{})
     read()
     const timer=setInterval(tick,60000)
     document.addEventListener('visibilitychange',tick)
@@ -36,7 +41,8 @@ export function isPublicationProfile(account){
   return account?.linked===true&&account.block?.kind!=='banned'&&account.block?.kind!=='unlinked'
 }
 export function excludedPublicationAccount(health,id){
-  return !!id&&!!health.report&&!health.report.accounts.some(account=>account.id===String(id)&&isPublicationProfile(account))
+  // Une copie provisoire ne retire jamais le compte choisi : un compte tout juste relié peut y manquer.
+  return !!id&&!!health.report&&!health.report.partial&&!health.report.accounts.some(account=>account.id===String(id)&&isPublicationProfile(account))
 }
 export function publicationProfiles(profiles,health){
   if(!health.report||health.error)return []
@@ -48,7 +54,7 @@ export function preparationBlock(health,id){
   const current=health.report?.accounts.find(a=>a.id===String(id))
   if(current?.block&&current.block.kind!=='unknown')return current.block.label
   if(health.error||current?.block?.kind==='unknown')return 'État du compte indisponible'
-  if(!health.report)return 'Vérification du compte…'
+  if(!health.report||!current&&health.report.partial)return 'Vérification du compte…'
   return current?'':'Compte introuvable dans Scalency'
 }
 // Only what the robot observed can be cleared here; a status of the Comptes tab is changed in the Comptes tab.
