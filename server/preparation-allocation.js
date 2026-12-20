@@ -4,7 +4,7 @@ export {allocationSlot} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {remote} from './scalency-api.js'
 import {dailyCapacities} from './scalency-cadence.js'
-import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
+import {readAccountHealth,readStoredHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {variantForSize,productCategory,CATEGORIES,letterSize} from '../src/lib/library.js'
 import {byPerformance,ensurePerformance} from './allocation-performance.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
@@ -330,9 +330,11 @@ const dailyId=(day,account,sequence)=>allocationSlot('daily:'+day+':'+account,se
 
 // ready: work that must finish before the daily capacity is read (the publication sync). It runs
 // alongside the other reads. The capacities are read in groups of 25: each one is a round trip to the base.
-export async function dailyGoals(db,user=null,{ready=null}={}){
+// quick: the base only (accounts as last copied), to show the table while Scalency answers. Marked partial: the page asks
+// for the full one at the same time, and distributeToday recomputes the places and the accounts by itself at the click.
+export async function dailyGoals(db,user=null,{ready=null,quick=false}={}){
   const day=todayInParis()
-  const [inputs,health]=await Promise.all([dayInputs(db,day),readAccountHealth(db),ready])
+  const [inputs,health]=await Promise.all([dayInputs(db,day),quick?readStoredHealth(db):readAccountHealth(db),ready])
   const active=health.accounts.filter(a=>a.linked&&!a.block)
   // Places of every account in one request; an account missing from it is read on its own, as before.
   const places=await dailyCapacities(db,user?.id,day).catch(()=>[])
@@ -349,7 +351,7 @@ export async function dailyGoals(db,user=null,{ready=null}={}){
   // Accounts left out of the distribution, with the reason: nobody wonders where an account went.
   const excluded=health.accounts.filter(a=>a.block&&(a.linked||a.block.observed)).map(a=>({account:a.id,login:a.login||a.id,label:a.block.label,until:a.block.until||null,
     ...(a.block.observed?{observed_at:a.block.observedLatest||a.block.observedAt||null}:{})}))
-  return {day,accounts,excluded}
+  return {day,accounts,excluded,...(quick?{partial:true}:{})}
 }
 
 // A retried click reuses its order and deterministic task IDs.

@@ -92,6 +92,8 @@ async function handler(req, res) {
     if(req.method==='GET'&&req.query?.view==='daily-goals'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       res.setHeader('Cache-Control','private, no-store')
+      // Scalency may take 20 s or more: the first display does not wait for it.
+      if(req.query.quick==='1')return res.json(await dailyGoals(db,user,{quick:true}))
       const {syncPage}=await import('../server/scalency-workspace.js')
       let sync_delayed=false
       const ready=syncPage(db,'jobs').catch(()=>{sync_delayed=true})

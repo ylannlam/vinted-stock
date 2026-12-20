@@ -4,6 +4,7 @@ import {catalogRequest} from '../lib/api'
 import {parisDay} from '../lib/publications'
 import {CATEGORIES} from '../lib/library'
 import {usePersistedState} from '../lib/usePersistedState'
+import {useCachedState} from '../lib/useCachedState'
 
 export const preparationLink=(account,lot)=>'#alicia/preparations'+(account?'?'+new URLSearchParams(lot?{account,lot}:{account}):'')
 const dayLabel=day=>new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Paris'}).format(new Date(day+'T12:00:00Z'))
@@ -55,7 +56,7 @@ function CategoryPicker({value,onChange,label,name,disabled=false,small=false,on
 }
 
 export default function PreparationGoals({selection=[],onClearSelection}){
-  const [plan,setPlan]=useState(null),[sizes,setSizes]=useState({}),[quantities,setQuantities]=useState({}),[editing,setEditing]=useState({})
+  const [plan,setPlan]=useCachedState(catalogRequest,'daily-goals',null),[sizes,setSizes]=useState({}),[quantities,setQuantities]=useState({}),[editing,setEditing]=useState({})
   const [results,setResults]=useState({}),[errors,setErrors]=useState({})
   // The category and order of the last distribution are kept from one visit to the next.
   const [savedCategory,setCategory]=usePersistedState('distribution-category',''),[savedOrder,setOrder]=usePersistedState('distribution-order','performance')
@@ -66,26 +67,41 @@ export default function PreparationGoals({selection=[],onClearSelection}){
   const savingAny=Object.keys(savingCategory).length>0
   const [error,setError]=useState(''),[refreshing,setRefreshing]=useState(false),[active,setActive]=useState('')
   const running=useRef(false),revision=useRef(0),mounted=useRef(true)
-  const refresh=useCallback(async()=>{
-    const version=++revision.current
+  // verified: Scalency has confirmed the planning since the panel was opened. patient: it had its chance (6 s).
+  const [verified,setVerified]=useState(false),[patient,setPatient]=useState(true)
+  // quick: the planning known by the base is shown at once (about 1 s) while the full one waits for Scalency (20 s or more).
+  // Resolves as soon as one of the two is on screen.
+  const refresh=useCallback(({quick=false}={})=>{
+    const version=++revision.current,current=()=>mounted.current&&version===revision.current
+    let settled=false
     setRefreshing(true)
-    try{
-      const data=await catalogRequest('GET',undefined,'?view=daily-goals')
+    const full=catalogRequest('GET',undefined,'?view=daily-goals').then(data=>{
+      settled=true
       // A choice still being saved is not replaced by what the server had before it.
-      if(mounted.current&&version===revision.current){setPlan(withWanted(data));setError('')}
-    }catch(e){if(mounted.current&&version===revision.current)setError(e.message)}
-    finally{if(mounted.current&&version===revision.current)setRefreshing(false)}
-  },[])
+      if(current()){setPlan(withWanted(data));setVerified(true);setError('')}
+    }).catch(e=>{if(current())setError(e.message)}).finally(()=>{if(current())setRefreshing(false)})
+    if(!quick)return full
+    const early=catalogRequest('GET',undefined,'?view=daily-goals&quick=1').then(data=>{
+      if(!settled&&current())setPlan(withWanted(data))
+    }).catch(()=>full)
+    return Promise.race([full,early])
+  },[setPlan])
   useEffect(()=>{
     mounted.current=true
     // Scalency is slow: the check of listings already online starts now, so the click on Répartir is quick.
     catalogRequest('POST',{action:'warm-listings'}).catch(()=>{})
-    refresh()
+    refresh({quick:true})
     const resume=()=>{if(!running.current&&document.visibilityState==='visible')refresh()}
     const timer=setInterval(resume,60000)
     document.addEventListener('visibilitychange',resume)
     return ()=>{mounted.current=false;revision.current++;clearInterval(timer);document.removeEventListener('visibilitychange',resume)}
   },[refresh])
+  const shown=!!plan
+  useEffect(()=>{
+    if(!shown||verified)return
+    const timer=setTimeout(()=>setPatient(false),6000)
+    return ()=>clearTimeout(timer)
+  },[shown,verified])
   useEffect(()=>{if(selection.length)setUseSelection(true)},[selection.length])
   const accounts=plan?.accounts||[],key=a=>plan.day+'/'+a.account
   const sizeOf=a=>(sizes[a.account]||'').trim()||a.size
@@ -99,7 +115,9 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     // Above the need (it went down since the entry): the need is used, the account is not blocked.
     return Number.isInteger(n)&&n>=1?Math.min(n,maxOf(a)):null
   }
-  const fresh=plan?.day===parisDay()
+  // Distributing waits for Scalency a few seconds at most: the server recomputes every quantity at the click anyway.
+  const checking=!!plan&&!verified&&patient
+  const fresh=plan?.day===parisDay()&&!checking
   const actionable=a=>a.needed>0&&sizeOf(a)&&quantityOf(a)!=null&&results[key(a)]?.request_id!==a.request_id
   const eligible=accounts.filter(actionable)
   const withoutSize=accounts.filter(a=>a.needed>0&&!sizeOf(a)).length,full=accounts.filter(a=>!a.needed).length
@@ -116,7 +134,8 @@ export default function PreparationGoals({selection=[],onClearSelection}){
   const distribute=rows=>assign(rows,payload(rows),scope())
   async function assign(rows,entries,chosen){
     if(running.current||!entries.length)return
-    if(!fresh){await refresh();return}
+    if(checking)return
+    if(!fresh){await refresh({quick:true});return}
     running.current=true;revision.current++;setRefreshing(false)
     setActive(entries.length===1?entries[0].account:'all')
     setError('');setErrors({})
@@ -146,7 +165,7 @@ export default function PreparationGoals({selection=[],onClearSelection}){
       }
     }
     finally{
-      if(mounted.current){await refresh();if(mounted.current)setActive('')}
+      if(mounted.current){await refresh({quick:true});if(mounted.current)setActive('')}
       running.current=false
     }
   }
@@ -180,7 +199,7 @@ export default function PreparationGoals({selection=[],onClearSelection}){
   }
   return <section className="sh-prep sh-day" aria-label="Répartition du jour">
     <div className="sh-day-head"><div><h2>{plan?dayLabel(plan.day):'Aujourd’hui'}</h2><p>Le planning déduit les publications, les réservations, les articles en préparation et les brouillons utilisables.</p></div>
-      <div className="sh-day-buttons"><button type="button" className="sh-secondary" disabled={!!active||refreshing} onClick={refresh} aria-label="Actualiser le planning">Actualiser</button>
+      <div className="sh-day-buttons"><button type="button" className="sh-secondary" disabled={!!active||refreshing} onClick={()=>refresh({quick:true})} aria-label="Actualiser le planning">Actualiser</button>
       <button type="button" className="sh-primary" disabled={!!active||savingAny||!fresh||!eligible.length} onClick={()=>distribute(eligible)}>
         {active==='all'?'Répartition en cours…':'Répartir pour tous'}{!active&&eligible.length>0&&' · '+eligible.reduce((n,a)=>n+quantityOf(a),0)}</button></div></div>
     <div className="sh-day-scope" role="group" aria-label="Articles à répartir" style={{display:'flex',flexWrap:'wrap',gap:'.5rem 1rem',alignItems:'center',marginBottom:'.75rem',fontSize:'.86rem'}}>
@@ -193,6 +212,8 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     {plan&&accounts.length>0&&<p role="status" style={{fontSize:'.86rem',marginBottom:'.6rem'}}>{plural(eligible.length,'compte prêt','comptes prêts')}{full>0&&' · '+plural(full,'compte complet','comptes complets')}</p>}
     {error&&<p role="alert">{error}</p>}
     {plan?.sync_delayed&&<p className="sh-warning">Synchronisation Scalency retardée. Les quantités utilisent le dernier planning disponible.</p>}
+    {checking&&!error&&<p role="status" style={{fontSize:'.86rem',marginBottom:'.6rem'}}>Dernière vérification chez Scalency…</p>}
+    {plan&&!verified&&!patient&&refreshing&&<p role="status" style={{fontSize:'.86rem',marginBottom:'.6rem'}}>Scalency répond lentement. Tu peux répartir : les quantités sont recalculées au clic.</p>}
     {!plan&&!error&&<p role="status">Lecture du planning…</p>}
     {plan&&!accounts.length&&<p>Aucun compte actif disponible.</p>}
     {!!accounts.length&&<div className="sh-day-scroll"><table className="sh-day-table"><thead><tr><th>Compte</th><th>Taille</th><th title="Réglage gardé d’un jour à l’autre">Catégories du compte</th><th>À ajouter</th><th><span className="sr-only">Action</span></th></tr></thead>
