@@ -174,5 +174,5 @@ test('la rédaction locale ne met jamais la composition mais garde les mesures d
   const result=generateListingText({fields:{size_text:'S'}},[],[],[],{shein})
   assert.doesNotMatch(result.description,/Polyester|composition|%/i)
   assert.match(result.description,/Mesures \(taille S\) :\n– Tour de poitrine : 88 cm/)
-  assert.deepEqual(result.writing,{local:true,input:0,output:0})
+  assert.deepEqual(result.writing,{local:true,title:result.title,input:0,output:0})
 })

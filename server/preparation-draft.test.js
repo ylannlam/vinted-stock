@@ -130,7 +130,7 @@ for(const aged of [false,true])test('du dépôt au brouillon, attributs et mesur
   // An account without a saved brand publishes as « Sans marque »: the draft is not held back for it.
   assert.equal(result.status,'ready',JSON.stringify(result));assert.deepEqual(result.missing,[]);assert.equal(draft.fields.brand_title,'Sans marque');assert.equal(draft.fields.brand_id,null)
   assert.match(result.description,/Buste 98 cm, Longueur 74 cm/);assert.doesNotMatch(result.description,/81 cm|500 cm/)
-  assert.deepEqual(result.writing,{local:true,input:0,output:0})
+  assert.deepEqual(result.writing,{local:true,title:result.title,input:0,output:0})
   assert.equal(result.description,draft.fields.description);assert.equal(draft.catalog_product_id,product.id);assert.equal(draft.fields.sku,task.sku)
   assert.deepEqual((await taskDetails(db,id,false,true)).draft.previews,[{photo,url:'https://fixture.test/image.png'}])
   const detail=await taskDetails(db,id,false);assert.deepEqual(detail.draft,result);assert.deepEqual(detail.measures.map(x=>x.value),['98 cm','74 cm'])

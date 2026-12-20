@@ -139,7 +139,9 @@ export function generateListingText(row,_photos,catalogs=[],colors=[],{settings=
  const leaves=rootChoices(catalogs,roots)
  const staleGeneric=/^article(?: taille .+)?$/i.test(String(fields.title||'').trim())&&row.payload?.batch?.writing?.local
  const selected=staleGeneric?null:leaves.find(c=>c.id===fields.catalog_id)
- const copy=localCopy(fields,shein,colors,selected?.title)
+ // A title this site wrote by itself is written again; a title typed by hand is kept.
+ const last=row.payload?.batch?.writing,own=last?.local&&last.title&&last.title===fields.title
+ const copy=localCopy(own?{...fields,title:''}:fields,shein,colors,selected?.title)
  let catalog=selected?.id||null
  if(!catalog){
    if(copy.category==='robe'&&!copy.audienceExcluded)catalog=dressCatalogId(catalogs,{ball:copy.ball,roots})??(quick?(copy.ball?1777:1778):null)
@@ -171,5 +173,5 @@ export function generateListingText(row,_photos,catalogs=[],colors=[],{settings=
    if(base.length+(settings.description_footer?.length||0)+(settings.description_footer?2:0)>2000)throw new AppError('La bio dépasse la longueur acceptée avec les mesures et le pied de page.',422)
    description=composeListingDescription(base,settings.description_footer)
  }
- return {title,description,catalog_id:catalog,color_ids:copy.color_ids,review_notes:catalog?'':'Catégorie à confirmer dans le brouillon.',seoParts,label_size:'',usage:null,ai_model:null,writing:{local:true,input:0,output:0}}
+ return {title,description,catalog_id:catalog,color_ids:copy.color_ids,review_notes:catalog?'':'Catégorie à confirmer dans le brouillon.',seoParts,label_size:'',usage:null,ai_model:null,writing:{local:true,...(copy.own_title?{title}:{}),input:0,output:0}}
 }

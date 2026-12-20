@@ -72,13 +72,14 @@ async function generateQuickFields(db,row,settings,assignedProduct,writer){
   }
   const facts=listingFacts(product,sizeText)
   const writingFields={...fields,size_text:sizeText,seo_condition:bioCondition}
-  const result=writer?await writer({row,fields:writingFields,facts})
-    :generateListingText({...row,fields:writingFields},[],catalogs,listingColors,{settings,quick:true,shein:facts})
+  const write=color_ids=>generateListingText({...row,fields:{...writingFields,...(color_ids?{color_ids}:{})}},[],catalogs,listingColors,{settings,quick:true,shein:facts})
+  let result=writer?await writer({row,fields:writingFields,facts}):write()
   // No colour named anywhere: one short question on the cover photo, so the draft never waits on « Couleur ».
   if(!writer&&!result.color_ids?.length&&row.photos?.length&&row.owner_id){
     const {batchImages}=await import('./scalency-batch.js')
     const color=await coverColor({loadCover:async()=>(await batchImages(db,row.owner_id,row.photos.slice(0,1)))[0]})
-    if(color)result.color_ids=[color.id]
+    // Written again with it: the colour is one of the first words buyers type.
+    if(color)result=write([color.id])
   }
   return {fields:{...fields,title:result.title,description:result.description,seo_condition:bioCondition,
     catalog_id:result.catalog_id,status_id:null,size_id:null,package_size_id:null,size_text:sizeText,color_ids:result.color_ids,item_attributes:[]},

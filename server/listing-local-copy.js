@@ -1,5 +1,6 @@
 import {categoryLabel,guessCategory} from '../src/lib/library.js'
 import {tidyListingTitle} from '../src/lib/listingSettings.js'
+import {localTitle,shadeColor} from './listing-local-title.js'
 
 export const fold=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
 const colorPatterns={
@@ -60,19 +61,20 @@ export function localCopy(fields,facts,colors,categoryTitle){
  const specific=[source,...details.filter(d=>/coupe|longueur|manche|encolure|motif|tissu|d[eé]tail|style|type|mati[eè]re/i.test(d.name)).map(d=>d.value)].join(' ')
  const normalized=fold(specific).replace(/\b(?:sans|without|no)\s+(?:dentelle|tulle|lace|sequins?|paillettes?)\b/g,'')
  const isFeminine=feminine.has(category)
- const colorSources=[facts?.color,details.find(d=>/^(?:couleur|coloris|colou?r)$/i.test(d.name))?.value,source]
+ const colorSources=[facts?.color,shadeColor(facts?.color),details.find(d=>/^(?:couleur|coloris|colou?r)$/i.test(d.name))?.value,source]
  const matches=colorSources.map(value=>knownColors(colors,fold(value),fields.color_ids)).find(found=>found.length)||[]
  const color=matches.map(c=>String(c.title||c.name).toLowerCase()).join(' et ')
  const colorAdj=matches.map(c=>{const label=String(c.title||c.name).toLowerCase();return isFeminine?(feminineColors[label]||label):label}).join(' et ')
  // Sleeve length is not garment length. Match a standalone garment-length attribute or the supplier title.
- const lengthText=fold([source,...details.filter(d=>/^(?:longueur|length)$/i.test(d.name)).map(d=>d.value)].join(' ')).replace(/manches? (?:longues?|courtes?)|(?:long|short)[ -]sleeves?/g,'')
+ const lengthText=fold([source,...details.filter(d=>/^(?:longueur|length)$/i.test(d.name)).map(d=>d.value)].join(' ')).replace(/\bmi-?longue?s?\b/g,'midi').replace(/manches? (?:longues?|courtes?)|(?:long|short)[ -]sleeves?/g,'')
  const attrs=features.flatMap(([pattern,f,m],i)=>{
    const wording=i<3?lengthText:f==='en dentelle'?normalized.replace(/\b(?:dos|corset|bustier) lace\b|\blace[- ]up\b/g,''):normalized
    return pattern.test(wording)?[isFeminine?f:(m||f)]:[]
  })
  const nouns={'dos nu':'un dos nu','à dos lacé':'un dos lacé','sans manches':'une coupe sans manches','à manches longues':'des manches longues','à manches courtes':'des manches courtes','à col en V':'un col en V','à fines bretelles':'de fines bretelles','en dentelle':'de la dentelle','à sequins':'des sequins','aspect satin':'un aspect satiné','en tulle':'du tulle','à motif floral':'un motif floral','avec broderies':'des broderies','avec fente':'une fente','bustier':'une coupe bustier','sirène':'une coupe sirène'}
  const cuts=attrs.filter(a=>!nouns[a]),detailsText=attrs.filter(a=>nouns[a])
- const title=tidyListingTitle(safeTitle||[name,...cuts,colorAdj,...detailsText].filter(Boolean).join(' '))
+ const ball=/\b(?:robe de (?:bal|princesse)|ball ?gown|crinoline|jupe (?:bouffante|volumineuse|tres ample)|voluminous skirt)\b/.test(normalized)
+ const title=tidyListingTitle(safeTitle||localTitle({facts,source,name,category,feminine:isFeminine,ball,colors:matches.map(c=>c.title||c.name),colorText:colorAdj}))
  const subject=category==='autre'?'Cet article':(isFeminine?'Cette ':'Ce ')+name.toLowerCase()
  const list=new Intl.ListFormat('fr',{type:'conjunction'})
  const first=subject+(cuts.length?' '+list.format(cuts):'')+(color?' se décline en '+color:' figure sur les photos de l’annonce')+'.'
@@ -80,9 +82,8 @@ export function localCopy(fields,facts,colors,categoryTitle){
  // Jamais la composition du tissu dans la description (demande du 13/12/2026).
  const sentences=[first,detail].filter(Boolean)
  if(sentences.length===1)sentences.push('La taille et l’état figurent ci-dessous.')
- const ball=/\b(?:robe de (?:bal|princesse)|ball ?gown|crinoline|jupe (?:bouffante|volumineuse|tres ample)|voluminous skirt)\b/.test(normalized)
  const audienceExcluded=/\b(?:enfants?|filles?|garcons?|bebes?|hommes?|kids?|girls?|boys?|baby|men)\b/.test(fold(source+' '+safeTitle))
- return {title,sentences,color_ids:matches.map(c=>c.id),category,ball,audienceExcluded}
+ return {title,own_title:!safeTitle,sentences,color_ids:matches.map(c=>c.id),category,ball,audienceExcluded}
 }
 
 // Fabric composition never goes in a description: a supplier composition is often wrong and Vinted buyers dispute it.

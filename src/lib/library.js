@@ -268,12 +268,16 @@ function urlColorWords(url) {
   try{words=decodeURIComponent(new URL(String(url||'')).pathname.split('/').pop()||'').split(/[-_\s]+/)}catch{return ''}
   return words.filter(w=>/^(?:black|white|red|blue|navy|green|pink|burgundy|wine|brown|purple|lilac|lavender|grey|gray|yellow|gold|golden|silver|light|sky)$/i.test(w)).slice(0,4).join(' ')
 }
+// The product name inside the Shein link (« …-Off-Shoulder-Ruffle-Long-Sleeve-Dress-… ») often says more than the French title.
+function urlTitle(url) {
+  try{return decodeURIComponent(new URL(String(url||'')).pathname.split('/').pop()||'').replace(/-p-\d.*$/,'').replace(/[-_\s]+/g,' ').trim().slice(0,300)}catch{return ''}
+}
 export function listingFacts(product,size) {
   if(!product)return null
   const details=(Array.isArray(product.details)?product.details:[]).filter(d=>d?.name&&d?.value&&!d.name.includes(' · ')&&!NOT_FOR_LISTING.test(d.name.trim())&&
     !/\d\s*(?:cm|mm|in(?:ch(?:es)?)?|pouces?)\b/i.test(d.value))
     .map(d=>({name:String(d.name).slice(0,100),value:String(d.value).slice(0,300)}))
-  return {...(product.category?{category:product.category}:{}),title:String(product.title||'').slice(0,300),color:String(product.color||'').trim()||urlColorWords(product.supplier_url),details,measures:measuresForSize(product,size),size:String(size||'').trim()}
+  return {...(product.category?{category:product.category}:{}),title:String(product.title||'').slice(0,300),color:String(product.color||'').trim()||urlColorWords(product.supplier_url),link:urlTitle(product.supplier_url),details,measures:measuresForSize(product,size),size:String(size||'').trim()}
 }
 export function measuresBlock(facts) {
   if(!facts?.measures?.length)return ''
