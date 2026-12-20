@@ -95,7 +95,7 @@ export async function pickDressViews({photos,key=process.env.gemini_vinted,fetch
   return {front,back:back??null}
 }
 const titleSchema={type:'array',items:{type:'string'},minItems:1,maxItems:5}
-export function titleInstructions(size){
+function titleInstructions(size){
   const room=100-(' taille '+size).length
   return 'Titre de recherche Vinted en français, '+room+' caractères disponibles avant la taille ajoutée par le site. Renvoie des groupes qui, joints par une espace, forment UN intitulé naturel. En premier le type précis au singulier (robe de bal ou de soirée seulement si justifié, body, jupe…), puis la longueur si connue, la couleur dès qu’elle est identifiable et un ou deux détails parlants (coupe, encolure, motif, finition). Exemple de forme si ces détails sont attestés : [« Body », « noir », « en dentelle », « à manches longues »]. Ordonne les groupes par importance et accorde les mots entre eux. Exploite la place pour les détails attestés. N’invente rien pour allonger. Ne confonds pas longueur des manches et du vêtement, aspect satiné et soie. Aucune marque, taille, référence, répétition, hashtag, formule de vente ou succession d’occasions.'
 }

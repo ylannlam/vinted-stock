@@ -21,7 +21,7 @@ test('l’IA écrit le titre avec la photo, la fiche et le titre du site',async(
   const t=setup([answer(good)]),r=await t.ask()
   assert.equal(r.title,'Robe de soirée longue vert sapin à col en V croisé et fleurs 3D taille L');assert.equal(r.color.title,'Vert')
   const [text,image]=t.sent[0].messages[0].content
-  assert.match(text.text,/Robe plissée vert olive/);assert.match(text.text,/Robe plissée vert sapin taille L/);assert.equal(image.type,'image_url')
+  assert.match(text.text,/Robe plissée vert olive/);assert.match(text.text,/départ : "Robe plissée vert sapin"/);assert.equal(image.type,'image_url')
   assert.deepEqual(await titleAiStatus(t.db,{key:'k',now}),{paused:null})
 })
 
