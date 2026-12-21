@@ -93,9 +93,10 @@ function SkuRow({group,data,isAdmin,busy,onLink,onHistory}) {
   </tr>
 }
 
-export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequest,collectorRequest=defaultCollectorRequest,collectorBridge,onPreparePhoto,onCreateListing}) {
-  const [goalsOpen,setGoalsOpen]=useState(false),[selection,setSelection]=useState([])
+export default function CatalogueTab({initialProduct,openGoals=false,isAdmin,request=defaultRequest,collectorRequest=defaultCollectorRequest,collectorBridge,onPreparePhoto,onCreateListing}) {
+  const [goalsOpen,setGoalsOpen]=useState(openGoals),[selection,setSelection]=useState([])
   const goalsRef=useRef(null)
+  useEffect(()=>{if(openGoals){setGoalsOpen(true);goalsRef.current?.scrollIntoView({block:'start'})}},[openGoals])
   const select=(id,on)=>setSelection(old=>on?(old.includes(id)?old:[...old,id].slice(0,500)):old.filter(x=>x!==id))
   function distributeSelection(){setGoalsOpen(true);requestAnimationFrame(()=>goalsRef.current?.scrollIntoView({behavior:'smooth',block:'start'}))}
   const [data,setData]=useCachedState(request,'manual-supplier-catalog',{products:[],items:[],links:[],sales:[],posted:[],pricing:null,library_ready:false}), [tab,setTab]=useState('added')

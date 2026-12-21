@@ -476,6 +476,12 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       if(extension&&!needsUpdate)await request({action:'confirm-generated',id:row.id})
     } catch(e){setError(e.message)}
   }
+  const doing=rows.filter(r=>['running','submitted','sent','depositing'].includes(state(r.id).state)).length
+  const toCheck=rows.filter(r=>sorting[r.id]||['check','error'].includes(state(r.id).state)).length
+  // Longue liste : repliée tant que rien n’est à vérifier, pour que la fiche reste à portée. Le choix de l’utilisateur est gardé.
+  const [foldChoice,setFolded]=usePersistedState('photo-robot-folded',null)
+  const folded=foldChoice??(rows.length>8&&!toCheck)
+  const working=preparing||doing>0||(automatic&&leader!==false&&allCount>0)
   const statusLabel={depositing:'Dépôt des photos',running:'Préparation',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',check:'À confirmer',error:'Envoi interrompu',blocked:'Hors critères',prepared:'Brouillon prêt',cancelled:'Annulé'}
   const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows} batchIds={batchIds} batchStartedAt={lastBatch.startedAt}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
@@ -491,30 +497,32 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     {journal}</section>
   if(!rows.length&&!batchIds.length&&!updateAvailable&&!(loadAllRows&&allCount>0))return journal
   return <section className="sh-source sh-photo-robot" aria-label="Robot photo pour ChatGPT">
-    <h2>Générer les photos dans ChatGPT</h2>
+    <div className="sh-robot-bar"><h2>Robot photo</h2>
+      <span className={'sh-robot-state'+(working?' on':'')}>{stopping?'Arrêt en cours':working?'En marche':'À l’arrêt'}</span>
+      <p>{[doing>0&&doing+' en cours',available.length>0&&available.length+' à lancer sur ce compte',toCheck>0&&toCheck+' à vérifier'].filter(Boolean).join(', ')||'Aucune robe à lancer sur ce compte'}</p>
+      <div className="sh-robot-main">
+        {extension&&!needsUpdate&&(stopping||waitingToSend||automatic)&&<button type="button" className="sh-stop" disabled={stopping} onClick={()=>stop()}>
+          {stopping?'Arrêt en cours…':'Arrêter la génération'}</button>}
+        {extension&&loadAllRows&&allCount>0&&<button type="button" disabled={needsUpdate||stopping||preparing||!ready} onClick={()=>launch(loadAllRows)}
+          title="Toutes les robes à préparer, compte après compte (50 au maximum par lancement)">Tous les comptes ({Math.min(allCount,MAX_QUEUE)})</button>}
+        <button className="sh-primary" type="button" disabled={needsUpdate||stopping||preparing||!ready||!picked.length} onClick={()=>launch()}>
+          {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button></div></div>
     {updateAvailable&&<div className="sh-warning">
       <a className="underline" href={extensionDownload} download>Télécharger la mise à jour {photoManifest.version}</a>
       <p>Extrais le ZIP dans le dossier de l’extension, remplace les fichiers puis clique sur ↻ dans la page des extensions de ton navigateur. Actualise ensuite Stock Vinted.</p>
     </div>}
-    <p>{extension?'Garde Stock Vinted ouvert. Coche autant de robes que tu veux : '+tabLimit+' chats travaillent en même temps, les suivantes partent dès qu’une place se libère. Les photos sont déposées sur l’annonce avant la fermeture du chat.':'Garde Stock Vinted ouvert pendant l’envoi. Récupère ensuite les images dans ChatGPT et dépose-les sur la fiche de chaque robe.'}</p>
-    <div className="sh-robot-actions"><label>Réflexion <select value={mode} disabled={needsUpdate||preparing} onChange={e=>setMode(e.target.value)}>
+    <p className="sh-muted">{extension?'Garde Stock Vinted ouvert : '+tabLimit+' chats travaillent en même temps et les photos se déposent seules sur les annonces.':'Garde Stock Vinted ouvert pendant l’envoi. Récupère ensuite les images dans ChatGPT et dépose-les sur la fiche de chaque robe.'}</p>
+    <div className="sh-robot-settings"><div className="sh-robot-actions">
+      {extension&&loadAllRows&&<label className="sh-check" title="Page ouverte : toutes les robes à préparer partent seules, compte après compte."><input type="checkbox" checked={chain} disabled={stopping} onChange={e=>e.target.checked?resume():setChain(false)}/> Génération automatique</label>}
+      <label>Réflexion <select value={mode} disabled={needsUpdate||preparing} onChange={e=>setMode(e.target.value)}>
       <option value="high">Élevé</option><option value="medium">Moyen</option></select></label>
       {adjustable&&<label>Onglets simultanés <select value={tabLimit} disabled={needsUpdate||preparing} onChange={e=>{
         const limit=Number(e.target.value)
         setPreferredTabs(limit)
       }}>{Array.from({length:10},(_,i)=><option key={i+1} value={i+1}>{i+1}</option>)}</select></label>}
-      <button className="sh-primary" type="button" disabled={needsUpdate||stopping||preparing||!ready||!picked.length} onClick={()=>launch()}>
-        {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button>
-      {extension&&!needsUpdate&&(stopping||waitingToSend||automatic)&&<button type="button" className="sh-stop" disabled={stopping} onClick={()=>stop()}>
-        {stopping?'Arrêt en cours…':'Arrêter la génération'}</button>}
-      {extension&&!preparing&&available.length>picked.length&&<button type="button" disabled={needsUpdate||!ready}
-        onClick={()=>setChecked(available.slice(0,queueLimit).map(r=>r.id))}>Tout cocher ({Math.min(available.length,queueLimit)})</button>}
-      {extension&&loadAllRows&&allCount>0&&<button type="button" disabled={needsUpdate||stopping||preparing||!ready} onClick={()=>launch(loadAllRows)}
-        title="Toutes les robes à préparer, compte après compte (50 au maximum par lancement)">Tous les comptes ({Math.min(allCount,MAX_QUEUE)})</button>}
-      {extension&&loadAllRows&&<label title="Page ouverte : toutes les robes à préparer partent seules, compte après compte."><input type="checkbox" checked={chain} disabled={stopping} onChange={e=>e.target.checked?resume():setChain(false)}/> Génération automatique</label>}
       {automatic&&leader===false&&<small>Un autre ordinateur génère déjà : celui-ci attend.</small>}
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
-    {extension&&<PriceCoefficient/>}
+    {extension&&<PriceCoefficient/>}</div>
     {attention&&<p className="sh-warning" role="alert">{attention}</p>}
     {halted&&<p className={halted.problem?'sh-warning':'sh-notice'} role="status">{halted.problem||<><strong>Génération arrêtée.</strong>{halted.count>0&&' '+(halted.count>1?halted.count+' robes pas encore envoyées restent':'1 robe pas encore envoyée reste')+' à préparer.'}
       {inChat>0&&' '+(inChat>1?inChat+' robes déjà envoyées':'1 robe déjà envoyée')+' à ChatGPT se termine'+(inChat>1?'nt':'')+' : garde cette page ouverte pour enregistrer les photos.'}</>}
@@ -530,7 +538,11 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       {counts.check>0&&<span> · {counts.check} envoi(s) à vérifier dans ChatGPT</span>}
       {counts.cancelled>0&&<span> · {counts.cancelled} annulé(s)</span>}
     </div>}
-    <div className="sh-robot-choices">{rows.map(row=>{
+    {rows.length>0&&<div className="sh-robot-list"><button type="button" className="sh-robot-fold" aria-expanded={!folded} onClick={()=>setFolded(!folded)}>Robes de cette page</button><span>{rows.length+', '+picked.length+(picked.length>1?' cochées':' cochée')}</span>
+      {toCheck>0&&<strong>{toCheck} à vérifier</strong>}
+      {extension&&!preparing&&available.length>picked.length&&<button type="button" disabled={needsUpdate||!ready}
+        onClick={()=>setChecked(available.slice(0,queueLimit).map(r=>r.id))}>Tout cocher ({Math.min(available.length,queueLimit)})</button>}</div>}
+    <div className="sh-robot-choices" hidden={folded}>{rows.map(row=>{
       const s=state(row.id),included=picked.includes(row.id),photo=safeUrl(row.product?.photo_url)||safeUrl(row.product?.first_photo)
       const details=['running','sent','depositing','error','blocked','check'].includes(s.state)
       return <div key={row.id} className={'sh-robot-card'+(included?' is-picked':'')} data-photo-state={s.state||'ready'}>

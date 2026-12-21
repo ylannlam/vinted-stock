@@ -211,10 +211,9 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
   }
   if(!info)return <section className="sh-focus sh-empty" aria-live="polite">{loadError?<><p role="alert">{loadError}</p><button onClick={()=>setRevision(n=>n+1)}>Réessayer</button></>:'Ouverture de la fiche…'}</section>
   const refs=mergeGalleryPhotos([info.product.photo_url],info.product.photos)
-  const cover=imageOf(info.product)
+  const cover=imageOf(info.product),models=refs.length?refs.slice(0,2):cover?[cover]:[]
   return <article className="sh-focus">
-    <header className="sh-product">{cover&&<a href={cover} target="_blank" rel="noreferrer"><img src={cover} alt="" referrerPolicy="no-referrer"/></a>}
-      <div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
+    <header className="sh-product"><div><p className="sh-account-name">{login}</p><h2>{info.product.title||row.sku}</h2><div className="sh-tags"><strong>Taille {row.size_label}</strong><code>{row.sku}</code></div></div></header>
     {actions&&!row.submitted_at&&!receipt&&!retained&&<TaskActions row={row} actions={actions} disabled={busy||importing} hasPhotos={!!tray?.files?.length}/>}
     {loadError&&<p role="alert">{loadError}</p>}
     {retained&&<p className="sh-warning" role="status">Cette robe est sortie de la file. Tes photos restent dans cette fiche ouverte.</p>}
@@ -224,7 +223,8 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
       {info.measure_conflicts.map(m=><p key={m.name}>{m.name} · {m.values.join(' / ')}</p>)}</details>}
     {receipt?<DraftCopy draft={receipt} onRetry={finish} onNext={onNext} busy={busy} row={row}/>:row.submitted_at?<p role="status">Lecture du brouillon…</p>:
     <form ref={form} className="sh-editor" onSubmit={finish}>
-      <PreparationPhotos showSend={false} items={items} change={change} disabled={busy||importing} onBatchDrop={enqueue} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/>
+      <div className="sh-shots">{models.map((url,i)=><a key={url} className="sh-model" href={url} target="_blank" rel="noreferrer"><img src={url} alt={'Modèle SHEIN, photo '+(i+1)} referrerPolicy="no-referrer"/><span>Modèle SHEIN</span></a>)}
+      <PreparationPhotos showSend={false} items={items} change={change} disabled={busy||importing} onBatchDrop={enqueue} onImporting={value=>{setImporting(value);onLock(value||locked.current)}} title={info.product.title||row.sku} destination={login+' · Taille '+row.size_label+' · '+row.sku}/></div>
       <div className="sh-save"><label>Prix de vente (€)<input type="number" step=".01" min=".01" max="99999.99" required value={price} disabled={busy}
         onChange={e=>{tray.price=e.target.value;setPrice(e.target.value)}}/></label>
         <button className="sh-primary" disabled={busy||importing||retained||!!info.rule_reason||!!info.rule_warning||!items.current.length}>{busy?phase:importing?'Import de la photo…':'Enregistrer et passer au suivant'}</button></div>
@@ -444,8 +444,8 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     }catch(error){setError(error.message)}
   }
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
-  return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Prépare les photos et le texte de chaque annonce par compte.</p></div>
-    <div className="sh-heading-buttons"><button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
+  return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Le robot fait les photos, tu vérifies le résultat.</p></div>
+    <div className="sh-heading-buttons">{list?.can_allocate&&<a className="sh-secondary" href="#catalogue?repartition=1">Répartir les robes du jour</a>}<button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
       {stage==='pending'&&!group?.unavailable&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
     {(error||clearError)&&<p role="alert">{error||clearError}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
     <TitleAiNotice/>

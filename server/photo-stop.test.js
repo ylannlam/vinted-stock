@@ -154,3 +154,17 @@ test('serveur injoignable : l’arrêt agit quand même ici et le dit pour les a
   await ui.click('Arrêter la génération')
   assert.deepEqual(ui.ext.reset,[uid(1)]);assert.match(ui.text(),/autres ordinateurs n’ont pas pu être prévenus/)
 })
+
+// Une longue liste ne doit pas repousser la fiche, sans jamais cacher une robe à vérifier.
+test('longue liste repliée, ouverte dès qu’une robe est à vérifier',async t=>{
+  const ten=Array.from({length:10},(_,i)=>i+1),ui=await screen(t,{chain:false,rows:ten})
+  const list=()=>document.querySelector('.sh-robot-choices'),fold=()=>document.querySelector('.sh-robot-fold').getAttribute('aria-expanded')
+  assert.equal(list().hasAttribute('hidden'),true);assert.equal(fold(),'false')
+  await ui.click('Robes de cette page')
+  assert.equal(list().hasAttribute('hidden'),false);assert.equal(ui.store.get('photo-robot-folded'),'false')
+})
+test('une robe à vérifier garde la longue liste ouverte et comptée',async t=>{
+  const ten=Array.from({length:10},(_,i)=>i+1),ui=await screen(t,{chain:false,rows:ten,states:{[uid(4)]:{state:'check',text:'À vérifier'}}})
+  assert.equal(document.querySelector('.sh-robot-choices').hasAttribute('hidden'),false)
+  assert.match(document.querySelector('.sh-robot-list').textContent,/1 à vérifier/)
+})

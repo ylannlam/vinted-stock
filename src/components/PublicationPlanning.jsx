@@ -20,6 +20,8 @@ function status(row){
   return {label:'Transmission en cours',tone:'pending'}
 }
 
+const plural=(n,one,many)=>n+' '+(n>1?many:one)
+
 export default function PublicationPlanning({account,health,revision,focused=false,initialDay,initialFilter,onViewChange}){
   const [selectedDay,setDay]=useState(validDay(initialDay)?initialDay:''),[filter,setFilter]=useState(initialFilter==='added'?'added':'planned'),[page,setPage]=useState(0)
   const [today,setToday]=useState(parisDay),[failure,setFailure]=useState(null)
@@ -55,27 +57,31 @@ export default function PublicationPlanning({account,health,revision,focused=fal
   const publishedDay=day===today?'aujourd’hui':'le '+dayLabel(day)
   const linked=new Map((health.report?.accounts||[]).filter(a=>a.linked).map(a=>[String(a.id),a]))
   const cards=health.report&&data?data.accounts.filter(a=>isPublicationProfile(linked.get(a.account))):[]
+  const freeOf=card=>preparationBlock(health,card.account)?0:card.capacity.remaining,sum=of=>cards.reduce((n,card)=>n+(of(card)||0),0)
   const rows=(data?.rows||[]).filter(r=>linked.has(r.account))
   function chooseDay(next){setDay(next);setPage(0);onViewChange?.(next,filter)}
   function chooseFilter(next){setFilter(next);setPage(0);onViewChange?.(selectedDay,next)}
   return <section className="plan-board" aria-label="Planning des publications">
-    <div className="plan-heading"><div><h2>Planning par compte</h2><p>Heure de Paris</p></div>
+    <div className="plan-heading"><div><h2>Planning par compte</h2>{cards.length>0&&<p>Sur {plural(cards.length,'compte','comptes')} : {plural(sum(c=>c.posted),'publiée','publiées')}, {plural(sum(freeOf),'place libre','places libres')}, {plural(sum(c=>c.ready),'fiche prête','fiches prêtes')}</p>}</div>
       <div className="plan-days"><button type="button" aria-pressed={day===today} onClick={()=>chooseDay('')}>Aujourd’hui</button>
         <button type="button" aria-pressed={day===addDays(today,1)} onClick={()=>chooseDay(addDays(today,1))}>Demain</button>
         <input aria-label="Jour du planning" type="date" value={day} onChange={e=>chooseDay(e.target.value)}/></div></div>
     {error&&<p role="alert" className="sc-error">{error}</p>}
     {data?.syncDelayed&&<p role="status">Derniers statuts connus. La synchronisation Scalency est momentanément retardée.</p>}
     {!data&&!error&&<p role="status">Chargement du planning…</p>}
-    {data&&health.report&&<><div className="plan-accounts">{cards.map(card=>{
-      const block=preparationBlock(health,card.account),free=card.capacity.remaining
-      const params=new URLSearchParams({account:card.account,programmer:'1',jour:day>=today?day:today})
-      return <article className="plan-account" key={card.account}><div><h3>{card.login||card.account}</h3>
-        <p className={block?'plan-block':'plan-free'}>{block||free+' place'+(free>1?'s':'')+' libre'+(free>1?'s':'')+' sur '+card.capacity.day_limit}</p></div>
-        <dl><div><dt>Prêtes</dt><dd>{card.ready}</dd></div><div><dt>En file chez Scalency · total</dt><dd>{card.queued??'Indisponible'}</dd></div>
-          <div><dt>Publiées {publishedDay}</dt><dd>{card.posted}</dd></div></dl>
-        {card.ready>0&&!block?<a className="pub-primary" href={(focused?'#alicia/annonces?':'#annonces?')+params}>{card.ready===1?'Programmer la fiche prête':'Programmer les '+Math.min(card.ready,100)+' prêtes'}</a>:
-          <span className="plan-muted">{block?'Programmation suspendue':'Aucune fiche prête'}</span>}</article>
-    })}</div>{!cards.length&&<p>Aucun compte relié à afficher.</p>}
+    {data&&health.report&&<>{cards.length>0&&<div className="pub-panel"><table className="plan-table"><thead><tr><th scope="col">Compte</th><th scope="col">Publiées {publishedDay}</th>
+      <th scope="col">Places libres</th><th scope="col">Prêtes</th><th scope="col">En file chez Scalency</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
+      <tbody>{cards.map(card=>{
+        const block=preparationBlock(health,card.account),free=card.capacity.remaining,limit=card.capacity.day_limit
+        const params=new URLSearchParams({account:card.account,programmer:'1',jour:day>=today?day:today})
+        return <tr key={card.account}><th scope="row">{card.login||card.account}{block&&<span className="plan-block">{block}</span>}</th>
+          <td className="plan-done"><span className="plan-bar" aria-hidden="true"><i style={{width:Math.min(100,limit>0?card.posted/limit*100:0)+'%'}}/></span><span>{card.posted} / {limit}</span></td>
+          <td data-label="Places libres">{block?<span className="plan-muted">–</span>:free>0?free:<span className="plan-muted">Complet</span>}</td>
+          <td data-label="Prêtes">{card.ready>0?<b>{card.ready}</b>:<span className="plan-muted">0</span>}</td>
+          <td data-label="En file">{card.queued??<span className="plan-muted">Indisponible</span>}</td>
+          <td className="plan-go">{card.ready>0&&!block?<a className="pub-secondary" href={(focused?'#alicia/annonces?':'#annonces?')+params}>{card.ready===1?'Programmer la fiche prête':'Programmer les '+Math.min(card.ready,100)+' prêtes'}</a>:
+            <span className="plan-muted">{block?'Programmation suspendue':'Aucune fiche prête'}</span>}</td></tr>
+      })}</tbody></table></div>}{!cards.length&&<p>Aucun compte relié à afficher.</p>}
     <section className="pub-panel"><div className="plan-agenda"><h2>Annonces du jour</h2>
       <div className="plan-days" role="group" aria-label="Filtrer les annonces par date">
         <button aria-pressed={filter==='planned'} onClick={()=>chooseFilter('planned')}>Prévues {publishedDay}</button>

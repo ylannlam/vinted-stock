@@ -3,6 +3,7 @@ import {act,query} from '../lib/scalency'
 import {scalencyQueueUrl} from '../lib/lotTransfer'
 import {publicationDate,publicationProgress} from '../lib/publicationTracking'
 import {parisDay} from '../lib/publications'
+import {dayTitle} from '../lib/publicationPlan'
 import {launchPlan,launchTitle} from '../lib/batchSelection'
 import PublicationLots from './PublicationLots'
 import PublicationPlanning from './PublicationPlanning'
@@ -168,10 +169,14 @@ export default function PublicationTracker({params}){
   const bulk=[...new Set(picked.flatMap(r=>r.actions.map(a=>a==='stop-local'?'cancel':a)))]
   const groupFor=a=>picked.filter(r=>r.actions.includes(a)||(a==='cancel'&&r.actions.includes('stop-local')))
   const pageCount=Math.ceil((data?.draftTotal||0)/(data?.pageSize||20))
+  const postAll=tab==='planning'&&!account
   return <main className="sc-work pt-work pub-console">
-    <header className="pub-header"><div><h1>Publications</h1><p>Suivi des annonces sur Stock Vinted et Scalency</p></div><a className="pub-primary" href={'#annonces?nouvelle=1'+(account?'&account='+encodeURIComponent(account):'')}>+ Nouvelle annonce</a></header>
-    {tab!=='planning'&&<DailyPublicationCount/>}
+    <header className="pub-header"><div><h1>Publication</h1><p>{dayTitle(parisDay())}, heure de Paris</p></div>
+      <div className="pub-header-actions"><a className={postAll?'pub-secondary':'pub-primary'} href={'#annonces?nouvelle=1'+(account?'&account='+encodeURIComponent(account):'')}>Nouvelle annonce</a>
+        {/* Reste monté pendant un envoi : une lecture des comptes en échec ne doit pas fermer le bilan en cours. */}
+        {postAll&&<PostAll profiles={linkedAccounts} health={directory} disabled={!directoryReady} onDone={()=>setRevision(n=>n+1)}/>}</div></header>
     <nav className="pub-tabs" aria-label="Étapes de publication">{tabs.map(([value,label])=><a key={value} aria-current={!job&&tab===value?'page':undefined} href={pageLink(value,account)}>{label}</a>)}</nav>
+    {tab!=='planning'&&<DailyPublicationCount/>}
     <div className="pub-filters">{!job&&!draft&&tab!=='lots'&&tab!=='planning'&&<label>Rechercher<input type="search" placeholder="Titre ou SKU" maxLength={120} value={input} onChange={e=>{setInput(e.target.value);setSelection({})}}/></label>}
       {showAccountFilter&&<label>Compte<select value={accountAvailable?account:''} disabled={!directoryReady} onChange={e=>{
         let url=pageLink(tab,e.target.value,stage)
@@ -182,9 +187,7 @@ export default function PublicationTracker({params}){
         }
         window.location.hash=url
       }}><option value="">{directoryReady?'Tous les comptes':directory.error?'Comptes indisponibles':'Chargement des comptes…'}</option>{linkedAccounts.map(a=><option key={a.id} value={a.id}>{a.login}</option>)}</select></label>}
-      <button disabled={loading||busy} onClick={()=>{setRevision(n=>n+1);if(showAccountFilter)directory.refresh()}}>{loading?'Actualisation…':'Actualiser'}</button>
-      {/* Reste monté pendant un envoi : une lecture des comptes en échec ne doit pas fermer le bilan en cours. */}
-      {tab==='planning'&&!account&&<PostAll profiles={linkedAccounts} health={directory} disabled={!directoryReady} onDone={()=>setRevision(n=>n+1)}/>}</div>
+      <button disabled={loading||busy} onClick={()=>{setRevision(n=>n+1);if(showAccountFilter)directory.refresh()}}>{loading?'Actualisation…':'Actualiser'}</button></div>
     {tab==='queue'&&!job&&!draft&&<nav className="pub-stages" aria-label="Étape d’envoi">{[['','Toutes'],['local','À transmettre'],['site','Envoyées par Stock Vinted'],['scalency','Toute la file Scalency']].map(([key,label])=><a key={key} aria-current={key===stage?'page':undefined} href={pageLink(tab,account,key)}>{label}</a>)}</nav>}
     {showAccountFilter&&directory.error&&<p className="sc-error" role="alert">La liste des comptes reliés à Scalency est indisponible. Clique sur Actualiser pour réessayer.</p>}
     {error&&<p className="sc-error" role="alert">{error}</p>}

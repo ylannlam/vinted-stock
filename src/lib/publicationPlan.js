@@ -42,6 +42,12 @@ const times = new Intl.DateTimeFormat('fr-FR', {hour: '2-digit', minute: '2-digi
 export function dayLabel(date) {
   return days.format(new Date(`${date}T12:00:00Z`))
 }
+const longDays = new Intl.DateTimeFormat('fr-FR', {weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'})
+// « Lundi 21 décembre » : titre de l'écran.
+export function dayTitle(date) {
+  const text = longDays.format(new Date(`${date}T12:00:00Z`))
+  return text[0].toUpperCase() + text.slice(1)
+}
 export function timeLabel(ms) {
   return times.format(new Date(ms))
 }
