@@ -9,7 +9,8 @@ import postcss from 'postcss'
 
 test('les liens de vente occupent une zone cliquable continue si leur texte revient à la ligne',async()=>{
   const files={
-    'ShopBoard.css':['.sale-product a','.shop-cart .shop-alert a','.shop-cart-row details a'],
+    'ShopBoard.css':['.shop-cart .shop-alert a','.shop-cart-row details a'],
+    'Packing.css':['.pack-line a'],
     'SkuActivity.css':['.sku-line a']
   }
   for(const [file,selectors] of Object.entries(files)){
@@ -27,7 +28,7 @@ test('dressing, sélection, fiches à imprimer et bordereaux sur demande',async(
   const result=await build({stdin:{contents:"export {default as Wardrobe} from './src/components/Wardrobe';export {default as SalesDesk} from './src/components/SalesDesk'",resolveDir:rootDir},
     bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',loader:{'.css':'empty'},plugins:[{name:'private-board',setup(b){
       b.onResolve({filter:/^\.\.\/lib\/logisticsRequest$/},()=>({path:'logistics',namespace:'parcel-mock'}))
-      b.onLoad({filter:/.*/,namespace:'parcel-mock'},()=>({contents:"export const logisticsRequest=async()=>({pieces:[]})"}))
+      b.onLoad({filter:/.*/,namespace:'parcel-mock'},()=>({contents:"export const logisticsRequest=async p=>p.view==='arrivals'?{rows:[{sale:'c1',sale_line:'v',state:'arrived',location:'B3'}]}:({pieces:[]})"}))
       b.onResolve({filter:/^\.\.\/lib\/scalency$/},()=>({path:'scalency',namespace:'mock'}))
       b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:"export const query=(...args)=>globalThis.shopExample.query(...args);export const act=(...args)=>globalThis.shopExample.write(...args)"}))
     }}]})
@@ -118,28 +119,48 @@ test('dressing, sélection, fiches à imprimer et bordereaux sur demande',async(
     assert.match(document.querySelector('.shop-grid').textContent,/SKU-22/)
     assert.match(document.querySelector('.shop-sku-notice').textContent,/enregistré sur Scalency/)
     await act(async()=>root.render(React.createElement(mod.exports.SalesDesk,{params:{}})))
-    assert.equal(document.querySelectorAll('.shop-sales tbody tr').length,2)
-    assert.equal(document.querySelector('.shop-filterbar label:last-child select').value,'recent')
-    assert.match(document.querySelector('.sale-account').textContent,/17:40/)
-    assert.equal(document.querySelector('.sale-product a').getAttribute('href'),'#ventes?id=c1&account=Exemple')
-    await click(document.querySelector('.sale-product .shop-copy'));assert.deepEqual(copies,Array(4).fill('TEST-4'))
-    assert.ok(button('Imprimer les bordereaux').disabled)
-    await click(button('Cocher les bordereaux'))
-    assert.equal(button('Imprimer les bordereaux').disabled,false)
+    const packed=[],tabs=()=>[...document.querySelectorAll('.pack-tabs button')].map(b=>b.textContent)
+    globalThis.shopExample.write=async(action,fields)=>{packed.push([action,fields]);const s=board.sales.find(x=>x.id===fields.id);s.localPacked=action==='pack'?'2026-10-13T08:00:00Z':undefined;return {packed:action==='pack',local:true}}
+    assert.deepEqual(tabs(),['1À emballer','0Emballées','1Sans bordereau'])
+    assert.equal(document.querySelectorAll('.pack-row').length,1)
+    assert.equal(document.querySelector('.shop-filterbar label:last-child select').value,'due')
+    assert.match(document.querySelector('.pack-sale').textContent,/17:40/)
+    assert.match(document.querySelector('.pack-state').textContent,/En retard.*Robe livrée/)
+    assert.match(document.querySelector('.pack-facts').textContent,/Emplacement B3/)
+    assert.equal(document.querySelector('.pack-line a').getAttribute('href'),'#ventes?id=c1&account=Exemple')
+    await click(document.querySelector('.pack-line .shop-copy'));assert.deepEqual(copies,Array(4).fill('TEST-4'))
+    assert.ok(button('Imprimer (0)').disabled)
+    await act(async()=>Simulate.change(document.querySelector('.shop-selectbar input')))
+    assert.equal(button('Imprimer (1)').disabled,false)
     await click(button('Fiches articles'))
     assert.match(document.querySelector('.shop-print-list').textContent,/TEST-4/)
     assert.equal(reads.includes('label'),false)
     await click(button('Fermer'))
-    await click(button('Imprimer les bordereaux'));assert.equal(reads.filter(v=>v==='label').length,1)
+    await click(button('Imprimer (1)'));assert.equal(reads.filter(v=>v==='label').length,1)
+    assert.match(document.querySelector('[role=dialog]').textContent,/en erreur/)
+    assert.deepEqual(packed,[]) // un bordereau illisible ne marque rien
+    await click(button('Réessayer'));assert.equal(reads.filter(v=>v==='label').length,2)
     await click(button('Fermer'))
     // Ventes ne montre que les ventes à envoyer : ni onglets, ni vente annulée.
     assert.equal(button('Annulées et incidents'),undefined)
-    assert.doesNotMatch(document.querySelector('.shop-sales tbody').textContent,/Vente annulée/)
-    const saleTitles=()=>[...document.querySelectorAll('.sale-product a')].map(a=>a.textContent)
-    assert.deepEqual(saleTitles(),['Robe test','Vente du matin'])
-    const sort=document.querySelector('.shop-filterbar label:last-child select')
-    await act(async()=>Simulate.change(sort,{target:{value:'due'}}))
+    assert.doesNotMatch(document.querySelector('.pack-list').textContent,/Vente annulée/)
+    // « Marquer emballée » sans réimprimer, puis retour en arrière.
+    await click(document.querySelector('.pack-actions .shop-button'))
+    assert.deepEqual(packed,[['pack',{id:'c1',confirmed:true}]]);assert.deepEqual(tabs(),['0À emballer','1Emballées','1Sans bordereau'])
+    await click(button('Annuler'))
+    assert.deepEqual(packed[1],['unpack',{id:'c1'}]);assert.deepEqual(tabs(),['1À emballer','0Emballées','1Sans bordereau'])
+    // Un refus s'affiche et laisse la vente à emballer.
+    globalThis.shopExample.write=async()=>{throw Error('Scalency indisponible')}
+    await click(document.querySelector('.pack-actions .shop-button'))
+    assert.match(document.querySelector('.pack-work [role=alert]').textContent,/Robe test \(Scalency indisponible\)/)
+    assert.deepEqual(tabs(),['1À emballer','0Emballées','1Sans bordereau'])
+    Object.assign(board.sales[0],{hasLabel:true})
+    await click(button('Actualiser'))
+    const saleTitles=()=>[...document.querySelectorAll('.pack-line a')].map(a=>a.textContent)
     assert.deepEqual(saleTitles(),['Vente du matin','Robe test'])
+    const sort=document.querySelector('.shop-filterbar label:last-child select')
+    await act(async()=>Simulate.change(sort,{target:{value:'recent'}}))
+    assert.deepEqual(saleTitles(),['Robe test','Vente du matin'])
     assert.ok(document.querySelector('a[href="#ventes/panier"]'))
     board.sales.push({id:'du-jour',account:'Exemple',date:new Date().toISOString(),status:'payment_received',state:'to_order',
       lines:[{id:'l1',sku:'sz-test',title:'Robe du jour',size:'XL',quantity:2}]})

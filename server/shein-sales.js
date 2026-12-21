@@ -2,6 +2,7 @@ import {readBoardRows} from './team-board.js'
 import {readShopBoard} from './shop-board.js'
 import {matchPurchases} from '../src/lib/purchaseMatches.js'
 import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
+import {returnStage} from '../src/lib/sheinReturns.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 export async function linkedOrderLines(db,ids){
@@ -27,7 +28,7 @@ export async function linkedOrderLines(db,ids){
 // celle-ci part du tableau des ventes actuel, sans rien écrire, donc toujours à jour quand une vente est annulée.
 export async function readPurchaseMatches(db,user,{board=readShopBoard,old=linkedOrderLines}={}){
   const [orders,links,receipts,shop]=await Promise.all([
-    readBoardRows(()=>db.from('shein_orders').select('ref,order_date,shein_order_items(id,sku,size,color,quantity,status,present)',{count:'exact'}).order('ref')),
+    readBoardRows(()=>db.from('shein_orders').select('ref,order_date,shein_order_items(id,sku,size,color,quantity,status,status_text,present)',{count:'exact'}).order('ref')),
     readBoardRows(()=>db.from('shein_order_links').select('item_id,line_id',{count:'exact'}).order('item_id').order('line_id')),
     readBoardRows(()=>db.from('shein_receipts').select('stock_id,supplier_line,account,sale,sale_line',{count:'exact'}).order('stock_id')),
     board(db,user,false)
@@ -57,6 +58,17 @@ export function matchedTransit(m){
     units.push(...list.filter(s=>s.origin==='sku'&&!s.before).slice(0,free).map(({account,login,sale,sale_line})=>({account,login,sale,sale_line})))
   }
   return units
+}
+// Où en est la robe de chaque vente : « livrée » par SHEIN, « en route » ou « commandée ». Sans achat retrouvé, la vente n'y figure pas.
+export function saleArrivals(m){
+  const rows=[]
+  for(const [id,list] of m.matches){
+    const item=m.items.get(id)
+    if(!item||returnStage(item.status_text))continue
+    const state=item.status==='delivered'?'arrived':item.status==='shipped'?'transit':item.status==='processing'?'ordered':null
+    if(state)for(const s of list)rows.push({sale:s.sale,sale_line:s.sale_line,state,ref:item.order_ref})
+  }
+  return rows
 }
 // Ajoute à chaque article (commande ou colis) les ventes retrouvées par SKU et taille : `matched`.
 export async function attachSales(db,user,data,groups,read=readPurchaseMatches){

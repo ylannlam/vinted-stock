@@ -1,0 +1,76 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {PDFDocument} from 'pdf-lib'
+import {arrivalInfo,arrivalMap,deadlineInfo,labelNote,markPacked,packFailure,packStage} from '../src/lib/packing.js'
+import {mergeLabels} from '../src/lib/batchLabels.js'
+import {saleArrivals} from './shein-sales.js'
+
+const now=Date.parse('2026-12-21T19:00:00Z') // 20 h à Paris
+test('échéance d’envoi : retard, aujourd’hui, demain, plus tard, en heure de Paris',()=>{
+  const at=d=>deadlineInfo(d,now)
+  assert.equal(at('2026-12-21T22:30:00Z').label,'À envoyer aujourd’hui avant 23:30')
+  assert.deepEqual([at('2026-12-21T17:00:00Z').tone,at('2026-12-19T17:00:00Z').label],['late','En retard de 2 jours'])
+  assert.equal(at('2026-12-21T23:30:00Z').days,1) // 0 h 30 le 22 à Paris
+  assert.deepEqual([at('2026-12-28T10:00:00Z').soon,at(null).soon,at('2026-12-21').tone],[false,false,'today'])
+})
+test('étape d’un colis : emballé ici ou chez Scalency, sinon selon le bordereau',()=>{
+  assert.deepEqual([{hasLabel:true},{hasLabel:true,printed:'x'},{hasLabel:true,localPacked:'x'},{packed:'x'},{}].map(r=>packStage(r)),['pack','pack','packed','packed','waiting'])
+  assert.equal(packStage({hasLabel:true,localPacked:'x'},false),'pack')
+})
+test('arrivée des robes : un lot incomplet n’est jamais dit livré, un achat introuvable ne dit pas « pas acheté »',()=>{
+  const row={id:'v1',lines:[{id:'a',sku:'S1'},{id:'b',sku:'S2'},{id:'c',sku:'S3',state:'cancelled'}]}
+  const map=(...r)=>arrivalMap(r.map(([sale_line,state])=>({sale:'v1',sale_line,state})))
+  assert.equal(arrivalInfo(row,map(['a','arrived'])).label,'1 robe livrée sur 2')
+  assert.equal(arrivalInfo(row,map(['a','arrived'],['b','transit'])).state,'transit')
+  assert.equal(arrivalInfo(row,map(['a','arrived'],['b','arrived'])).state,'arrived')
+  assert.equal(arrivalInfo(row,map()).label,'Achat SHEIN non retrouvé')
+  assert.equal(arrivalInfo(row,null),null)
+})
+test('achats rapprochés : livré, en route, et jamais un article retourné ou remboursé',()=>{
+  const item=(status,status_text)=>({status,status_text,order_ref:'G1'}),sale=n=>[{sale:n,sale_line:n}]
+  const m={items:new Map([['1',item('delivered','Livré')],['2',item('shipped','Expédié')],['3',item('delivered','Retour en cours')],['4',item('refunded','Remboursé')]]),
+    matches:new Map([['1',sale('a')],['2',sale('b')],['3',sale('c')],['4',sale('d')]])}
+  assert.deepEqual(saleArrivals(m).map(r=>[r.sale,r.state]),[['a','arrived'],['b','transit']])
+})
+test('texte sous le bordereau : compte, taille, emplacement, article et SKU, sans les lignes annulées',async()=>{
+  const row={id:'v1',account:'clea',lines:[{id:'a',title:'Robe 💙 rouge',size:'XL',sku:'S1',location:'B3'},{id:'b',title:'Annulée',state:'cancelled',sku:'S9'}]}
+  assert.deepEqual(labelNote(row),['clea · Taille XL · Empl. B3','Robe 💙 rouge','SKU S1'])
+  const source=await PDFDocument.create();source.addPage([283,425]).drawText('x');source.addPage([283,425]).drawText('y')
+  const bytes=await source.save(),out=await PDFDocument.load(await mergeLabels([bytes,bytes],true,[labelNote(row),labelNote(row)]))
+  assert.deepEqual(out.getPages().map(p=>[p.getWidth(),p.getHeight()]),Array(4).fill([283,425]))
+  assert.equal((await PDFDocument.load(await mergeLabels([bytes],true))).getPageCount(),2)
+})
+test('emballage en lot : un refus n’arrête pas les autres et nomme la vente en cause',async()=>{
+  const rows=['1','2','3','4'].map(id=>({id,title:'Robe '+id,lines:[]})),sent=[],done=[]
+  const send=async(action,fields)=>{sent.push([action,fields.id,fields.label===true]);if(fields.id==='2')throw Error('refus');return {local:fields.id==='3'}}
+  const r=await markPacked(rows,true,{send,printed:true,onDone:row=>done.push(row.id)})
+  assert.deepEqual([sent.length,done.sort(),r.local],[4,['1','3','4'],1])
+  assert.equal(packFailure(r.failed,true),'1 vente non marquée emballée : Robe 2 (refus)')
+  assert.equal(sent.every(s=>s[2]),true)
+})
+test('emballer puis remettre à emballer : noté sur Stock Vinted quand Scalency refuse, jamais effacé si Scalency l’a emballé',async()=>{
+  const {scalencyHandler}=await import('./scalency-workspace.js')
+  const calls=[],writes=[],order={id:'ag-1',account:'clea',order_date:'2026-12-20',normalized_status:'label_sent',items:[{id:'l1',title:'Robe'}],printed_at:null,packed_at:null}
+  const chain=table=>new Proxy(()=>{},{get:(_,name)=>name==='then'?resolve=>resolve({data:[],error:null}):(...args)=>{if(['upsert','delete','insert'].includes(name)||name==='eq'&&table==='scalency_settings')writes.push([table,name,args[0]?.id||args[1]]);return chain(table)}})
+  const db={from:chain,rpc:async()=>({data:[],error:null})},before=globalThis.fetch,key=process.env.SCALENCY_API_KEY
+  process.env.SCALENCY_API_KEY='test'
+  globalThis.fetch=async(url,o={})=>{
+    const path=new URL(url).pathname;calls.push((o.method||'GET')+' '+path.replace(/.*orders/,'orders'))
+    return path.endsWith('/pack')?new Response(JSON.stringify({error:{message:'Articles pas réservés en stock'}}),{status:409,headers:{'Content-Type':'application/json'}})
+      :new Response(JSON.stringify(path.endsWith('/printed')?{}:order),{status:200,headers:{'Content-Type':'application/json'}})}
+  const send=body=>scalencyHandler({method:'POST',query:{},body},{json:r=>r},{db,user:{id:'u'},role:'stock'})
+  const marked=()=>writes.filter(w=>w[0]==='scalency_settings').map(w=>w[1]+' '+(w[2]||'')).join()
+  try{
+    assert.deepEqual(await send({action:'pack',id:'ag-1',confirmed:true}),{packed:true,local:true})
+    assert.match(marked(),/upsert local-packed:ag-1/)
+    assert.equal(calls.some(c=>c.endsWith('/label/printed')),false) // emballée sans impression : le bordereau n'est pas noté imprimé
+    await send({action:'pack',id:'ag-1',label:true});assert.ok(calls.some(c=>c.endsWith('/label/printed')))
+    // La fiche de vente confirme pièce par pièce : elle était toujours refusée.
+    assert.equal((await send({action:'pack',id:'ag-1',checks:{l1:'visual'}})).local,true)
+    await assert.rejects(send({action:'pack',id:'ag-1'}),/Vérifie chaque pièce/)
+    writes.length=0
+    assert.deepEqual(await send({action:'unpack',id:'ag-1'}),{packed:false});assert.match(marked(),/delete .*eq local-packed:ag-1/)
+    order.packed_at='2026-12-21T10:00:00Z';writes.length=0
+    await assert.rejects(send({action:'unpack',id:'ag-1'}),/dans Scalency/);assert.equal(marked(),'')
+  }finally{globalThis.fetch=before;if(key===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=key}
+})

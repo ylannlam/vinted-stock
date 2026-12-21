@@ -35,13 +35,14 @@ export function useShopSelection(initial){
   const [keys,setKeys]=useState(()=>new Set(initial||[]))
   function toggle(id){setKeys(before=>{const next=new Set(before);if(next.has(id))next.delete(id);else next.add(id);return next})}
   function togglePage(ids){setKeys(before=>{const next=new Set(before),remove=ids.every(id=>before.has(id));for(const id of ids){if(remove)next.delete(id);else next.add(id)}return next})}
-  return {keys,toggle,togglePage,clear:()=>setKeys(new Set())}
+  const remove=ids=>setKeys(before=>{const next=new Set(before);for(const id of ids)next.delete(id);return next})
+  return {keys,toggle,togglePage,remove,clear:()=>setKeys(new Set())}
 }
-export function SelectionBar({count,totalVisible,pageKeys,selection,noun,children}){
+export function SelectionBar({count,totalVisible,pageKeys,selection,noun,label='Cocher la page',countLabel,children}){
   const every=pageKeys.length>0&&pageKeys.every(k=>selection.keys.has(k))
   return <div className="shop-selectbar">
-    <label><input type="checkbox" checked={every} disabled={!pageKeys.length} onChange={()=>selection.togglePage(pageKeys)}/>Cocher la page</label>
-    <span aria-live="polite">{count?count+' en sélection':totalVisible+' '+noun}</span>
+    <label><input type="checkbox" checked={every} disabled={!pageKeys.length} onChange={()=>selection.togglePage(pageKeys)}/>{label}</label>
+    <span aria-live="polite">{count?countLabel||count+' en sélection':totalVisible+' '+noun}</span>
     {count>0&&<button className="shop-link" onClick={selection.clear}>Effacer</button>}
     <div className="shop-select-actions">{children}</div>
   </div>

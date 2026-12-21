@@ -4,7 +4,7 @@ import {AppError} from './dotb.js'
 import {saleChoices,deliveryDay,transitUnits} from '../src/lib/parcelLogistics.js'
 import {purchaseDay} from '../src/lib/dailyPurchases.js'
 import {readSheinReturns,saveReturnChoice} from './shein-returns.js'
-import {linkedOrderLines,matchedTransit,readPurchaseMatches} from './shein-sales.js'
+import {linkedOrderLines,matchedTransit,readPurchaseMatches,saleArrivals} from './shein-sales.js'
 import {changeLot,createLot,lotActions,lotLabel} from './shein-return-lots.js'
 import {salesStart} from '../src/lib/shopPeriod.js'
 
@@ -78,6 +78,13 @@ export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurc
   const returnRows=async()=>readSheinReturns(db,undefined,{matches:await readMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null})})
   if(req.method==='GET'&&req.query.view==='returns'){
     return res.json(await returnRows())
+  }
+  // Écran d'emballage : la robe de chaque vente est-elle là ? Une pièce réceptionnée donne aussi son emplacement.
+  if(req.method==='GET'&&req.query.view==='arrivals'){
+    const [pieces,matches]=await Promise.all([receipts(db),readMatches(db,user)])
+    const here=pieces.filter(p=>p.sale&&!p.return_stage).map(p=>({sale:p.sale,sale_line:p.sale_line,state:'arrived',location:p.physical.emplacement||null,ref:p.article.order_ref}))
+    const known=new Set(here.map(r=>r.sale+'|'+r.sale_line))
+    return res.json({rows:[...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))]})
   }
   if(req.method==='GET'){
     const cart=req.query.view==='stock'

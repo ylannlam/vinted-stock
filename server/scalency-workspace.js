@@ -1,7 +1,7 @@
 import {privateGeminiAvailable,refreshPrivateGeminiTitle,writePrivateGemini} from './listing-gemini-free.js'
 import {saveOrderPage} from './scalency-order-store.js'
 import {orderClosure,closedLine} from '../src/lib/scalencyOrderStatus.js'
-import {sizeFromLabel} from '../src/lib/soldSize.js'
+import {sizeFromLabel,sizeFromTitle} from '../src/lib/soldSize.js'
 import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
 import {readAccountHealth,readStoredHealth,requireWorkspaceAccount,confirmAccountWorks} from './scalency-account-health.js'
 import {isId} from './dotb.js'
@@ -153,9 +153,10 @@ async function orderDetails(db,id,account){
   if(account)read=read.eq('account',account)
   const stored=checked(await read.maybeSingle()),order=stored?.payload
   if(!order)fail('Commande introuvable.',404)
-  const [entryRows,costRows]=await Promise.all([
+  const [entryRows,costRows,packRow]=await Promise.all([
     db.from('scalency_order_products').select('*').eq('order_id',id).eq('login',stored.account),
-    db.from('scalency_sale_costs').select('*').eq('order_id',id)])
+    db.from('scalency_sale_costs').select('*').eq('order_id',id),
+    db.from('scalency_settings').select('value').eq('id',localPackPrefix+id).maybeSingle()])
   const entries=checked(entryRows),local=checked(costRows)
   const archiveIds=entries.map(e=>e.archive_line).filter(Boolean)
   const oldLines=archiveIds.length?checked(await db.from('sales_lines').select('id,actual_cost,location,notes,fees_amount,refund_amount,finance_confirmed').in('id',archiveIds)):[]
@@ -163,9 +164,9 @@ async function orderDetails(db,id,account){
     const line=entries.find(e=>e.line_id===String(item.id))
     const saved=local.find(e=>e.line_id===String(item.id)),old=oldLines.find(e=>e.id===line?.archive_line)
     const ad=line?.listing&&line.account_id?checked(await db.from('scalency_inventory').select('size,emplacement').eq('remote_id',line.listing).eq('account',line.account_id).maybeSingle()):null
-    return {...item,location:ad?.emplacement||old?.location||item.location,size:sizeFromLabel(item.size)||ad?.size||line?.size_text,sku:item.sku||line?.sku,notes:saved?.notes??old?.notes,actual_cost:saved?saved.actual_cost:old?.actual_cost,fees:saved?.fees_amount??old?.fees_amount,refund:saved?.refund_amount??old?.refund_amount,confirmed:saved?saved.finance_confirmed:old?.finance_confirmed}
+    return {...item,location:ad?.emplacement||old?.location||item.location,size:sizeFromLabel(item.size)||ad?.size||line?.size_text||sizeFromTitle(item.title||order.title),sku:item.sku||line?.sku,notes:saved?.notes??old?.notes,actual_cost:saved?saved.actual_cost:old?.actual_cost,fees:saved?.fees_amount??old?.fees_amount,refund:saved?.refund_amount??old?.refund_amount,confirmed:saved?saved.finance_confirmed:old?.finance_confirmed}
   }))
-  return {...order,items}
+  return {...order,items,local_packed:packRow.data?.value?.at||null}
 }
 async function once(db,user,action,key,run){
   const request_id=action+'-'+createHash('sha256').update(key).digest('hex')
@@ -262,7 +263,7 @@ async function drafts(db,user,q){
 }
 export async function scalencyHandler(req,res,{db,user,role}){
   const q=req.query, b=req.body||{}, action=req.method==='GET'?q.view:b.action
-  if(role!=='admin'&&!['shop-board','shop-refresh','home','orders','items','order','label','pack','stock','link','relations','product'].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
+  if(role!=='admin'&&!['shop-board','shop-refresh','home','orders','items','order','label','pack','unpack','stock','link','relations','product'].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
   if(req.method==='GET'){
     if(action==='shop-board')return res.json(await readShopBoard(db,user,role==='admin'))
     if(action==='server-status')return res.json(await readServerMemory(db))
@@ -449,24 +450,31 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='pack'){
     const id=remoteId(b.id), order=await remote('orders/'+id)
     if(orderClosure(order))fail('Cette vente est annulée ou en incident. Actualise les ventes.',409)
-    // Printing the label from Ventes is the confirmation: the sale is packed without the per-item check.
-    if(!order.packed_at&&!b.label&&(!Array.isArray(order.items)||!order.items.length||!order.items.every(i=>closedLine(i)||b.checks?.[i.id]==='visual')))fail('Vérifie chaque pièce avant de confirmer.')
+    // Printing the label or the « Emballé » button of Ventes is the confirmation: no per-item check then.
+    if(!order.packed_at&&!b.label&&b.confirmed!==true&&(!Array.isArray(order.items)||!order.items.length||!order.items.every(i=>closedLine(i)||b.checks?.[i.id]==='visual')))fail('Vérifie chaque pièce avant de confirmer.')
     let local=false
     if(!order.packed_at){
       try{await remote('orders/'+id+'/pack',{method:'POST',body:{checks:Object.fromEntries((order.items||[]).map(i=>[i.id,'visual']))}})}
       catch(error){
         // Scalency refuse tant que l'article n'est pas reçu dans son stock (« pas réservés en stock »).
-        // Depuis Ventes, le bordereau imprimé suffit : la vente est notée emballée sur Stock Vinted.
+        // Le colis est confirmé ici (bordereau imprimé, bouton ou pièces vérifiées) : la vente est notée emballée sur Stock Vinted.
         const refusal=String(error.message||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
-        if(b.label!==true||!(error instanceof ScalencyError)||error.status<400||error.status>=500||error.status===429||!/pas reserves? en stock/.test(refusal))throw error
+        if(!(error instanceof ScalencyError)||error.status<400||error.status>=500||error.status===429||!/pas reserves? en stock/.test(refusal))throw error
         checked(await db.from('scalency_settings').upsert({id:localPackPrefix+id,value:{at:new Date().toISOString(),reason:String(error.message).slice(0,200)}},{onConflict:'id'}))
         local=true
         // Le bordereau est noté imprimé chez Scalency ; une limite ou une panne se réessaie, un refus métier est ignoré.
-        if(!order.printed_at)await remote('orders/'+id+'/label/printed',{method:'POST',body:{}}).catch(e=>{if(!(e instanceof ScalencyError)||e.status===429||e.status>=500)throw e})
+        if(b.label===true&&!order.printed_at)await remote('orders/'+id+'/label/printed',{method:'POST',body:{}}).catch(e=>{if(!(e instanceof ScalencyError)||e.status===429||e.status>=500)throw e})
       }
     }
     await saveRecords(db,'orders',[await remote('orders/'+id)])
     return res.json({packed:true,...(local?{local:true}:{})})
+  }
+  // Impression ratée ou clic par erreur : la vente revient dans « À emballer ».
+  if(action==='unpack'){
+    const id=remoteId(b.id),order=await remote('orders/'+id)
+    if(order.packed_at)fail('Scalency a enregistré ce colis comme emballé : la correction se fait dans Scalency.',409)
+    checked(await db.from('scalency_settings').delete().eq('id',localPackPrefix+id))
+    return res.json({packed:false})
   }
   if(action==='webhook'){
     const {enableWebhook}=await import('./scalency-webhook.js')
