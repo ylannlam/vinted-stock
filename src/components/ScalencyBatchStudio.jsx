@@ -222,9 +222,18 @@ export default function ScalencyBatchStudio({params,focused=false}){
       .finally(()=>{pending.current.delete(row.id);if(active.current){setLocal(all=>{const next={...all};delete next[row.id];return next});reload()}})
   }
   function toggle(row){setSelected(prev=>{const next={...prev};if(next[row.id])delete next[row.id];else next[row.id]=row;return next})}
-  function shutEditor(){setEditor('');setReview(returnToReview.current);returnToReview.current=false;reload()}
+  function shutEditor(){corrected.current=false;setEditor('');setReview(returnToReview.current);returnToReview.current=false;reload()}
   const panel=useBackCloses(!!editor,shutEditor)
-  function edit(id){returnToReview.current=review;setEditor(id);setReview(false);panel.opened()}
+  // La liste reste visible à côté de la fiche : passer à une autre annonce ne doit pas perdre une correction en silence.
+  const corrected=useRef(false),opened=useRef('')
+  opened.current=editor
+  function edit(id){
+    if(id===editor)return
+    if(editor&&corrected.current&&!window.confirm('Tes corrections sur cette annonce ne sont pas enregistrées. Ouvrir une autre annonce quand même ?'))return
+    corrected.current=false
+    if(!editor)returnToReview.current=review
+    setEditor(id);setReview(false);if(!editor)panel.opened()
+  }
   function closeEditor(){shutEditor();panel.closed()}
   function draftIssues(row){
     const brand=profiles.find(profile=>profile.id===row.fields.account_id)?.brand
@@ -235,9 +244,18 @@ export default function ScalencyBatchStudio({params,focused=false}){
     const error=requestErrors[row.id]
     return error&&error.version===row.version?error.message:''
   }
+  // Annonce suivante de la liste, dans l'ordre affiché : ouverte seule après un enregistrement.
+  const following=()=>{
+    if(!editor||editor==='new'||returnToReview.current)return ''
+    const at=drafts.findIndex(row=>row.id===editor)
+    return at<0?'':drafts.slice(at+1).find(row=>!local[row.id]&&stage(row)!=='running')?.id||''
+  }
   function savedEdit(row){
-    closeEditor()
-    if(account!==row.fields.account_id)choose(row.fields.account_id)
+    // Enregistrement fini après le passage à une autre annonce : ne pas fermer celle qui est ouverte maintenant.
+    if(editor!=='new'&&opened.current!==editor){reload();setNotice({id:row.id,label:row.fields.sku||row.fields.title||'Brouillon',saved:row});return}
+    const next=account===row.fields.account_id||!account?following():''
+    if(next){corrected.current=false;setEditor(next);reload()}else closeEditor()
+    if(account!==row.fields.account_id&&!next)choose(row.fields.account_id)
     else setSelected(prev=>{
       if(!prev[row.id])return prev
       const next={...prev}
@@ -309,12 +327,13 @@ export default function ScalencyBatchStudio({params,focused=false}){
     }catch(e){setSendError(e.message)}
     finally{lock.current=false;setSending(false);reload();cadence.refresh()}
   }
-  const reviewPanel=useRef(null)
+  const reviewPanel=useRef(null),detail=useRef(null)
+  useEffect(()=>{if(editor)detail.current?.scrollIntoView?.({block:'start'})},[editor])
   useEffect(()=>{if(review)reviewPanel.current?.focus({preventScroll:false})},[review])
   const reviewRows=review&&chosen.map(row=><ReviewRow key={row.id} row={row} onEdit={edit} onDiscard={setDiscarding} blocked={blocked}
     disabled={sending||!!quickEdit} onQuick={setQuickEdit} quick={quickEdit===row.id} onSave={saveQuickEdit} duplicates={duplicates[row.id]}/>)
-  return <main className="sc-work bs-work"><header className="sc-head"><div><p>{focused?'Préparation':'Stock Vinted / Scalency'}</p><h1>Atelier d’annonces</h1></div><a href={focused?'#alicia/suivi':'#publication'}>Suivi des publications</a></header>
-    <fieldset className="bs-account" hidden={review} disabled={sending||!!editor||!health.report}>
+  return <main className="sc-work bs-work"><header className="sc-head"><div><h1>Annonces</h1><p>{editor?'Relis, corrige, puis enregistre : l’annonce suivante s’ouvre toute seule.':'Choisis un compte, relis ses annonces, puis programme les prêtes.'}</p></div><a href={focused?'#alicia/suivi':'#publication'}>Suivi des publications</a></header>
+    <fieldset className="bs-account" hidden={review||!!editor} disabled={sending||!!editor||!health.report}>
       {!editor&&<PublicationAccountPicker profiles={availableProfiles} loadingProfiles={loadedProfiles===null} draftCounts={draftCounts} account={account} onSelect={choose} health={health} cadence={cadence}>
         <PostAllAccounts profiles={availableProfiles} health={health} cadence={cadence} lotBase={focused?'#alicia/suivi':'#publication'}
           onDone={()=>{reload();cadence.refresh()}}/>
@@ -327,18 +346,14 @@ export default function ScalencyBatchStudio({params,focused=false}){
     {focused&&login&&!login.brand&&<p role="status">La marque de ce compte doit être renseignée par l’administrateur pour le remplissage automatique.</p>}
     {focused&&quota&&!editor&&<p className="bs-meta">{quota.remaining} place(s) disponible(s) aujourd’hui sur ce compte.</p>}
     {!review&&!focused&&quota&&!editor&&<CadenceSettings key={'cadence-'+account} row={quota} blocked={blocked} onSaved={cadence.applySaved}/>}
-    {!review&&account&&login&&<PhotoAccountPanel key={'photos-'+account} account={account} login={login.login}/>}
+    {!review&&!editor&&account&&login&&<PhotoAccountPanel key={'photos-'+account} account={account} login={login.login}/>}
     {error&&<p role="alert" className="sc-error">{error} <button onClick={reload}>Réessayer</button></p>}
     {sendError&&<p role="alert" className="sc-error">Lot non envoyé : {sendError} <button onClick={()=>setSendError('')}>Fermer</button></p>}
     {typeof notice==='string'&&notice&&<p className="bs-notice" role="status">{notice}</p>}
     {notice?.lotId&&<p className="bs-notice" role="status">{notice.text} · <a href={(focused?'#alicia/suivi':'#publication')+'?lot='+notice.lotId}>Suivre le lot</a> · <a href={scalencyQueueUrl} target="_blank" rel="noreferrer">Voir la file API Scalency</a></p>}
     {preparation&&<p className={'bs-preparation-note '+preparation.tone} role={preparation.tone==='error'?'alert':'status'} aria-atomic="true">
       <strong>{notice.label}</strong> · {preparation.text}</p>}
-    {editor&&<ScalencyDraft key={editor} sharedHealth={health} focused={focused} detailed id={editor==='new'?null:editor} initialAccount={account} onProfileSaved={updateProfile} piece={params.piece} product={params.product} sku={params.sku}
-      onClose={closeEditor} onGenerate={generate} onReviewed={savedEdit}
-      onQueued={r=>{window.location.hash='publication'+(r?.job?.id?'?job='+r.job.id:'')}}/>}
-    <div hidden={!!editor} className={'bs-layout'+(review?' bs-review-layout':'')}>
-      <div hidden={review}><BatchEntry key={'entry-'+entryEpoch} onDirty={entryChanged} active={!editor&&!review&&!discarding} blocked={!!blocked} account={login} owner={owner} testGemini={testGemini} onQueued={(sku,id)=>{setPage(0);setNotice({id,label:sku||'Brouillon'})}} onDetailed={()=>edit('new')}/></div>
+    <div className={'bs-layout'+(review?' bs-review-layout':'')+(editor?' is-editing':'')}>
       <section className="bs-panel bs-list" ref={reviewPanel} tabIndex={-1}><div className="bs-panel-head"><div><h2>{review?'Récapitulatif du lot':'Annonces du compte'}</h2>
         <p className="bs-meta">{review?chosen.length+' sélectionnée(s) pour '+(login?.login||'ce compte'):login?login.login+' · '+(data?.total??'…')+' brouillon(s)':'Tous les brouillons · choisis un compte pour préparer un lot'}</p></div>
         {!review&&<button className="bs-link" onClick={()=>{reload();health.refresh();cadence.refresh()}}>Actualiser</button>}</div>
@@ -377,8 +392,8 @@ export default function ScalencyBatchStudio({params,focused=false}){
         {!data&&!drafts.length&&!intake.length?<p>Chargement des brouillons…</p>:!drafts.length&&!intake.length?<p className="bs-empty">Les annonces que tu prépares pour ce compte apparaîtront ici.</p>:drafts.map(row=>{
           const failure=requestError(row),state=local[row.id]?'running':failure?'error':stage(row),f=row.fields
           const issues=['catalog','review','error'].includes(state)?draftIssues(row):''
-          return <article className="bs-row bs-draft-row" key={row.id} aria-busy={state==='running'}><input type="checkbox" aria-label={'Sélectionner '+(f.sku||f.title||'ce brouillon')} checked={!!selected[row.id]} disabled={!account||f.account_id!==account||state==='running'} onChange={()=>toggle(row)}/>
-            <Cover row={row}/><div className="bs-row-body"><h3>{f.title||f.sku||'Brouillon sans titre'}</h3>
+          return <article className={'bs-row bs-draft-row'+(row.id===editor?' is-open':'')} key={row.id} aria-busy={state==='running'}><input type="checkbox" aria-label={'Sélectionner '+(f.sku||f.title||'ce brouillon')} checked={!!selected[row.id]} disabled={!account||f.account_id!==account||state==='running'} onChange={()=>toggle(row)}/>
+            <Cover row={row}/><div className="bs-row-body"><h3><button type="button" className="bs-open" aria-current={row.id===editor||undefined} disabled={state==='running'} onClick={()=>edit(row.id)}>{f.title||f.sku||'Brouillon sans titre'}</button></h3>
             <p className="bs-meta">{[f.sku&&'SKU '+f.sku,f.size_text&&'Taille '+f.size_text,f.price&&formatMoney(f.price),!account&&profiles.find(a=>a.id===f.account_id)?.login].filter(Boolean).join(' · ')}</p>
               {row.batch?.writing?.title_by&&f.title===row.batch.writing.title&&<p className="bs-meta">{row.batch.writing.title_by==='ai'?'Titre écrit par l’IA':row.batch.writing.title_reason==='quota'?'Titre écrit par le site (quota de l’IA atteint)':'Titre écrit par le site'}</p>}
               {row.batch?.writing?.free_test&&<p className="bs-meta">Gemini · {(f.color_ids||[]).map(id=>listingColors.find(c=>c.id===id)?.title).filter(Boolean).join(' / ')||'Couleur à vérifier'}</p>}
@@ -396,6 +411,14 @@ export default function ScalencyBatchStudio({params,focused=false}){
         })}
         {data&&data.total>data.pageSize&&<div className="bs-actions"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Précédent</button><span>{page+1} / {Math.ceil(data.total/data.pageSize)}</span><button disabled={(page+1)*data.pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>}</>}
       </section>
+      <div className="bs-detail" ref={detail} hidden={review}>
+        {editor&&<div onInputCapture={()=>{corrected.current=true}} onChangeCapture={()=>{corrected.current=true}}
+          onClickCapture={e=>{if(e.target.closest?.('.sc-photos button'))corrected.current=true}}>
+          <ScalencyDraft key={editor} sharedHealth={health} focused={focused} detailed id={editor==='new'?null:editor} initialAccount={account} onProfileSaved={updateProfile} piece={params.piece} product={params.product} sku={params.sku}
+      onClose={closeEditor} onGenerate={generate} onReviewed={savedEdit} nextAfterSave={!!following()}
+      onQueued={r=>{window.location.hash='publication'+(r?.job?.id?'?job='+r.job.id:'')}}/></div>}
+        <div hidden={!!editor}><BatchEntry key={'entry-'+entryEpoch} onDirty={entryChanged} active={!editor&&!review&&!discarding} blocked={!!blocked} account={login} owner={owner} testGemini={testGemini} onQueued={(sku,id)=>{setPage(0);setNotice({id,label:sku||'Brouillon'})}} onDetailed={()=>edit('new')}/></div>
+      </div>
     </div>
   </main>
 }

@@ -23,7 +23,7 @@ function ChoosePiece({onChoose,busy}){
   return <section className="sc-panel"><label className="sc-field"><span>Choisir la pièce physique</span><select disabled={busy} value="" onChange={e=>{if(e.target.value)onChoose(e.target.value)}}><option value="">Emplacement · catégorie · taille</option>{rows.map(r=><option key={r.id} value={r.id}>{[r.emplacement,r.category,r.size].filter(Boolean).join(' · ')}</option>)}</select></label>{total>36&&<div className="sc-tools"><button disabled={!page||busy} onClick={()=>setPage(p=>p-1)}>Précédent</button><span>{page+1} / {Math.ceil(total/36)}</span><button disabled={(page+1)*36>=total||busy} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>}{error&&<p role="alert">{error}</p>}</section>
 }
 function Field({label,children}){return <label className="sc-field"><span>{label}</span>{children}</label>}
-export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onGenerate,onReviewed,onProfileSaved,initialAccount,sharedHealth,detailed=false,focused=false}){
+export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onGenerate,onReviewed,onProfileSaved,initialAccount,sharedHealth,detailed=false,focused=false,nextAfterSave=false}){
   const [fields,setFields]=useState({...emptyListing(),sku:sku||''}),[photos,setPhotos]=useState([]),[version,setVersion]=useState(null)
   const [cats,setCats]=useState(null),[options,setOptions]=useState(null)
   const categories=useMemo(()=>categoryIndex(cats||[]),[cats])
@@ -147,7 +147,7 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
   const quickEditable=quick&&savedState==='draft'
   return <article className="sc-editor"><div className="sc-title"><h2>{id?(savedState==='draft'?'Modifier le brouillon':'Fiche annonce'):'Nouvelle annonce'}</h2><button onClick={onClose} disabled={busy}>Fermer</button></div>
     {error&&<p role="alert" className="sc-error">{error}</p>}{message&&<p role="status" className="sc-success">{message}</p>}
-    {source.label&&<p className="sc-success">{source.label}</p>}{!focused&&(id||version!==null)&&<ScalencyRelations entity="draft" id={uid.current} revision={version}/>}
+    {source.label&&<p className="sc-success">{source.label}</p>}
     <fieldset disabled={busy||!ready||savedState!=='draft'}>{savedState==='draft'&&<div className="sc-mode"><button aria-pressed={quick} onClick={()=>{setQuick(true);setApproved(false)}}>Saisie rapide</button><button aria-pressed={!quick} onClick={()=>{setQuick(false);setApproved(false)}}>Formulaire détaillé</button></div>}
     {quickEditable&&<ScalencyQuickAccount readOnly={focused} accounts={availableProfiles} health={health} account={pickerAccount} onSelect={selectAccount} onSaved={(key,changes)=>{setPrepared(false);setProfiles(rows=>rows.map(a=>a.id===key?{...a,...changes}:a));onProfileSaved?.(key,changes)}}/>}
       {!quick&&<Field label="Compte Vinted"><select disabled={!health.report} value={savedState==='draft'?pickerAccount:fields.account_id} onChange={e=>selectAccount(e.target.value)}><option value="">Choisir un compte relié</option>{(savedState==='draft'?availableProfiles:profiles).map(a=><option key={a.id} value={a.id}>{a.login}</option>)}</select></Field>}
@@ -164,14 +164,14 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
       const size=r.stock.size||defaultSize
       setFields(f=>({...f,sku:r.product?.supplier_sku||'',size_text:size,size_id:matchingSize(size,options)||null,price:f.price||String(r.product?.sale_price??'')}))
       setApproved(false);setChoosing(false)
-    })}/>}<div className="sc-fields">
-
+    })}/>}<Field label="Photos, dans l’ordre de publication"><input type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={e=>{const files=[...e.target.files];e.target.value='';setPrepared(false);run(()=>upload(files))}}/></Field>
+    <div className="sc-photos">{photos.map((p,i)=><div key={p.path} className="sc-photo"><span className="sc-photo-frame"><img src={p.url} alt={'Photo '+(i+1)}/>{i===0&&<small className="sc-photo-cover">Couverture</small>}</span>
+      <PhotoOrderControls className="sc-photo-actions" index={i} count={photos.length} onMove={to=>reorder(movePhoto(photos,i,to))} onRemove={()=>reorder(photos.filter(x=>x.path!==p.path))}/></div>)}</div>
+    <div className="sc-fields">
       <Field label="SKU (facultatif)"><input value={fields.sku} onChange={e=>{setPrepared(false);edit('sku',e.target.value)}}/></Field>
       <Field label="Prix (€)"><input type="number" min=".01" step=".01" value={fields.price} onChange={e=>{priceEdited.current=true;setPriceOrigin('');edit('price',e.target.value)}}/>{pricePending&&!priceEdited.current?<small className="sc-muted">Prix de la taille choisie en cours de lecture…</small>:priceOrigin&&<small className="sc-muted">{priceOriginLabel(priceOrigin)}</small>}</Field>
       {<Field label="Taille sur l’étiquette"><input value={fields.size_text} onChange={e=>{edit('size_text',e.target.value);const m=matchingSize(e.target.value,options);edit('size_id',m||null)}}/></Field>}
-    </div><Field label="Photos, dans l’ordre de publication"><input type="file" multiple accept="image/png,image/jpeg,image/webp" onChange={e=>{const files=[...e.target.files];e.target.value='';setPrepared(false);run(()=>upload(files))}}/></Field>
-    <div className="sc-photos">{photos.map((p,i)=><div key={p.path} className="sc-photo"><span className="sc-photo-frame"><img src={p.url} alt={'Photo '+(i+1)}/>{i===0&&<small className="sc-photo-cover">Couverture</small>}</span>
-      <PhotoOrderControls className="sc-photo-actions" index={i} count={photos.length} onMove={to=>reorder(movePhoto(photos,i,to))} onRemove={()=>reorder(photos.filter(x=>x.path!==p.path))}/></div>)}</div>
+    </div>
     {quickEditable&&<div className="sc-quick-submit"><p>Petit colis · {fields.account_id&&selectedBrand?'Publication sur '+(profiles.find(a=>a.id===fields.account_id)?.login||'ce compte'):'Choisis le compte et sa marque'}</p>
       <button className="sc-primary" disabled={!selectedBrand||!(Number(fields.price)>0)||!photos.length||(pricePending&&!priceEdited.current)} onClick={()=>run(async()=>{try{await quickSend()}catch(e){setMessage('Le brouillon est conservé.');setReview(true);throw e}})}>{busy?'Préparation en cours…':'Remplir'}</button>
       <button onClick={()=>setReview(v=>!v)}>{review?'Masquer les détails':'Afficher les détails'}</button></div>}
@@ -194,8 +194,9 @@ export default function ScalencyDraft({id,sku,piece,product,onClose,onQueued,onG
       onClick={()=>{edit('brand_id',null);edit('brand_title',selectedBrand)}}>Utiliser la marque du compte « {selectedBrand} »</button>}
     <Field label="Format du colis"><select value={fields.package_size_id||''} onChange={e=>edit('package_size_id',Number(e.target.value)||null)}><option value="">Choisir</option>{(options?.package_sizes||[]).map(s=><option key={s.id} value={s.id}>{s.title||s.name||s.id}</option>)}</select></Field>
     {!focused&&<Field label="Programmer (facultatif)"><input type="datetime-local" value={date} onChange={e=>{setDate(e.target.value);setApproved(false)}}/></Field>}</div>
-    <div className="sc-tools">{onReviewed&&!date?<button className="sc-primary" onClick={()=>run(()=>save(true))}>Enregistrer pour le récapitulatif</button>:<button onClick={()=>run(async()=>{await save();setMessage('Brouillon enregistré sur ton site.')})}>Enregistrer le brouillon</button>}
-    {!focused&&!quick&&(approved?<button className="sc-primary" onClick={()=>run(async()=>{const result=await act('publish',{id:uid.current,version,schedule:date?new Date(date).toISOString():null});onQueued(result)})}>Confirmer la mise en file</button>:<button className="sc-primary" onClick={()=>run(validate)}>Vérifier avec Scalency</button>)}</div></>}</fieldset></fieldset>
+    <div className="sc-tools">{onReviewed&&!date?<button className="sc-primary" onClick={()=>run(()=>save(true))}>{nextAfterSave?'Enregistrer, annonce suivante':'Enregistrer pour le récapitulatif'}</button>:<button onClick={()=>run(async()=>{await save();setMessage('Brouillon enregistré sur ton site.')})}>Enregistrer le brouillon</button>}
+    {!focused&&!quick&&(approved?<button className="sc-primary" onClick={()=>run(async()=>{const result=await act('publish',{id:uid.current,version,schedule:date?new Date(date).toISOString():null});onQueued(result)})}>Confirmer la mise en file</button>:<button className={onReviewed&&!date?undefined:'sc-primary'} onClick={()=>run(validate)}>Vérifier avec Scalency</button>)}</div></>}</fieldset></fieldset>
     <ListingSeoOutput title={fields.title} description={fields.description}/>
+    {!focused&&(id||version!==null)&&<ScalencyRelations entity="draft" id={uid.current} revision={version}/>}
   </article>
 }

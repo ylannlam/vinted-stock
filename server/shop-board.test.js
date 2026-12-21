@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PDFDocument} from 'pdf-lib'
-import {shopBoard,countSalesToSend} from './shop-board.js'
+import {shopBoard,countSalesToSend,salesSummary,localPackPrefix} from './shop-board.js'
 import {preserveShopCovers} from './shop-covers.js'
 import {refreshShopPage,saveListingSku} from './shop-refresh.js'
 import {restrictOrderPage,salesStart} from '../src/lib/shopPeriod.js'
@@ -291,4 +291,14 @@ test('une référence déjà connue avec le même SKU est retrouvée et n’est 
   assert.deepEqual(page.summary,{changed:0})
   // Les guillemets de l’identifiant sont protégés, sinon le filtre ne retrouve aucune ligne en base.
   assert.deepEqual(asked,['dressing-ref:[\\"listing\\",\\"a\\",\\"123\\"]'])
+})
+
+test('l’accueil sépare à emballer, en retard et sans bordereau, sans les colis déjà emballés, les plus pressés d’abord',()=>{
+  const now=Date.parse('2026-12-22T10:00:00Z'),sale=(id,deadline,patch={})=>({id,account:'a',title:'Robe '+id,deadline,has_label:'true',items:[{id:'l'+id,thumbnail:'https://images1.vinted.net/'+id+'.jpg'}],...patch})
+  const rows=[sale('tard','2026-12-26T10:00:00Z'),sale('retard','2026-12-20T10:00:00Z'),sale('sans','2026-12-21T10:00:00Z',{has_label:'false'}),
+    sale('emballee','2026-12-19T10:00:00Z',{packed_at:'2026-12-18T10:00:00Z'}),sale('ici','2026-12-19T10:00:00Z'),sale('nodate',null)]
+  const r=salesSummary(rows,[{id:localPackPrefix+'ici'}],now)
+  assert.deepEqual([r.total,r.pack,r.waiting,r.late],[6,3,1,1])
+  assert.deepEqual(r.next.map(x=>x.id),['retard','tard','nodate'])
+  assert.equal(salesSummary(Array.from({length:8},(_,i)=>sale('n'+i,'2026-12-26T10:00:00Z')),[],now).next.length,5)
 })

@@ -347,16 +347,16 @@ export async function scalencyHandler(req,res,{db,user,role}){
     }
     if(collections.includes(action))return res.json(await list(db,action,q))
     if(action==='home'){
-      const groups=role==='admin'?['orders','items','jobs','accounts']:['orders','items']
+      const groups=role==='admin'?['orders','items','jobs','accounts','conversations']:['orders','items']
       const [pages,sync,toSend]=await Promise.all([
-        Promise.all(groups.map(k=>collectionPage(db,k,{filter:({orders:'prepare',items:'withdraw',jobs:'failed'})[k]},5))),
+        Promise.all(groups.map(k=>collectionPage(db,k,{filter:({orders:'prepare',items:'withdraw',jobs:'failed',conversations:'unread'})[k]},5))),
         db.from('scalency_sync').select('*').in('kind',groups),
         // Même nombre que l'écran Ventes ; en cas d'échec, l'ancien décompte reste affiché.
         readSalesToSend(db).catch(()=>null)
       ])
-      if(toSend!=null)pages[0].total=toSend
+      if(toSend)Object.assign(pages[0],toSend)
       const stamps=new Map(checked(sync).map(row=>[row.kind,row]))
-      return res.json({connected:!!process.env.SCALENCY_API_KEY,groups:Object.fromEntries(groups.map((k,i)=>[k,{total:pages[i].total,rows:pages[i].rows,sync:stamps.get(k)||null}]))})
+      return res.json({connected:!!process.env.SCALENCY_API_KEY,groups:Object.fromEntries(groups.map((k,i)=>[k,{total:pages[i].total,rows:pages[i].rows,...(pages[i].next?{pack:pages[i].pack,waiting:pages[i].waiting,late:pages[i].late,next:pages[i].next}:{}),sync:stamps.get(k)||null}]))})
     }
     if(action==='stock'){
       const page=Math.max(0,parseInt(q.page,10)||0)

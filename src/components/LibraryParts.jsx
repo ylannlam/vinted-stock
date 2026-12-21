@@ -58,18 +58,19 @@ export function LibraryCard({product,sales=0,skus=[],pricing,isAdmin,busy,onDeta
   const delta=observationChange(product),photos=Array.isArray(product.photos)?product.photos:[]
   const sku=product.supplier_sku||skus[0]||''
   const pending=['queued','running'].includes(product.collection_status)
-  return <article className="catalog-card" style={selected?{outline:'2px solid #0f766e',outlineOffset:'-2px'}:undefined}>
+  const sale=salePriceOf(product,pricing),gain=sale&&product.price!=null?Math.round((sale.price-product.price)*100)/100:0
+  return <article className={'catalog-card'+(selected?' is-picked':'')}>
     <ArticlePhotos photos={[product.photo_url,...photos]} title={product.title} onOpen={()=>onDetails(product)} badge={pending?'Récupération…':['blocked','failed'].includes(product.collection_status)?'À vérifier':undefined}/>
+    {onSelect&&<label className="catalog-pick"><input type="checkbox" aria-label={'Sélectionner '+(product.title||'cet article')+' pour la répartition'} checked={!!selected} onChange={e=>onSelect(product.id,e.target.checked)}/> Répartir</label>}
     <div className="catalog-card-body">
-      {onSelect&&<label className="text-xs font-semibold text-teal-800 flex items-center gap-2"><input type="checkbox" checked={!!selected} onChange={e=>onSelect(product.id,e.target.checked)}/> Sélectionner pour la répartition</label>}
-      <div className="catalog-card-meta"><CategorySelect product={product} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/><span>{sales?`${sales} vente${sales>1?'s':''}`:product.sold?'Vendu':'Jamais vendu'}</span></div>
       <button className="article-title-button" onClick={()=>onDetails(product)}><h2 className="article-title">{product.title||'Article Shein'}</h2></button>
-      <div className="catalog-price-row library-prices">
-        <div><span className="card-eyebrow">Shein</span><strong className="library-shein">{product.price==null?'—':money(product.price)}</strong>{delta&&delta.amount!==0&&<span className={'price-change '+(delta.amount>0?'is-up':'is-down')}>{delta.amount>0?'▲ ':'▼ '}{money(product.previous_price)}</span>}</div>
-        <SalePrice product={product} pricing={pricing} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/>
-      </div>
       <div className="catalog-sizes" aria-label="Tailles proposées">{(product.sizes||[]).slice(0,8).map(s=><span key={s.size} className={s.availability==='unavailable'?'is-unavailable':s.availability==='unknown'?'is-unknown':''}>{s.size}</span>)}{!product.sizes?.length&&<span className="sizes-pending">{pending?'Récupération en cours…':'Tailles à récupérer'}</span>}</div>
-      <p className="text-xs text-gray-600">{product.last_checked_at?'Dernière vérification · '+new Date(product.last_checked_at).toLocaleString('fr-FR'):'En attente du premier relevé'}{['failed','blocked'].includes(product.collection_status)&&' · Prix à revérifier'}</p>
+      <div className="catalog-price-row library-prices">
+        <SalePrice product={product} pricing={pricing} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/>
+        <div><span className="card-eyebrow">Achat</span><strong className="library-shein">{product.price==null?'—':money(product.price)}</strong>{delta&&delta.amount!==0&&<span className={'price-change '+(delta.amount>0?'is-up':'is-down')}>{delta.amount>0?'en hausse, ':'en baisse, '}avant {money(product.previous_price)}</span>}{gain>0&&<span className="library-gain">gain {money(gain)}</span>}</div>
+      </div>
+      <div className="catalog-card-meta"><CategorySelect product={product} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/><span className={sales?'is-sold':undefined}>{sales?`${sales} vente${sales>1?'s':''}`:product.sold?'Vendu':'Jamais vendu'}</span></div>
+      <p className="text-xs text-gray-600">{product.last_checked_at?'Vérifié le '+new Date(product.last_checked_at).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}):'En attente du premier relevé'}{['failed','blocked'].includes(product.collection_status)&&' · Prix à revérifier'}</p>
       <CopyLine label="SKU" value={sku}/>
       <div className="catalog-card-footer">
         {onCreateListing&&sku?<button className="article-open-button" onClick={()=>onCreateListing(sku)}>Créer une annonce</button>:<button className="article-open-button" onClick={()=>onDetails(product)}>Ouvrir la fiche</button>}
@@ -124,12 +125,12 @@ export function AddReferencesPanel({busy,onAdd}) {
     setText(value)
     void submit(value)
   }
-  return <section className="rounded-2xl border border-teal-100 bg-white p-4 space-y-3">
-    <label htmlFor="supplier-references" className="block font-semibold">Ajouter des SKU ou des liens SHEIN</label>
-    <p id="supplier-references-help" className="text-xs text-slate-600">Colle jusqu’à 250 références, une par ligne, pour les ajouter automatiquement. Si tu les saisis au clavier, clique sur Ajouter.</p>
-    <textarea id="supplier-references" aria-describedby="supplier-references-help" rows={3} spellCheck={false} readOnly={busy} className={field+' w-full font-mono text-xs'} placeholder={'sz2603311904347259290072\nhttps://fr.shein.com/robe-p-12345678.html'} value={text} onPaste={paste} onChange={e=>{setText(e.target.value);setError('')}}/>
+  return <section className="catalog-add-form">
+    <label htmlFor="supplier-references" className="block font-semibold">Ajouter des modèles</label>
+    <textarea id="supplier-references" aria-describedby="supplier-references-help" rows={lines>1?4:1} spellCheck={false} readOnly={busy} className={field+' w-full font-mono text-xs'} placeholder="Colle des liens SHEIN ou des SKU, un par ligne" value={text} onPaste={paste} onChange={e=>{setText(e.target.value);setError('')}}/>
+    <button className={button} disabled={busy||!lines||lines>250} onClick={()=>submit(text)}>{busy?'Mise en file…':lines>0?`Ajouter ${lines} article${lines>1?'s':''}`:'Ajouter'}</button>
+    <p id="supplier-references-help" className="text-xs text-slate-600">Collées, les références (250 au maximum) s’ajoutent toutes seules. Écrites au clavier, clique sur Ajouter.</p>
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
-    <div className="flex justify-end"><button className={primary} disabled={busy||!lines||lines>250} onClick={()=>submit(text)}>{busy?'Mise en file…':lines>0?`Ajouter ${lines} article${lines>1?'s':''}`:'Ajouter'}</button></div>
   </section>
 }
 

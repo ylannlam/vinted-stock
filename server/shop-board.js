@@ -7,6 +7,7 @@ import {listingCovers} from './listing-covers.js'
 import {supplierLink} from '../src/lib/catalog.js'
 import {sizeFromLabel,sizeFromTitle} from '../src/lib/soldSize.js'
 import {saleBucket} from '../src/lib/shopView.js'
+import {deadlineInfo,packStage} from '../src/lib/packing.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const identity=(...parts)=>JSON.stringify(parts.map(v=>String(v??'').toLowerCase()))
@@ -121,7 +122,8 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
 
 // Nombre de ventes à envoyer, compté comme l'écran Ventes : une seule fois par transaction, dernière version connue.
 // L'accueil affichait le nombre de fiches brutes, doublons et anciennes versions d'une vente annulée compris.
-export function countSalesToSend(accounts,orders,publicationAccounts=[]){
+export const countSalesToSend=(...lists)=>salesToSend(...lists).length
+export function salesToSend(accounts,orders,publicationAccounts=[]){
   // Même annuaire que le tableau des ventes : comptes de publication d’abord, comptes Scalency ensuite.
   const logins=new Map([...publicationAccounts.map(a=>({remote_id:a.id,login:a.login})),...accounts].filter(a=>a.remote_id&&a.login?.trim()).map(a=>[String(a.remote_id),a.login.trim()]))
   const recent=new Map()
@@ -132,17 +134,26 @@ export function countSalesToSend(accounts,orders,publicationAccounts=[]){
   }
   // Même forme que la vente du tableau : statut, état, libellé et lignes sans doublon.
   return [...recent.values()].filter(r=>saleBucket({status:orderClosure(r)||r.normalized_status,state:r.state,label:orderLabel(r),
-    lines:uniqueLines(r.items).map(i=>({id:i.id,state:i.state}))})==='dispatch').length
+    lines:uniqueLines(r.items).map(i=>({id:i.id,state:i.state}))})==='dispatch')
+}
+// Accueil : mêmes rubriques que l'écran Ventes (à emballer, sans bordereau), les cinq envois les plus pressés d'abord.
+export function salesSummary(sales,localPacks=[],now=Date.now()){
+  const packed=new Set(localPacks.map(row=>row.id.slice(localPackPrefix.length))),due=r=>Date.parse(r.deadline)||Infinity
+  const stage=name=>sales.filter(r=>packStage({packed:r.packed_at,localPacked:packed.has(String(r.id)),hasLabel:[true,'true'].includes(r.has_label)})===name)
+  const pack=stage('pack').sort((a,b)=>due(a)-due(b))
+  return {total:sales.length,pack:pack.length,waiting:stage('waiting').length,late:pack.filter(r=>deadlineInfo(r.deadline,now).tone==='late').length,
+    next:pack.slice(0,5).map(r=>({id:r.id,account:r.account,title:r.title,deadline:r.deadline||null,photo:safePhoto(uniqueLines(r.items)[0]?.thumbnail)||null}))}
 }
 export async function readSalesToSend(db){
   const fields='id:payload->>id,account:payload->>account,vinted_transaction_id:payload->>vinted_transaction_id,normalized_status:payload->>normalized_status,state:payload->>state,'+
-    'status_fr:payload->>status_fr,label:payload->>label,status_updated_at:payload->>status_updated_at,updated:payload->>updated,order_date:payload->>order_date,items:payload->items'
-  const [accounts,orders,publicationAccounts]=await Promise.all([
+    'status_fr:payload->>status_fr,label:payload->>label,status_updated_at:payload->>status_updated_at,updated:payload->>updated,order_date:payload->>order_date,deadline:payload->>deadline,title:payload->>title,has_label:payload->>has_label,packed_at:payload->>packed_at,items:payload->items'
+  const [accounts,orders,publicationAccounts,packs]=await Promise.all([
     all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id']),
     all(db,'scalency_records',fields,q=>q.eq('kind','orders').gte('sort_at',salesStart),['account','remote_id']),
-    all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id'])
+    all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id']),
+    all(db,'scalency_settings','id',q=>q.like('id',localPackPrefix+'%'),['id'])
   ])
-  return countSalesToSend(accounts,orders,publicationAccounts)
+  return salesSummary(salesToSend(accounts,orders,publicationAccounts),packs)
 }
 
 // Scalency n'emballe que les articles reçus dans son stock. Depuis Ventes, un bordereau imprimé

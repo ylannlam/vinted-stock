@@ -53,7 +53,7 @@
 .sh-photo-toast{position:fixed;bottom:1.25rem;left:50%;transform:translateX(-50%);z-index:10000;max-width:92vw;width:max-content;background:var(--act);color:white;border-radius:8px;box-shadow:0 4px 24px #172e2920;padding:.65rem 1rem;font:inherit;font-size:.88rem;pointer-events:none}
 .sh-day{padding:.9rem 0 0}.sh-day-head,.sh-day-buttons,.sh-day-actions{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
 .sh-day-head{justify-content:space-between;margin-bottom:.85rem}.sh-day-head h2{font-size:1.18rem;line-height:1.3;font-weight:700}.sh-day-head h2::first-letter{}.sh-day-head p{font-size:.86rem;color:var(--muted);margin-top:.18rem}
-.sh-day-buttons{justify-content:flex-end}.sh-day-scroll{max-height:27rem;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.sh-day-buttons{justify-content:flex-end}.sh-day-scroll{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
 .sh-day-table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-size:.9rem}.sh-day-table thead th{position:sticky;top:0;z-index:1;background:var(--tone);color:var(--soft);font-size:.78rem;font-weight:650;white-space:nowrap}
 .sh-day-table :is(td,th){padding:.55rem .85rem;vertical-align:middle}.sh-day-table tbody :is(td,th){border-top:1px solid var(--hair)}
 .sh-day-table tbody th{width:46%;font-weight:650}.sh-day-table small{display:block;color:var(--muted);font-size:.78rem;font-weight:400;margin-top:.18rem}
@@ -135,3 +135,16 @@
 .sh-prep .sh-task-actions .sh-secondary{min-height:36px;padding:.4rem .75rem;font-size:.875rem}.sh-prep a.sh-secondary{border-radius:8px;background:var(--tone);padding:.57rem .9rem;text-decoration:none}.sh-prep a.sh-secondary:hover{background:var(--tone2)}
 @media(max-width:900px){.sh-shots{flex-wrap:wrap}.sh-shots>.sh-photos{flex-basis:100%}.sh-model{flex-basis:120px}}
 @media(max-width:600px){.sh-film li{width:calc(50% - .25rem)}}
+.sh-day{max-width:none}.sh-day-table .sh-default-size{white-space:nowrap}.sh-day-table .sh-default-size button{display:inline;min-height:0;padding:4px;background:none;border:0;color:var(--act)}
+.sh-day-table tbody tr:hover{background:var(--fill)}.sh-day-actions a{white-space:nowrap}
+/* Téléphone : une fiche par compte, sinon les noms se coupent et le bouton sort de l'écran. */
+@media(max-width:580px){
+  .sh-day-scroll{border:0;background:none;overflow:visible}
+  .sh-day-table,.sh-day-table tbody{display:block}.sh-day-table thead{display:none}
+  .sh-day-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.6rem .8rem;align-items:center;margin-bottom:.6rem;padding:.8rem .9rem;border:1px solid var(--line);border-radius:12px;background:#fff}
+  .sh-day-table tbody tr:hover{background:#fff}
+  .sh-day-table tbody :is(td,th){display:block;width:auto;padding:0;border:0}
+  .sh-day-table tbody td:last-child{grid-column:1/-1}.sh-day-table tbody td:last-child:not(:has(button,a)){display:none}
+  .sh-day-table .sh-day-actions{justify-content:space-between}
+  .sh-day-table input{max-width:5rem;min-height:40px}.sh-day-table .sh-default-size button{min-height:40px;padding:0 6px}
+}
