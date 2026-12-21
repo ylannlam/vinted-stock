@@ -8,12 +8,12 @@ import {allowedPage} from './collector.mjs'
 const pdf=Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF')
 const goods=[
   {id:'g1',ref:'GTESTRETOUR1',sku:'sz111',variant:'Rouge foncé / M'},{id:'g2',ref:'GTESTRETOUR1',sku:'sz222',variant:'Vert / L'},
-  {id:'g3',ref:'GTESTRETOUR2',sku:'sz111',variant:'Rouge foncé / M'},
+  {id:'g3',ref:'GTESTRETOUR2',sku:'sz111',variant:'Rouge foncé / M'},{id:'g4',ref:'GTESTRETOUR2',sku:'sz444',variant:'Noir/L',max:3},
 ]
 const row=g=>`<table class="return-table"><tbody class="j-return-info__item-${g.id}"><tr>
  <td><label class="return-checkbox"><input type="checkbox" class="sui-checkbox__origin-input" onchange="render()"></label></td>
  <td class="products-td"><span class="size-item">${g.variant}</span><div class="order-sku-info">SKU: ${g.sku}</div></td>
- <td><ul class="return-quantity"><li class="return-quantity-opt disabled">-</li><li class="return-quantity-num">1</li><li class="return-quantity-opt disabled">+</li></ul></td>
+ <td>${g.max?`<ul class="return-quantity"><li class="return-quantity-opt disabled" onclick="step(this,-1)">-</li><li class="return-quantity-number"><input type="number" value="1"></li><li class="return-quantity-opt" onclick="step(this,1)">+</li></ul><div>Maximum ${g.max}</div>`:'<ul class="return-quantity"><li class="return-quantity-opt disabled">-</li><li class="return-quantity-num">1</li><li class="return-quantity-opt disabled">+</li></ul>'}</td>
  <td class="return-reason-max"><div class="first-return-reason"><div class="sui-select__trigger" onclick="this.nextElementSibling.hidden=false"><input readonly></div>
   <ul hidden>${['L’article est trop grand','L’article est trop petit','Plus besoin'].map(o=>`<li role="option" onclick="pick(this)">${o}</li>`).join('')}</ul></div><div class="more"></div></td></tr></tbody></table>`
 const form=(site,ref)=>`<html><body><div id="one"><ul><li>Commande ${ref}${goods.filter(g=>g.ref===ref).map(row).join('')}</li></ul>
@@ -21,6 +21,7 @@ const form=(site,ref)=>`<html><body><div id="one"><ul><li>Commande ${ref}${goods
 <button id="next" onclick="attention()">ÉTAPE SUIVANTE</button></div><div id="two" hidden></div><div id="pop"></div><script>
 const opts=${JSON.stringify(site.options||{})},n=()=>document.querySelectorAll('.return-checkbox input:checked').length+(opts.extra||0)
 function render(){}
+function step(li,by){if(li.classList.contains('disabled'))return;const ul=li.parentElement,i=ul.querySelector('input'),max=Number(ul.nextElementSibling.textContent.replace(/\\D/g,''));i.value=Number(i.value)+by;ul.children[0].classList.toggle('disabled',i.value<=1);ul.children[2].classList.toggle('disabled',i.value>=max)}
 function pick(o){const b=o.closest('tbody');o.parentElement.hidden=true;b.querySelector('.first-return-reason input').value=o.textContent
  b.querySelector('.more').innerHTML=(o.textContent==='Plus besoin'?'':['Hanches','Poitrine','Taille'].map(x=>'<label class="second-return-item"><input type="checkbox">'+x+'</label>').join(''))+'<textarea class="sui-textarea__inner"></textarea>'}
 function attention(){pop.innerHTML='<div role="dialog" class="country-tips-drawer">Attention <button class="sui-dialog__closebtn" aria-label="close">x</button><button onclick="offer()">Confirmer le retrait/retour ('+n()+' articles)</button></div>'}
@@ -33,7 +34,7 @@ function method(){pop.innerHTML='';one.hidden=true;two.hidden=false
  two.querySelector('.card').classList.add('is-active')}
 function sel(c){if(opts.stuck)return;document.querySelectorAll('[data-g="'+c.dataset.g+'"]').forEach(x=>x.classList.remove('is-active'));c.classList.add('is-active')}
 async function send(){const on=[...document.querySelectorAll('.card.is-active b')].map(b=>b.textContent),rows=[...document.querySelectorAll('tbody')].filter(b=>b.querySelector('.return-checkbox input').checked)
- .map(b=>({id:b.className.slice(20),reason:b.querySelector('.first-return-reason input').value,detail:[...b.querySelectorAll('.second-return-item')].filter(l=>l.firstChild.checked).map(l=>l.textContent).join(),comment:b.querySelector('textarea').value}))
+ .map(b=>({id:b.className.slice(20),reason:b.querySelector('.first-return-reason input').value,detail:[...b.querySelectorAll('.second-return-item')].filter(l=>l.firstChild.checked).map(l=>l.textContent).join(),comment:b.querySelector('textarea').value,...(b.querySelector('.return-quantity-number')&&{quantity:Number(b.querySelector('.return-quantity-number input').value)})}))
  await fetch('/envoi',{method:'POST',body:JSON.stringify({on,rows})});document.body.innerHTML='Demande de retour réussie, veuillez consulter l’historique'}
 </script></body></html>`
 const history=(site,ref)=>`<html><body>Historique<script>window.GB_OrderReturnRefundList=${JSON.stringify({return_refund_history:{refund_order_list:[],return_order_list:site.returns.filter(r=>r.refs.includes(ref)).map(r=>({return_order_id:r.id,tracking_no:'12345678',return_order_goods_list:r.goods.map(g=>({order_goods_id:g.id,goods_sn:g.sku}))}))}})}</script></body></html>`
@@ -89,6 +90,12 @@ test('un lot de deux commandes : bons articles, motifs, Mondial Relay, compte d�
     {id:'g1',reason:'L’article est trop petit',detail:'Poitrine',comment:'trop petit'},{id:'g3',reason:'Plus besoin',detail:'',comment:''}]})
   assert.equal(r.calls.find(c=>c.event==='submitted').returns[0].return_order_id,'R900')
   assert.equal(Buffer.from(r.last.file,'base64').toString(),pdf.toString())
+})
+test('ligne « 1 · Maximum 3 » : la quantité demandée est réglée avant l’envoi',{skip:!chrome},async()=>{
+  const lot={...base,id:'i4',ref:'GTESTRETOUR2',sku:'sz444',size:'40/42(L)',color:'Noir',units:2}
+  const r=await run({},{items:[lot]});assert.deepEqual(r.events,['submitting','submitted','returns_label'],r.logs.join('\n'));assert.equal(r.site.sent[0].rows[0].quantity,2)
+  const rows=[{goods:'g4',ref:'GTESTRETOUR2',sku:'sz444',variant:'Noir/L',quantity:1,max:3}]
+  assert.equal(pickRows(rows,[lot])[0].taken,2);assert.throws(()=>pickRows(rows,[{...lot,units:4}]),/introuvable/)
 })
 test('l’essai va jusqu’au bouton « Soumettre » sans cliquer dessus',{skip:!chrome},async()=>{
   const r=await run({},{mode:'check'});assert.deepEqual(r.events,['checked'],r.logs.join('\n'));assert.equal(r.site.sent.length,0)

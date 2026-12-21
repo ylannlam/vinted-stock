@@ -25,7 +25,7 @@ export function saleChoices(article,sales){
 export function deliveryDay(parcel){
   if(!parcel.delivered)return ''
   const event=(parcel.events||[]).filter(e=>e.at&&Number.isFinite(Date.parse(e.at))&&
-    /^(?:(?:le|votre)\s+)?(?:colis\s+)?(?:(?:a été|est)\s+)?(?:livrée?|distribuée?|delivered|delivery successful)(?:[\s.,!:-]|$)/i.test(String(e.text||'').trim())&&
+    /^(?:cher client,\s+)?(?:(?:le|votre)\s+)?(?:(?:colis|commande)\s+)?(?:(?:a été|est)\s+)?(?:marquée?\s+(?:comme\s+)?)?(?:livrée?|distribuée?|livraison\s+(?:effectuée|réussie|terminée)|delivered|delivery successful)(?:[\s.,!:-]|$)/i.test(String(e.text||'').trim())&&
     !/non livré|pas livré|sera livré|doit être livré|échec|attempt|failed|point relais|point de retrait/i.test(e.text)).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))[0]
   return event?purchaseDay(event.at):''
 }

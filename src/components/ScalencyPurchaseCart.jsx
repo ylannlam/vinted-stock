@@ -4,6 +4,7 @@ import {scalencyPurchaseCart,cartStock,cartDaySummary} from '../lib/scalencyPurc
 import {uncoveredSales,returnInfo} from '../lib/parcelLogistics'
 import {logisticsRequest} from '../lib/logisticsRequest'
 import {copyText} from '../lib/copyText'
+import {cartLineKey,cartLineState,cartProblems,sheinCartUrl} from '../lib/sheinCart'
 import CopySkuButton from './CopySkuButton'
 import {ShopCover} from './ShopControls'
 
@@ -20,6 +21,29 @@ function daySentence(s){
     s.ready&&plural(s.ready,'prête','prêtes')+' chez Scalency, rien à acheter',s.packed&&plural(s.packed,'emballée','emballées'),s.sent&&plural(s.sent,'expédiée','expédiées'),
     s.closed&&plural(s.closed,'annulée ou en incident','annulées ou en incident'),s.other&&plural(s.other,'à vérifier dans Ventes','à vérifier dans Ventes')].filter(Boolean).join(' · ')
 }
+const hourLabel=at=>new Date(at).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
+// Le robot ajoute au panier SHEIN ; l'utilisateur garde le paiement.
+function RobotBar({robot,busy,onAuto}){
+  const late=!robot.paused&&(!robot.seen_at||Date.now()-Date.parse(robot.seen_at)>45*60000)
+  return <div className="shop-robot" data-tone={robot.paused?'off':robot.problem||late?'wait':'on'}>
+    <div><strong>{robot.paused?'Ajout automatique en pause':'Ajout automatique au panier SHEIN'}</strong>
+      <p role="status">{robot.paused?'Le robot ne touche plus à ton panier SHEIN.':robot.problem?cartProblems[robot.problem.code]||'Le panier SHEIN est à vérifier.':
+        late?robot.seen_at?'Robot éteint ? Dernier passage le '+hourLabel(robot.seen_at)+'.':'Le robot n’est pas encore passé. Il démarre après sa mise à jour, PC allumé.':
+        'Chaque vente est ajoutée avec son SKU et sa taille. Le paiement reste à faire par toi.'+(robot.checked_at?' Panier lu le '+hourLabel(robot.checked_at)+'.':'')}</p></div>
+    <div className="shop-robot-actions"><a className="shop-button" target="_blank" rel="noopener noreferrer" href={sheinCartUrl}>Ouvrir le panier SHEIN</a>
+      <button type="button" className="shop-button" disabled={busy} onClick={()=>onAuto(robot.paused)}>{robot.paused?'Réactiver':'Mettre en pause'}</button></div>
+    {robot.extra?.map((x,n)=><p key={n} className="shop-alert">À retirer du panier SHEIN, plus aucune vente ne l’attend : {x.title||x.sku} · taille {x.size}</p>)}
+  </div>
+}
+function RobotLines({group,robot,busy,onLine}){
+  const seen=new Map()
+  for(const e of group.entries){
+    const id=cartLineKey(e.sale,e.line),memo=robot.lines?.[id]||(!group.sku?{status:'hold',code:'sku_missing'}:!group.size?{status:'hold',code:'size_missing'}:null),state=cartLineState(memo)
+    seen.set(state.text,{...state,ids:[...(seen.get(state.text)?.ids||[]),id],accounts:[...(seen.get(state.text)?.accounts||[]),e.sale.account]})
+  }
+  return [...seen.values()].map(s=><p key={s.text} className="shop-robot-line" data-tone={s.tone}><span>{s.text}{seen.size>1?' ('+s.accounts.join(', ')+')':''}</span>
+    {s.action&&<button type="button" className="shop-link" disabled={busy} onClick={()=>onLine(s.ids,s.action)}>{s.label}</button>}</p>)
+}
 export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,busy}){
   const [today,setToday]=useState(()=>purchaseDay())
   const [chosen,setChosen]=useState(()=>/^\d{4}-\d{2}-\d{2}$/.test(params.jour||'')&&params.jour<purchaseDay()?params.jour:'')
@@ -32,10 +56,11 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
   },[])
   // transit : achats SHEIN payés et liés à une vente, pas encore réceptionnés (null = lecture impossible côté serveur).
   const [stock,setStock]=useState(null),[transit,setTransit]=useState([]),[stockError,setStockError]=useState(false)
+  const [robot,setRobot]=useState(null),[robotBusy,setRobotBusy]=useState(false)
   const readStock=useRef(null)
   useEffect(()=>{
     let live=true,latest=0,last=0
-    const refresh=async()=>{const id=++latest;last=Date.now();try{const r=await logisticsRequest({view:'stock'},null,new AbortController().signal);if(live&&id===latest){setStock(r.pieces);setTransit(r.transit);setStockError(false)}}
+    const refresh=async()=>{const id=++latest;last=Date.now();try{const r=await logisticsRequest({view:'stock'},null,new AbortController().signal);if(live&&id===latest){setStock(r.pieces);setTransit(r.transit);setRobot(r.robot||null);setStockError(false)}}
       catch{if(live&&id===latest)setStockError(true)}}
     readStock.current=refresh
     refresh()
@@ -74,6 +99,12 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
   useEffect(()=>setFeedback(''),[cart])
   const focused=useRef(false)
   const focus=el=>{if(el&&!focused.current){focused.current=true;el.scrollIntoView({block:'center'})}}
+  async function command(bodies){
+    setRobotBusy(true);setFeedback('')
+    try{for(const body of bodies)setRobot((await logisticsRequest({},body)).robot)}
+    catch(error){setFeedback(error.message)}
+    finally{setRobotBusy(false)}
+  }
   async function copy(){
     const rows=cart.groups.map(g=>{const s=plan.get(g.key)
       return [g.quantity+' × '+g.title,g.size?'Taille '+g.size:'Taille à vérifier',g.color,g.sku,g.late&&'En retard (vente du '+dayLabel(g.since)+')',
@@ -92,6 +123,7 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
     <p className="shop-cart-summary" role="status">{summary.sold?<><strong>{plural(summary.sold,'vente','ventes')} le {dayLabel(day)}</strong> : {daySentence(summary)}.</>:
       <><strong>Aucune vente connue le {dayLabel(day)}.</strong>{checkedAt?' Dernière lecture de Scalency : '+new Date(checkedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'.':''}</>}
       {refresh&&<> <button type="button" className="shop-link" disabled={busy} onClick={()=>{refresh(true);readStock.current?.()}}>{busy?'Lecture des ventes…':'Relire les ventes sur Scalency'}</button></>}</p>
+    {robot&&<RobotBar robot={robot} busy={robotBusy} onAuto={on=>command([{op:'cart_auto',on}])}/>}
     {params.maj==='sku'&&<p className="shop-alert" role="status">SKU enregistré sur Scalency. Le panier se met à jour à la prochaine synchronisation des ventes.</p>}
     {stockError&&<p className="shop-alert" role="status">Stock physique indisponible. Vérifie les pièces disponibles avant de commander.</p>}
     {!stockError&&stock!==null&&transit===null&&<p className="shop-alert" role="status">Achats SHEIN en transit non vérifiés. Regarde tes commandes SHEIN avant de racheter un article.</p>}
@@ -103,6 +135,7 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
         return <Fragment key={g.key}>{head&&<h3 className="shop-cart-part">{head}</h3>}<article ref={mine?focus:undefined} className="shop-cart-row" style={mine?{outline:'2px solid #2563eb',outlineOffset:2}:undefined}><div className="shop-mini"><ShopCover src={g.photo} title={g.title} small/></div>
         <div><strong>{g.title}</strong>{g.late&&<span className="shop-badge"> En retard ({dayLabel(g.since)})</span>}{g.unknown&&<span className="shop-badge dispatch"> Article non reconnu par Scalency</span>}<p>{[g.size?'Taille '+g.size:'Taille à vérifier',g.color,'Quantité '+g.quantity].filter(Boolean).join(' · ')}</p>
         {g.sku&&<small>SKU {g.sku} <CopySkuButton sku={g.sku}/></small>}
+        {robot&&!robot.paused&&<RobotLines group={g} robot={robot} busy={robotBusy} onLine={(ids,action)=>command(ids.map(id=>({op:'cart_line',id,do:action})))}/>}
         {s.pieces.length>0&&<><p><strong>{s.pieces.length} pièce{s.pieces.length>1?'s':''} à vérifier · {s.buy} à acheter</strong>{s.unsure>0&&<small style={{display:'block'}}>Les pièces « à confirmer » ne sont pas déduites : si l’une convient, achète une pièce de moins.</small>}</p>
           {s.pieces.map(({piece,sure,missing})=><a key={piece.stock_id} className="shop-link" href={pieceLink(piece)}>Pièce en stock · {piece.physical.emplacement?'emplacement '+piece.physical.emplacement:'sans emplacement'}{sure?'':' · à confirmer ('+missing.join(' et ')+' non renseignée'+(missing.length>1?'s':'')+')'}</a>)}</>}
         <details><summary>Vente{g.sales.length>1?'s':''} concernée{g.sales.length>1?'s':''} ({g.sales.length})</summary>{g.entries.map(({sale:v,line,day:sold},n)=><a key={n} href={saleLink(v,line,back(g.key))}>{v.account} · {v.id} · {dayLabel(sold)}{v.estimated?' · Date estimée':''}</a>)}</details></div>

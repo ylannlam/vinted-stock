@@ -70,7 +70,7 @@ export function createOrderEngine(port) {
       await save({phase:'finish',message:'Vérification des associations…'})
       const complete=s.listComplete&&!s.errors.length
       const r=await port.api({action:'orders_finish',count:s.done,run_id:s.runId,discovered:s.total,errors:s.errors,complete,mode:s.mode})
-      await save({phase:complete?'done':'partial',lastCompletedAt:port.now(),lastFullAt:complete&&s.mode==='full'?port.now():s.lastFullAt,nextAt:port.now()+(port.interval||600000),
+      await save({phase:complete?'done':'partial',lastCompletedAt:port.now(),lastCleanAt:complete?port.now():s.lastCleanAt||0,lastFullAt:complete&&s.mode==='full'?port.now():s.lastFullAt,nextAt:port.now()+(port.interval||600000),
         message:`${s.done} commande(s) lue(s), ${s.errors.length} à vérifier · ${r.linked||0} vente(s) associée(s).`,retryAt:0,failures:0,runId:null,request:null})
     } else {
       await save({message:`Lecture ${s.cursor+1} / ${s.total} · ${s.done} enregistrée(s)…`})

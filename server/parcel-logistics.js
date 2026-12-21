@@ -7,6 +7,7 @@ import {readSheinReturns,saveReturnChoice} from './shein-returns.js'
 import {linkedOrderLines,matchedTransit,readPurchaseMatches,saleArrivals} from './shein-sales.js'
 import {changeLot,createLot,lotActions,lotLabel} from './shein-return-lots.js'
 import {salesStart} from '../src/lib/shopPeriod.js'
+import {cartActions,changeCart,readCartRobot} from './shein-cart.js'
 
 const messages={piece_deja_recue:'Cet exemplaire a déjà été reçu dans un autre colis.',quantite_invalide:'Vérifie le numéro de l’exemplaire.',
   date_livraison_invalide:'Vérifie la date de livraison réelle du colis.',emplacement_requis:'Indique un emplacement (40 caractères maximum).',
@@ -72,6 +73,12 @@ function mergeTransit([linked,matched]){
   const key=t=>String(t.sale)+'|'+String(t.sale_line),left=linked.map(key)
   return [...linked,...matched.filter(t=>{const at=left.indexOf(key(t));if(at<0)return true;left.splice(at,1);return false})]
 }
+// Ce qu'il faut pour savoir quoi acheter, lu sans tolérance : une lecture qui manque arrête le panier automatique.
+export async function readCartContext(db,user){
+  const board=await readShopBoard(db,user,false)
+  const [pieces,linked,matched]=await Promise.all([receipts(db),paidTransit(db),readPurchaseMatches(db,user,{board:async()=>board}).then(matchedTransit)])
+  return {sales:board.sales,pieces:pieces.filter(p=>!p.return_stage),transit:mergeTransit([linked,matched])}
+}
 export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurchaseMatches}){
   res.setHeader('Cache-Control','private, no-store')
   // Sans les ventes, l'écran le dit : « sans vente associée » serait sinon affiché à tort.
@@ -89,10 +96,11 @@ export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurc
   if(req.method==='GET'){
     const cart=req.query.view==='stock'
     // A failed read of the purchases must not hide the stock: `transit:null` makes the cart warn instead of deducting.
-    const [pieces,board,orders,transit]=await Promise.all([receipts(db),cart?null:readShopBoard(db,user,false),
+    const [pieces,board,orders,transit,robot]=await Promise.all([receipts(db),cart?null:readShopBoard(db,user,false),
       !cart&&req.query.tracking?lookup(db,req.query.tracking):[],
-      cart?Promise.all([paidTransit(db),readMatches(db,user).then(matchedTransit).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return []})]).then(mergeTransit).catch(error=>{console.warn('logistics_transit_failed',{code:error.code||'unknown'});return null}):null])
-    if(cart)return res.json({pieces:pieces.filter(p=>!p.return_stage),transit})
+      cart?Promise.all([paidTransit(db),readMatches(db,user).then(matchedTransit).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return []})]).then(mergeTransit).catch(error=>{console.warn('logistics_transit_failed',{code:error.code||'unknown'});return null}):null,
+      cart?readCartRobot(db).catch(()=>null):null])
+    if(cart)return res.json({pieces:pieces.filter(p=>!p.return_stage),transit,robot})
     const associated=await linkedOrderLines(db,[...new Set(orders.flatMap(o=>o.articles.map(i=>i.id)))])
     const choices=new Map()
     for(const article of [...pieces.filter(p=>p.physical.status==='en_stock'||stuck(p)).map(p=>p.article),...orders.flatMap(o=>o.articles)]){
@@ -108,6 +116,10 @@ export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurc
     // Une demande envoyée chez SHEIN ne s'annule pas depuis ici : seul l'administrateur la lance.
     if(op!=='return_lot_deposited'&&role!=='admin')throw new AppError('Seul un administrateur peut lancer ou annuler un retour.',403)
     return res.json(op==='return_lot_create'?await createLot(db,params,user,{readRows:returnRows}):await changeLot(db,op,params))
+  }
+  if(req.method==='POST'&&cartActions.has(op)){
+    if(role!=='admin')throw new AppError('Seul un administrateur peut régler le panier automatique.',403)
+    return res.json({robot:await changeCart(db,op,params)})
   }
   if(req.method==='POST'&&op==='return_choice')return res.json(await saveReturnChoice(db,params,user))
   if(req.method!=='POST'||!['receive','assign','send','terms','requested','deposited','refunded','cancel_return'].includes(op))throw new AppError('Action inconnue.')

@@ -157,7 +157,7 @@ export default function ParcelLogistics({canSync=false}){
     {tab==='receive'&&<><form className="log-search" onSubmit={e=>{e.preventDefault();const next=tracking.trim().toUpperCase();setNotice('');if(next===search)load();else{setData(null);setSearch(next)}}}>
       <label>Numéro de suivi SHEIN<input type="search" value={tracking} onChange={e=>setTracking(e.target.value)} placeholder="Saisir ou scanner le suivi du carton" required maxLength={40}/></label>
       <button className="log-primary" disabled={busy}>Rechercher le colis</button></form>
-      <details className="log-connect"><summary>Connexion SHEIN</summary><p>Le robot Windows lit tes commandes et les délais de retour toutes les 2 h 30 environ. L’extension reste disponible pour une lecture immédiate.</p>
+      <details className="log-connect"><summary>Connexion SHEIN</summary><p>Le robot Windows lit tes commandes et les délais de retour toutes les heures environ. L’extension reste disponible pour une lecture immédiate.</p>
       <div className="log-actions">{canSync&&<button disabled={busy} onClick={sync}>Synchroniser les commandes SHEIN</button>}<a download href="/downloads/shein-catalogue.zip?v=0.10.0">Télécharger l’extension</a><a href="#catalogue">Catalogue fournisseur</a></div></details>
       {data&&search&&!data.orders.length&&<p>Aucun colis trouvé pour {search}. Vérifie le numéro et la synchronisation de l’extension SHEIN.</p>}
       {data?.orders.map(order=>{

@@ -36,7 +36,7 @@ const serve=(context,site)=>context.route('**/*',route=>{
   if(!site.signedIn&&url.pathname.startsWith('/user/')&&!/auth/.test(url.pathname))return route.fulfill({status:302,headers:{location:'https://fr.shein.com/user/auth/login'}})
   return route.fulfill({contentType:'text/html; charset=utf-8',body:html(site,url)})
 })
-test('le robot lit liste, commande et suivi dans son onglet, les envoie, puis attend 2 h 30',{skip:!chrome},async()=>{
+test('le robot lit liste, commande et suivi dans son onglet, les envoie, puis attend la prochaine échéance',{skip:!chrome},async()=>{
   const {app,context}=await browser()
   try{
     const product=await context.newPage(),h=setup({context});await serve(context,h.site)
@@ -51,6 +51,38 @@ test('le robot lit liste, commande et suivi dans son onglet, les envoie, puis at
     h.advance(9000001);await h.reader.turn();assert.equal(h.calls.filter(c=>c.action==='orders_finish').length,2)
     assert.equal(h.files['retours-lus.json'][ref].goods[0].id,'x4')
     assert.doesNotMatch(JSON.stringify(h.files['retours-lus.json']),/address|phone|paymentTime|totalPrice/i)
+  }finally{await app.close()}
+})
+test('commande en plusieurs colis : chaque onglet « Colis 2, 3 » est lu, et « Livraison effectuée » vaut livré',{skip:!chrome},async()=>{
+  const {app,context}=await browser()
+  try{
+    await context.newPage()
+    const h=setup({context}),event=details=>({timestamp:1793969571,details,date:'2026-11-06',transit_nodes:null})
+    const parcel=(n,details)=>({billno:ref,package_no:'P'+n,track_num:'AA00000'+n,carrier_name:'chronopost',logistics_tracks_list:[event(details)]})
+    const all=[parcel(1,'Arrivé au centre de tri'),parcel(2,'Livraison effectuée'),parcel(3,'Cher client, votre commande a été marquée livrée. Veuillez cliquer sur "confirmer la livraison".')],clicks=[]
+    const data={billno:ref,packageMap:{0:all[0]},packageInfo:all.map(p=>({package_no:p.package_no}))}
+    const track='<html><body><div role="tablist">'+all.map((p,k)=>'<button role="tab" aria-selected="'+(k===0)+'" onclick="for(const b of document.querySelectorAll(\'[role=tab]\'))b.setAttribute(\'aria-selected\',String(b===this));fetch(\'/bff-api/order-api/order/track/get_track_new?_ver=1\',{method:\'POST\',body:\''+k+'\'})">Colis '+(k+1)+'</button>').join('')+'</div><button onclick="fetch(\'/confirmer\')">Confirmer la livraison</button><script>var gbOrdersTrackSsrData = '+JSON.stringify(data)+';</script></body></html>'
+    await context.route('**/*',route=>{
+      const url=new URL(route.request().url());if(url.hostname!=='fr.shein.com')return route.abort()
+      if(url.pathname.endsWith('/get_track_new')){const k=Number(route.request().postData());clicks.push(k);return route.fulfill({contentType:'application/json',body:JSON.stringify({code:'0',info:all[k]})})}
+      if(url.pathname==='/confirmer')clicks.push('interdit')
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:url.pathname==='/orders/track'?track:html(h.site,url)})
+    })
+    assert.equal(await h.reader.turn(),'idle',h.logs.join('\n'))
+    const sent=h.calls.find(c=>c.action==='orders_import').order,read=sent.parcels.filter(p=>/^AA/.test(p.tracking_number))
+    assert.deepEqual(clicks,[1,2]);assert.deepEqual(read.map(p=>[p.tracking_number,p.delivered]),[['AA000001',false],['AA000002',true],['AA000003',true]])
+    const before=h.calls.length;await h.reader.soon();assert.equal(await h.reader.turn(),'idle');assert.ok(h.calls.length>before,'lecture demandée tout de suite')
+    assert.ok(await h.reader.lastRead()>0)
+  }finally{await app.close()}
+})
+test('une commande illisible : la lecture ne vaut pas feu vert pour remplir le panier',{skip:!chrome},async()=>{
+  const {app,context}=await browser()
+  try{
+    await context.newPage();const h=setup({context})
+    await context.route('**/*',route=>{const url=new URL(route.request().url());if(url.hostname!=='fr.shein.com')return route.abort()
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:url.pathname==='/user/orders/list'?listPage:'<html><body>Accueil</body></html>'})})
+    for(let k=0;k<12&&!h.calls.some(c=>c.action==='orders_finish');k++){await h.reader.turn();h.advance(400000)}
+    assert.equal(h.calls.find(c=>c.action==='orders_finish')?.complete,false,h.logs.join('\n'));assert.equal(await h.reader.lastRead(),0)
   }finally{await app.close()}
 })
 test('sans connexion SHEIN, le robot attend dans l’onglet sans bloquer les fiches, puis reprend seul',{skip:!chrome},async()=>{

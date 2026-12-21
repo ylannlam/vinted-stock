@@ -89,7 +89,7 @@ export default function SheinReturns({request=logisticsRequest}){
     {error&&<p role="alert">{error} <button type="button" onClick={load}>Réessayer</button></p>}
     {data.sync?.blocked&&<p role="alert">Le robot attend ton aide : connecte-toi à SHEIN, ou termine la vérification, dans sa fenêtre Edge.</p>}
     {data.sales_unavailable&&<p role="alert">Les ventes n’ont pas pu être lues : ne décide pas d’un retour maintenant, actualise la page.</p>}
-    <p className="sr-facts">{read?'Commandes lues le '+new Date(read).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'Commandes pas encore lues'} · le robot repasse toutes les 2 h 30 environ.</p>
+    <p className="sr-facts">{read?'Commandes lues le '+new Date(read).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'Commandes pas encore lues'} · le robot repasse toutes les heures environ.</p>
     <dl className="sr-summary">
       <div className={urgent.length?'alert':''}><dt>À décider ou renvoyer sous 7 jours</dt><dd>{urgent.length}</dd></div>
       <div><dt>Remboursements attendus</dt><dd>{g.returning.length} · {euro(total(g.returning))}</dd></div>

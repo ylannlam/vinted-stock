@@ -6,7 +6,9 @@ export const purchaseDay=(value=Date.now())=>new Intl.DateTimeFormat('en-CA',{ti
 export const shiftPurchaseDay=(day,offset)=>new Date(Date.parse(day+'T12:00:00Z')+offset*86400000).toISOString().slice(0,10)
 const norm=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,'')
 // « 38(M) » vaut « M », et « 40/42(L) » vaut « L ».
-export const purchaseSize=value=>norm(String(value||'').replace(/^\s*\d+(?:\s*\/\s*\d+)*\s*\(([A-Za-z0-9]+)\)\s*$/,'$1'))
+// SHEIN écrit « 0XL » pour le 44 des grandes tailles, et « 2XL » ou « XXL » selon la fiche : ce sont les mêmes tailles.
+const sizeNames={'0xl':'xl','2xl':'xxl','3xl':'xxxl'}
+export const purchaseSize=value=>{const size=norm(String(value||'').replace(/^\s*\d+(?:\s*\/\s*\d+)*\s*\(([A-Za-z0-9]+)\)\s*$/,'$1'));return sizeNames[size]||size}
 const paidStates=new Set(['processing','shipped','delivered'])
 const boughtStages=new Set(['ordered','in_transit','received','prepared','shipped'])
 

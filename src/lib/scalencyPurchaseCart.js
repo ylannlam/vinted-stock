@@ -41,7 +41,7 @@ export function scalencyPurchaseCart(sales,day,{only=false}={}){
       group.quantity+=quantity
       if((line.state||sale.state)==='unknown_product')group.unknown=true
       if(!group.sales.includes(sale))group.sales.push(sale)
-      group.entries.push({sale,line:line.id,day:sold})
+      group.entries.push({sale,line:line.id,day:sold,quantity})
       if(sold<group.since)group.since=sold
       groups.set(key,group)
       units+=quantity

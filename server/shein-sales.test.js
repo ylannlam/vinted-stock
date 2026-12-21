@@ -10,7 +10,7 @@ const sale=(id,patch={},line={})=>({id,account:'camille',accountId:'7',status:'l
 const ids=(r,id)=>(r.matches.get(id)||[]).map(s=>s.sale)
 
 test('la taille L de SHEIN « 40/42(L) » vaut L, comme 38(M) vaut M',()=>{
-  assert.deepEqual(['40/42(L)','40/42 (L)','38(M)','44(0XL)','L'].map(purchaseSize),['l','l','m','0xl','l'])
+  assert.deepEqual(['40/42(L)','40/42 (L)','38(M)','44(0XL)','L'].map(purchaseSize),['l','l','m','xl','l'])
   assert.deepEqual(splitVariant('Vert / 40/42(L)'),['Vert','40/42(L)']);assert.deepEqual(splitVariant('Noir/Blanc / 38(M)'),['Noir/Blanc','38(M)'])
   assert.deepEqual(splitVariant('Vert/40/42(L)'),['Vert','40/42(L)']);assert.deepEqual(splitVariant('Noir / S/M'),['Noir','S/M']);assert.deepEqual(splitVariant('Noir'),['',''])
 })

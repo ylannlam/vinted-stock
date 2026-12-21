@@ -117,7 +117,9 @@ export function readSheinOrders(action='read') {
     const data=embedded('gbOrdersTrackSsrData')
     if(!data)return {error:'page_unavailable'}
     if(data.billno&&data.billno!==billno)return {error:'reference_mismatch'}
-    const sources=[...Object.values(data.packageMap||{}),data.trackInfo].filter(p=>p&&typeof p==='object'&&p.track_num)
+    // La page n'embarque que le colis affiché. Le robot ouvre les autres onglets « Colis 2, 3… » et rend leurs données ici.
+    const others=action&&typeof action==='object'&&Array.isArray(action.packages)?action.packages.filter(p=>p?.billno===billno):[]
+    const sources=[...Object.values(data.packageMap||{}),data.trackInfo,...others].filter(p=>p&&typeof p==='object'&&p.track_num)
     const packages=[]
     for(const p of sources){
       const tracking=String(p.track_num||'').replace(/\s/g,'').toUpperCase()
@@ -127,14 +129,14 @@ export function readSheinOrders(action='read') {
       const nodes=list.find(e=>Array.isArray(e.transit_nodes)&&e.transit_nodes.length)?.transit_nodes||[]
       const lit=nodes.filter(n=>n.lit_node),last=lit.at(-1)
       const finalNode=nodes.at(-1)
-      const confirmed=text=>/^(?:(?:le|votre) )?(?:colis |commande )?(?:(?:a ete|est) )?(?:livree?|distribuee?|delivered|delivery successful)(?:$|[ .,!:;-])/.test(norm(text))&&!/relais|retrait|pickup|attempt|tentative|echec|non livre|sera livre|pas livre/.test(norm(text))
+      const confirmed=text=>/^(?:cher client, )?(?:(?:le|votre) )?(?:colis |commande )?(?:(?:a ete|est) )?(?:marquee? (?:comme )?)?(?:livree?|distribuee?|livraison (?:effectuee|reussie|terminee)|delivered|delivery successful)(?:$|[ .,!:;-])/.test(norm(text))&&!/relais|retrait|pickup|attempt|tentative|echec|non livre|sera livre|pas livre/.test(norm(text))
       const delivered=(finalNode?.lit_node===true&&confirmed(String(finalNode.node_name||'')))||events.some(e=>confirmed(e.text))
       let track_url=null
       try{const u=new URL(String(p.track_url||'').replace('[shippingNo]',encodeURIComponent(tracking)));if(u.protocol==='https:'&&!u.username&&!u.password)track_url=u.href.slice(0,300)}catch{}
       packages.push({tracking_number:tracking,package_no:String(p.package_no||'').slice(0,40),carrier:String(p.carrier_name||'').trim().slice(0,60),track_url,
         status_text:delivered?'Livré':events[0]?.code==='4'?'En cours de livraison':String(last?.node_name||(events.length?'En transit':'')).slice(0,80),steps:nodes.slice(0,8).map(n=>({name:String(n.node_name||'').slice(0,60),done:n.lit_node===true})),delivered,events})
     }
-    return {kind:'track',ref:billno,packages,observed_at}
+    return {kind:'track',ref:billno,packages,expected:Math.max(packages.length,Array.isArray(data.packageInfo)?data.packageInfo.length:0),observed_at}
   }
   const ref=url.pathname.match(/^\/user\/orders\/detail\/([A-Z0-9]{8,40})\/?$/)?.[1]
   const raw=ref?embedded('gbRawData'):null,info=raw?.orderInfo

@@ -1,5 +1,6 @@
 import {createHmac,timingSafeEqual,randomUUID} from 'node:crypto'
 import {remote,remoteId,ScalencyError} from './scalency-api.js'
+import {notifyCollector} from './collector-wake.js'
 
 const url='https://vinted-stock.vercel.app/api/dotb-webhook?provider=scalency'
 // `job.published` double `job.done` : chaque publication arrivait deux fois. `job.cancelled` libère une place du jour.
@@ -79,6 +80,8 @@ async function applyEvent(db,event,request){
     const items=await Promise.allSettled(ids.map(id=>request('items/'+remoteId(id),{...quick,query:{account_id:data.sale.account_id}})))
     const found=items.filter(r=>r.status==='fulfilled').map(r=>r.value)
     if(found.length)await saveRecords(db,'items',found)
+    // Le robot SHEIN est réveillé : la robe vendue part dans le panier sans attendre son prochain passage.
+    await notifyCollector(db).catch(()=>{})
   }else if(type.startsWith('job.')){
     // La nouvelle annonce n'est pas encore dans le dressing de Scalency à cet instant (réponse 404) :
     // le numéro porté par la demande suffit, la lecture du dressing apporte le reste.

@@ -21,7 +21,8 @@ export function readReturnRows(refs){
     const counter=[...body.querySelectorAll('[class*="return-quantity"]')].map(n=>n.querySelector('input')?.value||text(n)).find(v=>/^\d{1,3}$/.test(v))
     return {goods:body.className.match(/j-return-info__item-([A-Za-z0-9]+)/)?.[1]||'',ref:refs.find(r=>group.includes(r))||null,sku:text(body.querySelector('.order-sku-info')).replace(/^SKU\s*:?\s*/i,''),
       variant:text(body.querySelector('.size-item')),checked:input?.checked===true,disabled:!input||input.disabled||/disabled/.test(body.querySelector('.return-checkbox')?.className||''),
-      quantity:counter?Number(counter):null}
+      // « 1 · Maximum 2 » : le compteur part à 1 même quand la ligne contient plusieurs exemplaires.
+      quantity:counter?Number(counter):null,max:Number(text(body.querySelector('.return-quantity')?.closest('td')).match(/maximum\s*:?\s*(\d{1,3})/i)?.[1])||null}
   }).filter(r=>r.goods)
 }
 function readDialogs(){
@@ -104,9 +105,10 @@ export function pickRows(rows,items){
       const cut=row.variant.lastIndexOf(' / ')>=0?row.variant.lastIndexOf(' / '):row.variant.search(/\s*\//),color=cut<0?'':row.variant.slice(0,cut),size=cut<0?'':row.variant.slice(cut).replace(/^\s*\/\s*/,'')
       if(taken.has(row.goods)||row.ref!==item.ref||plain(row.sku)!==plain(item.sku)||row.disabled)continue
       if(!item.size||!size||!sameSize(item.size,size)||item.color&&color&&plain(item.color)!==plain(color))continue
-      // Une ligne SHEIN de plusieurs exemplaires n'est prise que si elle est rendue en entier.
-      if((row.quantity||1)>left){tooMany=true;continue}
-      taken.add(row.goods);left-=row.quantity||1;picks.push({...item,goods:row.goods,taken:row.quantity||1})
+      // Sans maximum affiché, une ligne de plusieurs exemplaires n'est prise que si elle est rendue en entier.
+      if(!row.max&&(row.quantity||1)>left){tooMany=true;continue}
+      const count=row.max?Math.min(left,row.max):row.quantity||1
+      taken.add(row.goods);left-=count;picks.push({...item,goods:row.goods,taken:count,...(row.max&&{adjust:true})})
     }
     if(left>0&&tooMany)throw new Stop('SHEIN regroupe plusieurs exemplaires sur une seule ligne : fais ce retour partiel à la main ('+(item.title||item.sku).slice(0,80)+').')
     if(left>0)throw new Stop('Article introuvable ou non retournable sur la page SHEIN : '+(item.title||item.sku).slice(0,80)+' ('+[item.color,item.size].filter(Boolean).join(' · ')+', commande '+item.ref+').')
@@ -169,6 +171,18 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     if(await body.count()!==1)throw new Stop('L’article a bougé sur la page SHEIN.')
     await body.locator('label.return-checkbox').click()
     if(!await until(()=>body.locator('.return-checkbox input').isChecked(),5000))throw new Stop('SHEIN n’a pas coché l’article '+pick.sku+'.')
+    if(pick.adjust){
+      const count=async()=>Number(await body.locator('.return-quantity-number input').inputValue({timeout:3000}).catch(()=>body.locator('.return-quantity-number,.return-quantity-num').innerText()))
+      for(let k=0;k<100;k++){
+        const shown=await count()
+        if(shown===pick.taken)break
+        const step=body.locator('.return-quantity-opt').nth(shown<pick.taken?1:0)
+        if(!shown||/disabled/.test(await step.getAttribute('class')||''))throw new Stop('SHEIN ne permet pas de retourner '+pick.taken+' exemplaire(s) de '+pick.sku+'.')
+        await step.click()
+        if(!await until(async()=>await count()!==shown,5000))throw new Stop('SHEIN n’a pas changé la quantité de '+pick.sku+'.')
+      }
+      if(await count()!==pick.taken)throw new Stop('La quantité de '+pick.sku+' n’est pas la bonne sur SHEIN.')
+    }
     const field=body.locator('.first-return-reason input').first()
     await body.locator('.first-return-reason .sui-select__trigger').click()
     const options=body.locator('.first-return-reason [role="option"]'),names=(await options.allTextContents()).map(plain),at=names.indexOf(plain(pick.reason))

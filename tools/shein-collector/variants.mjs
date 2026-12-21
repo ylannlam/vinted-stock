@@ -26,7 +26,7 @@ async function tap(target,timeout){
 async function firstVisible(locator) {
   for(const node of await locator.all())if(await node.isVisible())return node
 }
-async function clickSize(page,base,size){
+export async function clickSize(page,base,size){
   const handle=await page.evaluateHandle(readSheinPage,{control:size,sku:base.supplier_sku,url:base.supplier_url})
   try{
     const option=handle.asElement()

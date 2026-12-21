@@ -12,6 +12,7 @@ import {collectGallery} from './gallery.mjs'
 import {openOperaTab} from './opera-session.mjs'
 import {createOrdersReader,ordersInterval} from './orders.mjs'
 import {createReturnsRobot} from './returns.mjs'
+import {createCartRobot} from './cart.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {keepActive,pageVisibility,saveFailure,startJournal} from './diagnostics.mjs'
 
@@ -197,8 +198,12 @@ async function main() {
   const orders=process.argv.includes('--once')?null:createOrdersReader({context:()=>page.context(),allowed:allowedPage,load:loadJSON,save:saveJSON,
     api:body=>apiCall(connection.token,body),interval:Number(process.env.STOCK_SHEIN_ORDERS_MS)||ordersInterval})
   // Returns: only the lots launched by the user on the site. They come before any reading.
-  const returns=process.argv.includes('--once')?null:createReturnsRobot({context:()=>page.context(),allowed:allowedPage,dir:dataDir,api:body=>apiCall(connection.token,body)})
-  const wake=queueWake(()=>returns?.soon())
+  const returns=process.argv.includes('--once')?null:createReturnsRobot({context:()=>page.context(),allowed:allowedPage,dir:dataDir,
+    // Retour accepté par SHEIN : la commande est relue tout de suite, le site affiche le bon état sans attendre l'heure suivante.
+    api:async body=>{const answer=await apiCall(connection.token,body);if(body.event==='submitted')await orders?.soon().catch(()=>{});return answer}})
+  // Panier SHEIN : les robes vendues y sont ajoutées avec leur taille. Le robot ne passe jamais au paiement.
+  const cart=process.argv.includes('--once')?null:createCartRobot({context:()=>page.context(),allowed:allowedPage,orders,api:body=>apiCall(connection.token,body)})
+  const wake=queueWake(()=>{returns?.soon();cart?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)
@@ -300,6 +305,7 @@ async function main() {
         }
         // A failure here never stops the sheets: the lot stays on the site and is taken up again at the next turn.
         if(returns&&!browserClosed&&!currentJob&&await returns.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Retour SHEIN à reprendre : '+e.message);return false}))continue
+        if(cart&&!browserClosed&&!currentJob&&await cart.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Panier SHEIN à reprendre : '+e.message);return false}))continue
         // A failure here never stops the sheets: the progress is kept in .data/commandes.json and resumes later.
         const ordersTurn=orders&&!browserClosed&&!currentJob?await orders.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Commandes SHEIN à reprendre plus tard : '+e.message);return 'retry'}):'idle'
         if(stopping)break

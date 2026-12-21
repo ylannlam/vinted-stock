@@ -103,12 +103,12 @@ test('le stock du panier renvoie les achats payés en transit des ventes ouverte
   const steps=table=>db.calls.find(c=>c.table===table).steps
   assert.ok(steps('scalency_order_entries').some(([name,...args])=>name==='or'&&/order_status\.not\.in\.\(.*cancelled.*shipped/.test(args[0])))
   assert.deepEqual(steps('shein_order_links').filter(([name])=>name!=='select'),[['in','line_id',['a1','a2','a3']],['eq','item.present',true],['in','item.status',['processing','shipped','delivered']]])
-  assert.deepEqual(db.calls.map(c=>c.table).sort(),['scalency_order_entries','shein_order_links','shein_receipts'])
+  assert.deepEqual(db.calls.map(c=>c.table).sort(),['scalency_order_entries','scalency_settings','shein_order_links','shein_receipts'])
   const warn=console.warn;console.warn=()=>{}
   try{
     const broken=fakeDb({...tables,shein_order_links:()=>({data:null,error:{code:'PGRST200',message:'relation'}})}),next=reply()
     await parcelLogistics({method:'GET',query:{view:'stock'}},next,{db:broken,readMatches})
-    assert.deepEqual(next.body,{pieces:[{stock_id:'p1',return_stage:null}],transit:null})
+    assert.deepEqual(next.body,{pieces:[{stock_id:'p1',return_stage:null}],transit:null,robot:{paused:false,lines:{},extra:[]}})
   }finally{console.warn=warn}
 })
 
