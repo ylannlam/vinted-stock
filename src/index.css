@@ -2,13 +2,26 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Couleurs du site. Vert foncé = le menu et le bouton à presser. Vert clair = prêt ou choisi,
+   orange = à vérifier, rouge = en retard ou banni. Aucune autre couleur n'a de sens particulier. */
+:root {
+  --paper: #f4f7f5; --side: #10352a; --sidet: #b4cdc2; --act: #0c5c42; --act2: #084632;
+  --card: #fff; --fill: #f6f9f7; --tone: #e8eeeb; --tone2: #dbe5e0; --on: #e3f0e9;
+  --ink: #14211c; --soft: #54625b; --edge: #7b8a82; --line: #d5ddd9; --hair: #e6ece9;
+  --ok: #0a7a52; --okt: #dff3e8; --okl: #b5dcc7; --late: #c0271c; --latet: #fde8e4; --latel: #f0c4bd; --warn: #8f4f00; --warnt: #ffeccb; --warnl: #edd195;
+  --body: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --disp: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo, monospace;
+  --bot: 0px; /* hauteur du menu du téléphone */
+}
+
 
 /* A sale remains one readable card on a phone; actions never sit off-screen. */
 @media (max-width: 767px) {
   .sales-list { border: 0; background: transparent; }
   .sales-list table, .sales-list tbody { display: block; width: 100%; }
   .sales-list thead { display: none; }
-  .sales-list tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: white; border: 1px solid #e2e8f0; border-radius: 16px; margin-bottom: 12px; padding: 8px; }
+  .sales-list tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: white; border: 1px solid var(--hair); border-radius: 12px; margin-bottom: 12px; padding: 8px; }
   .sales-list td { display: block; min-width: 0; padding: 8px; overflow-wrap: anywhere; white-space: normal; }
   .sales-list td:first-child, .sales-list td[colspan] { grid-column: 1 / -1; }
   .sales-list td:first-child img { width: 64px; height: 88px; flex-shrink: 0; }
@@ -17,7 +30,7 @@
   .sales-list td:last-child button, .sales-list td:last-child a { min-height: 40px; padding: 8px 10px; }
   .sales-list td:nth-child(2)::before { content: 'Achat sur Shein'; }
   .sales-list td:nth-child(3)::before { content: 'Prochaine action'; }
-  .sales-list td::before { display: block; color: #64748b; font-size: 11px; margin-bottom: 6px; }
+  .sales-list td::before { display: block; color: #64748b; font-size: 12px; margin-bottom: 6px; }
   .accounts-list table, .accounts-list tbody { display: block; width: 100%; min-width: 0; }
   .accounts-list thead { display: none; }
   .accounts-list tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); padding: 8px; }
@@ -49,9 +62,9 @@ body {
 }
 
 /* Alerte « Serveur saturé » : au-dessus de tout, impossible à manquer. */
-.server-alert { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; background: #b91c1c; color: #fff; box-shadow: 0 4px 16px rgba(127,29,29,.35); }
+.server-alert { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; background: var(--late); color: #fff; box-shadow: 0 4px 16px rgba(127,29,29,.35); }
 .server-alert strong { display: block; font-size: 24px; line-height: 1.2; font-weight: 800; }
 .server-alert p { margin-top: 4px; font-size: 14px; line-height: 1.4; }
-.server-alert button { flex-shrink: 0; min-height: 40px; padding: 8px 14px; border: 1px solid rgba(255,255,255,.7); border-radius: 10px; font-weight: 600; font-size: 14px; }
+.server-alert button { flex-shrink: 0; min-height: 40px; padding: 8px 14px; border: 1px solid rgba(255,255,255,.7); border-radius: 8px; font-weight: 600; font-size: 14px; }
 .server-alert button:hover { background: rgba(255,255,255,.15); }
 @media (max-width: 640px) { .server-alert { flex-direction: column; align-items: stretch; padding: 14px 16px; } .server-alert strong { font-size: 20px; } }

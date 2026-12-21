@@ -8,7 +8,6 @@ const AccountPhotos = lazy(() => import('./AccountPhotos'))
 const PublicationLots = lazy(() => import('./PublicationLots'))
 const ScalencyBatchStudio = lazy(() => import('./ScalencyBatchStudio'))
 import '../scalency.css'
-import './AliciaSpace.css'
 
 function AliciaPlanning(){
   const [account,setAccount]=useState(''),[revision,setRevision]=useState(0)
@@ -28,8 +27,8 @@ export default function AliciaSpace({params,owner,logisticsOnly=false}){
   const section=known.includes(params.section)?params.section:known[0]
   const tabs=logisticsOnly?[['colis','Colis et retours'],['preparations','Articles à préparer']]:[['preparations','Articles à préparer'],['annonces','Atelier annonces'],['planning','Planning'],['fonds','Fonds et prompts'],['suivi','Suivi des lots'],['colis','Colis et retours']]
   return <div className="alicia-space">
-    <header className="alicia-bar"><strong>Préparation</strong><nav aria-label="Préparation">{tabs.map(([id,label])=>
-      <a key={id} aria-current={id===section?'page':undefined} href={'#alicia/'+id}>{label}</a>)}</nav></header>
+    <nav aria-label="Préparation" className="page-steps">{tabs.map(([id,label])=>
+      <a key={id} aria-current={id===section?'page':undefined} href={'#alicia/'+id}>{label}</a>)}</nav>
     <Suspense fallback={<p role="status" className="p-6">Chargement…</p>}>{section==='preparations'?<SheinPreparations key={owner} owner={owner} initialAccount={params.account||''} initialOrder={params.lot||''}/>:section==='colis'?<ParcelLogistics canSync={!logisticsOnly}/>:section==='planning'?<AliciaPlanning/>:section==='fonds'?<AccountPhotos account={params.account} base="#alicia/fonds"/>:
       section==='suivi'?<main className="sc-work"><h1>Suivi des lots</h1><PublicationLots key={params.lot||''} focused account="" lotId={params.lot||''}/></main>:
       <ScalencyBatchStudio key={JSON.stringify(params)} focused params={params}/>}</Suspense>

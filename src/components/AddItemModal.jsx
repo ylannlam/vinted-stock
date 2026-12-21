@@ -93,7 +93,7 @@ export default function AddItemModal({ defaultStatus = 'en_stock', items = [], o
       >
         {isDragging && (
           <div className="absolute inset-0 z-30 bg-teal-500/10 border-2 border-teal-400 border-dashed rounded-t-3xl sm:rounded-2xl flex flex-col items-center justify-center pointer-events-none">
-            <svg className="w-14 h-14 text-teal-500 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-14 h-14 text-teal-700 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
                 d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
@@ -151,7 +151,7 @@ export default function AddItemModal({ defaultStatus = 'en_stock', items = [], o
                       className="w-5 h-5 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-20 transition-colors">
                       <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M20 12H4" /></svg>
                     </button>
-                    <span className={`text-sm font-semibold w-4 text-center tabular-nums ${quantities[size] > 0 ? 'text-teal-700' : 'text-gray-300'}`}>{quantities[size]}</span>
+                    <span className={`text-sm font-semibold w-4 text-center tabular-nums ${quantities[size] > 0 ? 'text-teal-700' : 'text-gray-500'}`}>{quantities[size]}</span>
                     <button type="button" onClick={() => setQty(size, +1)}
                       className="w-5 h-5 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors">
                       <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" /></svg>

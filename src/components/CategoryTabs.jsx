@@ -1,60 +1,91 @@
-import {useEffect, useRef} from 'react'
+import {useEffect,useRef,useState} from 'react'
+import Logo from './Logo'
+import MenuIcon from './MenuIcon'
 import {
-  TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED,
+  TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED, TAB_AGENT, TAB_HISTORY,
   TAB_CATALOG, TAB_BUDGET, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS, TAB_ALICIA,
 } from '../constants'
 
-const stockTabs = [TAB_TOUT, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS]
-const sections = [
-  [TAB_HOME, 'Accueil'],
-  [TAB_TOUT, 'Stock physique'],
-  [TAB_SALES, 'Ventes'],
-  [TAB_ALICIA, 'Préparation', 'admin|stock'],
-  [TAB_LISTINGS, 'Annonces', 'admin'],
-  [TAB_PUBLICATION, 'Publication', 'admin'],
-  [TAB_COMPTES_VINTED, 'Comptes', 'admin'],
-  [TAB_CATALOG, 'Catalogue fournisseur'],
-  [TAB_BUDGET, 'Budget', 'admin'],
+const stockTabs=[TAB_TOUT,TAB_A_RECEVOIR,TAB_A_ENVOYER,TAB_A_ENVOYER_LOT,TAB_ENVOYES]
+const publishTabs=[TAB_ALICIA,TAB_LISTINGS,TAB_PUBLICATION]
+// [onglet, nom, dessin, rôles] ; sans rôle : administrateur et stock. Les trois étapes de mise en ligne sont numérotées.
+const groups=[
+  ['',[[TAB_HOME,'Accueil','home']]],
+  ['Expédier',[[TAB_SALES,'Ventes','bag'],[TAB_PARCELS,'Colis et retours','box'],[TAB_AGENT,'Messages','message','admin']]],
+  ['Mettre en ligne',[[TAB_ALICIA,'Préparation',1],[TAB_LISTINGS,'Annonces',2,'admin'],[TAB_PUBLICATION,'Publication',3,'admin']]],
+  ['Articles',[[TAB_TOUT,'Stock','shelf'],[TAB_CATALOG,'Catalogue','book']]],
+  ['Gestion',[[TAB_COMPTES_VINTED,'Comptes','user','admin'],[TAB_BUDGET,'Budget','euro','admin'],[TAB_HISTORY,'Historique','history']]],
 ]
+const allowed=role=>groups.map(([title,links])=>[title,links.filter(([,,,only])=>!only||only===role)]).filter(([,links])=>links.length)
+const isOpen=(id,active)=>id===active||(id===TAB_TOUT&&stockTabs.includes(active))
 
-export default function CategoryTabs({ active, onChange, items = [], commandes = [], userRole, sentCount = 0 }) {
-  if (userRole === 'employe') return null
-
-  const inStock = stockTabs.includes(active)
-  const stockItems = inStock ? items : []
-  const sold = stockItems.filter(item => item.status === 'vendu')
-  const groups = sold.reduce((totals, item) => {
-    if (item.bordereau_url) totals[item.bordereau_url] = (totals[item.bordereau_url] || 0) + 1
-    return totals
-  }, {})
-  const steps = [
-    [TAB_TOUT, 'Disponibles', stockItems.filter(item => item.status === 'en_stock').length],
-    [TAB_A_RECEVOIR, 'À recevoir', commandes.length],
-    [TAB_A_ENVOYER, 'À envoyer', sold.filter(item => !item.bordereau_url || groups[item.bordereau_url] < 2).length],
-    [TAB_A_ENVOYER_LOT, 'Lots', Object.values(groups).filter(count => count > 1).length],
-    [TAB_ENVOYES, 'Envoyés', sentCount],
-    [TAB_PARCELS, 'Colis et retours', null],
-  ]
-
-  // Sur téléphone le menu défile sur une ligne : l'onglet ouvert reste visible.
-  const row = useRef(null)
-  useEffect(() => {
-    const current = row.current?.querySelector('[aria-current="page"]')
-    if (current && row.current.scrollWidth > row.current.clientWidth) row.current.scrollLeft = current.offsetLeft - (row.current.clientWidth - current.offsetWidth) / 2
-  }, [active])
-  return <div className="workspace-navigation sticky top-14 z-20">
-    <nav ref={row} aria-label="Navigation principale" className="workspace-nav-row">
-      {sections.filter(([, , role]) => !role || role.split('|').includes(userRole)).map(([id, label]) => {
-        const selected = id === active || (id === TAB_TOUT && inStock)
-        return <button key={id} type="button" aria-current={selected ? 'page' : undefined}
-          className={`workspace-nav-link text-sm font-medium transition ${selected ? 'is-active' : 'text-slate-500 hover:bg-slate-50'}`}
-          onClick={() => onChange(id)}>{label}</button>
-      })}
+function Link({link:[id,label,icon],active,onChange,count}){
+  return <button type="button" className="menu-link" aria-current={isOpen(id,active)?'page':undefined} onClick={()=>onChange(id)}>
+    {typeof icon==='number'?<span className="menu-step" data-step={icon} aria-hidden="true"/>:<MenuIcon name={icon}/>}{label}
+    {count?.n>0&&<span className={'menu-count'+(count.hot?' hot':'')} title={count.title}>{count.n}</span>}
+  </button>
+}
+function Search({onSearch,done}){
+  return <form className="menu-find" role="search" onSubmit={e=>{e.preventDefault();const field=e.currentTarget.elements.q,q=field.value.trim();if(q){onSearch(q);field.value='';field.blur();done?.()}}}>
+    <MenuIcon name="find"/><input name="q" type="search" placeholder="Robe, SKU ou rayon" aria-label="Chercher un article"/></form>
+}
+// Menu de gauche sur ordinateur ; barre du bas et panneau « Plus » sur téléphone.
+export default function CategoryTabs({active,onChange,userRole,counts={},onSearch,profile,onLogout}){
+  const [more,setMore]=useState(false),panel=useRef(null),opener=useRef(null)
+  useEffect(()=>{setMore(false)},[active])
+  useEffect(()=>{
+    if(!more)return
+    const before=document.body.style.overflow
+    document.body.style.overflow='hidden';panel.current?.querySelector('button')?.focus()
+    return ()=>{document.body.style.overflow=before;opener.current?.focus()}
+  },[more])
+  if(userRole==='employe')return null
+  const menu=allowed(userRole),go=id=>{setMore(false);onChange(id)}
+  const account=onLogout&&<button type="button" className="menu-link" onClick={onLogout}><MenuIcon name="out"/>Déconnexion</button>
+  const bottom=[[TAB_HOME,'Accueil','home'],[TAB_SALES,'Ventes','bag'],[TAB_ALICIA,'Publier','send'],[TAB_TOUT,'Stock','shelf']]
+  const here=id=>isOpen(id,active)||(id===TAB_ALICIA&&publishTabs.includes(active))
+  const elsewhere=!bottom.some(([id])=>here(id))
+  return <>
+    <aside className="menu-side">
+      <div className="menu-brand"><Logo size={28}/>Stock Vinted</div>
+      {onSearch&&<Search onSearch={onSearch}/>}
+      <nav aria-label="Navigation principale">{menu.map(([title,links])=><div key={title} className="menu-group">{title&&<p>{title}</p>}
+        {links.map(link=><Link key={link[0]} link={link} active={active} onChange={onChange} count={counts[link[0]]}/>)}</div>)}</nav>
+      <div className="menu-end">{profile?.pseudo&&<p>{profile.pseudo}</p>}{account}</div>
+    </aside>
+    <nav className="menu-bottom" aria-label="Menu du téléphone">
+      {bottom.map(([id,label,icon])=><button key={id} type="button" aria-current={here(id)?'page':undefined} onClick={()=>go(id)}><MenuIcon name={icon}/>{label}
+        {counts[id]?.n>0&&<i className={counts[id].hot?'hot':''}>{counts[id].n}</i>}</button>)}
+      <button type="button" ref={opener} aria-expanded={more} aria-current={elsewhere?'true':undefined} onClick={()=>setMore(true)}><MenuIcon name="more"/>Plus</button>
     </nav>
-    {inStock && <nav aria-label="Étapes du stock physique" className="max-w-screen-2xl mx-auto flex flex-wrap gap-1 px-3 py-2 border-t bg-slate-50">
-      {steps.map(([id, label, count]) => <button key={id} type="button" aria-current={active === id ? 'page' : undefined}
-        className={`rounded-lg px-3 py-2 text-xs ${active === id ? 'bg-white shadow-sm text-teal-800 font-semibold' : 'text-slate-500'}`}
-        onClick={() => onChange(id)}>{label}{count != null && <span className="ml-1 opacity-70">{count}</span>}</button>)}
-    </nav>}
-  </div>
+    {more&&<div className="menu-more" onClick={e=>{if(e.target===e.currentTarget)setMore(false)}} onKeyDown={e=>{if(e.key==='Escape')setMore(false)}}>
+      <section ref={panel} role="dialog" aria-modal="true" aria-label="Tout le menu">
+        <header><strong>Tout le menu</strong><button type="button" aria-label="Fermer le menu" onClick={()=>setMore(false)}><MenuIcon name="close"/></button></header>
+        {onSearch&&<Search onSearch={onSearch} done={()=>setMore(false)}/>}
+        {menu.filter(([title])=>title).map(([title,links])=><div key={title} className="menu-group"><p>{title}</p><div>{links.map(link=><Link key={link[0]} link={link} active={active} onChange={go} count={counts[link[0]]}/>)}</div></div>)}
+        <div className="menu-group">{profile?.pseudo&&<p>{profile.pseudo}</p>}<div>{account}</div></div>
+      </section></div>}
+  </>
+}
+
+// Étapes du stock physique, en haut de l'écran Stock.
+export function StockSteps({active,onChange,items=[],commandes=[]}){
+  if(!stockTabs.includes(active))return null
+  const sold=items.filter(item=>item.status==='vendu')
+  const lots=sold.reduce((totals,item)=>{if(item.bordereau_url)totals[item.bordereau_url]=(totals[item.bordereau_url]||0)+1;return totals},{})
+  const steps=[
+    [TAB_TOUT,'Disponibles',items.filter(item=>item.status==='en_stock').length],
+    [TAB_A_RECEVOIR,'À recevoir',commandes.length],
+    [TAB_A_ENVOYER,'À envoyer',sold.filter(item=>!item.bordereau_url||lots[item.bordereau_url]<2).length],
+    [TAB_A_ENVOYER_LOT,'Lots',Object.values(lots).filter(count=>count>1).length],
+    [TAB_ENVOYES,'Envoyés',items.filter(item=>item.status==='envoye').length],
+  ]
+  return <nav aria-label="Étapes du stock physique" className="page-steps">{steps.map(([id,label,count])=>
+    <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}>{label}<span>{count}</span></button>)}</nav>
+}
+// Sur téléphone, « Publier » ouvre la Préparation : les deux étapes suivantes restent à portée.
+export function PublishSteps({active,onChange,userRole}){
+  if(userRole!=='admin'||!publishTabs.includes(active))return null
+  return <nav aria-label="Étapes de mise en ligne" className="page-steps phone-only">{groups[2][1].map(([id,label])=>
+    <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}>{label}</button>)}</nav>
 }

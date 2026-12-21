@@ -11,20 +11,20 @@ function ArticleThumb({ item, onDelete, onReceive }) {
       {item.photo_url
         ? <img src={item.photo_url} alt="" className="w-full h-full object-cover" loading="lazy" />
         : <div className="w-full h-full flex items-center justify-center">
-            <svg className="w-6 h-6 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-6 h-6 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
           </div>
       }
-      <span className="absolute bottom-1 left-1 text-[9px] font-bold bg-white/90 px-1.5 py-0.5 rounded-full text-gray-700 leading-none">
+      <span className="absolute bottom-1 left-1 text-xs font-bold bg-white/90 px-1.5 py-0.5 rounded-full text-gray-700 leading-none">
         {item.size}
       </span>
       {confirm ? (
         <div className="absolute inset-0 bg-red-500/90 flex flex-col items-center justify-center gap-1 rounded-xl">
-          <p className="text-white text-[9px] font-bold">Supprimer ?</p>
+          <p className="text-white text-xs font-bold">Supprimer ?</p>
           <div className="flex gap-1">
-            <button onClick={() => onDelete()} className="bg-white text-red-500 text-[9px] font-bold px-1.5 py-0.5 rounded-full">Oui</button>
-            <button onClick={() => setConfirm(false)} className="bg-red-400 text-white text-[9px] px-1.5 py-0.5 rounded-full">Non</button>
+            <button onClick={() => onDelete()} className="bg-white text-red-700 text-xs font-bold px-1.5 py-0.5 rounded-full">Oui</button>
+            <button onClick={() => setConfirm(false)} className="bg-red-400 text-white text-xs px-1.5 py-0.5 rounded-full">Non</button>
           </div>
         </div>
       ) : (
@@ -121,7 +121,7 @@ function AddArticleModal({ commandeId, onClose, onAdded }) {
       >
         {isDragging && (
           <div className="absolute inset-0 z-30 bg-teal-500/10 border-2 border-teal-400 border-dashed rounded-t-3xl sm:rounded-2xl flex flex-col items-center justify-center pointer-events-none">
-            <svg className="w-10 h-10 text-teal-500 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-10 h-10 text-teal-700 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
             <span className="text-teal-700 font-bold">Déposer la photo</span>
@@ -149,14 +149,14 @@ function AddArticleModal({ commandeId, onClose, onAdded }) {
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                   </svg>
                   <span className="text-sm font-medium">Photo (optionnelle)</span>
-                  <span className="text-xs text-gray-300 mt-0.5">Glisser ou cliquer</span>
+                  <span className="text-xs text-gray-500 mt-0.5">Glisser ou cliquer</span>
                 </div>
             }
             <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={e => applyFile(e.target.files[0])} />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">Taille</label>
+            <label className="block text-xs font-semibold text-gray-500 mb-2">Taille</label>
             <div className="flex gap-2 flex-wrap">
               {SIZES.map(s => (
                 <button key={s} type="button" onClick={() => setSize(s)}
@@ -170,7 +170,7 @@ function AddArticleModal({ commandeId, onClose, onAdded }) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
+            <label className="block text-xs font-semibold text-gray-500 mb-2">
               Lien Shein <span className="font-normal normal-case text-gray-400">(optionnel)</span>
             </label>
             <input
@@ -260,12 +260,12 @@ function ReceiveArticleModal({ item, stockItems, onClose, onConfirm }) {
                 }`}
               />
               {emplacement && emplacement === suggestion && !conflict && (
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-semibold text-teal-500 bg-teal-50 px-1.5 py-0.5 rounded-full pointer-events-none">
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded-full pointer-events-none">
                   💡 auto
                 </span>
               )}
             </div>
-            {conflict && <p className="text-xs text-red-500 mt-1">⚠ Emplacement déjà occupé</p>}
+            {conflict && <p className="text-xs text-red-700 mt-1">⚠ Emplacement déjà occupé</p>}
             {error && <p role="alert" className="text-xs text-red-600 mt-1">{error}</p>}
           </div>
           <div className="flex gap-3 pb-2">
@@ -305,10 +305,10 @@ export default function CommandeDetailView({ commande, items, stockItems, onBack
           Retour
         </button>
         <div className="flex-1 min-w-0">
-          <p className="text-[10px] text-gray-400">{new Date(commande.created_at).toLocaleDateString('fr-FR')}</p>
+          <p className="text-xs text-gray-400">{new Date(commande.created_at).toLocaleDateString('fr-FR')}</p>
           <p className="text-sm font-bold text-gray-900 font-mono truncate">{commande.tracking_number}</p>
         </div>
-        <span className="text-[10px] font-semibold text-purple-600 bg-purple-50 px-2 py-1 rounded-full flex-shrink-0">
+        <span className="text-xs font-semibold text-purple-600 bg-purple-50 px-2 py-1 rounded-full flex-shrink-0">
           En attente
         </span>
       </div>
@@ -330,7 +330,7 @@ export default function CommandeDetailView({ commande, items, stockItems, onBack
           <svg className="w-5 h-5 mb-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
-          <span className="text-[10px] font-medium">Ajouter</span>
+          <span className="text-xs font-medium">Ajouter</span>
         </button>
       </div>
 

@@ -24,7 +24,7 @@ export function PromptList({rows,onEdit,onNew,onCopy}){
     {[['content','Avant'],['content_back','Arrière']].map(([key,label])=><div key={key} className="min-w-0 space-y-1.5"><div className="flex items-center justify-between gap-2"><p className="text-sm font-medium truncate">{label==='Avant'?r.title:''}<span className="text-xs text-gray-500 font-normal">{label==='Avant'?' · avant':'Arrière'}</span></p><div className="flex gap-1.5">{label==='Avant'&&<button className={button} onClick={()=>onEdit(r)}>Modifier</button>}<button className={button} disabled={!r[key]?.trim()} onClick={()=>onCopy(r,key)}>Copier</button></div></div><PromptText text={r[key]}/></div>)}
    </article>):<p className="text-sm text-gray-500">Aucun fond n’a encore de prompt{search?' pour cette recherche':''}.</p>}
   </div>
-  {groups.map(group=><div key={group} className="space-y-3"><h3 className="font-semibold text-violet-800">{group}</h3>
+  {groups.map(group=><div key={group} className="space-y-3"><h3 className="font-semibold text-teal-800">{group}</h3>
    {prompts.filter(r=>(r.category?.trim()||'Autres prompts')===group).sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite)||a.title.localeCompare(b.title,'fr')).map(r=><article key={r.id} className="rounded-xl border bg-white p-3 space-y-1.5">
     <div className="flex items-center justify-between gap-2"><p className="text-sm font-medium truncate">{r.favorite?'★ ':''}{r.title}</p><div className="flex gap-1.5"><button className={button} onClick={()=>onEdit(r)}>Modifier</button><button className={button} onClick={()=>onCopy(r,'content')}>Copier</button></div></div><PromptText text={r.content}/>
    </article>)}</div>)}
@@ -64,19 +64,19 @@ export function AiSpending({request}){
     <table className="w-full text-left text-sm"><thead><tr>{['Annonce','Modèle','Appels','Entrée','Sortie','Coût estimé'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>
     {data.listings.map(r=><tr key={r.id} className="border-t"><td className="p-2">{r.title||r.sku||r.id}<small className="block">{[r.sku,r.account].filter(Boolean).join(' · ')}</small></td><td>{r.models.join(', ')}</td><td>{r.calls}</td><td>{tokens(r.input)}</td><td>{tokens(r.output)}</td><td>{r.unpriced?'Tarif à renseigner':usd(r.cost)}</td></tr>)}</tbody></table>
     {data.pages>1&&<div className="flex gap-2"><button className={button} disabled={!data.page} onClick={()=>setPage(data.page-1)}>Précédent</button><span>{data.page+1} / {data.pages}</span><button className={button} disabled={data.page+1>=data.pages} onClick={()=>setPage(data.page+1)}>Suivant</button></div>}</div>}
-   {data.total.generations?<div className="rounded-2xl border bg-white p-4"><p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Par jour</p>
+   {data.total.generations?<div className="rounded-2xl border bg-white p-4"><p className="text-xs font-semibold text-slate-500 mb-3">Par jour</p>
     <div className="flex h-32 items-end gap-[2px]" role="img" aria-label="Coût par jour">{data.series.map(d=><div key={d.key} className="flex-1 rounded-t bg-teal-600/80 hover:bg-teal-700" style={{height:`${Math.max(d.cost?4:0,d.cost/max*100)}%`}} title={`${new Date(d.key+'T12:00:00Z').toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'})} · ${d.generations} rédaction(s) · ${usd(d.cost)}`}/>)}</div>
-    <div className="mt-1 flex justify-between text-[10px] text-slate-400"><span>{new Date(data.series[0].key+'T12:00:00Z').toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'})}</span><span>aujourd’hui</span></div></div>
+    <div className="mt-1 flex justify-between text-xs text-slate-400"><span>{new Date(data.series[0].key+'T12:00:00Z').toLocaleDateString('fr-FR',{day:'2-digit',month:'2-digit'})}</span><span>aujourd’hui</span></div></div>
    :<p className="rounded-2xl border border-dashed bg-white p-10 text-center text-sm text-gray-500">Aucune dépense de rédaction sur cette période.</p>}
    <div className="grid lg:grid-cols-2 gap-4">
-    <div className="rounded-2xl border bg-white p-4 space-y-3"><p className="text-xs font-semibold uppercase tracking-widest text-slate-500">Tarifs par modèle · $ par million de jetons</p>
+    <div className="rounded-2xl border bg-white p-4 space-y-3"><p className="text-xs font-semibold text-slate-500">Tarifs par modèle · $ par million de jetons</p>
      {models.map(model=>{const p=data.prices.find(x=>x.model===model),e=edits[model],used=data.models.find(m=>m.key===model)
       return <div key={model} className="flex flex-wrap items-end gap-2 border-t pt-3 first:border-0 first:pt-0"><div className="min-w-40 flex-1"><p className="text-sm font-medium">{model}</p><p className="text-xs text-slate-500">{used?`${used.generations} rédaction(s) · ${usd(used.cost)}`:'Pas utilisé sur la période'}{!p&&' · tarif à renseigner'}</p></div>
-       {[['input','Entrée','input_per_million'],['output','Sortie','output_per_million']].map(([k,l,f])=><label key={k} className="text-[11px] text-slate-500">{l}<input inputMode="decimal" className="mt-0.5 block w-20 rounded-lg border px-2 py-1.5 text-sm" value={e?.[k]??p?.[f]??''} onChange={ev=>setEdits(x=>({...x,[model]:{input:p?.input_per_million??'',output:p?.output_per_million??'',...x[model],[k]:ev.target.value}}))}/></label>)}
+       {[['input','Entrée','input_per_million'],['output','Sortie','output_per_million']].map(([k,l,f])=><label key={k} className="text-xs text-slate-500">{l}<input inputMode="decimal" className="mt-0.5 block w-20 rounded-lg border px-2 py-1.5 text-sm" value={e?.[k]??p?.[f]??''} onChange={ev=>setEdits(x=>({...x,[model]:{input:p?.input_per_million??'',output:p?.output_per_million??'',...x[model],[k]:ev.target.value}}))}/></label>)}
        {e&&<button className={button} disabled={saving===model} onClick={()=>savePrice(model)}>{saving===model?'…':'Enregistrer'}</button>}</div>})}
-     <p className="text-[11px] text-slate-500">Montants estimés avec ces tarifs : compare-les au relevé de ton fournisseur. Si un tarif change, corrige-le ici.</p>
+     <p className="text-xs text-slate-500">Montants estimés avec ces tarifs : compare-les au relevé de ton fournisseur. Si un tarif change, corrige-le ici.</p>
     </div>
-    <div className="rounded-2xl border bg-white p-4"><p className="text-xs font-semibold uppercase tracking-widest text-slate-500 mb-3">Par compte</p>
+    <div className="rounded-2xl border bg-white p-4"><p className="text-xs font-semibold text-slate-500 mb-3">Par compte</p>
      {data.accounts.length?<ul className="divide-y text-sm">{data.accounts.map(a=><li key={a.key} className="flex justify-between gap-3 py-2"><span className="truncate">{a.label}</span><span className="text-slate-500 shrink-0">{a.generations} · {usd(a.cost)}</span></li>)}</ul>:<p className="text-sm text-slate-500">Rien sur la période.</p>}
     </div>
    </div>

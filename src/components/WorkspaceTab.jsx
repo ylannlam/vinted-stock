@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase'
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL']
 const STATUTS = ['en_cours', 'image_faite', 'importe_dotb']
 const STATUT_LABELS = { en_cours: 'En cours', image_faite: 'Images faites', importe_dotb: 'Posté sur Vinted' }
-const STATUT_DOT = { en_cours: 'bg-gray-400', image_faite: 'bg-blue-400', importe_dotb: 'bg-green-500' }
+const STATUT_DOT = { en_cours: 'bg-gray-400', image_faite: 'bg-teal-400', importe_dotb: 'bg-green-500' }
 
 function startOfWeek() {
   const d = new Date(); const day = d.getDay()
@@ -25,13 +25,13 @@ function ArticleCard({ item, fond, onEdit, onDelete, onOpenImages }) {
           <img src={firstImage} alt="" className="w-full h-40 object-cover" />
         ) : (
           <div className="w-full h-40 bg-gray-100 flex items-center justify-center">
-            <svg className="w-10 h-10 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-10 h-10 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
           </div>
         )}
         <button onClick={() => onOpenImages(item)}
-          className="absolute top-2 right-2 bg-black/60 hover:bg-black/80 text-white text-[10px] font-medium px-2 py-0.5 rounded-full transition-colors">
+          className="absolute top-2 right-2 bg-black/60 hover:bg-black/80 text-white text-xs font-medium px-2 py-0.5 rounded-full transition-colors">
           {imageCount > 0 ? `${imageCount} 🖼` : '+ images'}
         </button>
       </div>
@@ -41,7 +41,7 @@ function ArticleCard({ item, fond, onEdit, onDelete, onOpenImages }) {
         {fond && (
           <div className="flex items-center gap-1.5">
             <img src={fond.image_url} alt={fond.nom} className="w-5 h-5 rounded object-cover shrink-0" />
-            <span className="text-[10px] text-gray-500 truncate">{fond.nom}</span>
+            <span className="text-xs text-gray-500 truncate">{fond.nom}</span>
           </div>
         )}
         <a href={item.lien_shein} target="_blank" rel="noopener noreferrer"
@@ -50,12 +50,12 @@ function ArticleCard({ item, fond, onEdit, onDelete, onOpenImages }) {
           {item.lien_shein ? item.lien_shein.replace(/^https?:\/\//, '').slice(0, 40) : '—'}
         </a>
         <div className="flex items-center gap-2">
-          {item.taille && <span className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded-full">{item.taille}</span>}
+          {item.taille && <span className="text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded-full">{item.taille}</span>}
           {item.prix_shein != null && <span className="text-xs font-medium text-gray-700">{parseFloat(item.prix_shein).toFixed(2)} €</span>}
         </div>
         <div className="flex items-center gap-1.5">
           <span className={`w-2 h-2 rounded-full shrink-0 ${STATUT_DOT[item.statut] ?? 'bg-gray-400'}`} />
-          <span className="text-[10px] text-gray-600">{STATUT_LABELS[item.statut] ?? item.statut}</span>
+          <span className="text-xs text-gray-600">{STATUT_LABELS[item.statut] ?? item.statut}</span>
         </div>
       </div>
 
@@ -153,7 +153,7 @@ function ArticleModal({ item, defaultCompteId, fondsFiltrés, assignedAccounts, 
 
           {/* Lien Shein */}
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">Lien Shein <span className="text-red-400">*</span></label>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">Lien Shein <span className="text-red-700">*</span></label>
             <input type="url" value={lienShein} onChange={e => setLienShein(e.target.value)} required
               placeholder="https://..."
               className="w-full border border-gray-300 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition" />
@@ -310,7 +310,7 @@ function FondsModal({ fondsFiltrés, fondComptes, vintedAccounts, onClose }) {
                     </div>
                     <div className="p-2.5">
                       <div className="text-xs font-semibold text-gray-800">{fond.nom}</div>
-                      {pseudos.length > 0 && <div className="text-[10px] text-gray-500 mt-0.5">{pseudos.join(' · ')}</div>}
+                      {pseudos.length > 0 && <div className="text-xs text-gray-500 mt-0.5">{pseudos.join(' · ')}</div>}
                     </div>
                   </div>
                 )
@@ -602,25 +602,25 @@ export default function WorkspaceTab({ profile }) {
                         {item.photo_url
                           ? <img src={item.photo_url} alt="" className="w-full h-full object-cover" loading="lazy" />
                           : <div className="w-full h-full flex items-center justify-center">
-                              <svg className="w-8 h-8 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <svg className="w-8 h-8 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                               </svg>
                             </div>
                         }
-                        <span className="absolute top-1.5 right-1.5 text-[9px] font-bold bg-white/90 px-1.5 py-0.5 rounded-full text-gray-700 leading-none shadow-sm">
+                        <span className="absolute top-1.5 right-1.5 text-xs font-bold bg-white/90 px-1.5 py-0.5 rounded-full text-gray-700 leading-none shadow-sm">
                           {item.size}
                         </span>
                       </div>
                       <div className="px-2 py-1.5">
                         {item.shein_url
                           ? <a href={item.shein_url} target="_blank" rel="noopener noreferrer"
-                              className="flex items-center gap-1 text-[10px] text-pink-400 hover:text-pink-600 transition-colors">
+                              className="flex items-center gap-1 text-xs text-teal-700 hover:text-teal-600 transition-colors">
                               <svg className="w-2.5 h-2.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                               </svg>
                               <span className="truncate">Shein</span>
                             </a>
-                          : <span className="text-[10px] text-gray-300">—</span>
+                          : <span className="text-xs text-gray-500">—</span>
                         }
                       </div>
                     </div>
@@ -648,7 +648,7 @@ export default function WorkspaceTab({ profile }) {
                   const badge = task.statut === 'assignee'
                     ? { cls: 'bg-orange-100 text-orange-600', label: 'Assignée' }
                     : task.statut === 'en_cours'
-                    ? { cls: 'bg-blue-100 text-blue-600', label: 'En cours' }
+                    ? { cls: 'bg-teal-100 text-teal-600', label: 'En cours' }
                     : { cls: 'bg-green-100 text-green-700', label: 'Terminée' }
                   return (
                     <div key={task.id} className="flex items-center gap-2 py-0.5">
@@ -660,7 +660,7 @@ export default function WorkspaceTab({ profile }) {
                       <span className={`text-xs font-medium px-1.5 py-0.5 rounded-full shrink-0 ${badge.cls}`}>{badge.label}</span>
                       {task.statut === 'assignee' && (
                         <button onClick={() => handleTaskAction(task, 'en_cours')}
-                          className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-500 text-white hover:bg-blue-600 shrink-0">Prendre en charge</button>
+                          className="text-xs font-semibold px-2 py-0.5 rounded-full bg-teal-500 text-white hover:bg-teal-600 shrink-0">Prendre en charge</button>
                       )}
                       {task.statut === 'en_cours' && (
                         <button onClick={() => handleTaskAction(task, 'termine')}
@@ -712,7 +712,7 @@ export default function WorkspaceTab({ profile }) {
             ) : tabItems.length === 0 ? (
               <div className="text-center py-16">
                 <div className="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <svg className="w-8 h-8 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-8 h-8 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                   </svg>
                 </div>

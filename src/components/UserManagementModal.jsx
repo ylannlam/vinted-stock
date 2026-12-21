@@ -88,11 +88,11 @@ export default function UserManagementModal({ user, onClose, onSaved }) {
 
           <div className="bg-gray-50 rounded-xl border border-gray-200 p-4 space-y-3">
             <div>
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Pseudo</p>
+              <p className="text-xs font-semibold text-gray-400 mb-1">Pseudo</p>
               <p className="text-sm font-semibold text-gray-800">{pseudo}</p>
             </div>
             <div>
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">Mot de passe</p>
+              <p className="text-xs font-semibold text-gray-400 mb-1">Mot de passe</p>
               <p className="text-lg font-mono font-bold text-gray-900 tracking-widest">{createdCredentials.password}</p>
             </div>
           </div>

@@ -62,7 +62,7 @@ export default function FilterBar({ sizes, onSizesChange, searchQuery, onSearchC
 
       {/* Tailles */}
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide w-12 flex-shrink-0">Taille</span>
+        <span className="text-xs font-semibold text-gray-400 w-12 flex-shrink-0">Taille</span>
         {SIZES.map(s => (
           <button
             key={s}
@@ -80,7 +80,7 @@ export default function FilterBar({ sizes, onSizesChange, searchQuery, onSearchC
 
       {/* Filtre Shein */}
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide w-12 flex-shrink-0">Shein</span>
+        <span className="text-xs font-semibold text-gray-400 w-12 flex-shrink-0">Shein</span>
         <button
           onClick={() => toggleShein('with')}
           className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${

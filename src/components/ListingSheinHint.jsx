@@ -26,24 +26,24 @@ export default function ListingSheinHint({request,sku,size,price,description='',
     const timer=setTimeout(()=>{polls.current++;look(false)},8000)
     return()=>clearTimeout(timer)
   },[state])
-  if(!state||state.key!==key)return busy?<p className="mt-2 text-xs text-[#79756f]">Recherche de la fiche Shein…</p>:null
+  if(!state||state.key!==key)return busy?<p className="mt-2 text-xs text-[#54625b]">Recherche de la fiche Shein…</p>:null
   const box='mt-2 rounded-xl border px-3 py-2 text-xs leading-relaxed '
   if(state.status==='found') {
     const sale=state.sale_price,differs=sale!=null&&Number(String(price||'').replace(',','.'))!==Number(sale)
-    return <div className={box+'border-[#c9dccf] bg-[#f6faf7] text-[#2f4a3a]'}>
+    return <div className={box+'border-[#d5ddd9] bg-[#f6f9f7] text-[#14211c]'}>
       <p><strong>Fiche Shein trouvée</strong> · {size&&state.product.size_price!=null?`${Number(state.product.size_price).toLocaleString('fr-FR')} € en taille ${size}`:state.product.price!=null?`${Number(state.product.price).toLocaleString('fr-FR')} € avant sélection de taille`:'prix à relever'}{sale!=null&&<> · conseillé <strong>{sale} €</strong></>}
         {sale!=null&&differs&&<button type="button" className="ml-2 underline" onClick={()=>onPrice(String(sale))}>{price?'Mettre':'Utiliser'} {sale} €</button>}</p>
       {state.measures.length?<p className="mt-1">Mesures taille {size} : {state.measures.map(m=>`${m.name} ${m.value}`).join(' · ')}
         {!description.trim()?' (ajoutées à la description lors de la rédaction)':/^mesures\b/im.test(description)?' (dans la description)':onDescription&&<button type="button" className="ml-2 underline" onClick={()=>onDescription(withMeasures(description,{measures:state.measures,size}))}>Ajouter à la description</button>}</p>
-        :<p className="mt-1 text-[#79756f]">{size?`Pas de mesure Shein trouvée pour la taille « ${size} ».${state.product.sizes?.length?` Tailles Shein : ${state.product.sizes.map(s=>s.size).join(', ')}.`:''}`:'Indique la taille pour reprendre ses mesures.'}</p>}
-      {state.details>0&&<p className="mt-1 text-[#79756f]">{state.details} caractéristiques (matière, coupe…) seront utilisées pour rédiger le texte.</p>}
+        :<p className="mt-1 text-[#54625b]">{size?`Pas de mesure Shein trouvée pour la taille « ${size} ».${state.product.sizes?.length?` Tailles Shein : ${state.product.sizes.map(s=>s.size).join(', ')}.`:''}`:'Indique la taille pour reprendre ses mesures.'}</p>}
+      {state.details>0&&<p className="mt-1 text-[#54625b]">{state.details} caractéristiques (matière, coupe…) seront utilisées pour rédiger le texte.</p>}
     </div>
   }
   if(state.status==='pending')return <div className={box+'border-amber-200 bg-amber-50 text-amber-900'}>
     <p><strong>Recherche sur Shein…</strong> {state.collector_online?'Le PC lit la fiche : mesures et prix arrivent dans un instant.':'Allume le PC avec l’extension Shein : la recherche démarrera dès qu’il sera connecté.'}</p>
     {polls.current>=30&&<button type="button" className="mt-1 underline" onClick={()=>{polls.current=0;look(false)}}>Vérifier à nouveau</button>}
   </div>
-  return <div className={box+'border-[#e8e4dd] bg-white text-[#79756f]'}>
+  return <div className={box+'border-[#d5ddd9] bg-white text-[#54625b]'}>
     <p>{state.status==='failed'?`Fiche Shein introuvable pour ce SKU${state.message?` (${state.message})`:''}.`:state.message||'Pas encore de fiche Shein pour ce SKU.'}
       {state.status!=='unavailable'&&<button type="button" className="ml-2 underline" disabled={busy} onClick={()=>look(true)}>Chercher sur Shein</button>}</p>
   </div>

@@ -98,10 +98,10 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
       className={`bg-white rounded-xl overflow-hidden shadow-sm border transition-all relative ${
         isLotSelected ? 'border-teal-400 ring-2 ring-teal-200 shadow-md' :
         dragType === 'image' ? 'border-teal-400 scale-[1.02] shadow-md' :
-        dragType === 'pdf'   ? 'border-blue-400 scale-[1.02] shadow-md' :
+        dragType === 'pdf'   ? 'border-teal-400 scale-[1.02] shadow-md' :
         isOrdered   ? 'border-purple-200' :
         isPending   ? 'border-orange-200' :
-        isSent      ? 'border-blue-100'   :
+        isSent      ? 'border-teal-100'   :
                       'border-gray-100'
       }`}
     >
@@ -112,11 +112,11 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
           supplierPhoto={supplierPhoto} faded={!isStock&&!isOrdered} onEdit={onEdit}/>
 
         {/* Badge statut — haut droite */}
-        <span className={`absolute top-1.5 right-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full shadow-sm pointer-events-none leading-tight ${
+        <span className={`absolute top-1.5 right-1.5 text-xs font-semibold px-1.5 py-0.5 rounded-full shadow-sm pointer-events-none leading-tight ${
           isOrdered ? 'bg-purple-500 text-white' :
           isStock   ? 'bg-white text-gray-700'   :
           isPending ? 'bg-orange-500 text-white' :
-                      'bg-blue-500 text-white'
+                      'bg-teal-500 text-white'
         }`}>
           {isOrdered ? 'À recevoir' : isStock ? 'Stock' : isPending ? 'Vendre' : 'Envoyé'}
         </span>
@@ -126,13 +126,13 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
           <div className="absolute top-1.5 left-1.5 flex gap-1">
             <button
               onClick={() => { setConfirmDelete(false); onDelete(item.id) }}
-              className="bg-red-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-semibold shadow-sm"
+              className="bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full font-semibold shadow-sm"
             >
               Corbeille
             </button>
             <button
               onClick={() => setConfirmDelete(false)}
-              className="bg-white text-gray-600 text-[10px] px-1.5 py-0.5 rounded-full shadow-sm"
+              className="bg-white text-gray-600 text-xs px-1.5 py-0.5 rounded-full shadow-sm"
             >
               ✕
             </button>
@@ -140,10 +140,10 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
         ) : (
           <button
             onClick={() => setConfirmDelete(true)}
-            className="absolute top-1.5 left-1.5 w-6 h-6 bg-white/80 backdrop-blur-sm rounded-full flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-white transition-colors shadow-sm"
+            className="absolute top-1.5 left-1.5 w-9 h-9 bg-white/80 backdrop-blur-sm rounded-full flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-white transition-colors shadow-sm"
             aria-label="Mettre à la corbeille"
           >
-            <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                 d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
             </svg>
@@ -163,7 +163,7 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
         {isStock && onToggleLot && (
           <button
             onClick={e => { e.stopPropagation(); onToggleLot(item.id) }}
-            className={`absolute bottom-1.5 left-1.5 w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all shadow-sm ${
+            className={`absolute bottom-1.5 left-1.5 w-9 h-9 rounded-full border-2 flex items-center justify-center transition-all shadow-sm ${
               isLotSelected
                 ? 'bg-teal-500 border-teal-500'
                 : 'bg-white/80 backdrop-blur-sm border-gray-300 hover:border-teal-400'
@@ -171,7 +171,7 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
             aria-label="Sélectionner pour lot"
           >
             {isLotSelected && (
-              <svg className="w-3 h-3 text-white pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className="w-4 h-4 text-white pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
               </svg>
             )}
@@ -181,10 +181,10 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
         {/* Bouton édition — bas droite */}
         <button
           onClick={() => onEdit(item)}
-          className="absolute bottom-1.5 right-1.5 w-6 h-6 bg-white/80 backdrop-blur-sm rounded-full flex items-center justify-center text-gray-400 hover:text-teal-500 hover:bg-white transition-colors shadow-sm"
+          className="absolute bottom-1.5 right-1.5 w-9 h-9 bg-white/80 backdrop-blur-sm rounded-full flex items-center justify-center text-gray-400 hover:text-teal-500 hover:bg-white transition-colors shadow-sm"
           aria-label="Modifier"
         >
-          <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
               d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2 2 0 012.828 2.828L11.828 15.828A2 2 0 0110.414 16.5H8v-2.414a2 2 0 01.586-1.414z" />
           </svg>
@@ -208,21 +208,21 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
                 onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setEditingEmplacement(false) }}
                 placeholder="ex: A1-1"
                 maxLength={20}
-                className="text-[10px] text-gray-700 font-medium bg-white border border-teal-400 rounded px-1 py-0.5 focus:outline-none w-full"
+                className="text-xs text-gray-700 font-medium bg-white border border-teal-400 rounded px-1 py-0.5 focus:outline-none w-full"
               />
             ) : item.emplacement ? (
               <button
                 onClick={() => isStock && setEditingEmplacement(true)}
-                className={`flex items-center gap-0.5 max-w-full ${isStock ? 'cursor-pointer' : 'cursor-default'}`}
+                className={`flex items-center gap-0.5 min-h-10 max-w-full ${isStock ? 'cursor-pointer' : 'cursor-default'}`}
               >
-                <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded-full leading-tight truncate max-w-full">
-                  📍 {item.emplacement}
+                <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded-full leading-tight truncate max-w-full">
+                  {item.emplacement}
                 </span>
               </button>
             ) : (
               <button
                 onClick={() => setEditingEmplacement(true)}
-                className="text-[10px] text-gray-300 hover:text-teal-400 transition-colors leading-tight"
+                className="text-xs text-gray-600 underline leading-tight"
               >
                 Pas d'emplacement
               </button>
@@ -234,7 +234,7 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
         <div className="flex items-center justify-between gap-1">
           {/* Taille + lien Shein */}
           <div className="flex items-center gap-1 min-w-0">
-            <span className="text-[10px] font-bold text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded-full leading-tight flex-shrink-0">
+            <span className="text-xs font-bold text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded-full leading-tight flex-shrink-0">
               {item.size}
             </span>
             {item.shein_url && (
@@ -243,10 +243,10 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={e => e.stopPropagation()}
-                className="w-5 h-5 flex items-center justify-center rounded-full bg-pink-50 text-pink-400 hover:bg-pink-100 transition-colors flex-shrink-0"
+                className="w-9 h-9 flex items-center justify-center rounded-full bg-teal-50 text-teal-700 hover:bg-teal-100 transition-colors flex-shrink-0"
                 aria-label="Voir sur Shein"
               >
-                <svg className="w-2.5 h-2.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                     d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                 </svg>
@@ -258,10 +258,10 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
           {isOrdered && (
             <button
               onClick={() => setConfirmReceived(true)}
-              className="w-6 h-6 flex items-center justify-center rounded-full bg-purple-500 text-white hover:bg-purple-600 active:bg-purple-700 transition-colors flex-shrink-0"
+              className="w-9 h-9 flex items-center justify-center rounded-full bg-purple-500 text-white hover:bg-purple-600 active:bg-purple-700 transition-colors flex-shrink-0"
               aria-label="Marquer reçu"
             >
-              <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
               </svg>
             </button>
@@ -270,10 +270,10 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
           {isStock && (
             <button
               onClick={() => onMarkSold(item)}
-              className="w-6 h-6 flex items-center justify-center rounded-full bg-green-500 text-white hover:bg-green-600 active:bg-green-700 transition-colors flex-shrink-0"
+              className="w-9 h-9 flex items-center justify-center rounded-full bg-green-500 text-white hover:bg-green-600 active:bg-green-700 transition-colors flex-shrink-0"
               aria-label="Marquer vendu"
             >
-              <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
               </svg>
             </button>
@@ -283,19 +283,19 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
             <>
               <button
                 onClick={() => setConfirmSent(true)}
-                className="w-6 h-6 flex items-center justify-center rounded-full bg-blue-500 text-white hover:bg-blue-600 active:bg-blue-700 transition-colors flex-shrink-0"
+                className="w-9 h-9 flex items-center justify-center rounded-full bg-teal-500 text-white hover:bg-teal-600 active:bg-teal-700 transition-colors flex-shrink-0"
                 aria-label="Marquer envoyé"
               >
-                <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 10l7-7m0 0l7 7m-7-7v18" />
                 </svg>
               </button>
               <button
                 onClick={() => setConfirmEnStock(true)}
-                className="w-6 h-6 flex items-center justify-center rounded-full bg-gray-200 text-gray-500 hover:bg-teal-100 hover:text-teal-600 transition-colors flex-shrink-0"
+                className="w-9 h-9 flex items-center justify-center rounded-full bg-gray-200 text-gray-500 hover:bg-teal-100 hover:text-teal-600 transition-colors flex-shrink-0"
                 aria-label="Remettre en stock"
               >
-                <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                 </svg>
               </button>
@@ -306,19 +306,19 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
             <>
               <button
                 onClick={() => onMarkUnsent(item)}
-                className="w-6 h-6 flex items-center justify-center rounded-full bg-gray-200 text-gray-500 hover:bg-orange-100 hover:text-orange-500 transition-colors flex-shrink-0"
+                className="w-9 h-9 flex items-center justify-center rounded-full bg-gray-200 text-gray-500 hover:bg-orange-100 hover:text-orange-500 transition-colors flex-shrink-0"
                 aria-label="Remettre en À envoyer"
               >
-                <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
                 </svg>
               </button>
               <button
                 onClick={() => setConfirmRemettreEnVente(true)}
-                className="w-6 h-6 flex items-center justify-center rounded-full bg-gray-200 text-gray-500 hover:bg-teal-100 hover:text-teal-600 transition-colors flex-shrink-0"
+                className="w-9 h-9 flex items-center justify-center rounded-full bg-gray-200 text-gray-500 hover:bg-teal-100 hover:text-teal-600 transition-colors flex-shrink-0"
                 aria-label="Remettre en stock"
               >
-                <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
                 </svg>
               </button>
@@ -331,16 +331,16 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
                 <button
                   onClick={handlePrint}
                   disabled={printing}
-                  className="flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 px-1.5 py-0.5 rounded-full transition-colors flex-shrink-0 disabled:opacity-50"
+                  className="flex items-center gap-0.5 text-xs font-semibold text-teal-600 bg-teal-50 hover:bg-teal-100 px-1.5 py-0.5 rounded-full transition-colors flex-shrink-0 disabled:opacity-50"
                   aria-label="Imprimer le bordereau"
                 >
                   {printing ? (
-                    <svg className="w-2.5 h-2.5 animate-spin pointer-events-none" viewBox="0 0 24 24" fill="none">
+                    <svg className="w-4 h-4 animate-spin pointer-events-none" viewBox="0 0 24 24" fill="none">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
                     </svg>
                   ) : (
-                    <svg className="w-2.5 h-2.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                         d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                     </svg>
@@ -350,10 +350,10 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
               )}
               <button
                 onClick={() => pdfInputRef.current?.click()}
-                className="w-6 h-6 flex items-center justify-center rounded-full bg-gray-100 text-gray-400 hover:bg-blue-100 hover:text-blue-500 transition-colors flex-shrink-0"
+                className="w-9 h-9 flex items-center justify-center rounded-full bg-gray-100 text-gray-400 hover:bg-teal-100 hover:text-teal-500 transition-colors flex-shrink-0"
                 aria-label="Ajouter un bordereau"
               >
-                <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className="w-4 h-4 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                     d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
                 </svg>
@@ -372,20 +372,20 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
 
       {/* Overlay confirmation envoi */}
       {confirmSent && (
-        <div className="absolute inset-0 z-10 bg-blue-600/95 flex flex-col items-center justify-center rounded-xl p-2 gap-2">
-          <p className="text-white text-[10px] font-bold text-center leading-tight">
+        <div className="absolute inset-0 z-10 bg-teal-600/95 flex flex-col items-center justify-center rounded-xl p-2 gap-2">
+          <p className="text-white text-xs font-bold text-center leading-tight">
             Alicia gros caca 💩{'\n'}t'as bien emballé l'article ?
           </p>
           <div className="flex gap-1.5">
             <button
               onClick={() => { setConfirmSent(false); onMarkSent(item) }}
-              className="bg-white text-blue-600 text-[10px] font-bold px-2.5 py-1 rounded-full"
+              className="bg-white text-teal-600 text-xs font-bold px-2.5 py-1 rounded-full"
             >
               Oui !
             </button>
             <button
               onClick={() => setConfirmSent(false)}
-              className="bg-blue-500 text-white text-[10px] font-semibold px-2.5 py-1 rounded-full border border-blue-400"
+              className="bg-teal-500 text-white text-xs font-semibold px-2.5 py-1 rounded-full border border-teal-400"
             >
               Non
             </button>
@@ -396,19 +396,19 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
       {/* Overlay remettre en stock depuis À envoyer */}
       {confirmEnStock && (
         <div className="absolute inset-0 z-10 bg-teal-600/95 flex flex-col items-center justify-center rounded-xl p-2 gap-2">
-          <p className="text-white text-[10px] font-bold text-center leading-tight">
+          <p className="text-white text-xs font-bold text-center leading-tight">
             Remettre en stock ?{'\n'}La vente sera annulée.
           </p>
           <div className="flex gap-1.5">
             <button
               onClick={() => { setConfirmEnStock(false); onRemettreEnStock(item) }}
-              className="bg-white text-teal-600 text-[10px] font-bold px-2.5 py-1 rounded-full"
+              className="bg-white text-teal-600 text-xs font-bold px-2.5 py-1 rounded-full"
             >
               Oui
             </button>
             <button
               onClick={() => setConfirmEnStock(false)}
-              className="bg-teal-500 text-white text-[10px] font-semibold px-2.5 py-1 rounded-full border border-teal-400"
+              className="bg-teal-500 text-white text-xs font-semibold px-2.5 py-1 rounded-full border border-teal-400"
             >
               Non
             </button>
@@ -419,19 +419,19 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
       {/* Overlay remettre en vente */}
       {confirmRemettreEnVente && (
         <div className="absolute inset-0 z-10 bg-teal-600/95 flex flex-col items-center justify-center rounded-xl p-2 gap-2">
-          <p className="text-white text-[10px] font-bold text-center leading-tight">
+          <p className="text-white text-xs font-bold text-center leading-tight">
             Colis refusé ?{'\n'}Remettre en stock avec un nouvel emplacement ?
           </p>
           <div className="flex gap-1.5">
             <button
               onClick={() => { setConfirmRemettreEnVente(false); onRemettreEnVente(item) }}
-              className="bg-white text-teal-600 text-[10px] font-bold px-2.5 py-1 rounded-full"
+              className="bg-white text-teal-600 text-xs font-bold px-2.5 py-1 rounded-full"
             >
               Oui
             </button>
             <button
               onClick={() => setConfirmRemettreEnVente(false)}
-              className="bg-teal-500 text-white text-[10px] font-semibold px-2.5 py-1 rounded-full border border-teal-400"
+              className="bg-teal-500 text-white text-xs font-semibold px-2.5 py-1 rounded-full border border-teal-400"
             >
               Non
             </button>
@@ -442,19 +442,19 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
       {/* Overlay confirmation reçu */}
       {confirmReceived && (
         <div className="absolute inset-0 z-10 bg-purple-600/95 flex flex-col items-center justify-center rounded-xl p-2 gap-2">
-          <p className="text-white text-[10px] font-bold text-center leading-tight">
+          <p className="text-white text-xs font-bold text-center leading-tight">
             L'article est bien arrivé ?
           </p>
           <div className="flex gap-1.5">
             <button
               onClick={() => { setConfirmReceived(false); onMarkReceived(item) }}
-              className="bg-white text-purple-600 text-[10px] font-bold px-2.5 py-1 rounded-full"
+              className="bg-white text-purple-600 text-xs font-bold px-2.5 py-1 rounded-full"
             >
               Oui !
             </button>
             <button
               onClick={() => setConfirmReceived(false)}
-              className="bg-purple-500 text-white text-[10px] font-semibold px-2.5 py-1 rounded-full border border-purple-400"
+              className="bg-purple-500 text-white text-xs font-semibold px-2.5 py-1 rounded-full border border-purple-400"
             >
               Non
             </button>
@@ -463,12 +463,12 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
       )}
 
       {dragType === 'pdf' && (
-        <div className="absolute inset-0 bg-blue-500/90 flex flex-col items-center justify-center rounded-xl pointer-events-none">
+        <div className="absolute inset-0 bg-teal-500/90 flex flex-col items-center justify-center rounded-xl pointer-events-none">
           <svg className="w-8 h-8 text-white mb-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
               d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
           </svg>
-          <span className="text-white text-[10px] font-bold">Déposer le bordereau</span>
+          <span className="text-white text-xs font-bold">Déposer le bordereau</span>
         </div>
       )}
       {dragType === 'image' && (
@@ -477,14 +477,14 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
               d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
           </svg>
-          <span className="text-white text-[10px] font-bold">Changer la photo</span>
+          <span className="text-white text-xs font-bold">Changer la photo</span>
         </div>
       )}
 
       {/* Overlay upload en cours */}
       {uploading && (
         <div className="absolute inset-0 bg-white/80 flex items-center justify-center rounded-xl pointer-events-none">
-          <svg className="w-6 h-6 animate-spin text-orange-500" viewBox="0 0 24 24" fill="none">
+          <svg className="w-9 h-9 animate-spin text-orange-700" viewBox="0 0 24 24" fill="none">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
           </svg>
@@ -492,7 +492,7 @@ export default function ItemCard({ item, supplierPhoto, isLotSelected, onToggleL
       )}
 
       {bordereauError && (
-        <div role="alert" className="absolute inset-x-1 bottom-1 z-20 flex items-start gap-1 rounded-lg bg-red-50 border border-red-200 px-2 py-1.5 text-[11px] text-red-700 shadow-sm">
+        <div role="alert" className="absolute inset-x-1 bottom-1 z-20 flex items-start gap-1 rounded-lg bg-red-50 border border-red-200 px-2 py-1.5 text-xs text-red-700 shadow-sm">
           <span className="flex-1">{bordereauError}</span>
           {canDropBordereau && !uploading && (
             <button type="button" onClick={() => pdfInputRef.current?.click()} className="font-semibold underline flex-shrink-0">Réessayer</button>

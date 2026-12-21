@@ -127,7 +127,7 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
       >
         {isDragging && (
           <div className="absolute inset-0 z-30 bg-teal-500/10 border-2 border-teal-400 border-dashed rounded-t-3xl sm:rounded-2xl flex flex-col items-center justify-center pointer-events-none">
-            <svg className="w-14 h-14 text-teal-500 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-14 h-14 text-teal-700 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
             <span className="text-teal-700 font-bold text-base">Déposer la photo ici</span>
@@ -163,7 +163,7 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
                 className="absolute inset-0 w-full h-full object-cover pointer-events-none"
               />
               {photo && (
-                <span className="absolute bottom-2 right-2 bg-teal-500 text-white text-[10px] font-semibold px-2 py-0.5 rounded-full pointer-events-none">
+                <span className="absolute bottom-2 right-2 bg-teal-500 text-white text-xs font-semibold px-2 py-0.5 rounded-full pointer-events-none">
                   Nouvelle photo
                 </span>
               )}
@@ -294,7 +294,7 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M20 12H4" />
                       </svg>
                     </button>
-                    <span className={`text-sm font-semibold w-4 text-center tabular-nums ${quantities[s] > 0 ? 'text-teal-700' : 'text-gray-300'}`}>
+                    <span className={`text-sm font-semibold w-4 text-center tabular-nums ${quantities[s] > 0 ? 'text-teal-700' : 'text-gray-500'}`}>
                       {quantities[s]}
                     </span>
                     <button

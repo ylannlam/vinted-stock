@@ -332,23 +332,35 @@ test('the central navigation exposes each permitted section directly',async()=>{
   const require=createRequire(import.meta.url),React=require('react'),{act}=React,{createRoot}=require('react-dom/client')
   const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/components/CategoryTabs.jsx',import.meta.url))],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external'})
   const mod=new Module(fileURLToPath(import.meta.url));mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,fileURLToPath(import.meta.url))
-  const {TAB_COMPTES_VINTED,TAB_BUDGET,TAB_PARCELS}=await import('../src/constants.js')
+  const {TAB_COMPTES_VINTED,TAB_BUDGET,TAB_PARCELS,TAB_A_ENVOYER_LOT}=await import('../src/constants.js')
   const CategoryTabs=mod.exports.default,root=createRoot(document.getElementById('app'))
   const changes=[]
   const render=(active,userRole='admin')=>act(async()=>root.render(React.createElement(CategoryTabs,{active,userRole,onChange:id=>changes.push(id)})))
   const buttons=()=>[...document.querySelectorAll('nav[aria-label="Navigation principale"] button')]
   try{
     await render(TAB_COMPTES_VINTED)
-    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Stock physique','Ventes','Préparation','Annonces','Publication','Comptes','Catalogue fournisseur','Budget'])
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Ventes','Colis et retours','Messages','Préparation','Annonces','Publication','Stock','Catalogue','Comptes','Budget','Historique'])
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Comptes')
     await act(async()=>buttons().find(b=>b.textContent==='Budget').click())
     assert.deepEqual(changes,[TAB_BUDGET])
     await render(TAB_BUDGET)
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Budget')
     await render(TAB_PARCELS,'stock')
-    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Stock physique','Ventes','Préparation','Catalogue fournisseur'])
-    assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Stock physique')
-    assert.equal(document.querySelector('nav[aria-label="Étapes du stock physique"] [aria-current="page"]').textContent,'Colis et retours')
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Ventes','Colis et retours','Préparation','Stock','Catalogue','Historique'])
+    assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Colis et retours')
+    // Sur téléphone, « Plus » ouvre le même menu, avec les mêmes droits.
+    const more=[...document.querySelectorAll('.menu-bottom button')]
+    assert.deepEqual(more.map(b=>b.textContent),['Accueil','Ventes','Publier','Stock','Plus'])
+    await act(async()=>more.at(-1).click())
+    const sheet=document.querySelector('[role=dialog]').textContent
+    assert.match(sheet,/Colis et retours/);assert.doesNotMatch(sheet,/Budget|Comptes|Messages/)
+    // Les étapes du stock restent à portée, avec la bonne étape marquée.
+    const steps=[]
+    await act(async()=>root.render(React.createElement(mod.exports.StockSteps,{active:TAB_A_ENVOYER_LOT,onChange:id=>steps.push(id),items:[{status:'en_stock'},{status:'en_stock'}],commandes:[]})))
+    const step=()=>[...document.querySelectorAll('nav[aria-label="Étapes du stock physique"] button')]
+    assert.deepEqual(step().map(b=>b.textContent.replace(/\d+$/,'')),['Disponibles','À recevoir','À envoyer','Lots','Envoyés'])
+    assert.match(step()[0].textContent,/2$/)
+    assert.match(step().find(b=>b.getAttribute('aria-current')==='page').textContent,/^Lots/)
     await render(TAB_PARCELS,'employe')
     assert.equal(buttons().length,0)
   }finally{await act(async()=>root.unmount())}

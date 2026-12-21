@@ -67,7 +67,7 @@ export default function DailyPurchaseCart({request,collectorRequest=defaultColle
       <div className="daily-cart-item-content">
         <div className="flex flex-wrap justify-between gap-3 items-start"><span className={'daily-cart-state '+(complete?'is-ready':'is-attention')}>{labels[group.state]}</span><strong className="daily-cart-quantity">× {group.quantity}</strong></div>
         <h4 className="font-semibold text-base mt-3 leading-snug">{group.title}</h4>
-        <p className="text-sm text-slate-600 mt-2"><strong>{group.size||'Taille à préciser'}</strong><span className="mx-2 text-slate-300">/</span>{group.color||'Couleur à préciser'}</p>
+        <p className="text-sm text-slate-600 mt-2"><strong>{group.size||'Taille à préciser'}</strong><span className="mx-2 text-slate-500">/</span>{group.color||'Couleur à préciser'}</p>
         {group.urgent&&<p className="text-xs font-semibold text-amber-800 mt-2">À traiter en priorité · échéance {new Date(group.deadline_at).toLocaleDateString('fr-FR')}</p>}
         {group.observed_at&&<p className="text-xs text-slate-400 mt-2">Prix et tailles vérifiés le {new Date(group.observed_at).toLocaleString('fr-FR')}</p>}
         {group.sku&&<p className="text-xs text-slate-400 mt-2 break-all">SKU {group.sku}</p>}

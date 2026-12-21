@@ -13,7 +13,7 @@ const urgency=v=>{const h=(Date.parse(v)-Date.now())/3600000;return !Number.isFi
 
 function Photo({src,label,className='h-40'}){
  const url=safeUrl(src)
- return <figure className={`relative ${className} rounded-xl overflow-hidden bg-stone-100`}>{url?<SmallPhoto src={url} alt="" loading="lazy" className="h-full w-full object-cover"/>:<span className="grid h-full place-items-center text-xs text-slate-400">Pas de photo</span>}{label&&<figcaption className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-semibold">{label}</figcaption>}</figure>
+ return <figure className={`relative ${className} rounded-xl overflow-hidden bg-stone-100`}>{url?<SmallPhoto src={url} alt="" loading="lazy" className="h-full w-full object-cover"/>:<span className="grid h-full place-items-center text-xs text-slate-400">Pas de photo</span>}{label&&<figcaption className="absolute left-1.5 top-1.5 rounded-full bg-white/90 px-2 py-0.5 text-xs font-semibold">{label}</figcaption>}</figure>
 }
 
 // Lecture du code-barres par la caméra (Chrome Android / ordinateur). Sur iPhone, la saisie reste possible.
@@ -117,12 +117,12 @@ export default function ReceptionDesk({request,onOpenSale}){
    <div className="flex flex-wrap items-start gap-4">
     <div className="grid grid-cols-2 gap-2 w-full sm:w-80 shrink-0"><Photo src={photoOf(skuOfLine(line))} label="Shein"/><Photo src={line.listing_photo_url||line.source?.thumbnail_url} label="Annonce"/></div>
     <div className="min-w-0 flex-1 space-y-2">
-     <p className="text-xs font-semibold uppercase tracking-widest text-teal-700">{!step&&candidates.length>1?`À servir en premier · ${candidates.length} ventes attendent cet article`:'Vente à servir'}</p>
+     <p className="text-xs font-semibold text-teal-700">{!step&&candidates.length>1?`À servir en premier · ${candidates.length} ventes attendent cet article`:'Vente à servir'}</p>
      <p className="text-3xl font-black">{v.size||'Taille ?'}{v.color&&<span className="text-xl font-semibold text-slate-600"> · {v.color}</span>}</p>
      <p className="text-sm font-medium">{line.source?.title}</p>
      <p className="text-sm text-slate-600">Compte <b>{line.account_login}</b> · vendu le {when(line.sale_date)}</p>
      <p className={`text-sm ${urgency(deadlineOf(line))}`}>À envoyer avant le {when(deadlineOf(line))}</p>
-     {lot.lot&&<p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900">Lot de {lot.size} articles · {completes?'c’est le dernier qui manquait':`il en manque encore ${lot.missing-1} après celui-ci`}</p>}
+     {lot.lot&&<p className="rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-900">Lot de {lot.size} articles · {completes?'c’est le dernier qui manquait':`il en manque encore ${lot.missing-1} après celui-ci`}</p>}
     </div>
    </div>
    {!step?<div className="flex flex-wrap gap-2">
@@ -130,7 +130,7 @@ export default function ReceptionDesk({request,onOpenSale}){
     <button className={buttonClass} disabled={busy} onClick={reset}>Ce n’est pas ça</button>
    </div>:<div className="space-y-3">
     {step.slot?<p className="rounded-xl bg-amber-50 p-4 text-lg font-bold text-amber-900">Range-le en <span className="rounded-lg bg-amber-200 px-2">{step.slot}</span> (bac d’attente). Il sera emballé quand le lot sera complet.</p>
-     :<>{step.gather.length>0&&<div className="rounded-xl bg-violet-50 p-3 text-sm text-violet-900"><p className="font-semibold">Lot complet : va chercher les autres articles</p><ul className="mt-1 list-disc pl-5">{step.gather.map((g,i)=><li key={i}>{g.title}{g.location?<b> · place {g.location}</b>:''}</li>)}</ul></div>}
+     :<>{step.gather.length>0&&<div className="rounded-xl bg-teal-50 p-3 text-sm text-teal-900"><p className="font-semibold">Lot complet : va chercher les autres articles</p><ul className="mt-1 list-disc pl-5">{step.gather.map((g,i)=><li key={i}>{g.title}{g.location?<b> · place {g.location}</b>:''}</li>)}</ul></div>}
       <div className="flex flex-wrap gap-2"><button className={`${primaryClass} !text-base !px-6 !py-3`} onClick={()=>setLabelLine(step.line)}>1 · Imprimer l’étiquette</button><button className={`${buttonClass} !text-base !px-6 !py-3 !border-teal-600 !text-teal-800`} disabled={busy} onClick={()=>run(()=>pack(step.line))}>2 · Emballé ✓</button></div></>}
     <button className={buttonClass} onClick={reset}>Article suivant →</button>
    </div>}
@@ -139,7 +139,7 @@ export default function ReceptionDesk({request,onOpenSale}){
  }
 
  return <section className="space-y-4" aria-label="Réception du jour">
-  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{[[summary.waiting,'à recevoir',summary.arriving?`dont ${summary.arriving} livré${summary.arriving>1?'s':''} ou en livraison`:''],[summary.received,'reçus',''],[packOrders.length,'colis à emballer',''],[summary.toDeposit,'à déposer',''],[summary.shippedToday,'envoyés aujourd’hui','']].map(([n,l,sub])=><div key={l} className="rounded-2xl border bg-white px-4 py-3"><p className="text-2xl font-bold">{n}</p><p className="text-xs text-slate-500">{l}</p>{sub&&<p className="text-[11px] text-teal-700">{sub}</p>}</div>)}</div>
+  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">{[[summary.waiting,'à recevoir',summary.arriving?`dont ${summary.arriving} livré${summary.arriving>1?'s':''} ou en livraison`:''],[summary.received,'reçus',''],[packOrders.length,'colis à emballer',''],[summary.toDeposit,'à déposer',''],[summary.shippedToday,'envoyés aujourd’hui','']].map(([n,l,sub])=><div key={l} className="rounded-2xl border bg-white px-4 py-3"><p className="text-2xl font-bold">{n}</p><p className="text-xs text-slate-500">{l}</p>{sub&&<p className="text-xs text-teal-700">{sub}</p>}</div>)}</div>
   {summary.late>0&&<p className="rounded-xl bg-rose-50 px-4 py-2 text-sm text-rose-800">{summary.late} vente{summary.late>1?'s':''} à envoyer sous 24 h dont l’article n’est pas encore reçu.</p>}
   <ErrorNotice error={error} retry={()=>run(load)} busy={busy}/>
   <div className="inline-flex rounded-xl bg-slate-100 p-1" role="group" aria-label="Mode de réception">{[['scan','Scanner / taper le SKU'],['visual','Choisir visuellement']].map(([k,l])=><button key={k} aria-pressed={mode===k} className={`rounded-lg px-4 py-2 text-sm font-medium ${mode===k?'bg-white shadow-sm text-teal-800':'text-slate-600'}`} onClick={()=>{setMode(k);if(!step)setPick(null)}}>{l}</button>)}</div>
@@ -151,7 +151,7 @@ export default function ReceptionDesk({request,onOpenSale}){
    </form>
    {camera&&<CameraScanner onCode={value=>{setCamera(false);setCode(value)}} onClose={()=>setCamera(false)}/>}
    {code.trim().length>=3&&matches.length===0&&<div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-2"><p>Aucun article attendu ne correspond à « {code.trim()} ».</p><p>{codeKey(code).length>=8?'Choisis-le visuellement : le site retiendra ce code pour la prochaine fois.':'Tape au moins 4 chiffres, ou choisis-le visuellement.'}</p><button className={buttonClass} onClick={()=>setMode('visual')}>Choisir visuellement</button></div>}
-   {matches.length>1&&<div className="space-y-2"><p className="text-sm text-slate-600">Plusieurs articles correspondent : lequel as-tu ?</p><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{matches.slice(0,8).map(sku=>{const g=grid.find(x=>x.sku===sku);return <button key={sku} className="rounded-xl border bg-white p-2 text-left hover:ring-2 hover:ring-teal-500" onClick={()=>choose(sku)}><Photo src={photoOf(sku)} className="h-32"/><p className="mt-1 text-xs line-clamp-2">{g?.title||sku}</p><p className="text-[11px] font-mono text-slate-500">…{sku.slice(-6)}</p></button>})}</div></div>}
+   {matches.length>1&&<div className="space-y-2"><p className="text-sm text-slate-600">Plusieurs articles correspondent : lequel as-tu ?</p><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{matches.slice(0,8).map(sku=>{const g=grid.find(x=>x.sku===sku);return <button key={sku} className="rounded-xl border bg-white p-2 text-left hover:ring-2 hover:ring-teal-500" onClick={()=>choose(sku)}><Photo src={photoOf(sku)} className="h-32"/><p className="mt-1 text-xs line-clamp-2">{g?.title||sku}</p><p className="text-xs font-mono text-slate-500">…{sku.slice(-6)}</p></button>})}</div></div>}
   </div>}
 
   {mode==='visual'&&!pick&&<div className="space-y-3">
@@ -161,7 +161,7 @@ export default function ReceptionDesk({request,onOpenSale}){
     <div className="grid grid-cols-2 gap-1"><Photo src={photoOf(g.sku)} className="h-36"/><Photo src={g.lines[0].listing_photo_url} className="h-36"/></div>
     <p className="mt-2 text-lg font-black leading-tight">{g.variant.size||'?'}<span className="text-sm font-semibold text-slate-600">{g.variant.color?` · ${g.variant.color}`:''}</span></p>
     <p className="text-xs line-clamp-2">{g.title}</p>
-    <p className="mt-1 text-[11px] text-slate-500">{g.lines.length>1?`${g.lines.length} ventes · `:''}<span className={urgency(new Date(g.deadline).toISOString())}>avant le {when(new Date(g.deadline).toISOString())}</span></p>
+    <p className="mt-1 text-xs text-slate-500">{g.lines.length>1?`${g.lines.length} ventes · `:''}<span className={urgency(new Date(g.deadline).toISOString())}>avant le {when(new Date(g.deadline).toISOString())}</span></p>
    </button>)}</div>
    {!loading&&!shownGrid.length&&<p className="rounded-xl border border-dashed bg-white p-8 text-center text-sm text-slate-500">Aucun article attendu{arrivingOnly?' parmi les colis livrés ou en livraison':''}.</p>}
   </div>}
@@ -179,7 +179,7 @@ export default function ReceptionDesk({request,onOpenSale}){
    </section>
    <section className="rounded-2xl border bg-white p-4 space-y-2"><h3 className="font-semibold">À déposer <span className="text-slate-400 font-normal">{toDeposit.length}</span></h3>
     {byAccount.length?<ul className="text-sm space-y-1">{byAccount.map(([account,ls])=><li key={account} className="flex justify-between"><span>{account}</span><span className="text-slate-500">{ls.length} colis</span></li>)}</ul>:<p className="text-sm text-slate-500">Aucun colis à déposer.</p>}
-    <p className="text-[11px] text-slate-400">Ils passent en « Expédié » tout seuls quand le transporteur scanne le colis.</p>
+    <p className="text-xs text-slate-400">Ils passent en « Expédié » tout seuls quand le transporteur scanne le colis.</p>
    </section>
   </div>
   {toast&&<p role="status" className="fixed bottom-5 left-1/2 z-40 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-sm text-white shadow-lg">{toast}</p>}

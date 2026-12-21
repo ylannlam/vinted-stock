@@ -8,7 +8,7 @@ import ScalencyLinkNotice from './ScalencyLinkNotice'
 import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {saleBucket,sortSales,textMatch} from '../lib/shopView'
 import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
-import {arrivalInfo,arrivalMap,deadlineInfo,markPacked,packFailure,packStage,packStages,parcelLines} from '../lib/packing'
+import {arrivalInfo,arrivalMap,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack} from '../lib/packing'
 import {logisticsRequest} from '../lib/logisticsRequest'
 import {act} from '../lib/scalency'
 import {salesPeriodLabel} from '../lib/shopPeriod'
@@ -57,10 +57,11 @@ function SalesGrid({board,params,reread}){
   const today=purchaseDay(),yesterday=shiftPurchaseDay(today,-1),soldOn=r=>Number.isFinite(Date.parse(r.date))?purchaseDay(r.date):''
   const focuses=[['','Toutes',()=>true],['soon','Urgentes : d’ici demain',r=>deadlineInfo(r.deadline).soon],['arrived','Robe livrée',r=>arrivalInfo(r,arrivals)?.state==='arrived'],
     ['today','Vendues aujourd’hui',r=>soldOn(r)===today],['yesterday','Vendues hier',r=>soldOn(r)===yesterday]]
-  const rows=sortSales(staged.filter((focuses.find(f=>f[0]===focus)||focuses[0])[2]),sort)
+  const inOrder=list=>sort==='place'?sortByRack(sortSales(list,'due'),arrivals):sortSales(list,sort)
+  const rows=inOrder(staged.filter((focuses.find(f=>f[0]===focus)||focuses[0])[2])),racks=rows.some(r=>rackOf(r,arrivals))
   const size=32,here=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1)),displayed=rows.slice(here*size,(here+1)*size)
   // Une recherche ne décoche rien : on peut chercher chaque robe l'une après l'autre, la cocher, puis tout imprimer.
-  const picked=sortSales(sales.filter(r=>packStage(r,r.isPacked)===tab&&selection.keys.has(key(r))),sort),hidden=picked.filter(r=>!rows.includes(r)).length
+  const picked=inOrder(sales.filter(r=>packStage(r,r.isPacked)===tab&&selection.keys.has(key(r)))),hidden=picked.filter(r=>!rows.includes(r)).length
   const printable=picked.filter(r=>r.hasLabel),returnable=picked.filter(r=>!r.packed)
   const go=next=>{setTab(next);setFocus('');setPage(0);selection.clear()}
   async function mark(list,packed,{printed=false}={}){
@@ -78,18 +79,21 @@ function SalesGrid({board,params,reread}){
   // Une ligne annulée d'un lot ne va pas dans le colis : elle n'est pas imprimée.
   const printSheets=()=>setSheets(picked.flatMap(r=>parcelLines(r).map(line=>({...line,account:r.account,reference:'Commande '+r.id}))))
   const count=stage=>found.filter(r=>packStage(r,r.isPacked)===stage).length
+  const late=found.some(r=>packStage(r,r.isPacked)==='pack'&&deadlineInfo(r.deadline).tone==='late')
+  // Un titre coupé par le changement de page compte et coche toutes ses ventes, pas seulement celles affichées.
+  const groups=packGroups(rows,sort,arrivals),first=tab==='pack'&&!picked.length?displayed.find(r=>r.hasLabel):null
   const day={today,yesterday}[focus],working=picked.some(r=>busy.has(r.id))
   const carriers=tab==='packed'?Object.entries(rows.reduce((n,r)=>({...n,[r.carrier||'Transporteur inconnu']:(n[r.carrier||'Transporteur inconnu']||0)+1}),{})).sort((a,b)=>b[1]-a[1]):[]
   const actions=<>
-    {tab!=='waiting'&&<button className="shop-primary" disabled={!printable.length||working} onClick={()=>setLabels(printable)}>{tab==='packed'?'Réimprimer':'Imprimer'} ({printable.length})</button>}
-    {tab==='pack'&&<button className="shop-button" disabled={!picked.length||working} onClick={()=>mark(picked,true)}>{working?'Enregistrement…':'Marquer emballées'}</button>}
+    {tab==='pack'&&<button className="shop-button" disabled={working} onClick={()=>mark(picked,true)}>{working?'Enregistrement…':'Marquer emballée'+(picked.length>1?'s':'')}</button>}
     {tab==='packed'&&<button className="shop-button" disabled={!returnable.length||working} onClick={()=>mark(returnable,false)}>{working?'Enregistrement…':'Remettre à emballer'}</button>}
+    {tab!=='waiting'&&<button className="shop-button main" disabled={!printable.length||working} onClick={()=>setLabels(printable)}>{tab==='packed'?'Réimprimer':'Imprimer'} {printable.length>1?'les '+printable.length+' bordereaux':'le bordereau'}</button>}
   </>
-  return <div className={'pack-work'+(picked.length?' selecting':'')}>
+  return <div className="pack-work">
     <div className="pack-tabs" role="group" aria-label="Étape du colis">{Object.entries(packStages).map(([stage,label])=>
-      <button type="button" key={stage} aria-pressed={tab===stage} onClick={()=>go(stage)}><b>{count(stage)}</b>{label}</button>)}</div>
+      <button type="button" key={stage} aria-pressed={tab===stage} onClick={()=>go(stage)}>{label}<span className={stage==='pack'&&late?'late':''}>{count(stage)}</span></button>)}</div>
     <ShopFilters search={search} setSearch={change(setSearch)} hint="Titre, SKU, compte ou n° de commande" account={account} setAccount={change(setAccount)} accounts={account&&!accounts.includes(account)?[...accounts,account].sort():accounts}
-      sort={sort} setSort={change(setSort)} options={[['due','Échéance la plus proche'],['recent','Ventes récentes'],['amount','Montant décroissant']]}/>
+      sort={sort} setSort={change(setSort)} options={[['due','Échéance la plus proche'],['place','Rayon'],['recent','Ventes récentes'],['amount','Montant décroissant']]}/>
     <div className="pack-focus" role="group" aria-label="Filtrer les ventes">{focuses.map(([value,label,test])=>{
       const n=staged.filter(test).length
       return (!value||n>0||focus===value)&&<button type="button" key={value} className={value==='soon'&&n?'hot':''} aria-pressed={focus===value} onClick={()=>change(setFocus)(value)}>{label} · {n}</button>})}
@@ -99,13 +103,17 @@ function SalesGrid({board,params,reread}){
       {notice.packed&&!labels&&<button className="shop-link" onClick={()=>mark(notice.rows,false)}>Annuler</button>}<button className="shop-link" onClick={()=>setNotice(null)}>Masquer</button></p>}
     {noArrivals&&<p className="pack-carriers">Les arrivées SHEIN n’ont pas pu être lues : l’état de chaque robe peut manquer.</p>}
     {carriers.length>0&&<p className="pack-carriers">À déposer · {carriers.map(([name,n])=>name+' : '+n).join(' · ')}</p>}
-    <SelectionBar count={picked.length} countLabel={plural(picked.length,'vente cochée','ventes cochées')+(hidden?' (dont '+hidden+' hors de la liste affichée)':'')} label="Tout cocher" totalVisible={rows.length} noun={rows.length>1?'ventes':'vente'} selection={selection} pageKeys={rows.map(key)}>
-      {picked.length>0&&<button className="shop-button" onClick={printSheets}>Fiches articles</button>}{actions}</SelectionBar>
-    {rows.length?<ul className="pack-list">{displayed.map(r=><PackingRow key={key(r)} row={r} lines={shown(r)} arrivals={arrivals} checked={selection.keys.has(key(r))} busy={busy.has(r.id)}
-        onToggle={()=>selection.toggle(key(r))} onPhoto={setPhoto} onPrint={()=>setLabels([r])} onMark={packed=>mark([r],packed)}/>)}</ul>
+    {rows.length>0&&<SelectionBar count={0} label="Tout cocher" totalVisible={rows.length} noun={rows.length>1?'ventes':'vente'} selection={selection} pageKeys={rows.map(key)}/>}
+    {rows.length?<div className={'pack-list'+(racks?' racks':'')}>{groups.map(group=>{
+        const visible=group.rows.filter(r=>displayed.includes(r)),keys=group.rows.map(key),all=keys.every(k=>selection.keys.has(k))
+        return visible.length>0&&<section key={group.title}>{group.title&&<h2 className={'pack-group '+group.tone}>{group.title}<span>{group.rows.length}</span>
+            <button type="button" className="shop-link" aria-label={(all?'Décocher : ':'Cocher : ')+group.title} onClick={()=>selection.togglePage(keys)}>{all?'Décocher':'Cocher'}</button></h2>}
+          <ul>{visible.map(r=><PackingRow key={key(r)} row={r} lines={shown(r)} arrivals={arrivals} racks={racks} main={r===first} checked={selection.keys.has(key(r))} busy={busy.has(r.id)}
+            onToggle={()=>selection.toggle(key(r))} onPhoto={setPhoto} onPrint={()=>setLabels([r])} onMark={packed=>mark([r],packed)}/>)}</ul></section>})}</div>
       :<p className="shop-empty">{staged.length||search||account?'Aucune vente ne correspond à ces filtres.':{pack:'Rien à emballer : tous les bordereaux disponibles sont traités.',packed:'Aucun colis en attente de dépôt.',waiting:'Toutes les ventes ont leur bordereau.'}[tab]}</p>}
     <PageBar page={here} setPage={setPage} total={rows.length} size={size}/>
-    {picked.length>0&&!labels&&<div className="pack-float">{actions}</div>}
+    {picked.length>0&&!labels&&<div className="pack-bar" role="region" aria-label="Ventes cochées"><b aria-live="polite">{plural(picked.length,'vente cochée','ventes cochées')+(hidden?' (dont '+hidden+' hors de la liste affichée)':'')}</b>
+      <button className="pack-quiet" onClick={selection.clear}>Tout décocher</button><button className="pack-quiet" onClick={printSheets}>Fiches articles</button>{actions}</div>}
     {labels&&<PackingLabels rows={labels} arrivals={arrivals} mark={mark} onClose={()=>setLabels(null)}/>}
     {sheets&&<PrintArticles rows={sheets} onClose={()=>setSheets(null)}/>}
     {photo&&<ResourceDialog title={photo.title||'Article'} onClose={()=>setPhoto(null)}><img className="pack-zoom" src={photo.photo} alt={photo.title||'Article'}/></ResourceDialog>}
@@ -115,7 +123,7 @@ export default function SalesDesk({params}){
   const {board,busy,error,refresh,reread}=useShopBoard(true)
   const cart=params.section==='panier'
   const update=force=>{if(force)arrivalsAt=0;return refresh(force)}
-  return <main className="shop-work"><ShopHeader title="Ventes et expédition" busy={busy} refresh={update}><p>{salesPeriodLabel} · <a href="#dressing/sku">Meilleures ventes par SKU</a>
+  return <main className="shop-work"><ShopHeader title="Ventes" busy={busy} refresh={update}><p>{salesPeriodLabel} · <a href="#dressing/sku">Meilleures ventes par SKU</a>
       {board?.salesCheckedAt&&<> · Vérifié sur Scalency le {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</>}</p>
     <nav className="shop-views" aria-label="Ventes"><a href="#ventes" aria-current={!cart?'page':undefined}>Colis à préparer</a><a href="#ventes/panier" aria-current={cart?'page':undefined}>Panier du jour SHEIN</a></nav></ShopHeader>
     {error&&<p className="shop-alert" role="alert">{error}</p>}

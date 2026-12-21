@@ -35,15 +35,15 @@ export default function ParcelBoard({request,onOpenSale,children}){
     const state=parcelState(p),key=p.order_ref+p.tracking_number,expanded=open.has(key),last=p.events[0]
     return <article key={key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
      <header className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0"><p className="text-xs uppercase tracking-wide text-slate-500">{p.carrier||'Transporteur'} · commande {p.order_ref}</p>
+      <div className="min-w-0"><p className="text-xs text-slate-500">{p.carrier||'Transporteur'} · commande {p.order_ref}</p>
        <p className="mt-1 font-mono text-base font-semibold text-slate-800"><button className="hover:underline" title="Copier le numéro" onClick={()=>navigator.clipboard?.writeText(p.tracking_number)}>{p.tracking_number}</button></p></div>
       <span className={`rounded-full px-3 py-1 text-xs font-semibold ${toneClass[state.tone]}`}>{state.label}</span>
      </header>
-     {p.steps.length>0&&<ol className="mt-4 grid gap-1" style={{gridTemplateColumns:`repeat(${p.steps.length},minmax(0,1fr))`}}>{p.steps.map((s,i)=><li key={i} className="min-w-0"><span className={`block h-1.5 rounded-full ${s.done?'bg-teal-600':'bg-slate-200'}`}/><span className={`mt-1 block truncate text-[11px] ${s.done?'text-teal-800':'text-slate-400'}`} title={s.name}>{s.name}</span></li>)}</ol>}
+     {p.steps.length>0&&<ol className="mt-4 grid gap-1" style={{gridTemplateColumns:`repeat(${p.steps.length},minmax(0,1fr))`}}>{p.steps.map((s,i)=><li key={i} className="min-w-0"><span className={`block h-1.5 rounded-full ${s.done?'bg-teal-600':'bg-slate-200'}`}/><span className={`mt-1 block truncate text-xs ${s.done?'text-teal-800':'text-slate-400'}`} title={s.name}>{s.name}</span></li>)}</ol>}
      {last?<p className="mt-3 text-sm text-slate-700"><span className="font-medium">{since(last.at,now)}{last.place?` · ${last.place}`:''}</span> — {last.text}</p>
       :<p className="mt-3 text-sm text-slate-500">{p.eta?`Livraison prévue ${p.eta}. `:''}Les étapes apparaîtront à la prochaine lecture du suivi.</p>}
      {p.eta&&last&&!p.delivered&&<p className="mt-1 text-xs text-slate-500">Livraison prévue {p.eta}</p>}
-     {p.delivered&&<p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">Livré : ouvre chaque vente pour confirmer que l’article est bien arrivé.</p>}
+     {p.delivered&&<p className="mt-2 rounded-lg bg-teal-50 px-3 py-2 text-xs text-teal-900">Livré : ouvre chaque vente pour confirmer que l’article est bien arrivé.</p>}
      <ul className="mt-4 space-y-2">{p.items.map(item=><li key={item.id} className="flex gap-3 rounded-xl bg-slate-50 p-2">
       {item.photo?<img src={item.photo} alt="" className="h-14 w-11 shrink-0 rounded-md object-cover"/>:<span className="h-14 w-11 shrink-0 rounded-md bg-slate-200"/>}
       <div className="min-w-0 text-sm"><p className="truncate font-medium text-slate-800">{item.title||item.sku}</p><p className="text-xs text-slate-500">{[item.color,item.size,item.quantity>1&&`× ${item.quantity}`].filter(Boolean).join(' · ')}</p>
@@ -62,5 +62,5 @@ export default function ParcelBoard({request,onOpenSale,children}){
 }
 
 function Stat({label,value,tone}){
- return <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3"><p className="text-2xl font-bold text-slate-800">{value}</p><p className="mt-0.5 flex items-center gap-2 text-xs text-slate-500"><span className={`h-2 w-2 rounded-full ${{today:'bg-amber-500',transit:'bg-sky-500',done:'bg-emerald-500'}[tone]}`}/>{label}</p></div>
+ return <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3"><p className="text-2xl font-bold text-slate-800">{value}</p><p className="mt-0.5 flex items-center gap-2 text-xs text-slate-500"><span className={`h-2 w-2 rounded-full ${{today:'bg-amber-500',transit:'bg-teal-500',done:'bg-teal-500'}[tone]}`}/>{label}</p></div>
 }

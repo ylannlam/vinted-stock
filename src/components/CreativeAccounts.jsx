@@ -31,7 +31,7 @@ function missingParts(background,prompts){
 
 function Thumb({background,className}){
  const url=thumbOf(background)
- return url?<img src={url} alt="" loading="lazy" className={`${className} object-cover bg-stone-100`}/>:<span className={`${className} bg-stone-100 grid place-items-center text-[10px] text-stone-400`}>—</span>
+ return url?<img src={url} alt="" loading="lazy" className={`${className} object-cover bg-stone-100`}/>:<span className={`${className} bg-stone-100 grid place-items-center text-xs text-stone-400`}>—</span>
 }
 
 function AccountRow({account,background,stat,ready,active,onSelect}){
@@ -43,8 +43,8 @@ function AccountRow({account,background,stat,ready,active,onSelect}){
    <span className="flex items-center gap-1.5 text-xs text-slate-500 truncate"><span className={`h-2 w-2 rounded-full shrink-0 ${tone.dot}`}/>{tone.label}</span>
   </span>
   <span className="flex flex-col items-end gap-1 shrink-0">
-   {stat?.today>0&&<span className="rounded-full bg-emerald-50 text-emerald-800 px-2 py-0.5 text-[11px] font-medium">{stat.today} auj.</span>}
-   {!ready&&<span className="rounded-full bg-amber-50 text-amber-800 px-2 py-0.5 text-[11px]">DA à faire</span>}
+   {stat?.today>0&&<span className="rounded-full bg-teal-50 text-teal-800 px-2 py-0.5 text-xs font-medium">{stat.today} auj.</span>}
+   {!ready&&<span className="rounded-full bg-amber-50 text-amber-800 px-2 py-0.5 text-xs">DA à faire</span>}
   </span>
  </button>
 }
@@ -53,7 +53,7 @@ function PromptBlock({label,linked,value,hasBackground,copied,busy,onCopy,onCust
  return <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
   <div className="flex flex-wrap items-center gap-2">
    <h4 className="text-sm font-semibold">Prompt {label.toLowerCase()}</h4>
-   <span className={`text-[11px] rounded-full px-2 py-0.5 ${linked?'bg-white border text-slate-500':'bg-violet-50 text-violet-800'}`}>{linked?'repris du fond':'propre à ce compte'}</span>
+   <span className={`text-xs rounded-full px-2 py-0.5 ${linked?'bg-white border text-slate-500':'bg-teal-50 text-teal-800'}`}>{linked?'repris du fond':'propre à ce compte'}</span>
    <button type="button" className={`${primary} ml-auto !py-1.5`} disabled={!value.trim()} onClick={onCopy}>{copied?'Copié ✓':`Copier l’${label.toLowerCase()}`}</button>
   </div>
   {linked?<pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-white border border-slate-200 p-3 font-sans text-xs leading-relaxed text-slate-700">{value.trim()?value:<span className="text-slate-400">{hasBackground?'Le fond n’a pas de prompt '+label.toLowerCase()+'.':'Choisis un fond ou écris un prompt pour ce compte.'}</span>}</pre>
@@ -74,7 +74,7 @@ function BackgroundPicker({backgrounds,current,usage,onPick,onClose,onLibrary}){
     {shown.map(b=><button type="button" key={b.id} onClick={()=>onPick(b.id)} className={`text-left rounded-xl border bg-white overflow-hidden hover:ring-2 hover:ring-teal-500 ${b.id===current?'ring-2 ring-teal-700':''}`}>
      <Thumb background={b} className="w-full aspect-[3/4]"/>
      <span className="block px-2 pt-2 text-sm font-medium truncate">{b.title}</span>
-     <span className="block px-2 pb-2 text-[11px] text-slate-500 truncate">{b.id===current?'Fond actuel':usage.get(b.id)?.length?`Utilisé par ${usage.get(b.id).length} compte${usage.get(b.id).length>1?'s':''}`:'Pas encore utilisé'}</span>
+     <span className="block px-2 pb-2 text-xs text-slate-500 truncate">{b.id===current?'Fond actuel':usage.get(b.id)?.length?`Utilisé par ${usage.get(b.id).length} compte${usage.get(b.id).length>1?'s':''}`:'Pas encore utilisé'}</span>
     </button>)}
     {current&&<button type="button" onClick={()=>onPick(null)} className="rounded-xl border border-dashed text-sm text-slate-500 hover:bg-slate-50 aspect-[3/4]">Retirer le fond</button>}
    </div>
@@ -234,7 +234,7 @@ export default function CreativeAccounts({resources,request=defaultRequest,stats
      {shown.map(account=>{const {background,ready}=info(account);return <AccountRow key={account.id} account={account} background={background} stat={stats[account.id]} ready={ready} active={account.id===selectedId} onSelect={()=>choose(account.id)}/>})}
      {!shown.length&&<p className="p-4 text-center text-sm text-slate-500">Aucun compte ne correspond.</p>}
     </div>
-    <p className="px-2 pt-2 text-[11px] text-slate-400">↑ ↓ pour passer d’un compte à l’autre</p>
+    <p className="px-2 pt-2 text-xs text-slate-400">↑ ↓ pour passer d’un compte à l’autre</p>
    </aside>
    <div className={mobileDetail?'':'hidden lg:block'}>{panel||<p className="rounded-2xl border border-dashed bg-white p-10 text-center text-sm text-slate-500">Choisis un compte dans la liste.</p>}</div>
   </div>}

@@ -27,47 +27,47 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-[var(--side)] flex items-center justify-center p-4">
       <div className="w-full max-w-sm">
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center mb-4">
             <Logo size={64} />
           </div>
-          <h1 className="text-2xl font-bold text-gray-900">Stock Vinted</h1>
-          <p className="text-gray-500 text-sm mt-1">Connecte-toi pour continuer</p>
+          <h1 className="text-2xl font-bold text-white">Stock Vinted</h1>
+          <p className="text-[var(--sidet)] text-base mt-1">Connecte-toi pour continuer</p>
         </div>
 
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Pseudo</label>
+              <label htmlFor="login-pseudo" className="block text-base font-semibold text-gray-900 mb-1.5">Pseudo</label>
               <input
-                type="text"
+                id="login-pseudo" type="text"
                 value={pseudo}
                 onChange={e => setPseudo(e.target.value)}
                 required
                 autoComplete="username"
                 autoFocus
-                className="w-full border border-gray-300 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
+                className="w-full border border-gray-400 rounded-xl px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
                 placeholder="Ton pseudo"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Mot de passe</label>
+              <label htmlFor="login-password" className="block text-base font-semibold text-gray-900 mb-1.5">Mot de passe</label>
               <input
-                type="password"
+                id="login-password" type="password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 required
                 autoComplete="current-password"
-                className="w-full border border-gray-300 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
+                className="w-full border border-gray-400 rounded-xl px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent transition"
                 placeholder="••••••••"
               />
             </div>
 
             {error && (
-              <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-xl px-4 py-2.5">
+              <div role="alert" className="bg-red-50 border border-red-200 text-red-700 text-base rounded-xl px-4 py-2.5">
                 {error}
               </div>
             )}
@@ -75,7 +75,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-teal-500 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-teal-600 active:bg-teal-700 disabled:opacity-50 transition-colors mt-2"
+              className="w-full bg-teal-600 text-white rounded-xl py-3 text-base font-semibold hover:bg-teal-700 disabled:opacity-50 transition-colors mt-2"
             >
               {loading ? 'Connexion...' : 'Se connecter'}
             </button>

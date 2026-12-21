@@ -50,7 +50,7 @@ export default function TaskAssignModal({ employe, fonds, onClose, onCreated }) 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Lien Shein <span className="text-red-500">*</span>
+              Lien Shein <span className="text-red-700">*</span>
             </label>
             <input
               type="url"
@@ -64,7 +64,7 @@ export default function TaskAssignModal({ employe, fonds, onClose, onCreated }) 
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Fond <span className="text-red-500">*</span>
+              Fond <span className="text-red-700">*</span>
             </label>
             <select
               value={fondId}

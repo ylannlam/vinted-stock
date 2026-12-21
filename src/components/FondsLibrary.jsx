@@ -277,7 +277,7 @@ export default function FondsLibrary() {
                     {fondAccounts.length > 0 ? (
                       <div className="flex flex-wrap gap-1">
                         {fondAccounts.map(c => (
-                          <span key={c.id} className="text-[10px] bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded-full font-medium">
+                          <span key={c.id} className="text-xs bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded-full font-medium">
                             {c.pseudo}
                           </span>
                         ))}
@@ -287,7 +287,7 @@ export default function FondsLibrary() {
                     )}
                     <button
                       onClick={() => { setEditFond(fond); setEditIds(fondAccounts.map(c => c.id)) }}
-                      className="text-gray-300 hover:text-teal-500 transition-colors shrink-0 ml-1"
+                      className="text-gray-500 hover:text-teal-500 transition-colors shrink-0 ml-1"
                       title="Modifier les comptes"
                     >
                       <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -327,7 +327,7 @@ export default function FondsLibrary() {
                     className="w-4 h-4 accent-teal-500 rounded"
                   />
                   <span className="text-sm text-gray-800">{c.pseudo}</span>
-                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ml-auto ${
+                  <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ml-auto ${
                     c.statut === 'actif' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'
                   }`}>{c.statut}</span>
                 </label>

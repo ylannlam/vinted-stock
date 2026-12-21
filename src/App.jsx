@@ -1,3 +1,4 @@
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 const AliciaSpace=lazy(()=>import('./components/AliciaSpace'))
 const ParcelLogistics=lazy(()=>import('./components/ParcelLogistics'))
 import {TAB_PARCELS,TAB_ALICIA} from './constants'
@@ -8,7 +9,6 @@ const BudgetTab=lazy(()=>import('./components/BudgetTab'))
 const CatalogueTab=lazy(()=>import('./components/CatalogueTab'))
 import { captureDraft } from './lib/catalog'
 import { TAB_ADSPOWER, TAB_LISTINGS, TAB_SALES, TAB_BUDGET, TAB_CATALOG, TAB_RESOURCES, TAB_AGENT } from './constants'
-import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import {useNavigation} from './lib/navigation'
 import {readAllRows} from './lib/workspace'
 import {clearViewCache,setViewCacheScope} from './lib/viewCache'
@@ -28,7 +28,8 @@ const ScalencyRelations = lazy(() => import('./components/ScalencyRelations'))
 import { recordLogin } from './lib/loginLog'
 import { usePersistedState } from './lib/usePersistedState'
 import Header from './components/Header'
-import CategoryTabs from './components/CategoryTabs'
+import CategoryTabs, {PublishSteps,StockSteps} from './components/CategoryTabs'
+import useSalesCount from './lib/useSalesCount'
 const Gallery = lazy(() => import('./components/Gallery'))
 import FilterBar from './components/FilterBar'
 const AddItemModal = lazy(() => import('./components/AddItemModal'))
@@ -45,6 +46,7 @@ const ReceptionModal = lazy(() => import('./components/ReceptionModal'))
 
 export default function App() {
   const [user, setUser] = useState(null)
+  const salesCount=useSalesCount()
   const [authLoading, setAuthLoading] = useState(true)
   const [profile, setProfile] = useState(null)
   const profileFetchedForRef = useRef(null) // évite les double-fetches
@@ -514,18 +516,21 @@ export default function App() {
     })
   })()
 
+  const openTab=tab=>setActiveTab(tab,tab===TAB_COMPTES_VINTED?{section:'registre'}:{})
+  // Un rayon (« B12 ») se cherche dans le stock physique ; un titre ou un SKU dans les annonces.
+  function searchArticle(text){
+    if(!/^[a-z] ?\d{1,3}$/i.test(text)){setActiveTab(TAB_ADSPOWER,{q:text});return}
+    setFilterSizes([]);setFilterShein('');setFilterSearch(text.replace(' ','').toUpperCase());setActiveTab(TAB_TOUT)
+  }
+
   return (
-    <div className="min-h-screen workspace-shell">
-      {isAdmin&&<ServerAlert/>}
+    <div className="min-h-screen workspace-shell app-shell">
       {header}
-      <CategoryTabs
-        active={activeTab}
-        onChange={tab=>setActiveTab(tab,tab===TAB_COMPTES_VINTED?{section:'registre'}:{})}
-        items={items}
-        commandes={commandes}
-        userRole={userRole}
-        sentCount={stockTab ? items.filter(i=>i.status==='envoye').length : 0}
-      />
+      <CategoryTabs active={activeTab} onChange={openTab} userRole={userRole} profile={profile} onLogout={handleLogout} onSearch={searchArticle} counts={{[TAB_SALES]:salesCount}}/>
+      <div className="app-page">
+      {isAdmin&&<ServerAlert/>}
+      <PublishSteps active={activeTab} onChange={openTab} userRole={userRole}/>
+      <StockSteps active={activeTab} onChange={openTab} items={items} commandes={commandes}/>
 
       {(stockError||commandeError)&&<div className="max-w-screen-2xl mx-auto p-4 space-y-3"><ErrorNotice error={stockError} retry={fetchItems} busy={itemsLoading}/><ErrorNotice error={commandeError} retry={fetchCommandes}/></div>}
       {stockNotice&&<div role="status" className="max-w-screen-2xl mx-auto p-3 bg-teal-50 text-sm text-teal-800 flex justify-between gap-3">{stockNotice}<button onClick={()=>setStockNotice('')}>Fermer</button></div>}
@@ -533,9 +538,9 @@ export default function App() {
       {activeTab===TAB_PARCELS && <ParcelLogistics canSync={isAdmin}/>}
       {activeTab===TAB_ALICIA && (isAdmin||userRole==='stock') && <AliciaSpace owner={user.id} params={navigationFilters} logisticsOnly={!isAdmin}/>}
       {activeTab===TAB_COMPTES_VINTED && isAdmin && <>
-        <nav aria-label="Gestion des comptes" className="max-w-screen-2xl mx-auto flex flex-wrap gap-1 px-3 py-2 border-b">
+        <nav aria-label="Gestion des comptes" className="page-steps">
           {[['registre','Fiches des comptes'],['creation','Suivi de création'],['scalency','Comptes Scalency'],['fonds','Fonds et prompts']].map(([id,label])=>
-            <a key={id} href={'#comptes/'+id} aria-current={accountSection===id?'page':undefined} className={`rounded-lg px-3 py-2 text-sm ${accountSection===id?'bg-teal-700 text-white':'text-slate-600 hover:bg-slate-50'}`}>{label}</a>)}
+            <a key={id} href={'#comptes/'+id} aria-current={accountSection===id?'page':undefined}>{label}</a>)}
         </nav>
         {accountSection==='fonds' ? <AccountPhotos account={navigationFilters.account||''}/> : accountSection==='scalency'
           ? <ScalencyWorkspace key={JSON.stringify(navigationFilters)} kind="accounts" admin={isAdmin} params={navigationFilters}/>
@@ -777,6 +782,7 @@ export default function App() {
         />
       )}
       </PageBoundary></Suspense>}
+      </div>
     </div>
   )
 }

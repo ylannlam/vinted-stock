@@ -8,10 +8,10 @@ export default function CommandeCard({ commande, items, onSelect, onReception, o
       <div className="px-4 py-3 flex items-center justify-between gap-3">
         <button onClick={() => onSelect(commande)} className="min-w-0 flex-1 text-left hover:opacity-70 transition-opacity">
           <div className="flex items-center gap-2 mb-0.5">
-            <span className="text-[10px] font-semibold text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full uppercase tracking-wide">
+            <span className="text-xs font-semibold text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full ">
               En attente
             </span>
-            <span className="text-[10px] text-gray-400">
+            <span className="text-xs text-gray-400">
               {new Date(commande.created_at).toLocaleDateString('fr-FR')}
             </span>
           </div>
@@ -23,13 +23,13 @@ export default function CommandeCard({ commande, items, onSelect, onReception, o
             <div className="flex gap-1">
               <button
                 onClick={() => { setConfirmDelete(false); onDelete(commande.id) }}
-                className="text-[10px] font-bold bg-red-500 text-white px-2 py-1 rounded-full"
+                className="text-xs font-bold bg-red-500 text-white px-2 py-1 rounded-full"
               >
                 Suppr.
               </button>
               <button
                 onClick={() => setConfirmDelete(false)}
-                className="text-[10px] text-gray-500 bg-gray-100 px-2 py-1 rounded-full"
+                className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded-full"
               >
                 ✕
               </button>
@@ -37,7 +37,7 @@ export default function CommandeCard({ commande, items, onSelect, onReception, o
           ) : (
             <button
               onClick={() => setConfirmDelete(true)}
-              className="w-7 h-7 flex items-center justify-center rounded-full text-gray-300 hover:text-red-400 hover:bg-red-50 transition-colors"
+              className="w-7 h-7 flex items-center justify-center rounded-full text-gray-500 hover:text-red-400 hover:bg-red-50 transition-colors"
             >
               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
@@ -66,19 +66,19 @@ export default function CommandeCard({ commande, items, onSelect, onReception, o
                   <img src={item.photo_url} alt="" className="w-full h-full object-cover" loading="lazy" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center">
-                    <svg className="w-5 h-5 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className="w-5 h-5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
                         d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                     </svg>
                   </div>
                 )}
               </div>
-              <span className="absolute -bottom-1 -right-1 text-[9px] font-bold bg-white border border-gray-200 px-1 py-0.5 rounded-full leading-none text-gray-600">
+              <span className="absolute -bottom-1 -right-1 text-xs font-bold bg-white border border-gray-200 px-1 py-0.5 rounded-full leading-none text-gray-600">
                 {item.size}
               </span>
             </div>
           ))}
-          <span className="text-xs font-semibold text-purple-400 bg-purple-50 px-2 py-1 rounded-full ml-1">
+          <span className="text-xs font-semibold text-purple-700 bg-purple-50 px-2 py-1 rounded-full ml-1">
             {items.length} article{items.length > 1 ? 's' : ''}
           </span>
         </div>

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PDFDocument} from 'pdf-lib'
-import {arrivalInfo,arrivalMap,deadlineInfo,labelNote,markPacked,packFailure,packStage} from '../src/lib/packing.js'
+import {arrivalInfo,arrivalMap,deadlineInfo,labelNote,markPacked,packFailure,packGroups,packStage,sortByRack} from '../src/lib/packing.js'
 import {mergeLabels} from '../src/lib/batchLabels.js'
 import {saleArrivals} from './shein-sales.js'
 
@@ -12,6 +12,17 @@ test('échéance d’envoi : retard, aujourd’hui, demain, plus tard, en heure 
   assert.deepEqual([at('2026-12-21T17:00:00Z').tone,at('2026-12-19T17:00:00Z').label],['late','En retard de 2 jours'])
   assert.equal(at('2026-12-21T23:30:00Z').days,1) // 0 h 30 le 22 à Paris
   assert.deepEqual([at('2026-12-28T10:00:00Z').soon,at(null).soon,at('2026-12-21').tone],[false,false,'today'])
+})
+test('liste à emballer : par urgence, ou par allée en suivant l’ordre des rayons',()=>{
+  const row=(id,deadline,location)=>({id,deadline,lines:[{id:'l',sku:'S',location}]})
+  const rows=[row('a','2026-12-19T17:00:00Z','B10'),row('b','2026-12-21T22:30:00Z',''),row('c','2026-12-22T17:00:00Z','B3'),row('d','2026-12-28T17:00:00Z','A2'),row('e',null,'B3')]
+  const seen=(list,sort,arrivals)=>packGroups(list,sort,arrivals,now).map(g=>g.title+':'+g.rows.map(r=>r.id))
+  assert.deepEqual(seen(rows,'due'),['En retard:a','À envoyer aujourd’hui:b','À envoyer d’ici demain:c','Plus tard:d','Date limite inconnue:e'])
+  // B3 avant B10, et le rayon noté à la réception du colis passe avant celui de la fiche.
+  assert.deepEqual(seen(sortByRack(rows),'place'),['Allée A:d','Allée B:c,e,a','Rayon inconnu:b'])
+  const arrivals=arrivalMap([{sale:'b',sale_line:'l',state:'arrived',location:'C1'}])
+  assert.deepEqual(seen(sortByRack(rows,arrivals),'place',arrivals),['Allée A:d','Allée B:c,e,a','Allée C:b'])
+  assert.deepEqual(seen(rows,'recent'),[':a,b,c,d,e'])
 })
 test('étape d’un colis : emballé ici ou chez Scalency, sinon selon le bordereau',()=>{
   assert.deepEqual([{hasLabel:true},{hasLabel:true,printed:'x'},{hasLabel:true,localPacked:'x'},{packed:'x'},{}].map(r=>packStage(r)),['pack','pack','packed','packed','waiting'])

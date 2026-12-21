@@ -3,6 +3,9 @@
 export const VIEW_LIFETIME=30*60000
 const VIEWS_PER_OWNER=40
 let owners=new WeakMap(),epoch=0,scope=''
+const listeners=new Set()
+// Prévenu à chaque nouvelle copie ; renvoie de quoi se désabonner.
+export function onViewWrite(heard){listeners.add(heard);return ()=>{listeners.delete(heard)}}
 export function viewCacheEpoch(){return epoch}
 // Dernière écriture faite depuis cette page (SKU, emballage, association…) : les tableaux la relisent au lieu de servir leur copie.
 let writeAt=0
@@ -19,5 +22,6 @@ export function writeViewCache(owner,key,value,version,now=Date.now()) {
   let entries=owners.get(owner)
   if(!entries){entries=new Map();owners.set(owner,entries)}
   entries.delete(key);entries.set(key,{value,at:now})
+  for(const heard of listeners)heard(owner,key)
   if(entries.size>VIEWS_PER_OWNER)entries.delete(entries.keys().next().value)
 }

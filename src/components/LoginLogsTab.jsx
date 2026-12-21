@@ -133,19 +133,19 @@ export default function LoginLogsTab() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-semibold text-gray-900 text-sm truncate">{l.pseudo ?? '—'}</span>
                     {l.role && (
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${ROLE_BADGE[l.role] ?? 'bg-gray-100 text-gray-600'}`}>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${ROLE_BADGE[l.role] ?? 'bg-gray-100 text-gray-600'}`}>
                         {l.role}
                       </span>
                     )}
                   </div>
-                  {l.email && <div className="text-[11px] text-gray-500 truncate">{l.email}</div>}
+                  {l.email && <div className="text-xs text-gray-500 truncate">{l.email}</div>}
                 </div>
-                <div className="text-[11px] text-gray-500 whitespace-nowrap shrink-0">
+                <div className="text-xs text-gray-500 whitespace-nowrap shrink-0">
                   {formatDateTime(l.created_at)}
                 </div>
               </div>
 
-              <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[11px] text-gray-600">
+              <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-xs text-gray-600">
                 <div className="flex items-center gap-1.5">
                   <svg className="w-3.5 h-3.5 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17.657 16.657L13.414 20.9a2 2 0 01-2.828 0l-4.244-4.243a8 8 0 1111.314 0z" />

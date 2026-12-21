@@ -4,6 +4,7 @@ import {lazy, Suspense} from 'react'
 import {PageBoundary,reloadStaleScreen} from './components/WorkspaceUI'
 import './index.css'
 import './workspace.css'
+import './menu.css'
 
 import {startPhotoCache} from './lib/photoCache'
 import {connectPhotoBridge} from './lib/chatPhotoExtension'

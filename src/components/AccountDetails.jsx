@@ -7,14 +7,14 @@ export function CopyValue({value,label='Copier'}) {
   const [message,setMessage]=useState('')
   useEffect(()=>{if(!message)return;const timer=setTimeout(()=>setMessage(''),2000);return()=>clearTimeout(timer)},[message])
   if(!value)return null
-  return <button type="button" title={label} aria-label={label} className="shrink-0 text-gray-400 hover:text-teal-600 text-[10px]" onClick={async()=>{try{await navigator.clipboard.writeText(String(value));setMessage('Copié')}catch{setMessage('Copie indisponible')}}}>{message||<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>}</button>
+  return <button type="button" title={label} aria-label={label} className="shrink-0 text-gray-400 hover:text-teal-600 text-xs" onClick={async()=>{try{await navigator.clipboard.writeText(String(value));setMessage('Copié')}catch{setMessage('Copie indisponible')}}}>{message||<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>}</button>
 }
 
 export default function AccountDetails({account,busy,error,now,onClose,onEdit,onAdvance,onDelete,onShadowban,onMarkReady,onStartReminder,onPasswordChanged}) {
   const dialog=useRef(null)
   const [reveal,setReveal]=useState(false),[confirmDelete,setConfirmDelete]=useState(false)
   useEffect(()=>{const element=dialog.current;element.showModal();return()=>element.close()},[])
-  function info(label,value,copy=false){return <div><dt className="text-[11px] text-gray-400 mb-1">{label}</dt><dd className="text-sm text-gray-800 break-words flex items-center gap-2"><span>{value||'Non renseigné'}</span>{copy&&<CopyValue value={value} label={`Copier ${label.toLowerCase()}`}/>}</dd></div>}
+  function info(label,value,copy=false){return <div><dt className="text-xs text-gray-400 mb-1">{label}</dt><dd className="text-sm text-gray-800 break-words flex items-center gap-2"><span>{value||'Non renseigné'}</span>{copy&&<CopyValue value={value} label={`Copier ${label.toLowerCase()}`}/>}</dd></div>}
   return <dialog ref={dialog} aria-labelledby="account-details-title" onCancel={onClose} onClick={e=>{if(e.target===e.currentTarget)onClose()}} className="fixed inset-y-0 left-auto right-0 m-0 h-full max-h-none w-full max-w-md border-0 p-0 bg-white shadow-2xl backdrop:bg-black/30">
     <div className="flex flex-col h-full" onClick={e=>e.stopPropagation()}>
       <header className="p-5 border-b border-gray-100 flex justify-between items-start gap-3"><div><p className="text-xs text-gray-400 mb-1">Fiche du compte {account.ads_power_num?`· N° Scalency ${account.ads_power_num}`:''}</p><h2 id="account-details-title" className="text-xl font-bold text-gray-900 break-all">{account.pseudo}</h2></div><button autoFocus onClick={onClose} aria-label="Fermer la fiche" className="w-8 h-8 bg-gray-100 rounded-full text-gray-500">×</button></header>
@@ -24,7 +24,7 @@ export default function AccountDetails({account,busy,error,now,onClose,onEdit,on
         <AccountReminder account={account} now={now} busy={busy} onStart={onStartReminder} onPasswordChanged={onPasswordChanged}/><section><h3 className="font-semibold text-sm text-gray-900 mb-3">Connexion et coordonnées</h3><dl className="grid grid-cols-2 gap-4">
           <div className="col-span-2">{info('Email',account.email,true)}</div>{info('Téléphone',account.telephone,true)}{info('Connexion',account.methode_connexion)}
           {account.telephone_type&&info('Service téléphone',({lyca:'Lyca',onoff:'Onoff',autre:'Autre'})[account.telephone_type] || account.telephone_type)}{account.telephone_type==='onoff'&&account.telephone_email&&info('Email du compte Onoff',account.telephone_email,true)}
-          {account.password&&<div className="col-span-2"><dt className="text-[11px] text-gray-400 mb-1">Mot de passe</dt><dd className="flex flex-wrap items-center gap-3"><span className="font-mono text-sm break-all">{reveal?account.password:'••••••••'}</span><button onClick={()=>setReveal(!reveal)} className="text-xs text-teal-600">{reveal?'Masquer':'Afficher'}</button><CopyValue value={account.password} label="Copier le mot de passe"/></dd></div>}
+          {account.password&&<div className="col-span-2"><dt className="text-xs text-gray-400 mb-1">Mot de passe</dt><dd className="flex flex-wrap items-center gap-3"><span className="font-mono text-sm break-all">{reveal?account.password:'••••••••'}</span><button onClick={()=>setReveal(!reveal)} className="text-xs text-teal-600">{reveal?'Masquer':'Afficher'}</button><CopyValue value={account.password} label="Copier le mot de passe"/></dd></div>}
         </dl></section>
         <section><h3 className="font-semibold text-sm text-gray-900 mb-3">Environnement</h3><dl className="grid grid-cols-2 gap-4 mb-3">{info('N° Scalency',account.ads_power_num?`#${account.ads_power_num}`:null)}{info('Navigateur',account.browser)}</dl>
         </section>

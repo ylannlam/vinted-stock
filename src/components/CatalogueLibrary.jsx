@@ -62,9 +62,9 @@ export function BestSellerList({data,search,onDetails,onCreateListing}) {
       <div className="relative aspect-[3/4] bg-stone-100">{safeUrl(r.photo)?<SmallPhoto src={safeUrl(r.photo)} alt="" loading="lazy" className="h-full w-full object-cover"/>:null}
         <span className="absolute left-2 top-2 rounded-full bg-white/95 px-2 py-0.5 text-xs font-bold">#{i+1}</span>
         <span className="absolute right-2 top-2 rounded-full bg-teal-700 px-2.5 py-0.5 text-xs font-semibold text-white">{r.count} vente{r.count>1?'s':''}</span></div>
-      <div className="p-3 flex flex-col gap-1.5 flex-1"><p className="text-sm font-medium line-clamp-2">{r.title}</p><p className="font-mono text-[11px] text-gray-500 truncate">{r.sku}</p>
+      <div className="p-3 flex flex-col gap-1.5 flex-1"><p className="text-sm font-medium line-clamp-2">{r.title}</p><p className="font-mono text-xs text-gray-500 truncate">{r.sku}</p>
         <div className="flex flex-wrap gap-x-3 text-xs text-gray-600">{r.priced>0&&<span>{money(r.revenue,'EUR')}{r.priced<r.count?' (partiel)':''}</span>}{r.product?.price!=null&&<span>Shein {money(r.product.price,'EUR')}</span>}</div>
-        <p className="text-[11px] text-gray-500">Dernière vente {ago(r.last)}</p>
+        <p className="text-xs text-gray-500">Dernière vente {ago(r.last)}</p>
         <div className="mt-auto flex gap-1.5 pt-1">{r.product&&<button className="flex-1 rounded-lg border px-2 py-1.5 text-xs bg-white hover:bg-gray-50" onClick={()=>onDetails(r.product)}>Fiche</button>}{onCreateListing&&<button className="flex-1 rounded-lg bg-teal-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-teal-800" onClick={()=>onCreateListing(r.sku)}>Reposter</button>}</div></div>
     </article>)}</div>
     :<p className="rounded-xl border border-dashed bg-white p-10 text-center text-sm text-gray-500">{q?'Aucune vente pour cette recherche.':days?`Aucune vente avec SKU sur ${days} jours. Essaie une période plus longue.`:'Aucune vente avec SKU pour l’instant. Les prochaines ventes portant tes SKU alimenteront ce classement.'}</p>}

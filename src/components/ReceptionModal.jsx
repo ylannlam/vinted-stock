@@ -55,7 +55,7 @@ export default function ReceptionModal({ commande, items, stockItems, onClose, o
         <div className="px-5 py-4 space-y-4">
           {error&&<p role="alert" className="bg-red-50 text-red-800 rounded-xl p-3 text-sm">{error}</p>}
           <div className="flex items-start gap-2 bg-teal-50 border border-teal-100 rounded-xl px-3 py-2.5">
-            <svg className="w-4 h-4 text-teal-500 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-4 h-4 text-teal-700 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
             </svg>
             <p className="text-xs text-teal-700">Emplacements suggérés automatiquement — modifie si besoin.</p>
@@ -76,7 +76,7 @@ export default function ReceptionModal({ commande, items, stockItems, onClose, o
                       <img src={item.photo_url} alt="" className="w-full h-full object-cover" />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
-                        <svg className="w-5 h-5 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg className="w-5 h-5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
                             d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                         </svg>
@@ -90,7 +90,7 @@ export default function ReceptionModal({ commande, items, stockItems, onClose, o
                         {item.size}
                       </span>
                       {conflict && (
-                        <span className="text-[10px] text-red-500 font-semibold truncate">⚠ Emplacement {conflict}</span>
+                        <span className="text-xs text-red-700 font-semibold truncate">⚠ Emplacement {conflict}</span>
                       )}
                     </div>
                     <div className="relative">
@@ -109,7 +109,7 @@ export default function ReceptionModal({ commande, items, stockItems, onClose, o
                         }`}
                       />
                       {val && val === suggestions[item.id] && !conflict && (
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-semibold text-teal-500 bg-teal-50 px-1.5 py-0.5 rounded-full pointer-events-none">
+                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs font-semibold text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded-full pointer-events-none">
                           💡 auto
                         </span>
                       )}
@@ -130,7 +130,7 @@ export default function ReceptionModal({ commande, items, stockItems, onClose, o
               </summary>
               <div className="mt-2 flex flex-wrap gap-1">
                 {occupiedList.map(i => (
-                  <span key={i.id} className="bg-gray-100 text-gray-500 text-[10px] px-2 py-0.5 rounded-full font-mono">
+                  <span key={i.id} className="bg-gray-100 text-gray-500 text-xs px-2 py-0.5 rounded-full font-mono">
                     {i.emplacement}
                   </span>
                 ))}
@@ -139,10 +139,10 @@ export default function ReceptionModal({ commande, items, stockItems, onClose, o
           )}
 
           {!allFilled && (
-            <p className="text-xs text-orange-400 font-medium text-center">Tous les emplacements doivent être remplis</p>
+            <p className="text-xs text-orange-700 font-medium text-center">Tous les emplacements doivent être remplis</p>
           )}
           {allFilled && hasConflict && (
-            <p className="text-xs text-red-500 font-medium text-center">Corrige les conflits d'emplacement avant de valider</p>
+            <p className="text-xs text-red-700 font-medium text-center">Corrige les conflits d'emplacement avant de valider</p>
           )}
 
           <div className="flex gap-3 pt-1 pb-2">

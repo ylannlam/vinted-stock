@@ -5,7 +5,7 @@ import UserManagementModal from './UserManagementModal'
 import TaskAssignModal from './TaskAssignModal'
 
 // ─── Constantes locales ────────────────────────────────────────────────────────
-const STATUT_DOT = { en_cours: 'bg-gray-400', image_faite: 'bg-blue-400', importe_dotb: 'bg-green-500' }
+const STATUT_DOT = { en_cours: 'bg-gray-400', image_faite: 'bg-teal-400', importe_dotb: 'bg-green-500' }
 
 // ─── ArticleCard (copie locale, auto-suffisant) ────────────────────────────────
 function ArticleCard({ item, fond, onEdit, onDelete, onOpenImages }) {
@@ -20,13 +20,13 @@ function ArticleCard({ item, fond, onEdit, onDelete, onOpenImages }) {
           <img src={firstImage} alt="" className="w-full h-40 object-cover" />
         ) : (
           <div className="w-full h-40 bg-gray-100 flex items-center justify-center">
-            <svg className="w-10 h-10 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="w-10 h-10 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
           </div>
         )}
         <button onClick={() => onOpenImages(item)}
-          className="absolute top-2 right-2 bg-black/60 hover:bg-black/80 text-white text-[10px] font-medium px-2 py-0.5 rounded-full transition-colors">
+          className="absolute top-2 right-2 bg-black/60 hover:bg-black/80 text-white text-xs font-medium px-2 py-0.5 rounded-full transition-colors">
           {imageCount > 0 ? `${imageCount} 🖼` : '+ images'}
         </button>
       </div>
@@ -34,7 +34,7 @@ function ArticleCard({ item, fond, onEdit, onDelete, onOpenImages }) {
         {fond && (
           <div className="flex items-center gap-1.5">
             <img src={fond.image_url} alt={fond.nom} className="w-5 h-5 rounded object-cover shrink-0" />
-            <span className="text-[10px] text-gray-500 truncate">{fond.nom}</span>
+            <span className="text-xs text-gray-500 truncate">{fond.nom}</span>
           </div>
         )}
         <a href={item.lien_shein} target="_blank" rel="noopener noreferrer"
@@ -42,12 +42,12 @@ function ArticleCard({ item, fond, onEdit, onDelete, onOpenImages }) {
           {item.lien_shein ? item.lien_shein.replace(/^https?:\/\//, '').slice(0, 40) : '—'}
         </a>
         <div className="flex items-center gap-2">
-          {item.taille && <span className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded-full">{item.taille}</span>}
+          {item.taille && <span className="text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded-full">{item.taille}</span>}
           {item.prix_shein != null && <span className="text-xs font-medium text-gray-700">{parseFloat(item.prix_shein).toFixed(2)} €</span>}
         </div>
         <div className="flex items-center gap-1.5">
           <span className={`w-2 h-2 rounded-full shrink-0 ${STATUT_DOT[item.statut] ?? 'bg-gray-400'}`} />
-          <span className="text-[10px] text-gray-600">{STATUT_LABELS_LOCAL[item.statut] ?? item.statut}</span>
+          <span className="text-xs text-gray-600">{STATUT_LABELS_LOCAL[item.statut] ?? item.statut}</span>
         </div>
       </div>
     </div>
@@ -74,7 +74,7 @@ const TASK_STATUT_LABELS = {
 
 function taskBadgeCls(s) {
   if (s === 'assignee') return 'bg-orange-100 text-orange-600'
-  if (s === 'en_cours') return 'bg-blue-100 text-blue-600'
+  if (s === 'en_cours') return 'bg-teal-100 text-teal-600'
   return 'bg-green-100 text-green-700'
 }
 
@@ -242,7 +242,7 @@ export default function EmployeesTab() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-bold text-gray-900 text-base">{selected.pseudo}</span>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${ROLE_CONFIG[selected.role]?.color}`}>
+                <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${ROLE_CONFIG[selected.role]?.color}`}>
                   {ROLE_CONFIG[selected.role]?.label}
                 </span>
               </div>
@@ -278,7 +278,7 @@ export default function EmployeesTab() {
             ].map(s => (
               <div key={s.l} className="bg-gray-50 rounded-xl p-2 text-center">
                 <div className={`text-lg font-bold ${s.c}`}>{s.v}</div>
-                <div className="text-[10px] text-gray-500 leading-tight">{s.l}</div>
+                <div className="text-xs text-gray-500 leading-tight">{s.l}</div>
               </div>
             ))}
           </div>
@@ -326,7 +326,7 @@ export default function EmployeesTab() {
                         className="w-4 h-4 accent-teal-500 rounded"
                       />
                       <span className="text-sm text-gray-800 font-medium">{compte.pseudo}</span>
-                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                      <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${
                         compte.statut === 'actif' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'
                       }`}>{compte.statut}</span>
                     </label>
@@ -535,7 +535,7 @@ export default function EmployeesTab() {
                   >
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-semibold text-gray-900">{profile.pseudo}</span>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${roleCfg.color}`}>{roleCfg.label}</span>
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${roleCfg.color}`}>{roleCfg.label}</span>
                     </div>
                     <div className="text-xs text-gray-500 mt-0.5">{profile.email}</div>
                     {isEmploye && stats && (
@@ -545,7 +545,7 @@ export default function EmployeesTab() {
                       </div>
                     )}
                     {isEmploye && (
-                      <div className="text-xs text-teal-500 mt-1.5">Voir les articles →</div>
+                      <div className="text-xs text-teal-700 mt-1.5">Voir les articles →</div>
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">

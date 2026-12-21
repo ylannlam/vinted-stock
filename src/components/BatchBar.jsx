@@ -24,7 +24,7 @@ export default function BatchBar({ count, onBordereau, onMarkSent, onCancel }) {
           <div className="flex gap-2">
             <button
               onClick={() => { setConfirmSent(false); onMarkSent() }}
-              className="bg-blue-500 text-white text-sm font-bold px-4 py-1.5 rounded-full"
+              className="bg-teal-500 text-white text-sm font-bold px-4 py-1.5 rounded-full"
             >
               Oui !
             </button>
@@ -46,7 +46,7 @@ export default function BatchBar({ count, onBordereau, onMarkSent, onCancel }) {
           <button
             onClick={() => inputRef.current?.click()}
             disabled={uploading}
-            className="flex items-center gap-1.5 bg-blue-50 text-blue-600 text-xs font-semibold px-3 py-1.5 rounded-full hover:bg-blue-100 transition-colors disabled:opacity-50"
+            className="flex items-center gap-1.5 bg-teal-50 text-teal-600 text-xs font-semibold px-3 py-1.5 rounded-full hover:bg-teal-100 transition-colors disabled:opacity-50"
           >
             {uploading ? (
               <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">

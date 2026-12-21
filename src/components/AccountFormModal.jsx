@@ -170,7 +170,7 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
                 ))}
               </div>
               {form.statut === 'en_preparation' && (
-                <p className="text-[11px] text-purple-600 mt-1.5 leading-snug">
+                <p className="text-xs text-purple-600 mt-1.5 leading-snug">
                   Compte en cours de préparation. Le suivi des annonces est renseigné ci-dessus.
                 </p>
               )}

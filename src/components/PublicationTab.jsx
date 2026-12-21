@@ -19,7 +19,7 @@ function Stat({value,label,tone='slate'}){
  return <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3"><p className={`text-2xl font-bold ${tones[tone]}`}>{value}</p><p className="text-xs text-slate-500 mt-0.5">{label}</p></div>
 }
 function Section({title,children,aside}){
- return <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xs font-semibold uppercase tracking-widest text-slate-500">{title}</h2>{aside}</div>{children}</section>
+ return <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xs font-semibold text-slate-500">{title}</h2>{aside}</div>{children}</section>
 }
 function Thumb({row}){return row.photo?<SmallPhoto src={row.photo} alt="" className="h-10 w-8 rounded-md object-cover bg-slate-100 shrink-0"/>:<span className="h-10 w-8 rounded-md bg-slate-100 shrink-0"/>}
 
@@ -109,7 +109,7 @@ export default function PublicationTab({request=defaultRequest,onOpenListings,st
 
  return <main className="workspace-page max-w-5xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
   <header className="flex flex-wrap items-end justify-between gap-3">
-   <div><p className="text-xs font-semibold tracking-widest text-teal-700 uppercase mb-1">Planification</p><h1 className="text-2xl font-bold">Publication</h1>
+   <div><p className="text-xs font-semibold text-teal-700 mb-1">Planification</p><h1 className="text-2xl font-bold">Publication</h1>
     <p className="text-sm text-slate-500 mt-1 max-w-2xl">Répartis tes fiches prêtes sur plusieurs jours : le service choisi les traite à partir de l’heure prévue. Toujours actif : jamais le même SKU à moins de {SKU_GAP_MINUTES} minutes, tous comptes confondus, et l’écart de chaque compte est respecté.</p></div>
    <button className={buttonClass} disabled={loading||busy} onClick={load}>{loading?'Chargement…':'Actualiser'}</button>
   </header>
@@ -137,7 +137,7 @@ export default function PublicationTab({request=defaultRequest,onOpenListings,st
       <input type="checkbox" aria-label={`Planifier ${login(id)}`} className="accent-teal-700" disabled={!!why||busy} checked={!why&&!excluded.has(id)} onChange={e=>setExcluded(s=>{const n=new Set(s);e.target.checked?n.delete(id):n.add(id);return n})}/>
       <span className="font-medium text-sm min-w-32">{login(id)}</span>
       <span className="text-xs text-slate-500">{count} prête{count>1?'s':''}{a?` · écart ${a.spacing} min`:''}</span>
-      <span className="ml-auto flex flex-wrap gap-1.5 text-[11px]">
+      <span className="ml-auto flex flex-wrap gap-1.5 text-xs">
        {a&&<span className={`rounded-full px-2 py-0.5 ${connected(a)?'bg-teal-50 text-teal-800':'bg-amber-50 text-amber-800'}`}>{connected(a)?'Bridge ouvert':'Bridge fermé'}</span>}
        {a?.health&&a.health.status!=='ok'&&<span className="rounded-full bg-rose-50 px-2 py-0.5 text-rose-800">{healthLabels[a.health.status]||a.health.status}{a.health.until?` jusqu’au ${new Date(a.health.until).toLocaleDateString('fr-FR')}`:''}</span>}
        {why&&why!=='Bridge fermé'&&!a?.health?.status?.match(/permanent|blocked/)&&<span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">{why}</span>}
@@ -190,7 +190,7 @@ export default function PublicationTab({request=defaultRequest,onOpenListings,st
      <input type="checkbox" aria-label={`Sélectionner ${r.title}`} className="accent-teal-700" disabled={busy} checked={picked.has(r.id)} onChange={e=>setPicked(s=>{const n=new Set(s);e.target.checked?n.add(r.id):n.delete(r.id);return n})}/>
      <span className="w-12 shrink-0 text-xs text-slate-500">{timeLabel(Date.parse(r.scheduled_at||r.planned_at))}</span><Thumb row={r}/>
      <div className="min-w-0 flex-1"><p className="truncate">{r.title||'Annonce'}</p><p className="text-xs text-slate-500">{login(r.account_id)}{r.sku?` · ${r.sku}`:''}</p></div>
-     <span className={`rounded-full px-2 py-0.5 text-[11px] ${r.live?'bg-teal-50 text-teal-800':'bg-slate-100 text-slate-600'}`}>{r.publish_provider==='ylavint'?'YlaVint':'Dotb'} · {r.live?'en ligne':'brouillon'}</span></li>)}</ul></div>)
+     <span className={`rounded-full px-2 py-0.5 text-xs ${r.live?'bg-teal-50 text-teal-800':'bg-slate-100 text-slate-600'}`}>{r.publish_provider==='ylavint'?'YlaVint':'Dotb'} · {r.live?'en ligne':'brouillon'}</span></li>)}</ul></div>)
     :<p className="text-sm text-slate-500">Aucune annonce programmée pour l’instant.</p>}
    </Section>
   </>}

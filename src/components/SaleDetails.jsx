@@ -9,7 +9,7 @@ import {saleCoefficient,formatCoefficient} from '../lib/coefficient'
 
 export function SheinStatus({sku,product}) {
   const state=retrievalState(sku,product)
-  return <p className={`text-xs mt-2 ${state.tone==='amber'?'text-amber-800':state.tone==='blue'?'text-blue-700':'text-teal-700'}`}>{state.label}</p>
+  return <p className={`text-xs mt-2 ${state.tone==='amber'?'text-amber-800':state.tone==='blue'?'text-teal-700':'text-teal-700'}`}>{state.label}</p>
 }
 
 export default function SaleDetails({value,onChange,product,busy,error,notice,onClose,onSave,onRefresh,isAdmin,onRetry,onAdvance,onParcel,onShipments,onPreparePhoto,onLabel}) {

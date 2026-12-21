@@ -19,6 +19,23 @@ export function deadlineInfo(deadline,now=Date.now()){
 }
 // Ce qui va dans le colis : les lignes annulées d'un lot en sont exclues.
 export const parcelLines=row=>(row.lines.length?row.lines:[row.article||{title:row.title}]).filter(line=>!closedLine(line))
+// Rayon où prendre la robe : celui de la réception, sinon celui de la vente. Un lot se range à son premier rayon.
+export const placeOf=(row,line,arrivals)=>arrivals?.get(row.id+'|'+line.id)?.location||line.location||''
+const byPlace=(a,b)=>a.localeCompare(b,'fr',{numeric:true})
+export const rackOf=(row,arrivals)=>parcelLines(row).map(line=>placeOf(row,line,arrivals)).filter(Boolean).sort(byPlace)[0]||''
+export const sortByRack=(rows,arrivals)=>[...rows].sort((a,b)=>{const x=rackOf(a,arrivals),y=rackOf(b,arrivals);return x&&y?byPlace(x,y):x?-1:y?1:0})
+// Titres de la liste : par urgence, ou par allée quand on range le tri par rayon. Les autres tris restent sans titre.
+export function packGroups(rows,sort,arrivals,now=Date.now()){
+  const name=row=>{
+    if(sort==='place'){const rack=rackOf(row,arrivals);return rack?['Allée '+rack[0].toUpperCase(),'']:['Rayon inconnu','']}
+    const {tone,days}=deadlineInfo(row.deadline,now)
+    return tone==='late'?['En retard','late']:days===0?['À envoyer aujourd’hui','today']:days===1?['À envoyer d’ici demain','']:days===null?['Date limite inconnue','']:['Plus tard','']
+  }
+  if(sort!=='due'&&sort!=='place')return rows.length?[{title:'',tone:'',rows}]:[]
+  const groups=new Map()
+  for(const row of rows){const [title,tone]=name(row);if(!groups.has(title))groups.set(title,{title,tone,rows:[]});groups.get(title).rows.push(row)}
+  return [...groups.values()]
+}
 const arrivalText={arrived:'Robe livrée',transit:'Robe en route',ordered:'Commandée chez SHEIN'}
 const rank={arrived:3,transit:2,ordered:1}
 export const arrivalMap=rows=>new Map((rows||[]).map(r=>[r.sale+'|'+r.sale_line,r]))
@@ -34,7 +51,7 @@ export function arrivalInfo(row,arrivals){
 }
 // Texte écrit sous le bordereau : de quoi retrouver la robe sans hésiter.
 export function labelNote(row,arrivals){
-  const lines=parcelLines(row),places=[...new Set(lines.map(l=>arrivals?.get(row.id+'|'+l.id)?.location||l.location).filter(Boolean))]
+  const lines=parcelLines(row),places=[...new Set(lines.map(l=>placeOf(row,l,arrivals)).filter(Boolean))]
   const sizes=[...new Set(lines.map(l=>l.size).filter(Boolean))]
   const head=[row.account,sizes.length&&'Taille '+sizes.join(' + '),places.length&&'Empl. '+places.join(' + '),lines.length>1&&lines.length+' articles'].filter(Boolean).join(' · ')
   const skus=lines.map(l=>l.sku).filter(Boolean)

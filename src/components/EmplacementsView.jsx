@@ -67,12 +67,12 @@ export default function EmplacementsView({ items, onClose }) {
           <div>
             <h2 className="font-semibold text-gray-900">Plan des emplacements</h2>
             <div className="flex items-center gap-3 mt-0.5">
-              <span className="flex items-center gap-1 text-xs text-red-500">
+              <span className="flex items-center gap-1 text-xs text-red-700">
                 <span className="w-2.5 h-2.5 rounded-sm bg-red-400 inline-block" />
                 {occupiedCount} occupés
               </span>
-              <span className="flex items-center gap-1 text-xs text-emerald-600">
-                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-200 border border-emerald-300 inline-block" />
+              <span className="flex items-center gap-1 text-xs text-teal-600">
+                <span className="w-2.5 h-2.5 rounded-sm bg-teal-200 border border-teal-300 inline-block" />
                 {totalSlots - occupiedCount} libres
               </span>
               <span className="text-xs text-gray-400">{totalSlots} total</span>
@@ -109,7 +109,7 @@ export default function EmplacementsView({ items, onClose }) {
                   {isCustomOnly && (
                     <button
                       onClick={() => handleRemove(letter, caps[letter])}
-                      className="flex-shrink-0 text-gray-300 hover:text-red-400 transition-colors"
+                      className="flex-shrink-0 text-gray-500 hover:text-red-400 transition-colors"
                       title="Supprimer ce carton"
                     >
                       <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -132,8 +132,8 @@ export default function EmplacementsView({ items, onClose }) {
                           backgroundSize: 'cover',
                           backgroundPosition: 'center',
                         } : undefined}
-                        className={`w-10 h-10 rounded-lg flex items-center justify-center text-[9px] font-bold relative overflow-hidden cursor-default select-none transition-transform hover:scale-110 ${
-                          item ? 'text-white shadow-sm' : 'bg-emerald-100 text-emerald-600 border border-emerald-200 hover:bg-emerald-200'
+                        className={`w-10 h-10 rounded-lg flex items-center justify-center text-xs font-bold relative overflow-hidden cursor-default select-none transition-transform hover:scale-110 ${
+                          item ? 'text-white shadow-sm' : 'bg-teal-100 text-teal-600 border border-teal-200 hover:bg-teal-200'
                         }`}
                       >
                         {item ? (
@@ -142,7 +142,7 @@ export default function EmplacementsView({ items, onClose }) {
                             <span className="relative z-10">{item.size}</span>
                           </>
                         ) : (
-                          <span className="text-[10px]">{n}</span>
+                          <span className="text-xs">{n}</span>
                         )}
                       </div>
                     )
@@ -162,7 +162,7 @@ export default function EmplacementsView({ items, onClose }) {
           {/* Cartons supprimés — restauration */}
           {deletedCartons.length > 0 && (
             <div className="border border-dashed border-gray-200 rounded-xl p-4 space-y-2">
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Cartons supprimés</p>
+              <p className="text-xs font-semibold text-gray-400 ">Cartons supprimés</p>
               {deletedCartons.map(({ letter, capacity }) => {
                 const surviving = (items || []).filter(i => {
                   if (!i.emplacement) return false
@@ -177,7 +177,7 @@ export default function EmplacementsView({ items, onClose }) {
                     <span className="text-xs text-gray-400 flex-1">
                       {capacity} cases
                       {surviving.length > 0 && (
-                        <span className="ml-2 text-orange-500 font-semibold">
+                        <span className="ml-2 text-orange-700 font-semibold">
                           · {surviving.length} article{surviving.length > 1 ? 's' : ''} non envoyé{surviving.length > 1 ? 's' : ''}
                         </span>
                       )}
@@ -227,7 +227,7 @@ export default function EmplacementsView({ items, onClose }) {
                   />
                 </div>
               </div>
-              {formError && <p className="text-xs text-red-500">{formError}</p>}
+              {formError && <p className="text-xs text-red-700">{formError}</p>}
               <div className="flex gap-2">
                 <button type="button" onClick={() => { setShowForm(false); setFormError('') }}
                   className="flex-1 border border-gray-200 rounded-xl py-2 text-sm text-gray-600 hover:bg-gray-100 transition-colors">

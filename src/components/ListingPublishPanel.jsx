@@ -20,7 +20,7 @@ export default function ListingPublishPanel({account,issues,busy,dirty,error,not
  const action=intent?.key===intentKey?intent.action:mode==='draft'?'prepare':'publish'
  const submit=desktop&&action==='publish'
  return <section aria-label="Vérification avant publication" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
-  <div><p className="text-xs font-semibold uppercase tracking-widest text-teal-700">Dernière vérification</p><h2 className="mt-2 text-xl font-bold">Prêt à mettre ton article en vente ?</h2><p className="mt-2 text-sm text-slate-600">La fiche reste privée sur Stock Vinted jusqu’à l’envoi. L’outil et le mode se changent dans les Réglages des annonces (tous les comptes).</p></div>
+  <div><p className="text-xs font-semibold text-teal-700">Dernière vérification</p><h2 className="mt-2 text-xl font-bold">Prêt à mettre ton article en vente ?</h2><p className="mt-2 text-sm text-slate-600">La fiche reste privée sur Stock Vinted jusqu’à l’envoi. L’outil et le mode se changent dans les Réglages des annonces (tous les comptes).</p></div>
   <div className="rounded-xl bg-teal-50 p-4"><p className="text-xs text-teal-800">Compte de destination</p><p className="mt-1 text-lg font-bold text-teal-950">{account?`#${account.profile_number||'—'} · ${account.login}`:'Compte à choisir'}</p></div>
   <ListingPublisher value={provider} mode={mode} disabled={!!busy} ylavint={account?.ylavint} dotb={dotb} accountId={account?.id} profileId={account?.profile_id} onEnabled={onConnection}/>
   {desktop&&<ListingAgentControls account={account} action={action} disabled={!!busy} onChange={action=>setIntent({key:intentKey,action})}/>}

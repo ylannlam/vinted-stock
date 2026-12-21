@@ -47,7 +47,7 @@ export default function AdminCodeModal({ onSuccess, onClose }) {
             error ? 'border-red-400 bg-red-50' : 'border-gray-200 focus:border-teal-400'
           }`}
         />
-        {error && <p className="text-center text-xs text-red-500 mt-2">Code incorrect</p>}
+        {error && <p className="text-center text-xs text-red-700 mt-2">Code incorrect</p>}
       </div>
     </div>
   )

@@ -16,9 +16,9 @@ export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
         {/* Ligne 1 : titre + tailles */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-bold text-orange-600 flex-shrink-0">Lot {lotIndex}</span>
-          <span className="text-[10px] text-gray-400 flex-shrink-0">{items.length} article{items.length > 1 ? 's' : ''}</span>
+          <span className="text-xs text-gray-400 flex-shrink-0">{items.length} article{items.length > 1 ? 's' : ''}</span>
           {items.map(item => (
-            <span key={item.id} className="text-[10px] font-bold bg-white text-gray-700 px-1.5 py-0.5 rounded-full border border-gray-200 flex-shrink-0">
+            <span key={item.id} className="text-xs font-bold bg-white text-gray-700 px-1.5 py-0.5 rounded-full border border-gray-200 flex-shrink-0">
               {item.size}
             </span>
           ))}
@@ -37,7 +37,7 @@ export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
                 catch (err) { if (tab && !tab.closed) tab.close(); setPdfError(err.message) }
                 finally { setOpening(false) }
               }}
-              className="flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 px-1.5 py-1 rounded-full transition-colors flex-shrink-0 disabled:opacity-50"
+              className="flex items-center gap-0.5 text-xs font-semibold text-teal-600 bg-teal-50 hover:bg-teal-100 px-1.5 py-1 rounded-full transition-colors flex-shrink-0 disabled:opacity-50"
             >
               <svg className="w-2.5 h-2.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -47,19 +47,19 @@ export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
           )}
           <button
             onClick={() => setOpen(v => !v)}
-            className="text-[10px] font-semibold text-gray-500 bg-white border border-gray-200 px-2 py-1 rounded-full hover:bg-gray-50 transition-colors flex-shrink-0"
+            className="text-xs font-semibold text-gray-500 bg-white border border-gray-200 px-2 py-1 rounded-full hover:bg-gray-50 transition-colors flex-shrink-0"
           >
             {open ? 'Réduire' : 'Voir articles'}
           </button>
         </div>
 
-        {pdfError && <p role="alert" className="text-[11px] text-red-600">{pdfError}</p>}
+        {pdfError && <p role="alert" className="text-xs text-red-600">{pdfError}</p>}
 
         {/* Ligne 3 : actions droite (toujours visibles) */}
         <div className="flex items-center justify-end gap-1.5">
           {confirmDelete ? (
             <>
-              <span className="text-[10px] text-gray-600 font-medium">Remettre en stock ?</span>
+              <span className="text-xs text-gray-600 font-medium">Remettre en stock ?</span>
               <button
                 onClick={() => { setConfirmDelete(false); onDeleteLot(items.map(i => ({ id: i.id, sold_at: i.sold_at }))) }}
                 className="text-xs font-bold bg-red-500 text-white px-2.5 py-1 rounded-full flex-shrink-0"
@@ -71,7 +71,7 @@ export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
             </>
           ) : confirm ? (
             <>
-              <span className="text-[10px] text-gray-600 font-medium">Bien emballé ?</span>
+              <span className="text-xs text-gray-600 font-medium">Bien emballé ?</span>
               <button
                 onClick={() => { setConfirm(false); onMarkSent(items.map(i => i.id)) }}
                 className="text-xs font-bold bg-orange-500 text-white px-2.5 py-1 rounded-full flex-shrink-0"
@@ -85,7 +85,7 @@ export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
             <>
               <button
                 onClick={() => setConfirmDelete(true)}
-                className="flex items-center gap-1 text-xs font-bold bg-red-100 text-red-500 px-2.5 py-1 rounded-full hover:bg-red-200 transition-colors flex-shrink-0"
+                className="flex items-center gap-1 text-xs font-bold bg-red-100 text-red-700 px-2.5 py-1 rounded-full hover:bg-red-200 transition-colors flex-shrink-0"
               >
                 <svg className="w-3 h-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -116,7 +116,7 @@ export default function LotCard({ items, lotIndex, onMarkSent, onDeleteLot }) {
                 : <div className="w-full aspect-square bg-gray-100" />
               }
               <div className="px-1.5 py-1">
-                <p className="text-[10px] font-bold text-gray-700">{item.size}</p>
+                <p className="text-xs font-bold text-gray-700">{item.size}</p>
               </div>
             </div>
           ))}
