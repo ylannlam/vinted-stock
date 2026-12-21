@@ -10,7 +10,7 @@ export default function StockPhoto({item,supplierPhoto,faded,onEdit}) {
     setFailed(previous=>previous.includes(src)?previous:[...previous,src])
     setZoom(null)
   }
-  if(!src)return <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-stone-50 px-6 text-center text-sm text-slate-600">
+  if(!src)return <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-stone-50 px-2 text-center text-sm text-slate-600">
     <svg className="h-8 w-8 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
       <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 6"/>
     </svg>
@@ -21,7 +21,7 @@ export default function StockPhoto({item,supplierPhoto,faded,onEdit}) {
     <button type="button" aria-label={'Agrandir · '+title} className="relative block h-full w-full cursor-zoom-in" onClick={()=>setZoom(src)}>
       <img key={src} src={src} alt={title} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={unavailable}
         className={'h-full w-full object-contain'+(faded?' opacity-70':'')}/>
-      {supplier&&<span className="absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-white/95 px-2 py-1 text-xs font-medium text-teal-900 shadow-sm">Photo fournisseur</span>}
+      {supplier&&<span className="absolute bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-white/95 px-2 py-1 text-xs font-medium text-teal-900 shadow-sm">Photo fournisseur</span>}
     </button>
     {zoom===src&&<dialog aria-label={title} ref={node=>{if(node&&!node.open)node.showModal()}}
       onCancel={()=>setZoom(null)} onClick={e=>{if(e.target===e.currentTarget)setZoom(null)}}

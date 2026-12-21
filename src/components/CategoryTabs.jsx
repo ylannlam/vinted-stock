@@ -80,7 +80,7 @@ export function StockSteps({active,onChange,items=[],commandes=[]}){
     [TAB_A_ENVOYER_LOT,'Lots',Object.values(lots).filter(count=>count>1).length],
     [TAB_ENVOYES,'Envoyés',items.filter(item=>item.status==='envoye').length],
   ]
-  return <nav aria-label="Étapes du stock physique" className="page-steps">{steps.map(([id,label,count])=>
+  return <nav aria-label="Étapes du stock physique" className="page-steps wide">{steps.map(([id,label,count])=>
     <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}>{label}<span>{count}</span></button>)}</nav>
 }
 // Sur téléphone, « Publier » ouvre la Préparation : les deux étapes suivantes restent à portée.
