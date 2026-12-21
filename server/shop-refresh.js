@@ -1,4 +1,4 @@
-import {saveOrderPage} from './scalency-order-store.js'
+import {saveOrderPage,shown} from './scalency-order-store.js'
 import {remote,remoteId,snapshot,ScalencyError} from './scalency-api.js'
 import {preserveShopCovers} from './shop-covers.js'
 import {restrictOrderPage} from '../src/lib/shopPeriod.js'
@@ -64,28 +64,59 @@ export async function saveListingSku(db,body,request=remote){
   return {sku,cachePending:false}
 }
 
-export async function refreshShopPage(db,source,cursor='',force=false,request=remote){
+// Scalency accepte 60 demandes par minute. Relire les 23 pages de publications terminées à chaque passage épuisait ce
+// quota : la lecture s'arrêtait avant la fin et le dressing gardait la date du dernier passage complet.
+// Ces deux listes vont du plus récent au plus ancien : on s'arrête à la première page déjà connue, avec un passage
+// complet de temps en temps. `open` retient où reprendre un passage interrompu.
+const fullEvery={publications:86400000,references:900000}
+const jobTypes=['publish','relist','hide','unhide']
+async function savePublications(db,jobs,at,save){
+  const wanted=jobs.filter(job=>jobTypes.includes(job.type))
+  if(!wanted.length)return null
+  const saved=check(await db.from('scalency_records').select('account,remote_id,payload').eq('kind','jobs').in('remote_id',wanted.map(job=>String(job.id))))
+  const known=new Map(saved.map(row=>[row.account+' '+row.remote_id,shown(row.payload)]))
+  const changed=wanted.filter(job=>{const row=snapshot('jobs',job,at);return known.get(row.account+' '+row.remote_id)!==shown(row.payload)})
+  return {wanted,changed:changed.length,write:rows=>save(db,'jobs',rows,at)}
+}
+const saveJobs=async(...args)=>(await import('./scalency-workspace.js')).saveRecords(...args)
+export async function refreshShopPage(db,source,cursor='',force=false,request=remote,save=saveJobs){
   if(!Object.hasOwn(shopSources,source)||typeof cursor!=='string'||cursor.length>1500)throw new ScalencyError('Page de synchronisation invalide.')
   const key='dressing-read-v1:'+source
+  // « Actualiser » relit toutes les références ; l'historique des publications ne change pas une fois terminé.
+  const short=Object.hasOwn(fullEvery,source)&&!(force&&source==='references')
+  const marker=short||!cursor&&!force?check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value:null
   if(!cursor&&!force){
-    const marker=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())
-    if(Date.now()-Date.parse(marker?.value?.at)<(['ventes','annulations'].includes(source)?60000:180000))return {next:null,skipped:true}
+    if(Date.now()-Date.parse(marker?.at)<(['ventes','annulations'].includes(source)?60000:180000))return {next:null,skipped:true}
   }
   const [kind,filters]=shopSources[source]
   const at=new Date().toISOString()
   let page=await request(kind,{query:{...filters,limit:100,cursor}})
   if(!Array.isArray(page.data)||page.has_more&&(!page.next_cursor||page.next_cursor===cursor))throw new ScalencyError('Scalency a renvoyé une page incomplète.',502)
   if(kind==='orders')page=restrictOrderPage(page)
+  const recent=short&&Date.now()-Date.parse(marker?.fullAt)<fullEvery[source]
   let summary
   if(kind==='orders'){
     summary=await saveOrderPage(db,page.data,at,{cancelled:source==='annulations'})
   }else if(kind==='item-refs'){
     summary={changed:await cacheItemRefs(db,page.data)}
+  }else if(kind==='jobs'){
+    // Même enregistrement que le suivi : la fiche du brouillon passe « en ligne » ou « à vérifier » avec sa demande.
+    const jobs=await savePublications(db,page.data,at,save)
+    if(jobs&&(jobs.changed||!recent))await jobs.write(jobs.wanted)
+    summary={changed:jobs?jobs.changed:0}
   }else{
     if(kind==='items')await preserveShopCovers(db,page.data,request,at)
-    const rows=page.data.filter(r=>kind!=='jobs'||['publish','relist','hide','unhide'].includes(r.type)).map(r=>snapshot(kind,r,at))
+    const rows=page.data.map(r=>snapshot(kind,r,at))
     if(rows.length)check(await db.from('scalency_records').upsert(rows,{onConflict:'kind,account,remote_id'}))
   }
-  if(!page.has_more)check(await db.from('scalency_settings').upsert({id:key,value:{at}}))
-  return {next:page.has_more?page.next_cursor:null,...(summary&&{summary})}
+  let next=page.has_more?page.next_cursor:null
+  const mark=value=>db.from('scalency_settings').upsert({id:key,value})
+  if(!next)check(await mark(Object.hasOwn(fullEvery,source)?{at,fullAt:at}:{at}))
+  else if(short){
+    const open=marker?.open||null,same=!summary.changed&&page.data.length>0
+    if(same&&open&&open!==cursor)next=open
+    else if(same&&recent){next=null;check(await mark({at,fullAt:marker.fullAt}))}
+    else if(!open||open===cursor)check(await mark({...marker,open:next}))
+  }
+  return {next,...(summary&&{summary})}
 }

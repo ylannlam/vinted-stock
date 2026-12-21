@@ -68,7 +68,11 @@ async function handler(req, res) {
           res.setHeader('Retry-After',String(error.retryAfterSeconds))
           if(req.body?.action==='batch-submit')console.warn('scalency_batch_rate_limited',{retryAfterSeconds:error.retryAfterSeconds})
         }
-        return res.status(error.status||503).json({error:error.status?error.message:'Les données sont temporairement indisponibles. Actualise la page.',retryAfterSeconds:error.retryAfterSeconds})
+        const status=error.status||503
+        // Les refus normaux (4xx) sont affichés à l'écran ; une panne doit laisser une trace lisible ici.
+        if(status>=500||status===429)console.error('scalency_request_failed',{method:req.method,action:String((req.method==='GET'?req.query.view:req.body?.action)||'').slice(0,40),
+          source:req.query.source?String(req.query.source).slice(0,20):undefined,status,code:error.code||null,message:String(error.message||'').slice(0,160)})
+        return res.status(status).json({error:error.status?error.message:'Les données sont temporairement indisponibles. Actualise la page.',retryAfterSeconds:error.retryAfterSeconds})
       }
     }
     if(req.method==='POST'&&(!req.body?.action||['automation','dotb_costs','shipping_label','refresh_photos'].includes(req.body.action)))return res.status(409).json({error:'La gestion Vinted se fait désormais dans Scalency.'})
@@ -216,7 +220,7 @@ async function handler(req, res) {
     fail(error)
     return res.json({ saved: true,...await syncChangedSku() })
   } catch (error) {
-    console.error('sales_request_failed', { method: req.method, code: error.code || 'unknown', status: error.status || 500 })
+    console.error('sales_request_failed', { method: req.method, action: String((req.method==='GET'?req.query?.view:req.body?.action)||'').slice(0,40), scope: String(req.query?.scope||'').slice(0,40), code: error.code || 'unknown', status: error.status || 500, message: String(error.message||'').slice(0,160) })
     const key = Object.keys(errorMessages).find(key => error.message?.includes(key))
     const setup = ['42P01','PGRST202','PGRST205'].includes(error.code)
     return res.status(key ? 409 : setup ? 503 : error.status || 500).json({ error: key ? errorMessages[key] : setup ? 'Le suivi des ventes reste à activer dans la base de données.' : error instanceof AppError ? error.message : 'Impossible de terminer l’opération. Vos données restent conservées.' })

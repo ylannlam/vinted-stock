@@ -1,3 +1,4 @@
+import ScalencyLinkNotice from './ScalencyLinkNotice'
 import {orderClosure,closedLine} from '../lib/scalencyOrderStatus'
 import {lazy,Suspense,useEffect,useState,useRef} from 'react'
 import {useCachedState} from '../lib/useCachedState'
@@ -75,7 +76,7 @@ export default function ScalencyWorkspace({kind,admin,params={}}){
  return <WorkspaceList kind={kind} admin={admin} params={params}/>
 }
 function WorkspaceList({kind,admin,params}){
- const [search,setSearch]=useState(''),[filter,setFilter]=useState(params.filter||''),[page,setPage]=useState(0),[rev,setRev]=useState(0),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[selection,setSelected]=useState(null),[editor,setEditor]=useState(params.draft||(params.sku||params.piece||params.product||params.nouvelle==='1'?'new':null)),[connection,setConnection]=useState(null)
+ const [search,setSearch]=useState(''),[filter,setFilter]=useState(params.filter||''),[page,setPage]=useState(0),[rev,setRev]=useState(0),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[selection,setSelected]=useState(null),[editor,setEditor]=useState(params.draft||(params.sku||params.piece||params.product||params.nouvelle==='1'?'new':null))
  const panel=useBackCloses(!!editor,()=>{setEditor(null);reload()})
  function openEditor(id){setEditor(id);panel.opened()}
  function closeEditor(){setEditor(null);reload();panel.closed()}
@@ -131,9 +132,6 @@ function WorkspaceList({kind,admin,params}){
      if(force&&admin&&(currentAccounts||kind==='home'))health.refresh()
    }catch(e){setErr(e.message)}finally{syncing.current=false;setBusy(false)}
  }
- useEffect(()=>{
-   if(admin&&kind==='accounts')query('connection').then(setConnection).catch(e=>setErr(e.message))
- },[kind,admin])
  const hasSnapshot=!!stored
  useEffect(()=>{
    if(!hasSnapshot)return
@@ -147,7 +145,7 @@ function WorkspaceList({kind,admin,params}){
  {currentAccounts&&admin&&<AccountHealthNotice health={{...health,report:health.report&&{...health.report,accounts:eligible}}} id={selected?.remote_id} overview showOtherBans={false}/>}
  {kind==='home'&&admin&&<DailyPublicationCount/>}
   {currentAccounts&&admin&&!selected&&<CadenceOverview health={health}/>}
- <Notice text={err}/>{currentAccounts&&connection&&!connection.webhook&&<button disabled={busy} onClick={async()=>{setBusy(true);try{await act('webhook');setConnection({...connection,webhook:true})}catch(e){setErr(e.message)}finally{setBusy(false)}}}>Activer la réception automatique des ventes</button>}
+ <Notice text={err}/>{currentAccounts&&admin&&<ScalencyLinkNotice/>}
  {currentAccounts&&params.id&&health.report&&!health.error&&!eligible.some(a=>a.id===params.id)&&<p>Ce compte ne figure plus dans l’atelier. <a href={'#comptes/scalency?filter=history&id='+encodeURIComponent(params.id)}>Consulter sa fiche historique</a></p>}
  {admin&&['home','items','orders'].includes(kind)&&<p className="sc-pages"><a href="#dressing/sku">Suivi par SKU</a></p>}
  {kind==='drafts'&&<p className="sc-pages"><a href="#publication">Suivre mes publications</a></p>}

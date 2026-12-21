@@ -4,7 +4,7 @@ import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 const rowKey=r=>JSON.stringify([r.account,r.remote_id])
 // Same content whatever the key order (the database stores objects with its own key order).
 const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v
-const shown=payload=>JSON.stringify(stable(payload))
+export const shown=payload=>JSON.stringify(stable(payload))
 export async function saveOrderPage(db,orders,seenAt=new Date().toISOString(),{cancelled=false}={}){
   const rows=orders.map(order=>snapshot('orders',order,seenAt))
   const totals={read:rows.length,added:0,statusChanged:0,changed:0}

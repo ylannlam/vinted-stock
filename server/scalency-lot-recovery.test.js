@@ -205,7 +205,8 @@ test('« Actualiser les lots » signale une lecture Scalency en échec avec l’
     return Response.json({data:[{id:'77',account_id:'compte-a',type:'publish',status:'done',new_item_id:'4521'}]})
   })
   const down=await publicationLots(f.db,f.user,{},save)
-  assert.equal(reads,1)
+  // Une coupure réseau est redemandée une seule fois.
+  assert.equal(reads,2)
   assert.equal(down.syncDelayed,true)
   assert.equal(down.syncedAt,seen)
   // Le dernier état connu reste affiché, mais il est daté.

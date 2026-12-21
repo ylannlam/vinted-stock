@@ -30,7 +30,7 @@ test('dressing, sélection, fiches à imprimer et bordereaux sur demande',async(
       b.onResolve({filter:/^\.\.\/lib\/logisticsRequest$/},()=>({path:'logistics',namespace:'parcel-mock'}))
       b.onLoad({filter:/.*/,namespace:'parcel-mock'},()=>({contents:"export const logisticsRequest=async p=>p.view==='arrivals'?{rows:[{sale:'c1',sale_line:'v',state:'arrived',location:'B3'}]}:({pieces:[]})"}))
       b.onResolve({filter:/^\.\.\/lib\/scalency$/},()=>({path:'scalency',namespace:'mock'}))
-      b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:"export const query=(...args)=>globalThis.shopExample.query(...args);export const act=(...args)=>globalThis.shopExample.write(...args)"}))
+      b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:"export const query=(...args)=>globalThis.shopExample.query(...args);export const act=(...args)=>globalThis.shopExample.write(...args);export const formatDate=v=>v||'—'"}))
     }}]})
   const {window}=parseHTML('<html><body><div id="root"></div></body></html>')
   globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true

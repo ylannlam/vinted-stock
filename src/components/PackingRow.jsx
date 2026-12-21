@@ -11,6 +11,7 @@ function saleDate({date,estimated}){
   return 'Vendue le '+(/[T ]\d{2}:\d{2}/.test(date)?saleDateLabel(date):calendar(date))
 }
 export default function PackingRow({row:r,lines,arrivals,checked,busy,onToggle,onPhoto,onPrint,onMark}){
+  const unread=r.unread>0?'Lot incomplet : '+r.unread+' article'+(r.unread>1?'s':'')+' pas encore lu'+(r.unread>1?'s':'')+' par Scalency. Vérifie la vente sur Vinted avant de fermer le colis.':''
   const stage=packStage(r,r.isPacked),deadline=deadlineInfo(r.deadline),arrival=arrivalInfo(r,arrivals)
   return <li className={'pack-row'+(checked?' picked':'')}>
     <label className="pack-tick"><input type="checkbox" checked={checked} aria-label={'Sélectionner la commande '+r.id} onChange={onToggle}/></label>
@@ -21,7 +22,7 @@ export default function PackingRow({row:r,lines,arrivals,checked,busy,onToggle,o
         <div><a href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{line.title||r.title||'Commande'}</a>
           {closed?<p className="pack-bad">Annulée · ne pas mettre dans le colis</p>:<p className="pack-facts">
             {line.size?<b>Taille {line.size}</b>:<span>Taille inconnue</span>}{line.quantity>1&&<b>× {line.quantity}</b>}{line.quantity===null&&<span>Quantité à vérifier</span>}{place&&<b>Emplacement {place}</b>}</p>}
-          <small>{line.sku?'SKU '+line.sku:'SKU à identifier'} <CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>})}</div>
+          <small>{line.sku?'SKU '+line.sku:'SKU à identifier'} <CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>})}{unread&&<p className="pack-bad">{unread}</p>}</div>
     <div className="pack-sale"><b>{r.account}</b><small>{saleDate(r)}</small><small>{[r.carrier,price(r.amount,r.currency)].filter(Boolean).join(' · ')}</small></div>
     <div className="pack-state"><span className={'pack-badge '+deadline.tone}>{deadline.label}</span>
       {arrival&&stage!=='packed'&&<span className={'pack-badge '+arrival.state}>{arrival.label}</span>}

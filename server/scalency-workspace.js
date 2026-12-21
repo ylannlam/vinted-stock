@@ -6,7 +6,7 @@ import {cadenceReport,capacityResult,setCadence} from './scalency-cadence.js'
 import {readAccountHealth,readStoredHealth,requireWorkspaceAccount,confirmAccountWorks} from './scalency-account-health.js'
 import {isId} from './dotb.js'
 import {createHash} from 'node:crypto'
-import {collections,remote,remoteId,ScalencyError,snapshot,shippable,draftPayload} from './scalency-api.js'
+import {collections,remote,remoteId,remoteLine,ScalencyError,snapshot,shippable,draftPayload} from './scalency-api.js'
 import {verifiedPhotos,listingFields,generateListingText} from './listing-studio-core.js'
 import {ASSET_BUCKET} from './resources.js'
 import {readListingSettings} from './listing-settings.js'
@@ -384,7 +384,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(action==='catalog-tree')return res.json({data:await listingCatalogs(db)})
     if(action==='catalog-choices')return res.json({data:catalogChoices(await listingCatalogs(db))})
     if(action==='category')return res.json(await workspaceCategoryOptions(db,q.id))
-    if(action==='connection')return res.json({configured:!!process.env.SCALENCY_API_KEY,webhook:!!checked(await db.from('scalency_settings').select('id').eq('id','webhook').not('value->>id','is',null).maybeSingle())})
+    if(action==='connection')return res.json({configured:!!process.env.SCALENCY_API_KEY,...await (await import('./scalency-webhook.js')).webhookState(db)})
     fail('Vue inconnue.',404)
   }
   if(req.method!=='POST')fail('Méthode invalide.',405)
@@ -422,7 +422,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     return res.json(saved)
   }
   if(action==='cost'){
-    const id=remoteId(b.id), line=remoteId(b.line),order=await orderDetails(db,id,b.account)
+    const id=remoteId(b.id), line=remoteLine(b.line),order=await orderDetails(db,id,b.account)
     if(!order.items.some(i=>String(i.id)===line))fail('Article introuvable.',404)
     const cost=b.cost===''?null:Number(b.cost)
     if(cost!==null&&(!Number.isFinite(cost)||cost<0||cost>99999999)||typeof b.notes!=='string'||b.notes.length>2000)fail('Coût ou note invalide.')

@@ -1,5 +1,5 @@
 import {saveOrderPage} from './scalency-order-store.js'
-import {remote,remoteId,ScalencyError} from './scalency-api.js'
+import {remote,remoteId,remoteLine,ScalencyError} from './scalency-api.js'
 import {cacheItemRefs,saveListingSku} from './shop-refresh.js'
 
 const same=(a,b)=>a!=null&&b!=null&&String(a).trim().toLowerCase()===String(b).trim().toLowerCase()
@@ -28,7 +28,7 @@ export async function writeSaleSku(db,body,request=remote,{backfill=false}={}){
     }
     return {...body,...await saveListingSku(db,{id,sku,accountId:acct.id},request)}
   }
-  const lineId=remoteId(body.line)
+  const lineId=remoteLine(body.line)
   function match(order){
     const lines=order?.items?.filter(i=>String(i.id)===lineId)
     if(String(order?.id)!==id||!(same(order.account,acct.login)||same(order.account,acct.id)||same(order.account_id,acct.id))||lines?.length!==1)

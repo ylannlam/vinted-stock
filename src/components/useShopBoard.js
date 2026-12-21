@@ -47,7 +47,15 @@ export default function useShopBoard(salesOnly=false){
         let cursor=''
         const seen=new Set()
         do{
-          const page=await query('shop-refresh',{source,cursor,force:force?'1':'0'})
+          const ask=()=>query('shop-refresh',{source,cursor,force:force?'1':'0'})
+          // Limite Scalency (60 demandes par minute) : la même page est redemandée après la pause annoncée,
+          // au lieu d'abandonner la lecture en route.
+          const page=await ask().catch(async e=>{
+            if(!(e.retryAfterSeconds>0&&e.retryAfterSeconds<=60)||!live())throw e
+            await new Promise(resolve=>setTimeout(resolve,e.retryAfterSeconds*1000))
+            if(!live())throw e
+            return ask()
+          })
           if(!live())return
           // Sans résumé (articles, retraits, publications), une page lue compte comme un changement.
           if(!page.skipped&&(!page.summary||page.summary.changed>0||page.summary.added>0))changed=true

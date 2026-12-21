@@ -112,6 +112,8 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
       size:ad.size||sizeFromTitle(ad.title||r.title),location:ad.location,quantity:null}}:{}
     return {id:r.id,accountId:r.account,account,title:r.title,date:r.order_date,estimated:!!r.order_date_estimated,status:orderClosure(r)||r.normalized_status,state:r.state,
       label:orderLabel(r),deadline:r.deadline,hasLabel:r.has_label===true,printed:r.printed_at,packed:r.packed_at,
+      // Lot dont Scalency n'a pas encore lu tous les articles : à dire avant de fermer le colis.
+      ...(r.bundle_count>lines.length?{unread:r.bundle_count-lines.length}:{}),
       amount:r.subtotal,currency:r.currency,carrier:r.carrier,lines,...article}
   })
   return {groups:report.rows,emptyOrders:report.emptyOrders,sales,drafts:drafts.map(d=>({...d,accountId:d.account,account:login(d.account)}))}

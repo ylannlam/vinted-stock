@@ -10,15 +10,38 @@ export function remoteId(value) {
   if (!/^[A-Za-z0-9_-]{1,150}$/.test(id)) throw new ScalencyError('Identifiant invalide.')
   return id
 }
-export async function remote(path, {method='GET', body, query={}, pdf=false, fetcher=fetch,timeoutMs=20000}={}) {
+// Identifiant d'une ligne de commande : un article de lot sans ligne propre s'appelle « lot:… » chez Scalency.
+export function remoteLine(value) {
+  const id = String(value ?? '')
+  if (!/^[A-Za-z0-9_:-]{1,150}$/.test(id)) throw new ScalencyError('Identifiant invalide.')
+  return id
+}
+const pause = ms => new Promise(resolve=>setTimeout(resolve,ms))
+const unreachable = (method,cause) => Object.assign(new ScalencyError(method==='GET'
+  ?'Scalency ne répond pas pour le moment. Réessaie dans une minute.'
+  :'Scalency n’a pas répondu : la demande a peut-être été prise en compte. Vérifie avant de recommencer.',504),{cause})
+export async function remote(path, {method='GET', body, query={}, pdf=false, fetcher=fetch,timeoutMs=20000,retries=method==='GET'?1:0,retryDelay=700}={}) {
   const key = process.env.SCALENCY_API_KEY
   if (!key) throw new ScalencyError('Ajoute SCALENCY_API_KEY dans Vercel pour connecter Scalency.', 503)
   const url = new URL(base + path)
   for (const [name,value] of Object.entries(query)) if (value != null && value !== '') url.searchParams.set(name,value)
-  const response = await fetcher(url, {method, redirect:'error', signal:AbortSignal.timeout(timeoutMs),
-    headers:{Authorization:'Bearer '+key, Accept:pdf?'application/pdf':'application/json',...(body?{'Content-Type':'application/json'}:{})},
-    ...(body?{body:JSON.stringify(body)}:{})})
-  if (pdf && response.ok && response.headers.get('content-type')?.includes('application/pdf')) return Buffer.from(await response.arrayBuffer())
+  let response
+  // Une lecture coupée ou une panne passagère est redemandée une fois. Une écriture ne l'est jamais.
+  for (let turn=0;;turn++) {
+    try {
+      response = await fetcher(url, {method, redirect:'error', signal:AbortSignal.timeout(timeoutMs),
+        headers:{Authorization:'Bearer '+key, Accept:pdf?'application/pdf':'application/json',...(body?{'Content-Type':'application/json'}:{})},
+        ...(body?{body:JSON.stringify(body)}:{})})
+    } catch (error) {
+      if (turn<retries && error?.name!=='TimeoutError') { await pause(retryDelay); continue }
+      throw unreachable(method,error)
+    }
+    if (turn<retries && [500,502,503,504].includes(response.status)) { await pause(retryDelay); continue }
+    break
+  }
+  if (pdf && response.ok && response.headers.get('content-type')?.includes('application/pdf')) {
+    try { return Buffer.from(await response.arrayBuffer()) } catch (error) { throw unreachable(method,error) }
+  }
   const data = await response.json().catch(()=>null)
   if (!response.ok || !data || pdf) {
     const message = data?.error?.message || (response.status===429?'Limite Scalency atteinte. Réessaie après une minute.':'Scalency n’a pas confirmé la demande.')
@@ -34,8 +57,8 @@ export async function remote(path, {method='GET', body, query={}, pdf=false, fet
 const select = (row,fields) => Object.fromEntries(fields.filter(k=>row[k]!==undefined).map(k=>[k,row[k]]))
 const fields = {
   items:'id account_id title price currency status sold sku location supplier_link photo_url updated_at replaced_by views favourites sale age_days deleted_at published_at is_hidden',
-  accounts:'id login country linked agent',
-  orders:'id account title order_date order_date_estimated status_updated_at printed_at normalized_status status_fr state deadline subtotal currency packed_at has_label carrier vinted_transaction_id note',
+  accounts:'id login country linked banned banned_why agent',
+  orders:'id account title order_date order_date_estimated status_updated_at printed_at normalized_status status_fr state deadline subtotal currency packed_at has_label carrier vinted_transaction_id note bundle_count',
   jobs:'id account_id status status_label type type_label reason title item_id new_item_id not_before sent_at done_at updated_at created_at',
   conversations:'id account_id login buyer title price cur thumb preview at unread todo sold offer'
 }

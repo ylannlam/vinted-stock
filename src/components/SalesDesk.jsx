@@ -4,6 +4,7 @@ import {PageBar,PrintArticles,SelectionBar,ShopFilters,ShopHeader,useShopSelecti
 import ResourceDialog from './ResourceDialog'
 import PackingLabels from './PackingLabels'
 import PackingRow from './PackingRow'
+import ScalencyLinkNotice from './ScalencyLinkNotice'
 import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {saleBucket,sortSales,textMatch} from '../lib/shopView'
 import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
@@ -118,6 +119,7 @@ export default function SalesDesk({params}){
       {board?.salesCheckedAt&&<> · Vérifié sur Scalency le {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</>}</p>
     <nav className="shop-views" aria-label="Ventes"><a href="#ventes" aria-current={!cart?'page':undefined}>Colis à préparer</a><a href="#ventes/panier" aria-current={cart?'page':undefined}>Panier du jour SHEIN</a></nav></ShopHeader>
     {error&&<p className="shop-alert" role="alert">{error}</p>}
+    <ScalencyLinkNotice/>
     {!board&&!error&&<p role="status" className="shop-empty">Chargement des ventes…</p>}
     {board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params} checkedAt={board.salesCheckedAt} refresh={refresh} busy={busy}/>:<SalesGrid board={board} params={params} reread={reread}/>)}
   </main>
