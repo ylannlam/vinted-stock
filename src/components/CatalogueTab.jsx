@@ -272,6 +272,7 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
   const pages=Math.max(1,Math.ceil(visible.length/20)),currentPage=Math.min(page,pages-1)
   const withoutSku=data.items.filter(i=>!i.sku).length
   const historyRows=history?.observations.filter(o=>historyFilter==='all'||JSON.stringify([o.size,o.color])===historyFilter)||[]
+  const tool=['collector','sku'].includes(tab)?tab:isAdmin?'robot':''
   return <main className="workspace-page max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-bold">Catalogue fournisseur</h1>
@@ -299,11 +300,9 @@ export default function CatalogueTab({initialProduct,isAdmin,request=defaultRequ
     {notice&&<p role="status" className="text-sm text-teal-800">{notice} {progress}</p>}
     {toolsOpen&&<section id="catalog-tools" className="rounded-xl border bg-white p-4 space-y-4">
       <h2 className="text-sm font-semibold">Outils du catalogue</h2>
-      <div className="flex flex-wrap items-start gap-2">
-        <button type="button" className={tab==='collector'?primary:button} onClick={()=>{setTab('collector');setSearch('');setFilter('all')}}>{isAdmin?'Utiliser Opera GX':'Connexion SHEIN'}</button>
-        {isAdmin&&<SheinRobot/>}
-        <button type="button" className={tab==='sku'?primary:button} onClick={()=>{setTab('sku');setSearch('');setFilter('all')}}>Associer les SKU</button>
-      </div>
+      <div className="grid gap-2 sm:grid-cols-3">{[isAdmin&&['robot','Robot Windows','Lit SHEIN tout seul sur un PC'],['collector',isAdmin?'Extension du navigateur':'Connexion SHEIN','Lit SHEIN dans Opera GX, Edge ou Chrome'],['sku','Associer les SKU','Relie une vente à sa fiche SHEIN']].filter(Boolean).map(([key,label,hint])=>
+        <button key={key} type="button" aria-pressed={tool===key} onClick={()=>{setTab(key==='robot'?'added':key);setSearch('');setFilter('all')}} className={'rounded-xl border p-3 text-left '+(tool===key?'border-teal-700 bg-teal-50':'border-slate-200 bg-white hover:bg-slate-50')}><span className={'block text-sm font-semibold '+(tool===key?'text-teal-900':'text-slate-900')}>{label}</span><span className="mt-0.5 block text-xs text-slate-600">{hint}</span></button>)}</div>
+      {tool==='robot'&&<SheinRobot request={collectorRequest}/>}
       {isAdmin&&<CollectionReceipts products={data.products} busy={busy} progress={progress} retry={p=>run(()=>rereadProduct(p))}/>} 
       {tab==='collector'&&<CollectionManager isAdmin={isAdmin} full request={collectorRequest} bridge={collectorBridge} onCollected={()=>run(load)}/>}
       <TrackingPeriod period={data.tracking}/>
