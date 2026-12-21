@@ -64,7 +64,7 @@
 .sc-photos .sc-photo img{width:116px;height:145px}
 .sc-photo-cover{position:absolute;left:4px;bottom:4px;padding:1px 6px;border-radius:6px;background:var(--side);color:#fff;font-size:12px}.sc-work .sc-photo-cover{color:#fff}
 .sc-photo-actions{display:flex;gap:2px;justify-content:center;width:100%}
-.sc-photo-actions button{min-width:0;width:28px;height:28px;padding:0;font-size:13px;line-height:1}
+.sc-work .sc-photo-actions button{min-width:0;min-height:0;width:34px;height:34px;padding:0;font-size:15px;line-height:1}@media(max-width:820px){.sc-work .sc-photo-actions button{width:40px;height:40px}}
 /* Couleurs du brouillon : une case de 16 px devant chaque nom, en colonnes régulières (iPhone compris). */
 .sc-colors{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:.5rem .75rem}
 .sc-colors label{display:flex;align-items:center;gap:.4rem;min-width:0;white-space:nowrap;font-size:14px}
