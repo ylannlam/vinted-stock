@@ -1,6 +1,7 @@
 import {readSheinPage,readSheinSearch} from './extract.mjs'
 import {clickSize} from './variants.mjs'
 import {sameSize} from './returns.mjs'
+import {closeTab} from './diagnostics.mjs'
 
 const home='https://fr.shein.com',cartPage=home+'/cart',pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 export const cartEvery=10*60000
@@ -37,7 +38,7 @@ export function pickSize(sizes,wanted){
 export function createCartRobot({context,allowed,api,orders,log=console.log,now=()=>Date.now(),wait=pause,every=cartEvery,patience=20000,limit=6*60000}){
   let next=0,page=null,waitingSince=0,lastClaim=0
   const open=()=>page&&!page.isClosed()
-  const close=async()=>{if(open())await page.close().catch(()=>{});page=null}
+  const close=async()=>{const tab=page;page=null;await closeTab(tab)}
   async function go(url){
     if(!allowed(url)||payPage(url))throw Error('Adresse refusée pour le panier.')
     if(!open()){
@@ -93,8 +94,13 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
       const v=await page.evaluate(readSheinPage,'variant')
       return v.supplier_sku===product.supplier_sku&&v.supplier_url===product.supplier_url&&v.selected_size===choice.size
     }
-    if(product.selected_size!==choice.size&&!await clickSize(page,product,choice.size))return 'size_not_selected'
-    if(!await until(same,6000))return 'size_not_selected'
+    // La fiche s'affiche avant de réagir aux clics : la taille est recliquée tant que SHEIN ne la montre pas choisie.
+    let chosen=await same().catch(()=>false)
+    for(let k=0;k<5&&!chosen;k++){
+      await clickSize(page,product,choice.size)
+      chosen=await until(same,2500)
+    }
+    if(!chosen)return 'size_not_selected'
     const button=page.locator('#ProductDetailAddBtn')
     if(await button.count()!==1||!/^\s*ajouter au panier/i.test(await button.innerText().catch(()=>''))||!await button.isEnabled())return 'button_missing'
     for(let k=0;k<item.quantity;k++){

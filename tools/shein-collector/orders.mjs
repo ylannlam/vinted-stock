@@ -1,3 +1,4 @@
+import {closeTab} from './diagnostics.mjs'
 import {createOrderEngine,orderState} from './orders-engine.js'
 import {readSheinOrders} from './orders-dom.js'
 
@@ -67,7 +68,7 @@ export function createOrdersReader({context,allowed,api,load,save,log=console.lo
       const full=await read({packages})
       return full?.kind==='track'?full:result
     }})
-  const close=async()=>{if(open())await page.close().catch(()=>{});page=null}
+  const close=async()=>{const tab=page;page=null;await closeTab(tab)}
   const finished=s=>['done','partial'].includes(s.phase)&&s.nextAt>now()
   // SHEIN asks for a sign-in or a verification: the tab stays open for the user and nothing is clicked meanwhile.
   async function unblock(s){

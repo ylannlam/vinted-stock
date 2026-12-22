@@ -14,7 +14,7 @@ import {createOrdersReader,ordersInterval} from './orders.mjs'
 import {createReturnsRobot} from './returns.mjs'
 import {createCartRobot} from './cart.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
-import {keepActive,pageVisibility,saveFailure,startJournal} from './diagnostics.mjs'
+import {keepActive,pageVisibility,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
@@ -214,6 +214,25 @@ async function main() {
   const onBrowserClosed=()=>{if(stopping)return;if(browserMode==='opera')return stop();browserClosed=true;wake.notify()}
   const watchBrowser=()=>{page.once('close',onBrowserClosed);page.context().once('close',onBrowserClosed)}
   watchBrowser()
+  // Robot figé : le lanceur le redémarre avec un navigateur neuf (code 75). La file et la progression sont gardées.
+  const restart=reason=>{console.log(reason+' Le robot redémarre tout seul.');process.exitCode=75;stop()}
+  const turnOf=async(robot,label,ms)=>{
+    if(!robot||browserClosed||currentJob||stopping)return false
+    try{return await within(robot.turn(),ms)}
+    catch(e){
+      if(e.code==='stuck')restart(label+' : le navigateur ne répond plus.')
+      else if(!stopping&&!browserClosed)console.log(label+' à reprendre : '+e.message)
+      return false
+    }
+  }
+  // Retours, puis panier, puis commandes. A failure here never stops the sheets: each one resumes at the next turn.
+  const sideWork=async()=>{
+    if(await turnOf(returns,'Retour SHEIN',12*60000))return 'again'
+    if(await turnOf(cart,'Panier SHEIN',10*60000))return 'again'
+    const orderTurn=await turnOf(orders,'Commandes SHEIN',10*60000)
+    if(stuckTabs()>=5&&!stopping)restart('Plusieurs onglets ne se ferment plus.')
+    return orderTurn
+  }
   // The persisted queue also works while Realtime is offline or the server is updating.
   apiCall(connection.token,{action:'wake_config'}).then(settings=>wake.connect(settings.wake)).catch(()=>{})
   apiCall(connection.token,{action:'retry_missing_colors'}).then(({queued})=>{
@@ -303,11 +322,8 @@ async function main() {
             else console.log('Répartition à reprendre lors du prochain passage.')
           }).finally(()=>{preparationPending=false})
         }
-        // A failure here never stops the sheets: the lot stays on the site and is taken up again at the next turn.
-        if(returns&&!browserClosed&&!currentJob&&await returns.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Retour SHEIN à reprendre : '+e.message);return false}))continue
-        if(cart&&!browserClosed&&!currentJob&&await cart.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Panier SHEIN à reprendre : '+e.message);return false}))continue
-        // A failure here never stops the sheets: the progress is kept in .data/commandes.json and resumes later.
-        const ordersTurn=orders&&!browserClosed&&!currentJob?await orders.turn().catch(e=>{if(!stopping&&!browserClosed)console.log('Commandes SHEIN à reprendre plus tard : '+e.message);return 'retry'}):'idle'
+        const ordersTurn=await sideWork()
+        if(ordersTurn==='again')continue
         if(stopping)break
         if(browserClosed)continue
         const checkSchedule=Date.now()>=nextScheduledClaim
@@ -329,7 +345,17 @@ async function main() {
           const blockedJob=currentJob
           currentJob=null
           console.log('SHEIN demande une vérification humaine. Valide-la dans la fenêtre SHEIN ouverte par le robot. La lecture reprendra automatiquement.')
-          if(!await waitForHuman(page,()=>stopping||browserClosed||page.isClosed())){if(browserMode!=='opera'&&!stopping){browserClosed=true;blockedOnClose=blockedJob}else stop();break}
+          // La vérification peut durer des heures : pendant ce temps, commandes, retours et panier continuent dans leurs onglets.
+          let verified=false
+          const gone=()=>stopping||browserClosed||page.isClosed()
+          while(!verified&&!gone()){
+            const slice=Date.now()+(Number(process.env.STOCK_SHEIN_HUMAN_MS)||180000)
+            verified=await waitForHuman(page,()=>gone()||Date.now()>slice)
+            if(verified||gone())break
+            if(updateRequested){restart('Nouvelle version disponible.');break}
+            await sideWork()
+          }
+          if(!verified){if(browserMode!=='opera'&&!stopping){browserClosed=true;blockedOnClose=blockedJob}else stop();break}
           const resumed=await apiCall(connection.token,{action:'resume_blocked',job_id:job.id,lease:blockedJob.lease,keep_page:true})
           currentJob=resumed.job
           const open=await readOpenProduct(page,job)
@@ -385,6 +411,8 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {await journal.flush();clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await session.close().catch(()=>{});if(process.connected)process.disconnect()}
+  } finally {await journal.flush();clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
+    // Un navigateur figé garderait ce programme ouvert : le lanceur attend sa fin pour redémarrer.
+    if(process.exitCode===75)setTimeout(()=>process.exit(75),3000).unref()}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{console.error(error.message);process.exitCode=1})

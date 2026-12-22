@@ -19,6 +19,19 @@ export function startJournal(dataDir,{limit=2*1024*1024,write=appendFile}={}){
   return {record,flush:()=>chain,stop(){console.log=original}}
 }
 
+// Une étape du navigateur peut ne jamais répondre (page figée, onglet qui refuse de se fermer) : rien n'est attendu sans limite.
+export function within(work,ms){
+  let timer
+  return Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('Le navigateur ne répond plus.'),{code:'stuck'})),ms)})]).finally(()=>clearTimeout(timer))
+}
+let leftOpen=0
+export const stuckTabs=()=>leftOpen
+export async function closeTab(page,ms=5000){
+  if(!page||page.isClosed())return true
+  try{await within(page.close(),ms);return true}
+  catch{if(page.isClosed())return true;leftOpen++;console.log('Un onglet du robot ne se ferme pas. Le robot continue sans l’attendre.');return false}
+}
+
 // A tab in the background or in a minimised Opera window stops painting: clicks wait for frames that never
 // come. The robot asks the browser to treat its tab as focused and active, and brings it to the front.
 export async function keepActive(page){

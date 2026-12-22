@@ -1,3 +1,4 @@
+import {closeTab} from './diagnostics.mjs'
 import {mkdir,writeFile} from 'node:fs/promises'
 import path from 'node:path'
 
@@ -127,7 +128,7 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
   readFile=async url=>Buffer.from(await (await context().request.get(url,{timeout:20000})).body())}){
   let nextClaim=0,page=null
   const open=()=>page&&!page.isClosed()
-  const close=async()=>{if(open())await page.close().catch(()=>{});page=null}
+  const close=async()=>{const tab=page;page=null;await closeTab(tab)}
   async function state(){
     const s=await page.evaluate(pageState).catch(()=>'ok')
     if(s!=='ok')throw new Stop(s==='login_required'?'Connecte-toi à SHEIN dans la fenêtre du robot. Le retour reprendra tout seul.':'SHEIN demande une vérification dans la fenêtre du robot. Le retour reprendra après.','waiting')

@@ -9,14 +9,14 @@ const chrome=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:
 const cartHtml=site=>`<html><body>Panier <button onclick="location.href='/checkout'">Passer au paiement</button><script>
  window.cartVue={state:{showSkeleton:false,loginStatus:${site.login!==false},cartInfo:{effectiveProductLineSumQuantity:${site.cart.reduce((n,i)=>n+i.quantity,0)}},carts:${JSON.stringify(site.cart.map(i=>({quantity:i.quantity,product:{goods_sn:i.sku,size:i.size,sku_sale_attr:[{attr_id:'27',attr_name:'Couleur',attr_value_name:'Noir'},{attr_id:'87',attr_name:'Taille',attr_value_name:i.size}]}})))}}}</script></body></html>`
 const product=(site,p)=>`<html><body><span class="bsc-cart-num">${site.cart.reduce((n,i)=>n+i.quantity,0)}</span><h1>Robe longue</h1><div>SKU: ${p.sku}</div><div id="productMainPriceId">22,74€</div>
- <div role="radiogroup" aria-label="Taille">${p.sizes.map(s=>`<div role="radio" class="product-intro__size-radio" tabindex="0" aria-checked="false" aria-disabled="${!!p.out?.includes(s)}" onclick="for(const n of this.parentElement.children)n.setAttribute('aria-checked',String(n===this))">${s}</div>`).join('')}</div>
+ <div role="radiogroup" aria-label="Taille">${p.sizes.map(s=>`<div role="radio" class="product-intro__size-radio" tabindex="0" aria-checked="false" aria-disabled="${!!p.out?.includes(s)}" onclick="if(performance.now()<${site.slow||0})return;for(const n of this.parentElement.children)n.setAttribute('aria-checked',String(n===this))">${s}</div>`).join('')}</div>
  <button id="ProductDetailAddBtn" onclick="add()">AJOUTER AU PANIER</button><button onclick="location.href='/checkout'">Acheter maintenant</button><script>
  async function add(){const on=document.querySelector('[aria-checked="true"]');const r=await fetch('/ajout',{method:'POST',body:JSON.stringify({sku:'${p.sku}',size:on?on.textContent.replace(/^.*\\(|\\)$/g,''):''})});document.querySelector('.bsc-cart-num').textContent=await r.text()}</script></body></html>`
 const catalog={1:{sku:'sz111',sizes:['34 (XS)','38 (M)','40/42 (L)','44 (XL)'],out:['34 (XS)']},2:{sku:'sz222',sizes:['44 (0XL)','46/48 (1XL)']},3:{sku:'sz333',sizes:['44 (XL)']}}
 const link=id=>'https://fr.shein.com/Robe-p-'+id+'.html'
-async function run({cart=[],plan,login,lost,lastRead=()=>Date.now(),turns=1}){
+async function run({cart=[],plan,login,lost,slow,lastRead=()=>Date.now(),turns=1}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
-  const site={cart:structuredClone(cart),login,clicks:[],visits:[]},calls=[],logs=[];let asked=0,shift=0
+  const site={cart:structuredClone(cart),login,slow,clicks:[],visits:[]},calls=[],logs=[];let asked=0,shift=0
   try{
     const context=await app.newContext({locale:'fr-FR'});await context.newPage()
     await context.route('**/*',route=>{
@@ -61,6 +61,10 @@ test('lien d’une autre robe : le SKU exact est recherché, jamais l’article 
   const r=await run({plan:{add:[{id:'a',sku:'sz333',size:'XL',url:link(1),quantity:1}]}})
   assert.deepEqual(r.site.clicks,[{sku:'sz333',size:'XL'}],r.logs.join('\n'))
 })
+test('fiche lente à réagir : la taille est recliquée, l’article ajouté une seule fois',{skip:!chrome},async()=>{
+  const r=await run({slow:3500,plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:1}]}})
+  assert.deepEqual(r.site.clicks,[{sku:'sz111',size:'M'}],r.logs.join('\n'))
+})
 test('ajout sans effet : un seul clic, c’est le panier relu qui décide',{skip:!chrome},async()=>{
   const r=await run({lost:true,plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:3}]}})
   assert.equal(r.site.clicks.length,1);assert.deepEqual(r.last.cart,[])
@@ -74,4 +78,11 @@ test('commandes pas relues depuis peu : rien n’est ajouté avant leur lecture'
 test('articles payés : les commandes sont relues tout de suite ; sans connexion, le robot prévient',{skip:!chrome},async()=>{
   const paid=await run({plan:{gone:2}});assert.equal(paid.asked,1);assert.deepEqual(paid.site.clicks,[])
   const out=await run({login:false,plan:{}});assert.deepEqual(out.calls.map(c=>c.problem||c.action),['cart_claim','login_required'])
+})
+test('un onglet qui refuse de se fermer ne fige pas le robot',async()=>{
+  const {closeTab,within,stuckTabs}=await import('./diagnostics.mjs')
+  const before=stuckTabs(),frozen={isClosed:()=>false,close:()=>new Promise(()=>{})}
+  assert.equal(await closeTab(frozen,30),false);assert.equal(stuckTabs(),before+1)
+  assert.equal(await closeTab({isClosed:()=>false,close:async()=>{}},30),true);assert.equal(await closeTab(null),true);assert.equal(stuckTabs(),before+1)
+  await assert.rejects(within(new Promise(()=>{}),20),e=>e.code==='stuck');assert.equal(await within(Promise.resolve(7),20),7)
 })
