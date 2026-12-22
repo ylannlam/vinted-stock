@@ -35,7 +35,7 @@
   .accounts-list thead { display: none; }
   .accounts-list tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); padding: 8px; }
   .accounts-list td { display: block; min-width: 0; padding: 8px; overflow-wrap: anywhere; }
-  .accounts-list td:first-child, .accounts-list td:last-child, .accounts-list td[colspan] { grid-column: 1 / -1; }
+  .accounts-list td:first-child, .accounts-list td:last-child, .accounts-list td[colspan], .accounts-list td:has(ol) { grid-column: 1 / -1; }
   .accounts-list td button { min-height: 36px; }
 }
 

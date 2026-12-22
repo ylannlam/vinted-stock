@@ -2,6 +2,7 @@ import {remote,remoteId,ScalencyError,draftPayload} from './scalency-api.js'
 import {isId} from './dotb.js'
 import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {defaultTarget} from './account-start.js'
+import {otherPosts,readPosts} from './account-steps.js'
 import {cadenceReport} from './scalency-cadence.js'
 import {listingFields,verifiedPhotos,generateListingText} from './listing-studio-core.js'
 import {listingCatalogs,workspaceCategoryOptions,CatalogTemporarilyUnavailable} from './scalency-catalogs.js'
@@ -62,8 +63,10 @@ export async function realArticles(db,user){
   const silent=new Set(cadence.filter(c=>c.starter_day==null).map(c=>c.account)),others=linked.filter(a=>!a.start&&!a.block)
   const fresh=new Set((await Promise.all(others.filter(a=>silent.has(a.id)).slice(0,60).map(async a=>
     checked(await db.from('scalency_records').select('remote_id').eq('kind','items').eq('account',a.id).limit(1)).length?null:a.id))).filter(Boolean))
+  // Une annonce postée à la main dans Scalency compte aussi dans l'objectif du compte.
+  const posts=await readPosts(db,starters.map(a=>a.id)),all=id=>[...of(id),...otherPosts(posts.filter(p=>p.account===id),of(id))]
   return {accounts:starters.map(a=>({id:a.id,login:a.login||a.id,target:a.start.target,since:a.start.at,
-      blocked:a.block&&a.block.kind!=='starter'?a.block.label:null,...startProgress(of(a.id),a.start.target)})).sort((a,b)=>Number(b.ready)-Number(a.ready)||a.login.localeCompare(b.login,'fr')),
+      blocked:a.block&&a.block.kind!=='starter'?a.block.label:null,...startProgress(all(a.id),a.start.target)})).sort((a,b)=>Number(b.ready)-Number(a.ready)||a.login.localeCompare(b.login,'fr')),
     others:others.map(a=>({id:a.id,login:a.login||a.id,fresh:fresh.has(a.id)})).sort((a,b)=>Number(b.fresh)-Number(a.fresh)||a.login.localeCompare(b.login,'fr')),
     articles:drafts.map(d=>({...view(d,cover(d)),login:health.accounts.find(a=>a.id===d.fields.account_id)?.login||d.fields.account_id}))}
 }
@@ -117,7 +120,8 @@ export async function sendReal(db,user,b,{photosFor,queueListing}){
   const account=row.fields.account_id
   const {start}=await requireWorkspaceAccount(db,account,{real:true})
   if(start){
-    const gone=checked(await db.from('listing_drafts').select('id').eq('owner_id',user.id).eq('fields->>account_id',account).not('fields->>real','is',null).in('state',sentStates))
+    const own=checked(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',user.id).eq('fields->>account_id',account).not('fields->>real','is',null))
+    const gone=[...own.filter(d=>sentStates.includes(d.state)),...otherPosts(await readPosts(db,[account]),own)]
     const target=start.target||defaultTarget
     if(gone.length>=target)fail('Objectif atteint : '+gone.length+' annonce'+(gone.length>1?'s':'')+' sur '+target+' pour ce compte neuf.'+(target<3?' Passe l’objectif à 3 pour en ajouter une.':''),409)
   }

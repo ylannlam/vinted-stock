@@ -160,7 +160,7 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
     if(name)byName.set(name,byName.has(name)?[...byName.get(name),row]:[row])
   }
   const now=Date.now(),toSync=[],toRemember=[],toBan=[]
-  const starting=readStarts(starts.data,report.accounts)
+  const starting=readStarts(starts.data,report.accounts,natives)
   const profileIds=new Set(report.accounts.map(a=>a.id)),logins=new Map()
   for(const a of report.accounts)logins.set(username(a.login),(logins.get(username(a.login))||0)+1)
   const result={...report,accounts:report.accounts.map(({works,cleared,...account})=>{

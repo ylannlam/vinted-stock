@@ -86,7 +86,15 @@ async function applyEvent(db,event,request){
     // La nouvelle annonce n'est pas encore dans le dressing de Scalency à cet instant (réponse 404) :
     // le numéro porté par la demande suffit, la lecture du dressing apporte le reste.
     const id=data.job?.id||data.job_id||data.id
-    if(id)await saveRecords(db,'jobs',[await request('jobs/'+remoteId(id),quick)])
+    if(id){
+      const job=await request('jobs/'+remoteId(id),quick)
+      await saveRecords(db,'jobs',[job])
+      // L'annonce d'un compte en isolement est en ligne : son étape se coche sans attendre l'ouverture de la page.
+      if(job.type==='publish'&&job.status==='done'&&job.account_id){
+        const {followSteps}=await import('./account-steps.js')
+        await followSteps(db,{account:job.account_id}).catch(e=>console.warn('account_steps_deferred',{code:e.code||null}))
+      }
+    }
     else await syncPage(db,'jobs',{force:true})
   }else if(type==='message.new')await syncPage(db,'conversations',{force:true})
 }

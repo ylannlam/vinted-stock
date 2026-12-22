@@ -16,7 +16,7 @@ export function nextAccountAction(a) {
   return ({post1:'Jour 1 · première annonce',post2:'Jour 2 · deuxième annonce',wait:'Jour 3 · fin de l’isolement'})[a.creation_stage]||'Préparation à renseigner'
 }
 export function isAccountDue(a,now=Date.now()) {
-  return accountGroup(a)==='isolation'&&!!a.creation_next_at&&Date.parse(a.creation_next_at)<=now || !!accountReminder(a,now)?.overdue
+  return accountGroup(a)==='isolation'&&!a.planned_at&&!!a.creation_next_at&&Date.parse(a.creation_next_at)<=now || !!accountReminder(a,now)?.overdue
 }
 export function accountReminder(a,now=Date.now()) {
   const group=accountGroup(a)
