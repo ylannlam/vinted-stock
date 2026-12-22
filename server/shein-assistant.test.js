@@ -38,8 +38,19 @@ test('loss of the error report resumes at next order without reading old page un
 })
 test('incremental sync includes old active orders but skips recently verified terminal orders',async()=>{
   const h=harness({pending_refs:['GOLD0000001'],known:{GTEST000001:{stable:true,observed_at:'2026-11-03T11:00:00Z'}}}),e=createOrderEngine(h.port)
-  await e.command('start',{mode:'incremental'});h.set(list);await e.tick()
+  await e.command('start',{mode:'incremental'});assert.equal(h.state.phase,'returns')
+  // Onglet des retours illisible : la lecture habituelle continue, sans erreur.
+  h.set({error:'page_unavailable'});h.advance();await e.tick();assert.equal(h.state.phase,'list');assert.equal(h.state.errors.length,0)
+  h.set(list);await e.tick()
   assert.deepEqual(h.state.queue,['GOLD0000001','GTEST000002'])
+})
+test('un retour fait à la main sur SHEIN fait relire sa commande livrée, une seule fois par changement',async()=>{
+  const fresh={stable:true,observed_at:'2026-11-03T11:00:00Z'},h=harness({known:{GTEST000001:fresh,GTEST000002:fresh}}),e=createOrderEngine(h.port)
+  const back=mark=>({kind:'returns',orders:[{ref:'GTEST000001',mark},{ref:'GAVANT00001',mark}]})
+  const run=async mark=>{await e.command('start',{mode:'incremental'});h.set(back(mark));await e.tick();h.set(list);await e.tick();const queue=[...h.state.queue];if(queue.length){h.set({kind:'detail',ref:'GTEST000001'});await e.tick()}assert.equal(h.state.phase,'done');return queue}
+  assert.deepEqual(await run('Retour en cours'),['GTEST000001'],'une commande d’avant le suivi n’est pas ajoutée')
+  assert.deepEqual(await run('Retour en cours'),[])
+  assert.deepEqual(await run('Remboursements effectués'),['GTEST000001'])
 })
 test('targeted sync validates native order links and never navigates supplied foreign URLs',async()=>{
   assert.equal(orderReference('https://attacker.invalid/user/orders/detail/GTEST000001'),null)

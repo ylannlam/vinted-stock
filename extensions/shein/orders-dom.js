@@ -97,6 +97,16 @@ export function readSheinOrders(action='read') {
     if(days>0&&days<=120)return {eligible:true,deadline:null,days,basis:'delivery',text:line}
     return pack?{...pack,text:line}:null
   }
+  if(url.pathname==='/user/orders/list'&&url.searchParams.get('status_type')==='4') {
+    // Chaque retour avec ce que SHEIN en affiche (dépôt, transport, remboursement) : si le texte change, la commande est relue.
+    const orders=[]
+    for(const row of document.querySelectorAll('li.list-item')){
+      const words=[...row.querySelectorAll('*')].filter(n=>!n.children.length&&!n.closest('button,[class*="btn"]')).map(text).filter(Boolean)
+      const ref=words.join(' ').match(/Num[ée]ro de commande\s*:?\s*(G[A-Z0-9]{7,39})(?![A-Z0-9])/i)?.[1]
+      if(ref&&!orders.some(o=>o.ref===ref))orders.push({ref,mark:words.join(' | ').slice(0,400)})
+    }
+    return orders.length?{kind:'returns',orders,observed_at}:{error:document.querySelector('input[type="password"]')?'login_required':'page_unavailable'}
+  }
   if(url.pathname==='/user/orders/list') {
     const candidates=[...document.querySelectorAll('li.list-item')]
     const rows=candidates.filter(n=>n.querySelector('[class*="order-number__"]'))

@@ -76,8 +76,8 @@ function mergeTransit([linked,matched]){
 // Ce qu'il faut pour savoir quoi acheter, lu sans tolérance : une lecture qui manque arrête le panier automatique.
 export async function readCartContext(db,user){
   const board=await readShopBoard(db,user,false)
-  const [pieces,linked,matched]=await Promise.all([receipts(db),paidTransit(db),readPurchaseMatches(db,user,{board:async()=>board}).then(matchedTransit)])
-  return {sales:board.sales,pieces:pieces.filter(p=>!p.return_stage),transit:mergeTransit([linked,matched])}
+  const [pieces,linked,matches]=await Promise.all([receipts(db),paidTransit(db),readPurchaseMatches(db,user,{board:async()=>board})])
+  return {sales:board.sales,pieces:pieces.filter(p=>!p.return_stage),transit:mergeTransit([linked,matchedTransit(matches)]),returned:matches.returned}
 }
 export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurchaseMatches}){
   res.setHeader('Cache-Control','private, no-store')

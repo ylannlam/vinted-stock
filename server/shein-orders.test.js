@@ -113,7 +113,8 @@ test('list → recent details → durable import → matching; old orders are no
   assert.equal(h.state.phase,'done');assert.equal(h.state.done,1)
   assert.deepEqual(h.calls.map(c=>c.action),['orders_context','orders_import','orders_finish'])
   const calls=h.calls.length;await engine.tick();assert.equal(h.calls.length,calls)
-  h.advance(600001);await engine.tick();assert.equal(h.state.phase,'list')
+  h.advance(600001);await engine.tick();assert.equal(h.state.phase,'returns','les passages suivants commencent par les retours')
+  h.setResult({kind:'returns',orders:[]});await engine.tick();assert.equal(h.state.phase,'list')
 })
 test('lost import reply persists the same snapshot across suspension, never duplicates a quantity',async()=>{
   const h=harness(),engine=createOrderEngine(h.port)
@@ -203,7 +204,7 @@ test('a shipped order also opens its « Suivre » page; the parcel steps reach t
   const sent=h.calls.find(c=>c.action==='orders_import').order
   assert.equal(sent.parcels[0].events.length>5,true);assert.equal(sent.parcels[0].status_text,'En cours de livraison');assert.equal(sent.tracked,true)
   assert.equal(h.state.phase,'done')
-  h.advance(600001);await engine.tick();h.setResult(listOne);await engine.tick();h.setResult(detail);await engine.tick()
+  h.advance(600001);await engine.tick();h.setResult({kind:'returns',orders:[]});await engine.tick();h.setResult(listOne);await engine.tick();h.setResult(detail);await engine.tick()
   assert.notEqual(h.state.phase,'track','tracking is refreshed at most every 25 minutes');assert.equal(h.calls.filter(c=>c.action==='orders_import').length,2)
 })
 test('a « Suivre » page that does not answer still saves the order with its tracking numbers',async()=>{

@@ -34,6 +34,7 @@ test('arrivée des robes : un lot incomplet n’est jamais dit livré, un achat 
   assert.equal(arrivalInfo(row,map(['a','arrived'])).label,'1 robe livrée sur 2')
   assert.equal(arrivalInfo(row,map(['a','arrived'],['b','transit'])).state,'transit')
   assert.equal(arrivalInfo(row,map(['a','arrived'],['b','arrived'])).state,'arrived')
+  assert.deepEqual(arrivalInfo(row,map(['a','arrived'],['b','returned'])),{state:'returned',label:'1 robe renvoyée à SHEIN sur 2'})
   assert.equal(arrivalInfo(row,map()).label,'Achat SHEIN non retrouvé')
   assert.equal(arrivalInfo(row,null),null)
 })

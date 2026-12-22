@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {matchPurchases,sameArticle} from '../src/lib/purchaseMatches.js'
 import {purchaseSize} from '../src/lib/dailyPurchases.js'
-import {attachSales,matchedTransit,readPurchaseMatches,salesCount} from './shein-sales.js'
+import {attachSales,matchedTransit,readPurchaseMatches,salesCount,saleArrivals} from './shein-sales.js'
 import {importSheinOrder,keepKnownItems,splitVariant,validateSheinOrder} from './shein-orders.js'
 
 const item=(id,patch={})=>({id,sku:'sz1',size:'40/42(L)',color:'Vert',quantity:1,status:'delivered',order_date:'2026-12-03',...patch})
@@ -35,6 +35,15 @@ test('un vieil achat ne prend pas une vente récente déjà couverte, et un exem
   // Vente trop ancienne pour cet achat : elle a été servie autrement.
   assert.deepEqual(ids(matchPurchases({items:[next],sales:[sale('1',{date:'2026-11-03T10:00:00Z'})]}),'b'),[])
   assert.deepEqual(ids(matchPurchases({items:[item('a',{status:'exception'})],sales:[sale('1')]}),'a'),[],'un achat remboursé ne couvre rien')
+})
+test('robe renvoyée à SHEIN : la vente ouverte le dit, sauf si une autre robe a été achetée ; une revente plus tardive n’est pas concernée',()=>{
+  const back=item('a',{status:'exception',status_text:'Retour en cours'}),state=(items,sales,fixed)=>{const m=matchPurchases({items,sales,fixed});m.items=new Map(items.map(i=>[i.id,{...i,order_ref:'G'+i.id}]));m.held={};m.received={};return {rows:saleArrivals(m).map(r=>[r.sale,r.state,r.ref]),transit:matchedTransit(m).length}}
+  assert.deepEqual(state([back],[sale('1')]),{rows:[['1','returned','Ga']],transit:0})
+  const link=[{item:'a',sale:'1',sale_line:'l1',origin:'archive'}]
+  assert.deepEqual(state([back],[sale('1')],link).rows,[['1','returned','Ga']])
+  assert.deepEqual(state([back,item('b',{order_date:'2026-12-05'})],[sale('1')],link),{rows:[['1','arrived','Gb']],transit:1})
+  assert.deepEqual(state([back],[sale('1',{date:'2026-12-10T10:00:00Z'})]).rows,[])
+  assert.deepEqual(state([{...back,status_text:'Annulé'}],[sale('1')]).rows,[],'annulée par SHEIN : à racheter')
 })
 function db(tables){return {from:name=>{const q={select:()=>q,order:()=>q,range:(a,b)=>Promise.resolve({data:(tables[name]||[]).slice(a,b+1),count:(tables[name]||[]).length})};return q}}}
 test('réceptions et anciens liens passent avant ; un ancien lien annulé libère l’achat, un lien introuvable reste compté',async()=>{

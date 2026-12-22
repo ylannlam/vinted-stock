@@ -1,4 +1,6 @@
 export const ORDER_LIST='https://fr.shein.com/user/orders/list?from=navTop'
+// Onglet « Rétractation/Retour/Remboursement » : tous les retours sur une page, les derniers en premier.
+export const RETURN_LIST='https://fr.shein.com/user/orders/list?status_type=4'
 export const TRACK_EVERY=25*60000
 export const trackPage=ref=>`https://fr.shein.com/orders/track?billno=${encodeURIComponent(ref)}`
 export const orderState=()=>({enabled:false,needsConnection:false,phase:'idle',tabId:null,queue:[],seen:[],pages:0,cursor:0,done:0,total:0,errors:[],outbox:null,nextAt:0,retryAt:0,failures:0,message:'Active la lecture de tes commandes Shein.',lastCompletedAt:null,lastFullAt:null,trackedAt:{},recentParcels:[],pendingDetail:null})
@@ -63,7 +65,8 @@ export function createOrderEngine(port) {
     const queue=[...new Set(context.pending_refs||[])]
     await save({mode,sinceDate:context.since_date,untilDate:context.until_date||'2099-12-31',known:context.known||{},queue,seen:[],pages:0,cursor:0,done:0,total:queue.length,errors:[],outbox:null,retryAt:0,failures:0,listComplete:true,message:'Recherche des commandes…'})
     if(mode==='targeted'){const ref=orderReference(s.request?.reference);if(!ref)throw Error('Colle un numéro ou un lien de commande Shein valide.');await save({queue:[ref],total:1});return nextOrder()}
-    await navigate(ORDER_LIST,'list')
+    // Une commande livrée n'est plus relue chaque heure : un retour fait à la main se voit ici d'abord.
+    await navigate(mode==='incremental'?RETURN_LIST:ORDER_LIST,mode==='incremental'?'returns':'list')
   }
   async function nextOrder() {
     if(s.cursor>=s.queue.length) {
@@ -87,9 +90,9 @@ export function createOrderEngine(port) {
     await port.api({action:'orders_import',order:s.outbox,run_id:s.runId})
     const recent=s.recentParcels||[]
     const incoming=(s.outbox.parcels||[]).map(p=>({tracking:p.tracking_number,order:s.outbox.ref,carrier:p.carrier||''}))
-    const keys=new Set(incoming.map(p=>p.tracking))
+    const keys=new Set(incoming.map(p=>p.tracking)),mark=(s.returnMarks||{})[s.outbox.ref]
     const recentParcels=[...new Map(incoming.map(p=>[p.tracking,p])).values(),...recent.filter(p=>!keys.has(p.tracking))].slice(0,8)
-    await save({recentParcels,outbox:null,done:s.done+1,cursor:s.cursor+1,retryAt:0,failures:0,phase:'advance'})
+    await save({recentParcels,...(mark&&{returnSeen:{...s.returnSeen,[s.outbox.ref]:mark}}),outbox:null,done:s.done+1,cursor:s.cursor+1,retryAt:0,failures:0,phase:'advance'})
     await nextOrder()
   }
   async function selectSection(){
@@ -107,18 +110,27 @@ export function createOrderEngine(port) {
     if(s.phase==='finish')return nextOrder()
     if(s.phase==='navigate')return navigate(s.target,s.nextPhase)
     const tab=await port.tab(s.tabId)
-    if(!tab)return s.phase==='track'?navigate(s.target,'track'):navigate(s.target||ORDER_LIST,['detail','sections','section_click'].includes(s.phase)?'detail':'list')
+    if(!tab)return s.phase==='track'?navigate(s.target,'track'):navigate(s.target||ORDER_LIST,['detail','sections','section_click'].includes(s.phase)?'detail':s.phase==='returns'?'returns':'list')
     if(s.phase==='section_click')return selectSection()
-    if(tab.status!=='complete'){if(port.now()-s.since>90000)return s.phase==='track'&&s.pendingDetail?trackDone(s.pendingDetail,null):skip('page_unavailable');return}
+    if(tab.status!=='complete'){if(port.now()-s.since>90000)return s.phase==='returns'?navigate(ORDER_LIST,'list'):s.phase==='track'&&s.pendingDetail?trackDone(s.pendingDetail,null):skip('page_unavailable');return}
     const result=await port.read(s.tabId)
     if(result?.error) {
       if(['login_required','human_check'].includes(result.error)){
         await save({phase:'blocked',blockedCode:result.error,resumePhase:s.phase,message:errors[result.error]});await report('blocked');return
       }
+      // Sans la page des retours, la lecture habituelle continue : la vérification complète du jour les rattrape.
+      if(s.phase==='returns')return port.now()-s.since<20000?undefined:navigate(ORDER_LIST,'list')
       if(port.now()-s.since<45000)return
       // Sans la page « Suivre », la commande est enregistrée avec les numéros lus sur sa page.
       if(s.phase==='track'&&s.pendingDetail)return trackDone(s.pendingDetail,null)
       return skip(result.error)
+    }
+    if(s.phase==='returns') {
+      if(result.kind!=='returns')return port.now()-s.since<20000?undefined:navigate(ORDER_LIST,'list')
+      const seen=s.returnSeen||{},changed=result.orders.filter(o=>s.known[o.ref]&&seen[o.ref]!==o.mark)
+      const queue=[...new Set([...s.queue,...changed.map(o=>o.ref)])]
+      await save({queue,total:queue.length,returnMarks:Object.fromEntries(changed.map(o=>[o.ref,o.mark]))})
+      return navigate(ORDER_LIST,'list')
     }
     if(s.phase==='list_wait') {
       const signature=result.orders?.map(o=>o.ref).join(',')

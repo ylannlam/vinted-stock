@@ -36,8 +36,8 @@ export function packGroups(rows,sort,arrivals,now=Date.now()){
   for(const row of rows){const [title,tone]=name(row);if(!groups.has(title))groups.set(title,{title,tone,rows:[]});groups.get(title).rows.push(row)}
   return [...groups.values()]
 }
-const arrivalText={arrived:'Robe livrée',transit:'Robe en route',ordered:'Commandée chez SHEIN'}
-const rank={arrived:3,transit:2,ordered:1}
+const arrivalText={arrived:'Robe livrée',transit:'Robe en route',ordered:'Commandée chez SHEIN',returned:'Robe renvoyée à SHEIN'}
+const rank={arrived:3,transit:2,ordered:1,returned:0}
 export const arrivalMap=rows=>new Map((rows||[]).map(r=>[r.sale+'|'+r.sale_line,r]))
 // Un lot n'est « livré » que si toutes ses robes le sont. Un achat introuvable ne prouve rien : c'est écrit comme tel.
 export function arrivalInfo(row,arrivals){
@@ -46,6 +46,7 @@ export function arrivalInfo(row,arrivals){
   if(!lines.length)return null
   if(!found.length)return lines.some(l=>!l.sku)?{state:'unknown',label:'SKU manquant : achat non retrouvé'}:{state:'unknown',label:'Achat SHEIN non retrouvé'}
   const state=found.map(r=>r.state).sort((a,b)=>rank[a]-rank[b])[0],here=found.filter(r=>r.state==='arrived').length
+  if(lines.length>1&&state==='returned'){const back=found.filter(r=>r.state===state).length;return {state,label:back+' robe'+(back>1?'s':'')+' renvoyée'+(back>1?'s':'')+' à SHEIN sur '+lines.length}}
   if(lines.length>1&&(found.length<lines.length||state!=='arrived'))return {state:'transit',label:here+' robe'+(here>1?'s':'')+' livrée'+(here>1?'s':'')+' sur '+lines.length}
   return {state,label:arrivalText[state]}
 }

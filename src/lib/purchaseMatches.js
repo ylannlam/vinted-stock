@@ -1,6 +1,7 @@
 import {purchaseDay,purchaseSize,shiftPurchaseDay} from './dailyPurchases.js'
 import {closedLine} from './scalencyOrderStatus.js'
 import {saleBucket} from './shopView.js'
+import {returnStage} from './sheinReturns.js'
 
 const norm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,'')
 const paid=new Set(['processing','shipped','delivered'])
@@ -36,10 +37,17 @@ export function matchPurchases({items,sales,fixed=[],held={}}){
     item.left--;line.left--
     result.set(item.id,[...(result.get(item.id)||[]),{...line.ref,origin,before}])
   }
-  for(const f of fixed){
-    const item=byId.get(f.item),line=lines.get(lineKey(f.sale,f.sale_line))
-    if(item&&line&&item.left>0&&line.left>0)give(item,line,f.origin)
+  // Robe renvoyée à SHEIN : elle ne couvre plus sa vente. Un nouvel achat passe avant elle.
+  const sentBack=i=>['returning','refunded'].includes(returnStage(i.status_text)),returned=[]
+  const giveFixed=back=>{
+    for(const f of fixed){
+      const item=byId.get(f.item),line=lines.get(lineKey(f.sale,f.sale_line))
+      if(!item||!line||sentBack(item)!==back||item.left<=0||line.left<=0)continue
+      give(item,line,f.origin)
+      if(back)returned.push({item:item.id,sale:line.ref.sale,sale_line:line.ref.sale_line})
+    }
   }
+  giveFixed(false)
   const buyable=rows.filter(i=>paid.has(i.status)&&i.order_date).sort((a,b)=>a.order_date.localeCompare(b.order_date)||a.id.localeCompare(b.id))
   const open=[...lines.values()].sort((a,b)=>a.day.localeCompare(b.day)||a.ref.sale.localeCompare(b.ref.sale))
   // 1. Acheté pour une vente : commande passée le jour même ou dans les jours qui suivent. Les plus anciennes d’abord.
@@ -52,11 +60,19 @@ export function matchPurchases({items,sales,fixed=[],held={}}){
     if(item.left<=0)break
     if(line.left>0&&line.day>item.order_date&&sameArticle(item,line)==='yes')give(item,line,'sku',true)
   }
+  giveFixed(true)
   // Même SKU mais taille inconnue d’un côté : signalé, jamais associé.
   const unsure=new Map()
   for(const item of buyable)if(item.left>0){
     const found=open.filter(l=>l.left>0&&sameArticle(item,l)==='unsure').map(l=>l.ref)
     if(found.length)unsure.set(item.id,found)
   }
-  return {matches:result,unsure}
+  // Vente encore ouverte dont la robe, achetée pour elle, est repartie : à signaler, jamais à racheter sans accord.
+  for(const item of rows.filter(i=>sentBack(i)&&i.order_date))for(const line of open){
+    if(item.left<=0)break
+    if(line.left>0&&line.day<=item.order_date&&item.order_date<=shiftPurchaseDay(line.day,purchaseWindow)&&sameArticle(item,line)==='yes'){
+      item.left--;line.left--;returned.push({item:item.id,sale:line.ref.sale,sale_line:line.ref.sale_line})
+    }
+  }
+  return {matches:result,unsure,returned}
 }

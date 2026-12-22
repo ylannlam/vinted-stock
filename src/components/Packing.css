@@ -26,7 +26,7 @@
 .pack-sale b{overflow-wrap:anywhere;font-size:15px;font-weight:650}.pack-state{display:grid;gap:6px;justify-items:start}
 .pack-due{font-size:14px;line-height:1.35}.pack-due.late{color:var(--late);font-weight:650}.pack-due.today{font-weight:650}.pack-due.none{color:var(--soft)}
 .pack-badge{border-radius:6px;padding:2px 8px;font-size:13px;font-weight:600;line-height:1.4;background:var(--tone);color:#33413a}
-.pack-badge.arrived{background:var(--okt);color:var(--ok)}.pack-badge.unknown{background:var(--warnt);color:var(--warn)}.pack-row.picked .pack-badge{background:#fff}
+.pack-badge.arrived{background:var(--okt);color:var(--ok)}.pack-badge.unknown,.pack-badge.returned{background:var(--warnt);color:var(--warn)}.pack-row.picked .pack-badge{background:#fff}
 .pack-actions{display:grid;gap:4px}.pack-actions button{width:100%;min-height:40px}.pack-row.picked .shop-button{background:#fff}
 .pack-quiet{border-radius:8px;padding:6px 8px;font:600 14px/1.25 var(--body);text-decoration:underline;text-underline-offset:3px;cursor:pointer}.pack-quiet:hover:not(:disabled){background:#0c5c4214}
 /* Ventes cochées : une seule barre foncée, qui porte l'action. */

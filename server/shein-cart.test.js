@@ -80,3 +80,10 @@ test('demande, ajout et contrôle : seul le panier relu confirme ; un second PC 
 test('ventes ou achats illisibles : aucune demande d’ajout',async()=>{
   await assert.rejects(robotCart(fakeDb(),{id:'pc1',enabled:true},{action:'cart_claim'},async()=>{throw Error('base')},now),/base/)
 })
+test('robe renvoyée à SHEIN : jamais rachetée toute seule, seulement si l’utilisateur le demande',()=>{
+  const wants=cartWants({...context([sale('1')]),returned:[{sale:'1',sale_line:context([sale('1')]).sales[0].lines[0].id}]},now),id=wants[0].id
+  assert.equal(wants[0].hold,'returned')
+  const first=planCart({wants,lines:{},cart:[],now});assert.equal(first.add.length,0);assert.equal(first.lines[id].code,'returned');assert.equal(cartWork({wants,lines:first.lines,now}),false)
+  const asked={[id]:{...first.lines[id],status:'waiting',code:null,force:true}};assert.equal(cartWork({wants,lines:asked,now}),true)
+  const next=planCart({wants,lines:asked,cart:[],now});assert.equal(next.add.length,1);assert.equal(next.lines[id].force,true)
+})

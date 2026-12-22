@@ -7,12 +7,12 @@ import {allowedPage} from './collector.mjs'
 const fixture=name=>readFileSync(new URL('../../tests/fixtures/'+name,import.meta.url),'utf8')
 const ref='GTESTJSON0001'
 const listPage=`<html><body><ul><li class="list-item"><span class="order-number__x">${ref}</span><span class="time">02/11/2026</span><span class="status-text">Expédiés</span></li></ul></body></html>`
-function setup({context,signedIn=true}){
+function setup({context,signedIn=true,known}){
   const files={},calls=[],logs=[];let clock=Date.now()
   const site={signedIn,visits:[]}
   const reader=createOrdersReader({context:()=>context,allowed:allowedPage,load:async n=>files[n]?structuredClone(files[n]):null,save:async(n,v)=>{files[n]=structuredClone(v)},
     log:line=>logs.push(line),now:()=>clock,wait:async ms=>{clock+=ms;await new Promise(r=>setTimeout(r,20))},interval:9000000,
-    api:async body=>{calls.push(structuredClone(body));return body.action==='orders_context'?{enabled:site.enabled!==false,since_date:'2026-11-01'}:body.action==='orders_finish'?{linked:0}:{saved:true}}})
+    api:async body=>{calls.push(structuredClone(body));return body.action==='orders_context'?{enabled:site.enabled!==false,since_date:'2026-11-01',...(known&&{known})}:body.action==='orders_finish'?{linked:0}:{saved:true}}})
   return {reader,files,calls,logs,site,advance:ms=>{clock+=ms}}
 }
 const html=(site,url)=>{
@@ -51,6 +51,24 @@ test('le robot lit liste, commande et suivi dans son onglet, les envoie, puis at
     h.advance(9000001);await h.reader.turn();assert.equal(h.calls.filter(c=>c.action==='orders_finish').length,2)
     assert.equal(h.files['retours-lus.json'][ref].goods[0].id,'x4')
     assert.doesNotMatch(JSON.stringify(h.files['retours-lus.json']),/address|phone|paymentTime|totalPrice/i)
+  }finally{await app.close()}
+})
+test('onglet « Retours » de SHEIN : le retour fait à la main est vu et sa commande relue',{skip:!chrome},async()=>{
+  const {app,context}=await browser()
+  try{
+    await context.newPage()
+    const h=setup({context,known:{[ref]:{stable:true,observed_at:new Date().toISOString()}}}),row=(r,text)=>'<li class="list-item"><p class="time">13 déc. 2026 23:26:12</p><p>Numéro de commande '+r+'</p><p>'+text+'</p><button>Racheter</button><p class="order-status">Retour en cours</p></li>'
+    await context.route('**/*',route=>{
+      const url=new URL(route.request().url());if(url.hostname!=='fr.shein.com')return route.abort()
+      const back=url.searchParams.get('status_type')==='4';if(back)h.site.visits.push('retours')
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:back?'<html><body><ul>'+row(ref,'Article(s) renvoyé(s) en transit')+row('GTESTAUTRE001','Remboursé')+'</ul></body></html>':html(h.site,url)})
+    })
+    h.files['commandes.json']={lastFullAt:Date.now()}
+    assert.equal(await h.reader.turn(),'idle',h.logs.join('\n'))
+    assert.deepEqual(h.site.visits.slice(0,3),['retours','/user/orders/list','/user/orders/detail/'+ref])
+    assert.deepEqual(h.calls.filter(c=>c.action==='orders_import').map(c=>c.order.ref),[ref])
+    const mark=h.files['commandes.json'].returnSeen[ref];assert.match(mark,/en transit.*Retour en cours/);assert.doesNotMatch(mark,/Racheter/)
+    await h.reader.soon();await h.reader.turn();assert.equal(h.calls.filter(c=>c.action==='orders_import').length,1,'rien de neuf : pas relue')
   }finally{await app.close()}
 })
 test('commande en plusieurs colis : chaque onglet « Colis 2, 3 » est lu, et « Livraison effectuée » vaut livré',{skip:!chrome},async()=>{

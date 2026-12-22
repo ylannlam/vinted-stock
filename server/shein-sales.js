@@ -68,6 +68,8 @@ export function saleArrivals(m){
     const state=item.status==='delivered'?'arrived':item.status==='shipped'?'transit':item.status==='processing'?'ordered':null
     if(state)for(const s of list)rows.push({sale:s.sale,sale_line:s.sale_line,state,ref:item.order_ref})
   }
+  const told=new Set(rows.map(r=>r.sale+'|'+r.sale_line))
+  for(const r of m.returned||[])if(!told.has(r.sale+'|'+r.sale_line))rows.push({sale:r.sale,sale_line:r.sale_line,state:'returned',ref:m.items.get(r.item)?.order_ref})
   return rows
 }
 // Ajoute à chaque article (commande ou colis) les ventes retrouvées par SKU et taille : `matched`.

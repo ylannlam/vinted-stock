@@ -40,7 +40,8 @@ export const publicCart=v=>{const {holder,rev,...rest}=v||empty();return rest}
 export const readCartRobot=async db=>publicCart(await read(db))
 
 // Même calcul que l'écran « Panier du jour » : ventes à envoyer, moins les pièces en stock et les achats déjà payés.
-export function cartWants({sales,pieces,transit},now=Date.now()){
+export function cartWants({sales,pieces,transit,returned=[]},now=Date.now()){
+  const back=new Set(returned.map(r=>r.sale+'|'+r.sale_line))
   const today=purchaseDay(now)
   const free=pieces.filter(p=>!p.sale&&p.physical?.status==='en_stock'&&!p.return_stage&&!returnInfo(p,today).due)
   const {groups}=scalencyPurchaseCart(uncoveredSales(sales,pieces,transit),today),plan=cartStock(groups,free),wants=[]
@@ -50,12 +51,14 @@ export function cartWants({sales,pieces,transit},now=Date.now()){
       const used=Math.min(covered,e.quantity);covered-=used
       if(used===e.quantity)continue
       wants.push({id:cartLineKey(e.sale,e.line),sku:g.sku,size:g.size,quantity:e.quantity-used,title:g.title,url:g.product||null,day:e.day,
-        hold:!g.sku?'sku_missing':!g.size?'size_missing':stock.unsure?'stock_check':e.sale.localPacked?'packed':null})
+        hold:!g.sku?'sku_missing':!g.size?'size_missing':stock.unsure?'stock_check':e.sale.localPacked?'packed':back.has(String(e.sale.id)+'|'+String(e.line))?'returned':null})
     }
   }
   return wants
 }
 const settled=new Set(['in_cart','gone','skipped'])
+// Robe renvoyée à SHEIN : le robot ne la rachète que si l'utilisateur l'a demandé.
+const held=(w,memo)=>!!w.hold&&!(w.hold==='returned'&&memo?.force)
 const due=(memo,now)=>memo?.status!=='failed'||(memo.next_at&&Date.parse(memo.next_at)<=now)
 // Compare les ventes, la mémoire du robot et le contenu réel du panier. Rien n'est écrit ni cliqué ici.
 export function planCart({wants,lines={},cart,now=Date.now()}){
@@ -74,12 +77,13 @@ export function planCart({wants,lines={},cart,now=Date.now()}){
     const memo=lines[w.id]
     if(take(w)){note(w,'in_cart');continue}
     if(memo&&settled.has(memo.status)){next[w.id]=memo;continue}
-    if(w.hold){note(w,'hold',{code:w.hold});continue}
+    if(held(w,memo)){note(w,'hold',{code:w.hold});continue}
+    const force=memo?.force&&{force:true}
     if(!due(memo,now)){next[w.id]=memo;continue}
-    if(add.length>=perTurn){note(w,'waiting',{attempts:memo?.attempts||0});continue}
+    if(add.length>=perTurn){note(w,'waiting',{attempts:memo?.attempts||0,...force});continue}
     const have=take(w,false)
     add.push({id:w.id,sku:w.sku,size:w.size,url:w.url,quantity:w.quantity-have})
-    note(w,'waiting',{attempts:memo?.attempts||0})
+    note(w,'waiting',{attempts:memo?.attempts||0,...force})
   }
   // Vente annulée, ou robe trouvée ailleurs : l'article est encore au panier. Le robot le signale, il ne retire rien.
   const extra=[]
@@ -90,7 +94,7 @@ export function planCart({wants,lines={},cart,now=Date.now()}){
 }
 // Le robot n'ouvre SHEIN que s'il y a quelque chose à faire : une vente à ajouter, ou un article dont il faut suivre la sortie.
 export function cartWork({wants,lines={},now=Date.now()}){
-  return wants.some(w=>{const m=lines[w.id];return m?.status==='in_cart'||!w.hold&&!settled.has(m?.status)&&due(m,now)})||
+  return wants.some(w=>{const m=lines[w.id];return m?.status==='in_cart'||!held(w,m)&&!settled.has(m?.status)&&due(m,now)})||
     Object.values(lines).some(m=>['in_cart','extra'].includes(m.status))
 }
 const cleanCart=list=>{
@@ -168,7 +172,11 @@ export async function changeCart(db,op,body,now=Date.now()){
     if(typeof body.id!=='string'||body.id.length>300||!['skip','retry'].includes(body.do))throw new AppError('Article du panier invalide.')
     const lines={...v.lines},memo=lines[body.id]
     if(body.do==='skip')lines[body.id]={...memo,status:'skipped',at:stamp(now)}
-    else{delete lines[body.id];wake=true}
+    else{
+      if(memo?.force||memo?.code==='returned')lines[body.id]={...memo,status:'waiting',code:null,next_at:null,attempts:0,force:true,at:stamp(now)}
+      else delete lines[body.id]
+      wake=true
+    }
     return {lines}
   })
   if(wake)await notifyCollector(db).catch(()=>{})
