@@ -39,6 +39,8 @@ export async function batchDrafts(db,user,q){
   // summary=1 (« Poster tous les comptes ») : seuls l'identifiant, le SKU et la taille servent, les couvertures ne sont pas résolues.
   const summary=readyOnly&&q.summary==='1'
   let read=db.from('listing_drafts').select('id,version,fields,photos,batch:payload->batch,updated_at,message',{count:'exact'}).eq('owner_id',user.id).eq('state','draft')
+    // Les articles réels ont leur propre page.
+    .is('fields->>real',null)
   if(q.account)read=read.eq('fields->>account_id',remoteId(q.account))
   // Reprogrammation depuis le suivi des lots : une seule fiche, avec les mêmes contrôles « prête ».
   if(q.draft!=null){if(!readyOnly||!isId(q.draft))throw new ScalencyError('Brouillon invalide.');read=read.eq('id',q.draft)}

@@ -1,10 +1,11 @@
 import {remote,remoteId,ScalencyError} from './scalency-api.js'
+import {readStarts,rememberStarts} from './account-start.js'
 
 import {readBoardRows} from './team-board.js'
 
 const unavailable='État du compte indisponible. Actualise pour réessayer avant de préparer une annonce.'
 const labels={banned:'Compte banni',temporary:'Bannissement temporaire',restricted:'Compte restreint',blocked:'Compte bloqué',
-  review:'Fin du blocage · compte à vérifier',shadowban:'Shadowban signalé (onglet Comptes)',publication:'Publication suspendue',unlinked:'Compte non relié',unknown:'État indisponible'}
+  review:'Fin du blocage · compte à vérifier',shadowban:'Shadowban signalé (onglet Comptes)',publication:'Publication suspendue',unlinked:'Compte non relié',unknown:'État indisponible',starter:'Compte neuf : articles réels seulement'}
 // One state per account, read the same way everywhere: the strongest block wins.
 const strength={banned:9,temporary:8,blocked:7,review:6,restricted:5,shadowban:4,publication:3,unlinked:2,unknown:1}
 const strongest=(...blocks)=>blocks.filter(Boolean).sort((a,b)=>(strength[b.kind]||0)-(strength[a.kind]||0))[0]||null
@@ -149,8 +150,8 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
   const getRecords=prefix=>db.from('scalency_settings').select('id,value').like('id',prefix+':%')
   const registered=readBoardRows(()=>db.from('vinted_accounts').select('id,pseudo,statut,creation_stage,deban_at,blocked_at,is_shadowbanned,deleted_at',{count:'exact'})
     .is('deleted_at',null).order('id'))
-  const [report,bans,restrictions,natives]=await Promise.all([read(),getRecords('profile-ban'),getRecords('profile-restriction'),registered])
-  if(bans.error||restrictions.error)throw new ScalencyError(unavailable,503)
+  const [report,bans,restrictions,starts,natives]=await Promise.all([read(),getRecords('profile-ban'),getRecords('profile-restriction'),getRecords('account-start'),registered])
+  if(bans.error||restrictions.error||starts.error)throw new ScalencyError(unavailable,503)
   const observations=new Map([...bans.data,...restrictions.data].map(row=>[row.id,row.value]))
   const byId=new Map(natives.map(row=>[row.id,row])),byName=new Map()
   for(const row of natives){
@@ -159,6 +160,7 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
     if(name)byName.set(name,byName.has(name)?[...byName.get(name),row]:[row])
   }
   const now=Date.now(),toSync=[],toRemember=[],toBan=[]
+  const starting=readStarts(starts.data,report.accounts)
   const profileIds=new Set(report.accounts.map(a=>a.id)),logins=new Map()
   for(const a of report.accounts)logins.set(username(a.login),(logins.get(username(a.login))||0)+1)
   const result={...report,accounts:report.accounts.map(({works,cleared,...account})=>{
@@ -179,19 +181,22 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
     if(['restricted','blocked'].includes(account.block?.kind)&&account.block.until)toRemember.push({account:account.id,until:account.block.until,
       stored:observations.get('profile-restriction:'+account.id),seenAt:report.checkedAt})
     const chosen=strongest(account.block,observedBlock(observations.get('profile-ban:'+account.id),observations.get('profile-restriction:'+account.id),now),...fiches.map(f=>nativeBlock(f,now)))
-    const extra=fiches.length?{}:{without_fiche:true}
+    const start=starting.starters.get(account.id)
+    const extra={...(fiches.length?{}:{without_fiche:true}),...(start?{start}:{})}
     // Scalency se sert du compte alors que le site le dit banni : à vérifier, avec un bouton pour le remettre en service.
     // Un ban constaté autrement que par Scalency n'est mis en doute que si Scalency répond clairement « pas banni ».
     if(works&&chosen?.kind==='banned'&&(ban?.status!=='banned'||ban.source==='scalency'||cleared))
       return {...account,...extra,block:{...block('review'),label:'Noté banni, mais actif chez Scalency',observed:true,
         observedLatest:latest(ban,observations.get('profile-restriction:'+account.id)),
         detail:'Scalency utilise ce compte normalement. Vérifie-le dans Vinted, puis confirme qu’il fonctionne : il repassera en Actif.'}}
-    return {...account,...extra,block:live&&ban?.status==='banned'?{...chosen,observedAt:ban.checked_at}:chosen}
+    // Un compte neuf se bloque comme un autre pour tout le catalogue : seule la page « Articles réels » passe outre.
+    return {...account,...extra,block:live&&ban?.status==='banned'?{...chosen,observedAt:ban.checked_at}:chosen||(start?block('starter'):null)}
   })}
   // La fiche ne change que si le bannissement est bien enregistré : sinon le prochain passage recommence.
   const kept=!record||!toBan.length||await rememberBans(db,toBan).then(()=>true,()=>false)
   if(record&&kept&&toSync.length)await syncObservedBans(db,toSync).catch(()=>{})
   if(record&&toRemember.length)await rememberRestrictions(db,toRemember).catch(()=>{})
+  if(record&&(starting.seed||starting.created.length))await rememberStarts(db,starting,report.accounts).catch(()=>{})
   return result
 }
 // A ban seen by the robot is written once in the Comptes tab (Banni déf.). If someone then puts the account
@@ -261,10 +266,11 @@ export async function putAccountBack(db,value,seen=null,read=()=>readPublicAccou
 }
 const check=result=>{if(result.error)throw result.error;return result.data}
 
-export function requireWorkspaceAccount(db,value){
-  return requireListingAccount(value,options=>readAccountHealth(db,()=>readPublicAccounts(options)))
+// real : réservé aux articles réels. Sans lui, un compte neuf refuse tout ce qui vient du catalogue.
+export function requireWorkspaceAccount(db,value,{real=false}={}){
+  return requireListingAccount(value,options=>readAccountHealth(db,()=>readPublicAccounts(options)),{real})
 }
-export async function requireListingAccount(value,read){
+export async function requireListingAccount(value,read,{real=false}={}){
   if(!value)throw new ScalencyError('Choisis le compte de publication.',409)
   const id=remoteId(value)
   // Before preparing or publishing, never an answer older than the fresh minute.
@@ -272,9 +278,10 @@ export async function requireListingAccount(value,read){
   const account=report.accounts.find(a=>a.id===id)
   // keepReady: an account incident is not a fault of the listing, which stays ready for the next lot.
   if(!account)throw Object.assign(new ScalencyError('Compte introuvable dans Scalency. Préparation suspendue.',409),{keepReady:true})
-  if(account.block){
+  if(account.block?.kind==='starter'&&!real)throw Object.assign(new ScalencyError(account.login+' est un compte neuf : il ne reçoit que tes articles réels. Passe-le en normal dans Comptes › Articles réels pour lui donner des robes.',423),{keepReady:true})
+  if(account.block&&account.block.kind!=='starter'){
     if(account.block.kind==='unknown')throw new ScalencyError(unavailable,503)
     throw new ScalencyError(account.login+' · '+account.block.label+'. Préparation et mise en file bloquées.',423)
   }
-  return {checkedAt:report.checkedAt}
+  return {checkedAt:report.checkedAt,...(account.start?{start:account.start}:{})}
 }

@@ -2,7 +2,7 @@ import {coverColor} from './listing-gemini-free.js'
 import {batchImages} from './scalency-batch.js'
 
 // A draft being written right now is left to its writer.
-const missingColor=row=>!(row.fields?.color_ids?.length)&&row.photos?.length&&row.payload?.batch?.status!=='running'
+const missingColor=row=>!row.fields?.real&&!(row.fields?.color_ids?.length)&&row.photos?.length&&row.payload?.batch?.status!=='running'
 
 // Drafts written before the colour fallback (or while Gemini's quota was out): their colour comes from the cover
 // photo. Only « Couleur » leaves the list of what is missing; a draft changed meanwhile is left alone.

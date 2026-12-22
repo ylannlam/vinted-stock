@@ -2,6 +2,7 @@ import {purchaseDay,purchaseSize} from './dailyPurchases.js'
 import {sheinProduct,sheinSearchUrl} from './catalog.js'
 import {saleBucket} from './shopView.js'
 import {stockMatch} from './parcelLogistics.js'
+import {isRealSku} from './realArticles.js'
 
 // « unknown_product » : Scalency ne reconnaît pas l’article vendu, mais la robe reste à acheter. Elle va au panier, signalée.
 const pending=state=>state==='to_order'||state==='unknown_product'
@@ -17,7 +18,9 @@ export function scalencyPurchaseCart(sales,day,{only=false}={}){
     const sold=purchaseDay(sale.date)
     if(only?sold!==day:sold>day)continue
     if(sale.packed||sale.status==='packed'||saleBucket(sale)!=='dispatch')continue
-    const lines=sale.lines.filter(line=>pending(line.state||sale.state))
+    // Un article réel est déjà chez l'utilisateur : jamais au panier SHEIN.
+    if(sale.lines.length&&sale.lines.every(line=>isRealSku(line.sku)))continue
+    const lines=sale.lines.filter(line=>pending(line.state||sale.state)&&!isRealSku(line.sku))
     if(!lines.length){
       if(!sale.lines.length&&pending(sale.state))incomplete.push(sale)
       continue

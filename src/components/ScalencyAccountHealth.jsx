@@ -38,7 +38,7 @@ export function useAccountHealth(enabled=true){
   return {report,error,refresh}
 }
 export function isPublicationProfile(account){
-  return account?.linked===true&&account.block?.kind!=='banned'&&account.block?.kind!=='unlinked'
+  return account?.linked===true&&!['banned','unlinked','starter'].includes(account.block?.kind)
 }
 export function excludedPublicationAccount(health,id){
   // Une copie provisoire ne retire jamais le compte choisi : un compte tout juste relié peut y manquer.
@@ -81,7 +81,7 @@ export function AccountHealthNotice({health,id,overview=false,showOtherBans=true
       {' · '}<time dateTime={health.report.checkedAt}>{new Intl.DateTimeFormat('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Paris'}).format(new Date(health.report.checkedAt))}</time></p>
   }
   return <aside className="sc-account-warning" aria-live="polite">
-    {warning&&<p><strong>{selected?.login&&selected.login+' · '}{warning}</strong>{health.report||health.error?' — Préparation et mise en file suspendues.':''}
+    {warning&&<p><strong>{selected?.login&&selected.login+' · '}{warning}</strong>{selected?.block?.kind==='starter'?<> — <a href="#comptes/articles">ouvrir Articles réels</a></>:health.report||health.error?' — Préparation et mise en file suspendues.':''}
       {selected?.block?.observedAt&&' Blocage constaté par Scalency le '+when(selected.block.observedAt)+' (heure de Paris).'}
       {selected?.block?.until&&' Fin indiquée le '+when(selected.block.until)+' (heure de Paris).'}
       {selected?.block?.detail&&' '+selected.block.detail}<WorksButton account={selected} health={health}/></p>}

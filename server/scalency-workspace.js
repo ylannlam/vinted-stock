@@ -191,6 +191,30 @@ async function photosFor(db,photos,seconds){
   if(!photos.length)return []
   return checked(await db.storage.from(ASSET_BUCKET).createSignedUrls(photos.map(p=>p.path),seconds)).map(x=>{if(!x.signedUrl)fail('Une photo est indisponible.',409);return x.signedUrl})
 }
+// Réserve la place du jour, envoie l'annonce une seule fois à Scalency et range sa demande.
+async function queueListing(db,user,row,payload,at){
+  const result=await once(db,user,'publish',row.id,async()=>{
+    const locked=capacityResult(await db.rpc('scalency_reserve_single',{p_account:row.fields.account_id,p_owner:user.id,
+      p_draft:row.id,p_version:row.version,p_fields:row.fields,p_due:at?.toISOString()||null}))
+    if(!locked)fail('Le brouillon a changé. Rouvre-le.',409)
+    try{
+      const queued=await remote('items',{method:'POST',body:payload})
+      if(!queued.job?.id)throw new ScalencyError('Scalency doit confirmer la mise en file.',502)
+      return queued
+    }catch(error){
+      // 408 and 409 do not say whether Scalency kept the listing: same rule as the lots, no blind resend.
+      const rejected=error instanceof ScalencyError&&error.status>=400&&error.status<500&&![408,409].includes(error.status)
+      checked(await db.from('listing_drafts').update({state:rejected?'draft':'attention',message:rejected?'Envoi refusé par Scalency':'Vérifie la file Scalency avant de réessayer.'}).eq('id',row.id).eq('state','preparing'))
+      if(!rejected&&error instanceof ScalencyError&&error.status<500)throw new ScalencyError('Scalency n’a pas confirmé la mise en file. Vérifie la file avant de réessayer.',502)
+      throw error
+    }
+  })
+  checked(await db.from('listing_drafts').update({state:'scheduled',message:'En file Scalency',payload:{scalency_job_id:result.job?.id,...(row.payload?.resumed_job?{resumed_job:row.payload.resumed_job}:{})},scheduled_at:at?.toISOString()||now(),version:row.version+1}).eq('id',row.id).eq('version',row.version))
+  if(result.job)await saveRecords(db,'jobs',[result.job])
+  return result
+}
+// Une fiche d'article réel ne passe jamais par l'atelier : il lui remettrait « Sans marque » et « Très bon état ».
+const catalogOnly=row=>{if(row?.fields?.real)fail('Article réel : ouvre-le dans Comptes › Articles réels.',409);return row}
 async function catalogConditions(db,fields){
   return fields.catalog_id?workspaceCategoryOptions(db,fields.catalog_id):null
 }
@@ -375,6 +399,11 @@ export async function scalencyHandler(req,res,{db,user,role}){
         checked(await db.from('scalency_thread_items').upsert({account,thread:id,listing:remoteId(listing)}))
       return res.json(thread)
     }
+    if(action==='real-articles'||action==='real-article'){
+      const {realArticles,realArticle}=await import('./real-articles.js')
+      res.setHeader('Cache-Control','private, no-store')
+      return res.json(action==='real-article'?await realArticle(db,user,q.id,photosFor):await realArticles(db,user))
+    }
     if(action==='drafts')return res.json(await drafts(db,user,q))
     if(action==='draft'){
       const {payload,...row}=await getDraft(db,user,q.id)
@@ -391,6 +420,14 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='listing-sku')return res.json(await saveListingSku(db,b))
   if(action==='sku-link')return res.json(await linkSku(db,b))
   if(action==='cadence-save')return res.json(await setCadence(db,b))
+  if(action==='account-start'){const {saveStart}=await import('./account-start.js');return res.json(await saveStart(db,b))}
+  if(['real-create','real-save','real-send','real-delete'].includes(action)){
+    const real=await import('./real-articles.js')
+    if(action==='real-create')return res.json(await real.createReal(db,user,b))
+    if(action==='real-save')return res.json(await real.saveReal(db,user,b))
+    if(action==='real-delete')return res.json(await real.removeReal(db,user,b))
+    return res.json(await real.sendReal(db,user,b,{photosFor,queueListing}))
+  }
   if(action==='account-works')return res.json(await putAccountBack(db,b.account,b.seen))
   if(action==='manage-publication')return res.json(await managePublication(db,user,b,saveRecords))
   if(action==='move-publications')return res.json(await reschedulePublications(db,user,b,saveRecords))
@@ -512,7 +549,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     }
     // Une fiche corrigée n'affiche plus le motif de son dernier retour de lot.
     const row={fields,photos,updated_at:now(),message:null}
-    const previous=b.version==null?null:await getDraft(db,user,id)
+    const previous=b.version==null?null:catalogOnly(await getDraft(db,user,id))
     const relink=Object.hasOwn(b,'piece')||Object.hasOwn(b,'product')
     const refreshMeasures=fields.description&&(
       previous?.fields.size_text!==fields.size_text||previous?.fields.sku!==fields.sku||previous?.payload?.batch||relink)
@@ -538,7 +575,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     return res.json(await fillMissingColors(db,user,{skip:b.skip}))
   }
   if(['generate','autofill','autopost','validate','publish','quick-publish','batch-generate','batch-submit'].includes(action)){
-    let row=await getDraft(db,user,b.id)
+    let row=catalogOnly(await getDraft(db,user,b.id))
     if(row.version!==b.version||row.state!=='draft')fail('Ce brouillon a changé. Actualise avant de continuer.',409)
     if(['generate','autofill','autopost','batch-generate'].includes(action))await requireWorkspaceAccount(db,row.fields.account_id)
     if(action==='batch-generate'){
@@ -586,25 +623,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     }
     const {payload,preview,at}=await prepareScalencyPublication(db,row,{quick:['quick-publish','autopost','batch-submit'].includes(action),schedule:b.schedule})
     if(action==='validate')return res.json(preview)
-    const result=await once(db,user,'publish',row.id,async()=>{
-      const locked=capacityResult(await db.rpc('scalency_reserve_single',{p_account:row.fields.account_id,p_owner:user.id,
-        p_draft:row.id,p_version:row.version,p_fields:row.fields,p_due:at?.toISOString()||null}))
-      if(!locked)fail('Le brouillon a changé. Rouvre-le.',409)
-      try{
-        const queued=await remote('items',{method:'POST',body:payload})
-        if(!queued.job?.id)throw new ScalencyError('Scalency doit confirmer la mise en file.',502)
-        return queued
-      }catch(error){
-        // 408 and 409 do not say whether Scalency kept the listing: same rule as the lots, no blind resend.
-        const rejected=error instanceof ScalencyError&&error.status>=400&&error.status<500&&![408,409].includes(error.status)
-        checked(await db.from('listing_drafts').update({state:rejected?'draft':'attention',message:rejected?'Envoi refusé par Scalency':'Vérifie la file Scalency avant de réessayer.'}).eq('id',row.id).eq('state','preparing'))
-        if(!rejected&&error instanceof ScalencyError&&error.status<500)throw new ScalencyError('Scalency n’a pas confirmé la mise en file. Vérifie la file avant de réessayer.',502)
-        throw error
-      }
-    })
-    checked(await db.from('listing_drafts').update({state:'scheduled',message:'En file Scalency',payload:{scalency_job_id:result.job?.id,...(row.payload?.resumed_job?{resumed_job:row.payload.resumed_job}:{})},scheduled_at:at?.toISOString()||now(),version:row.version+1}).eq('id',row.id).eq('version',row.version))
-    if(result.job)await saveRecords(db,'jobs',[result.job])
-    return res.json(result)
+    return res.json(await queueListing(db,user,row,payload,at))
   }
   if(action==='reply'||action==='offer'){
     const id=remoteId(b.id),account=remoteId(b.account), thread=await remote('conversations/'+id,{query:{account_id:account}})

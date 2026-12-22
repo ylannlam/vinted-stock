@@ -1,5 +1,6 @@
 import {orderClosure,orderLabel} from '../src/lib/scalencyOrderStatus.js'
 import {noBrand} from '../src/lib/scalencyQuick.js'
+import {isRealSku} from '../src/lib/realArticles.js'
 const base = 'https://app.scalencyai.com/api/pub/public_api/v1/'
 export const collections = ['accounts','items','orders','jobs','conversations']
 export class ScalencyError extends Error {
@@ -86,11 +87,13 @@ export function draftPayload(draft, photos, account, scheduledAt) {
   const f=draft.fields
   if (!f.title?.trim() || !f.description?.trim() || !(Number(f.price)>0) || !f.catalog_id || !f.status_id || !photos.length)
     throw new ScalencyError('Complète le titre, la description, le prix, la catégorie, l’état et les photos.')
+  // Article réel (et lui seul) : sa vraie marque, et ses photos telles quelles.
+  const real=f.real&&isRealSku(f.sku)?f.real:null
   return {account_id:remoteId(account),title:f.title,description:f.description,price:Number(f.price),photos,
     catalog_id:f.catalog_id,status_id:f.status_id,...(f.sku?{sku:f.sku}:{}),
     ...(f.size_id?{size_id:f.size_id}:{}),...(f.package_size_id?{package_size_id:f.package_size_id}:{}),
-    // Every draft goes to Vinted as « Sans marque », even one saved earlier with a brand.
-    brand:noBrand,
+    // Every catalogue draft goes to Vinted as « Sans marque », even one saved earlier with a brand.
+    brand:real?.brand||noBrand,...(real?{forge2:false}:{}),...(real?.location?{location:real.location}:{}),
     ...(f.color_ids?.length?{color_ids:f.color_ids}:{}),...(f.item_attributes?.length?{item_attributes:f.item_attributes}:{}),
     ...(scheduledAt?{scheduled_at:scheduledAt}:{})}
 }

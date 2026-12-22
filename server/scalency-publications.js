@@ -48,6 +48,8 @@ async function localRows(db,user,{account,accounts,tab,page,term,draft}){
   if(ids.length)sources.push('and(state.eq.draft,fields->>account_id.in.('+ids.join(',')+'))')
   let read=db.from('listing_drafts').select('id,version,state,fields,photos,updated_at,payload,message',{count:'exact'})
     .eq('owner_id',user.id).in('state',tab==='queue'?['preparing']:['draft','attention']).is('payload->>scalency_job_id',null).or(sources.join(','))
+  // Les articles réels ont leur propre page.
+  if(tab!=='queue')read=read.is('fields->>real',null)
   if(account)read=read.eq('fields->>account_id',account)
   if(draft)read=read.eq('id',draft)
   if(term){

@@ -16,7 +16,7 @@ function fakeDb(tables){
       like:(k,v)=>{rows=rows.filter(r=>r[k].startsWith(v.slice(0,-1)));return q},
       range:async(a,b)=>({count:rows.length,data:rows.slice(a,b+1).map(r=>({...r}))}),
       insert:async r=>tables[name].some(x=>x.id===r.id)?{error:{code:'23505'}}:(tables[name].push(r),{error:null}),
-      upsert:async r=>{const i=tables[name].findIndex(x=>x.id===r.id);if(i<0)tables[name].push(r);else tables[name][i]=r;return {error:null}},
+      upsert:async list=>{for(const r of [].concat(list)){const i=tables[name].findIndex(x=>x.id===r.id);if(i<0)tables[name].push(r);else tables[name][i]=r}return {error:null}},
       then:(ok,ko)=>{if(patch)for(const r of rows)Object.assign(r,patch);return Promise.resolve({data:rows.map(r=>({...r})),error:null}).then(ok,ko)}}
     return q
   }}

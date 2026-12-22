@@ -1,0 +1,141 @@
+import {remote,remoteId,ScalencyError,draftPayload} from './scalency-api.js'
+import {isId} from './dotb.js'
+import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
+import {defaultTarget} from './account-start.js'
+import {cadenceReport} from './scalency-cadence.js'
+import {listingFields,verifiedPhotos,generateListingText} from './listing-studio-core.js'
+import {listingCatalogs,workspaceCategoryOptions,CatalogTemporarilyUnavailable} from './scalency-catalogs.js'
+import {listingCovers} from './listing-covers.js'
+import {applyListingPresets} from '../src/lib/listingSettings.js'
+import {listingSizeLabel} from '../src/lib/library.js'
+import {listingColors} from '../src/lib/scalencyQuick.js'
+import {realConditions,parcelSizes,realIssues,realSku,realText,sentStates,startProgress} from '../src/lib/realArticles.js'
+
+const checked=r=>{if(r.error)throw r.error;return r.data}
+const fail=(message,status=400)=>{throw new ScalencyError(message,status)}
+const columns='id,version,state,fields,photos,published_at,scheduled_at,updated_at,message,vinted_id,payload'
+const now=()=>new Date().toISOString()
+const text=(v,max,label)=>{const s=String(v??'').trim();if(s.length>max)fail(label+' : '+max+' caractères au maximum.');return s}
+
+// Ce que l'utilisateur sait de sa pièce. La marque et l'état sont les vrais, jamais ceux du catalogue.
+export function realFacts(b){
+  const what=text(b.what,80,'Description courte').replace(/\s+/g,' ')
+  if(what.length<3)fail('Dis en quelques mots ce que c’est (ex. « robe longue fleurie »).')
+  if(!realConditions.includes(b.condition))fail('Choisis l’état réel de l’article.')
+  if(!parcelSizes.includes(b.parcel||'Petit'))fail('Taille de colis inconnue.')
+  return {what,brand:text(b.brand,50,'Marque').replace(/\s+/g,' '),condition:b.condition,parcel:b.parcel||'Petit',
+    notes:text(b.notes,600,'Détails'),location:text(b.location,120,'Emplacement')}
+}
+const written=fields=>realText(fields.real,{size:fields.size_text,color:listingColors.filter(c=>fields.color_ids?.includes(c.id)).map(c=>c.title).join(', ')})
+async function optionsOf(db,category){
+  if(!category)return null
+  try{return await workspaceCategoryOptions(db,category)}
+  catch(error){if(error.status===404||error instanceof CatalogTemporarilyUnavailable)return null;throw error}
+}
+// Taille, état et colis de Vinted viennent de la catégorie choisie ; un choix encore valable est gardé.
+function complete(fields,options){
+  if(!options)return fields
+  const status=(options.conditions||[]).find(c=>(c.title||c.name)===fields.real.condition)?.id??null
+  return {...applyListingPresets(fields,options,{condition:fields.real.condition,package:fields.real.parcel}),status_id:status}
+}
+function guessCategory(what,catalogs){
+  try{return generateListingText({fields:{title:what}},[],catalogs,listingColors,{quick:true}).catalog_id}catch{return null}
+}
+const view=(row,photo,urls)=>({id:row.id,version:row.version,state:row.state,fields:row.fields,photo,count:row.photos?.length||0,message:row.message||null,
+  published_at:row.published_at,scheduled_at:row.scheduled_at,updated_at:row.updated_at,vinted_id:row.vinted_id||null,...(urls?{urls}:{})})
+async function ownReal(db,user,id){
+  if(!isId(id))fail('Article invalide.')
+  const row=checked(await db.from('listing_drafts').select(columns).eq('id',id).eq('owner_id',user.id).maybeSingle())
+  if(!row?.fields?.real)fail('Article réel introuvable.',404)
+  return row
+}
+
+export async function realArticles(db,user){
+  const [health,drafts,cadence]=await Promise.all([readAccountHealth(db),
+    db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>real','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
+    cadenceReport(db,user.id).catch(()=>[])])
+  const covers=await listingCovers(db,user.id,drafts.map(d=>d.photos?.[0]?.path)).catch(()=>new Map())
+  const cover=d=>{const c=covers.get(d.photos?.[0]?.path);return c?.preview||c?.original||null}
+  const of=id=>drafts.filter(d=>d.fields.account_id===id)
+  const linked=health.accounts.filter(a=>a.linked),starters=linked.filter(a=>a.start)
+  // Jamais publié par le site et aucune annonce connue : sans doute un compte tout juste créé, proposé en premier.
+  const silent=new Set(cadence.filter(c=>c.starter_day==null).map(c=>c.account)),others=linked.filter(a=>!a.start&&!a.block)
+  const fresh=new Set((await Promise.all(others.filter(a=>silent.has(a.id)).slice(0,60).map(async a=>
+    checked(await db.from('scalency_records').select('remote_id').eq('kind','items').eq('account',a.id).limit(1)).length?null:a.id))).filter(Boolean))
+  return {accounts:starters.map(a=>({id:a.id,login:a.login||a.id,target:a.start.target,since:a.start.at,
+      blocked:a.block&&a.block.kind!=='starter'?a.block.label:null,...startProgress(of(a.id),a.start.target)})).sort((a,b)=>Number(b.ready)-Number(a.ready)||a.login.localeCompare(b.login,'fr')),
+    others:others.map(a=>({id:a.id,login:a.login||a.id,fresh:fresh.has(a.id)})).sort((a,b)=>Number(b.fresh)-Number(a.fresh)||a.login.localeCompare(b.login,'fr')),
+    articles:drafts.map(d=>({...view(d,cover(d)),login:health.accounts.find(a=>a.id===d.fields.account_id)?.login||d.fields.account_id}))}
+}
+export async function realArticle(db,user,id,photosFor){
+  const row=await ownReal(db,user,id),options=await optionsOf(db,row.fields.catalog_id)
+  return {...view(row,null,await photosFor(db,row.photos,3600)),missing:realIssues(row.fields,options,row.photos.length)}
+}
+
+export async function createReal(db,user,b){
+  if(!isId(b.id))fail('Article invalide.')
+  const known=checked(await db.from('listing_drafts').select(columns).eq('id',b.id).eq('owner_id',user.id).maybeSingle())
+  // Clic répété ou réponse perdue : la fiche déjà créée est rendue, jamais une deuxième.
+  if(known)return view(known,null)
+  const real=realFacts(b)
+  const {start}=await requireWorkspaceAccount(db,b.account,{real:true})
+  if(!start)fail('Ce compte n’est plus un compte neuf. Remets-le en « compte neuf » pour lui donner un article réel.',409)
+  if(!/^\d{1,5}(?:[.,]\d{1,2})?$/.test(String(b.price??''))||!(Number(String(b.price).replace(',','.'))>0))fail('Indique un prix positif.')
+  const photos=await verifiedPhotos(db,user.id,b.photos)
+  if(!photos.length)fail('Ajoute au moins une photo.')
+  const catalogs=await listingCatalogs(db)
+  let fields=listingFields({account_id:b.account,sku:realSku(b.id),price:String(b.price),size_text:listingSizeLabel(String(b.size||'').trim()),color_ids:b.color_ids||[],
+    title:'',description:'',notes:'',item_attributes:[]},{scalency:true})
+  fields={...fields,real,brand_title:real.brand||'Sans marque',catalog_id:guessCategory(real.what,catalogs)}
+  const options=await optionsOf(db,fields.catalog_id)
+  fields={...complete(fields,options),...written(fields)}
+  const saved=await db.from('listing_drafts').insert({id:b.id,owner_id:user.id,state:'draft',fields,photos,payload:{scalency_source:'stock-vinted'}}).select(columns).single()
+  if(saved.error?.code==='23505')return createReal(db,user,b)
+  return {...view(checked(saved),null),missing:realIssues(fields,options,photos.length)}
+}
+
+export async function saveReal(db,user,b){
+  const row=await ownReal(db,user,b.id),old=row.fields
+  if(row.state!=='draft'||row.version!==b.version)fail('Cet article a changé. Rouvre-le avant de continuer.',409)
+  const f=b.fields||{},real=realFacts({...old.real,...f.real})
+  let fields={...listingFields({...f,account_id:old.account_id,sku:old.sku,notes:'',item_attributes:f.item_attributes||[]},{scalency:true}),real,brand_title:real.brand||'Sans marque'}
+  // Texte jamais retouché : il suit la marque, l'état, la taille et la couleur. Retouché, il reste celui de l'utilisateur.
+  const before=written(old),after=written(fields)
+  for(const key of ['title','description'])if(fields[key]===before[key])fields[key]=after[key]
+  const options=await optionsOf(db,fields.catalog_id)
+  if(real.parcel!==old.real.parcel)fields.package_size_id=null
+  fields=complete(fields,options)
+  const saved=checked(await db.from('listing_drafts').update({fields,version:row.version+1,updated_at:now(),message:null}).eq('id',row.id).eq('owner_id',user.id)
+    .eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
+  if(!saved)fail('Cet article a changé. Rouvre-le avant de continuer.',409)
+  return {...view(saved,null),missing:realIssues(fields,options,row.photos.length)}
+}
+
+export async function sendReal(db,user,b,{photosFor,queueListing}){
+  const row=await ownReal(db,user,b.id)
+  if(row.state!=='draft'||row.version!==b.version)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
+  const account=row.fields.account_id
+  const {start}=await requireWorkspaceAccount(db,account,{real:true})
+  if(start){
+    const gone=checked(await db.from('listing_drafts').select('id').eq('owner_id',user.id).eq('fields->>account_id',account).not('fields->>real','is',null).in('state',sentStates))
+    const target=start.target||defaultTarget
+    if(gone.length>=target)fail('Objectif atteint : '+gone.length+' annonce'+(gone.length>1?'s':'')+' sur '+target+' pour ce compte neuf.'+(target<3?' Passe l’objectif à 3 pour en ajouter une.':''),409)
+  }
+  const at=b.schedule?new Date(b.schedule):null
+  if(at&&(!Number.isFinite(at.getTime())||at<=new Date()||at.getTime()-Date.now()>30*86400000))fail('Choisis une date future dans les 30 prochains jours.')
+  const options=await workspaceCategoryOptions(db,row.fields.catalog_id)
+  row.fields=complete(row.fields,options)
+  const missing=realIssues(row.fields,options,row.photos.length)
+  if(missing.length)fail('À compléter : '+missing.join(', ')+'.',409)
+  const payload=draftPayload(row,await photosFor(db,row.photos,35*86400),account,at?.toISOString())
+  const preview=await remote('items',{method:'POST',body:{...payload,dry_run:true}})
+  if(preview.dry_run!==true||preview.would_queue!==true)fail(preview.reason||'Scalency ne peut pas accepter cette annonce.',409)
+  return queueListing(db,user,row,payload,at)
+}
+
+export async function removeReal(db,user,b){
+  const row=await ownReal(db,user,b.id)
+  const gone=checked(await db.from('listing_drafts').delete().eq('id',row.id).eq('owner_id',user.id).eq('state','draft').eq('version',b.version).select('id'))
+  if(!gone.length)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
+  return {removed:remoteId(row.id)}
+}
