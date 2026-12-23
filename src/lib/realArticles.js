@@ -41,6 +41,26 @@ export function realIssues(fields,options,photos=1){
 
 const parisDay=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris'}).format(new Date(value))
 const dayNumber=day=>Date.parse(day+'T00:00:00Z')/86400000
+// Un compte bloqué pour de bon ne publiera plus : ses annonces encore en attente reviennent dans la réserve.
+export const lostAccount=kind=>['banned','temporary','blocked'].includes(kind)
+
+// Les 2 jours d'un démarrage : 1 puis 1 annonce, ou 2 puis 1.
+const layout={2:[[0,'18:30'],[1,'18:30']],3:[[0,'12:30'],[0,'18:30'],[1,'18:30']]}
+export const slotKey=(target,i)=>target+'-'+i
+// Heures proposées pour les annonces qui restent à programmer. last : la dernière annonce déjà partie ou programmée.
+export function startSlots({target,sent,last},hours={},now=new Date()){
+  const plan=layout[target]||layout[2],rest=plan.slice(sent)
+  if(!rest.length)return []
+  const at=(day,hour)=>{const d=new Date(now);d.setDate(d.getDate()+day);const [h,m]=hour.split(':');d.setHours(Number(h),Number(m),0,0);return d}
+  const first=rest[0][0],hour=i=>/^\d\d:\d\d$/.test(hours[slotKey(target,i)]||'')?hours[slotKey(target,i)]:plan[i][1]
+  let base=0
+  if(sent&&last){
+    const midnight=d=>{const x=new Date(d);x.setHours(0,0,0,0);return x},gap=Math.round((midnight(last)-midnight(now))/86400000)
+    base=Math.max(0,gap+(first>plan[sent-1][0]?1:0))
+  }
+  while(at(base,hour(sent))-now<10*60000)base++
+  return rest.map(([day],i)=>({key:slotKey(target,sent+i),at:at(base+day-first,hour(sent+i))}))
+}
 export const sentStates=['preparing','scheduled','published']
 const sentAt=r=>r.published_at||r.scheduled_at||r.updated_at
 // Où en est un compte neuf : annonces parties, jour du démarrage, et « prêt » une fois l'objectif en ligne et les 2 jours passés.

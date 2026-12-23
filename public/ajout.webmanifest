@@ -1,0 +1,14 @@
+{
+  "id": "/ajout",
+  "name": "Ajout article · Stock Vinted",
+  "short_name": "Ajout article",
+  "start_url": "/#comptes/ajout",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/ajout-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/ajout-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

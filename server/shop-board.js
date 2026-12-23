@@ -177,7 +177,7 @@ export async function readShopBoard(db,user,admin){
     all(db,'scalency_records','payload',q=>q.eq('kind','jobs').eq('payload->>status','done').in('payload->>type',['publish','relist','hide','unhide']),['account','remote_id']),
     all(db,'scalency_records','payload',q=>q.eq('kind','orders').gte('sort_at',salesStart),['account','remote_id']),
     skuReferences(db,user,{includeSupplierLinks:true}),
-    admin?all(db,'listing_drafts','id,fields,photo:photos->0->>path,updated_at',q=>q.eq('state','draft').eq('owner_id',user.id).not('fields->>account_id','is',null).is('vinted_id',null),['id']):[],
+    admin?all(db,'listing_drafts','id,fields,photo:photos->0->>path,updated_at',q=>q.eq('state','draft').eq('owner_id',user.id).not('fields->>account_id','is',null).neq('fields->>account_id','').is('vinted_id',null),['id']):[],
     db.from('scalency_settings').select('id,value').like('id','dressing-read-v1:%'),
     all(db,'scalency_settings','id,value',q=>q.like('id','dressing-ref:%'),['id']),
     all(db,'scalency_settings','id,value',q=>q.like('id','dressing-cover:%'),['id']),

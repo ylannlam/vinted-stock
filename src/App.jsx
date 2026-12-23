@@ -37,6 +37,7 @@ const EditItemModal = lazy(() => import('./components/EditItemModal'))
 const SoldModal = lazy(() => import('./components/SoldModal'))
 const WorkspaceTab=lazy(()=>import('./components/WorkspaceTab'))
 const RealArticles=lazy(()=>import('./components/RealArticles'))
+const RealQuickAdd=lazy(()=>import('./components/RealQuickAdd'))
 const EmplacementsView = lazy(() => import('./components/EmplacementsView'))
 const LotPdfModal = lazy(() => import('./components/LotPdfModal'))
 import { getCapacities, getOccupied, firstFreeSlot } from './lib/emplacements'
@@ -455,7 +456,7 @@ export default function App() {
   }
 
   const userRole = profile?.role ?? null
-  const accountSection = ['registre','creation','fonds','articles'].includes(navigationFilters.section) ? navigationFilters.section : 'scalency'
+  const accountSection = ['registre','creation','fonds','articles','ajout'].includes(navigationFilters.section) ? navigationFilters.section : 'scalency'
   const isAdmin = userRole === 'admin'
   const isEmploye = userRole === 'employe'
   const header = <Header profile={profile} onLogout={handleLogout} />
@@ -541,9 +542,9 @@ export default function App() {
       {activeTab===TAB_COMPTES_VINTED && isAdmin && <>
         <nav aria-label="Gestion des comptes" className="page-steps">
           {[['registre','Fiches des comptes'],['creation','Suivi de création'],['scalency','Comptes Scalency'],['articles','Articles réels'],['fonds','Fonds et prompts']].map(([id,label])=>
-            <a key={id} href={'#comptes/'+id} aria-current={accountSection===id?'page':undefined}>{label}</a>)}
+            <a key={id} href={'#comptes/'+id} aria-current={accountSection===id||id==='articles'&&accountSection==='ajout'?'page':undefined}>{label}</a>)}
         </nav>
-        {accountSection==='articles' ? <RealArticles/> : accountSection==='fonds' ? <AccountPhotos account={navigationFilters.account||''}/> : accountSection==='scalency'
+        {accountSection==='ajout' ? <RealQuickAdd/> : accountSection==='articles' ? <RealArticles article={navigationFilters.article||''}/> : accountSection==='fonds' ? <AccountPhotos account={navigationFilters.account||''}/> : accountSection==='scalency'
           ? <ScalencyWorkspace key={JSON.stringify(navigationFilters)} kind="accounts" admin={isAdmin} params={navigationFilters}/>
           : <VintedAccountsTab key={accountSection} initialView={accountSection==='creation'?'isolation':'ready'} onDirections={()=>setActiveTab(TAB_COMPTES_VINTED,{section:'fonds'})}/>}
       </>}

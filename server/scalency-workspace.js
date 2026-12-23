@@ -168,8 +168,9 @@ async function orderDetails(db,id,account){
   }))
   return {...order,items,local_packed:packRow.data?.value?.at||null}
 }
+const requestId=(action,key)=>action+'-'+createHash('sha256').update(key).digest('hex')
 async function once(db,user,action,key,run){
-  const request_id=action+'-'+createHash('sha256').update(key).digest('hex')
+  const request_id=requestId(action,key)
   const put=await db.from('scalency_commands').insert({request_id,owner_id:user.id,action})
   if(put.error?.code==='23505'){
     const old=checked(await db.from('scalency_commands').select('result').eq('request_id',request_id).single())
@@ -422,8 +423,10 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='cadence-save')return res.json(await setCadence(db,b))
   if(action==='account-start'){const {saveStart}=await import('./account-start.js');return res.json(await saveStart(db,b))}
   if(action==='account-steps'){const {followSteps}=await import('./account-steps.js');return res.json(await followSteps(db))}
-  if(['real-create','real-save','real-send','real-delete'].includes(action)){
+  if(['real-photo','real-create','real-save','real-send','real-return','real-delete'].includes(action)){
     const real=await import('./real-articles.js')
+    if(action==='real-photo')return res.json(await real.checkPhoto(db,user,b))
+    if(action==='real-return')return res.json(await real.returnReal(db,user,b,{saveRecords,sentKey:id=>requestId('publish',id)}))
     if(action==='real-create')return res.json(await real.createReal(db,user,b))
     if(action==='real-save')return res.json(await real.saveReal(db,user,b))
     if(action==='real-delete')return res.json(await real.removeReal(db,user,b))

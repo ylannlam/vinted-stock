@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import {readAccountHealth,requireListingAccount} from './scalency-account-health.js'
 import {readStarts,saveStart} from './account-start.js'
 import {draftPayload} from './scalency-api.js'
-import {createReal,realFacts,removeReal,saveReal,sendReal} from './real-articles.js'
-import {isRealSku,realIssues,realSku,realText,startProgress} from '../src/lib/realArticles.js'
+import {createReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
+import {claimPhotos,lookOf,photoUsed,sameLook} from './real-photos.js'
+import {isRealSku,realIssues,realSku,realText,startProgress,startSlots} from '../src/lib/realArticles.js'
 import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
 import {arrivalInfo} from '../src/lib/packing.js'
 
@@ -122,7 +123,87 @@ test('objectif atteint : la fiche suivante n’est pas envoyée à Scalency',asy
   const before=globalThis.fetch,key=process.env.SCALENCY_API_KEY;let sent=0
   process.env.SCALENCY_API_KEY='essai'
   globalThis.fetch=async(url,o)=>{if(o.method!=='GET')sent++;return new Response(JSON.stringify({data:[{id:'neuf',login:'neuf',linked:true,agent}],has_more:false}),{headers:{'content-type':'application/json'}})}
-  try{await assert.rejects(sendReal(db,user,{id:uuid(3),version:1},{photosFor:async()=>[],queueListing:async()=>{sent++}}),/Objectif atteint : 2 annonces sur 2/)}
+  try{await assert.rejects(sendReal(db,user,{id:uuid(3),version:1,account:'neuf'},{photosFor:async()=>[],queueListing:async()=>{sent++}}),/Objectif atteint : 2 annonces sur 2/)}
   finally{globalThis.fetch=before;if(key===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=key}
   assert.equal(sent,0)
+})
+
+// Une vraie image dessinée : seed change le motif, quality et size imitent une photo réenregistrée ou réduite.
+async function picture(seed,{size=600,quality=92,format='jpeg'}={}){
+  const {createCanvas}=await import('@napi-rs/canvas'),c=createCanvas(size,size),x=c.getContext('2d'),u=size/600
+  x.fillStyle='#ddd';x.fillRect(0,0,size,size)
+  let n=seed*7919+13;const next=()=>(n=(n*48271)%2147483647)/2147483647
+  for(let i=0;i<40;i++){x.fillStyle='hsl('+next()*360+' 60% '+(20+next()*60)+'%)';x.fillRect(next()*600*u,next()*600*u,(40+next()*160)*u,(40+next()*160)*u)}
+  return c.encode(format,format==='png'?undefined:quality)
+}
+const withPhotos=(tables,files)=>Object.assign(memory({scalency_settings:[],...tables}),{storage:{from:()=>({
+  download:async path=>({data:new Blob([files[path]]),error:null}),info:async path=>({data:files[path]?{contentType:'image/jpeg',size:files[path].length}:null,error:null})})}})
+test('une photo ne sert qu’une fois : même fichier, réenregistrée ou réduite, elle est refusée ; une autre photo passe',async()=>{
+  const files={a:await picture(1),copie:await picture(1),reduite:await picture(1,{size:380,quality:60}),b:await picture(2),c:await picture(3)}
+  const db=withPhotos({},files)
+  await claimPhotos(db,uuid(1),'Robe fleurie',[{path:'a'}])
+  for(const path of ['copie','reduite']){
+    await assert.rejects(claimPhotos(db,uuid(2),'Autre',[{path:'b'},{path}]),e=>e.status===409&&/Photo 2 déjà utilisée dans « Robe fleurie »/.test(e.message))
+    assert.deepEqual(await photoUsed(db,{path},uuid(2)),{used:'Robe fleurie'})
+  }
+  await assert.rejects(claimPhotos(db,uuid(2),'Autre',[{path:'b'},{path:'c'},{path:'b'}]),/photos 1 et 3 sont les mêmes/)
+  // Un refus ne réserve rien ; le même article peut être renvoyé sans se bloquer lui-même.
+  assert.equal(db.tables.scalency_settings.length,1)
+  await claimPhotos(db,uuid(2),'Autre',[{path:'b'},{path:'c'}]);await claimPhotos(db,uuid(2),'Autre',[{path:'b'},{path:'c'}])
+  assert.equal(db.tables.scalency_settings.length,3)
+})
+test('deux images presque unies ne sont pas prises pour la même photo',async()=>{
+  const {createCanvas}=await import('@napi-rs/canvas'),plain=color=>{const c=createCanvas(300,300),x=c.getContext('2d');x.fillStyle=color;x.fillRect(0,0,300,300);return c.encode('jpeg',90)}
+  assert.equal(await lookOf(await plain('#fff')),null);assert.equal(sameLook(null,null),false)
+  assert.equal(sameLook(await lookOf(await picture(4)),await lookOf(await picture(5))),false)
+})
+test('l’ajout ne demande aucun compte, réserve les photos, et la suppression les libère',async()=>{
+  const owner='22222222-2222-4222-8222-222222222222',path=owner+'/33333333-3333-4333-8333-333333333333.jpg',me={id:owner}
+  const db=withPhotos({listing_drafts:[]},{[path]:await picture(6)})
+  db.tables.scalency_settings.push({id:'category-options-fr:1',value:{at:new Date().toISOString(),options}})
+  const insert=db.from;db.from=name=>{const q=insert(name);if(name==='listing_drafts')q.insert=row=>{db.tables.listing_drafts.push({version:1,...structuredClone(row)});return db.from(name).eq('id',row.id)};return q}
+  const before=globalThis.fetch;globalThis.fetch=async()=>{throw Error('hors ligne')}
+  let row
+  try{row=await createReal(db,me,{id:uuid(9),what:'souris sans fil',condition:'Bon état',price:'15',size:'',color_ids:[1],photos:[{path}]})}finally{globalThis.fetch=before}
+  assert.equal(db.tables.listing_drafts[0].fields.account_id,'');assert.equal(row.state,'draft')
+  assert.equal(row.ready,row.missing.length===0)
+  const claims=()=>db.tables.scalency_settings.filter(r=>r.id.startsWith('real-photo:')).length
+  assert.equal(claims(),1)
+  await removeReal(db,me,{id:uuid(9),version:1});assert.equal(claims(),0)
+})
+const job=(status,extra={})=>({id:'77',type:'publish',account_id:'neuf',status,...extra})
+const waiting=state=>({...draft(4,state),payload:{scalency_job_id:'77'},scheduled_at:'2026-12-24T17:30:00Z'})
+const back=(db,answers)=>{const calls=[];return {calls,deps:{saveRecords:async()=>{},sentKey:id=>'publish-'+id,request:async(path,o)=>{calls.push((o?.method||'GET')+' '+path);return answers.shift()}}}}
+test('compte bloqué : l’annonce en attente est arrêtée puis revient dans la réserve, prête à repartir ailleurs',async()=>{
+  const db=memory({listing_drafts:[waiting('scheduled')],scalency_settings:[],scalency_commands:[{id:'x',request_id:'publish-'+uuid(4),owner_id:'u'}]})
+  const {calls,deps}=back(db,[job('scheduled'),job('scheduled'),{status:'cancelled'}])
+  const row=await returnReal(db,user,{id:uuid(4)},deps)
+  assert.deepEqual(calls,['GET jobs/77','GET jobs/77','POST jobs/77/cancel'])
+  assert.equal(row.state,'draft');assert.equal(row.fields.account_id,'')
+  // Le reçu du premier envoi est effacé, sinon le prochain envoi serait pris pour un doublon.
+  assert.equal(db.tables.scalency_commands.length,0);assert.equal(db.tables.listing_drafts[0].payload.scalency_job_id,undefined)
+})
+test('une annonce déjà en ligne, ou un arrêt non confirmé, ne revient jamais dans la réserve',async()=>{
+  for(const answers of [[job('done',{new_item_id:'9'})],[job('failed',{new_item_id:'9'})],[job('scheduled'),job('scheduled'),{status:'sent'}],[job('running'),job('running')]]){
+    const db=memory({listing_drafts:[waiting('scheduled')],scalency_settings:[],scalency_commands:[{id:'x',request_id:'publish-'+uuid(4),owner_id:'u'}]})
+    await assert.rejects(returnReal(db,user,{id:uuid(4)},back(db,answers).deps),{status:409})
+    assert.equal(db.tables.listing_drafts[0].state,'scheduled');assert.equal(db.tables.scalency_commands.length,1)
+  }
+})
+test('heures proposées : 2 jours à partir d’aujourd’hui, jamais dans le passé, et la suite après la dernière annonce',()=>{
+  const now=new Date(2026,11,23,15,0),show=(a,h)=>startSlots(a,h,now).map(s=>s.at.getDate()+' '+s.at.getHours()+':'+String(s.at.getMinutes()).padStart(2,'0'))
+  assert.deepEqual(show({target:2,sent:0}),['23 18:30','24 18:30'])
+  assert.deepEqual(show({target:3,sent:0}),['24 12:30','24 18:30','25 18:30'])
+  assert.deepEqual(show({target:2,sent:1,last:new Date(2026,11,22,16).toISOString()}),['23 18:30'])
+  assert.deepEqual(show({target:2,sent:1,last:new Date(2026,11,23,9).toISOString()}),['24 18:30'])
+  assert.deepEqual(show({target:3,sent:1,last:new Date(2026,11,23,12,30).toISOString()}),['23 18:30','24 18:30'])
+  assert.deepEqual(show({target:2,sent:0},{'2-0':'20:15'}),['23 20:15','24 18:30'])
+  assert.deepEqual(show({target:2,sent:2}),[])
+})
+test('un compte devenu normal ou choisi sans être neuf ne reçoit pas d’article de la réserve',async()=>{
+  const db=starterDb({mode:'normal'});db.tables.listing_drafts=[draft(3,'draft')]
+  const before=globalThis.fetch,key=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='essai'
+  globalThis.fetch=async()=>new Response(JSON.stringify({data:[{id:'neuf',login:'neuf',linked:true,agent}],has_more:false}),{headers:{'content-type':'application/json'}})
+  try{await assert.rejects(sendReal(db,user,{id:uuid(3),version:1,account:'neuf'},{photosFor:async()=>[],queueListing:async()=>assert.fail('envoyé')}),/plus un compte neuf/)}
+  finally{globalThis.fetch=before;if(key===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=key}
 })

@@ -10,7 +10,9 @@ import {listingCovers} from './listing-covers.js'
 import {applyListingPresets} from '../src/lib/listingSettings.js'
 import {listingSizeLabel} from '../src/lib/library.js'
 import {listingColors} from '../src/lib/scalencyQuick.js'
-import {realConditions,parcelSizes,realIssues,realSku,realText,sentStates,startProgress} from '../src/lib/realArticles.js'
+import {claimPhotos,photoUsed,photosClaimed,releasePhotos} from './real-photos.js'
+import {managePublication} from './scalency-publication-actions.js'
+import {realConditions,parcelSizes,realIssues,realSku,realText,sentStates,startProgress,lostAccount} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const fail=(message,status=400)=>{throw new ScalencyError(message,status)}
@@ -43,7 +45,10 @@ function guessCategory(what,catalogs){
   try{return generateListingText({fields:{title:what}},[],catalogs,listingColors,{quick:true}).catalog_id}catch{return null}
 }
 const view=(row,photo,urls)=>({id:row.id,version:row.version,state:row.state,fields:row.fields,photo,count:row.photos?.length||0,message:row.message||null,
-  published_at:row.published_at,scheduled_at:row.scheduled_at,updated_at:row.updated_at,vinted_id:row.vinted_id||null,...(urls?{urls}:{})})
+  published_at:row.published_at,scheduled_at:row.scheduled_at,updated_at:row.updated_at,vinted_id:row.vinted_id||null,
+  missing:row.payload?.missing||null,category:row.payload?.category||null,ready:row.state==='draft'&&row.payload?.missing?.length===0,...(urls?{urls}:{})})
+// Ce que la liste affiche sans relire Scalency ; l'envoi refait toujours le contrôle complet.
+const noted=(fields,options,count)=>({missing:realIssues(fields,options,count),category:options?.catalog?.title||options?.catalog?.name||null})
 async function ownReal(db,user,id){
   if(!isId(id))fail('Article invalide.')
   const row=checked(await db.from('listing_drafts').select(columns).eq('id',id).eq('owner_id',user.id).maybeSingle())
@@ -65,14 +70,25 @@ export async function realArticles(db,user){
     checked(await db.from('scalency_records').select('remote_id').eq('kind','items').eq('account',a.id).limit(1)).length?null:a.id))).filter(Boolean))
   // Une annonce postée à la main dans Scalency compte aussi dans l'objectif du compte.
   const posts=await readPosts(db,starters.map(a=>a.id)),all=id=>[...of(id),...otherPosts(posts.filter(p=>p.account===id),of(id))]
-  return {accounts:starters.map(a=>({id:a.id,login:a.login||a.id,target:a.start.target,since:a.start.at,
+  const last=id=>all(id).filter(r=>sentStates.includes(r.state)).map(r=>r.published_at||r.scheduled_at||r.updated_at).sort().at(-1)||null
+  const byId=new Map(health.accounts.map(a=>[a.id,a]))
+  return {accounts:starters.map(a=>({id:a.id,login:a.login||a.id,target:a.start.target,since:a.start.at,last:last(a.id),
       blocked:a.block&&a.block.kind!=='starter'?a.block.label:null,...startProgress(all(a.id),a.start.target)})).sort((a,b)=>Number(b.ready)-Number(a.ready)||a.login.localeCompare(b.login,'fr')),
     others:others.map(a=>({id:a.id,login:a.login||a.id,fresh:fresh.has(a.id)})).sort((a,b)=>Number(b.fresh)-Number(a.fresh)||a.login.localeCompare(b.login,'fr')),
-    articles:drafts.map(d=>({...view(d,cover(d)),login:health.accounts.find(a=>a.id===d.fields.account_id)?.login||d.fields.account_id}))}
+    articles:drafts.map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id,
+      // En attente chez Scalency sur un compte perdu : la page le ramène dans la réserve.
+      lost:d.state==='scheduled'&&!!d.payload?.scalency_job_id&&lostAccount(byId.get(d.fields.account_id)?.block?.kind),
+      returnable:d.state==='attention'&&!!d.payload?.scalency_job_id}))}
 }
 export async function realArticle(db,user,id,photosFor){
   const row=await ownReal(db,user,id),options=await optionsOf(db,row.fields.catalog_id)
   return {...view(row,null,await photosFor(db,row.photos,3600)),missing:realIssues(row.fields,options,row.photos.length)}
+}
+// Pendant l'ajout : dit tout de suite si la photo a déjà servi.
+export async function checkPhoto(db,user,b){
+  if(!isId(b.draft))fail('Article invalide.')
+  const [photo]=await verifiedPhotos(db,user.id,[{path:b.path}])
+  return photoUsed(db,photo,b.draft)
 }
 
 export async function createReal(db,user,b){
@@ -81,20 +97,20 @@ export async function createReal(db,user,b){
   // Clic répété ou réponse perdue : la fiche déjà créée est rendue, jamais une deuxième.
   if(known)return view(known,null)
   const real=realFacts(b)
-  const {start}=await requireWorkspaceAccount(db,b.account,{real:true})
-  if(!start)fail('Ce compte n’est plus un compte neuf. Remets-le en « compte neuf » pour lui donner un article réel.',409)
   if(!/^\d{1,5}(?:[.,]\d{1,2})?$/.test(String(b.price??''))||!(Number(String(b.price).replace(',','.'))>0))fail('Indique un prix positif.')
   const photos=await verifiedPhotos(db,user.id,b.photos)
   if(!photos.length)fail('Ajoute au moins une photo.')
   const catalogs=await listingCatalogs(db)
-  let fields=listingFields({account_id:b.account,sku:realSku(b.id),price:String(b.price),size_text:listingSizeLabel(String(b.size||'').trim()),color_ids:b.color_ids||[],
+  let fields=listingFields({account_id:'',sku:realSku(b.id),price:String(b.price),size_text:listingSizeLabel(String(b.size||'').trim()),color_ids:b.color_ids||[],
     title:'',description:'',notes:'',item_attributes:[]},{scalency:true})
   fields={...fields,real,brand_title:real.brand||'Sans marque',catalog_id:guessCategory(real.what,catalogs)}
   const options=await optionsOf(db,fields.catalog_id)
   fields={...complete(fields,options),...written(fields)}
-  const saved=await db.from('listing_drafts').insert({id:b.id,owner_id:user.id,state:'draft',fields,photos,payload:{scalency_source:'stock-vinted'}}).select(columns).single()
+  await claimPhotos(db,b.id,fields.title,photos)
+  const saved=await db.from('listing_drafts').insert({id:b.id,owner_id:user.id,state:'draft',fields,photos,payload:{scalency_source:'stock-vinted',...noted(fields,options,photos.length)}}).select(columns).single()
   if(saved.error?.code==='23505')return createReal(db,user,b)
-  return {...view(checked(saved),null),missing:realIssues(fields,options,photos.length)}
+  if(saved.error)await releasePhotos(db,b.id).catch(()=>{})
+  return view(checked(saved),null)
 }
 
 export async function saveReal(db,user,b){
@@ -108,38 +124,63 @@ export async function saveReal(db,user,b){
   const options=await optionsOf(db,fields.catalog_id)
   if(real.parcel!==old.real.parcel)fields.package_size_id=null
   fields=complete(fields,options)
-  const saved=checked(await db.from('listing_drafts').update({fields,version:row.version+1,updated_at:now(),message:null}).eq('id',row.id).eq('owner_id',user.id)
+  const saved=checked(await db.from('listing_drafts').update({fields,payload:{...row.payload,...noted(fields,options,row.photos.length)},version:row.version+1,updated_at:now(),message:null}).eq('id',row.id).eq('owner_id',user.id)
     .eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
   if(!saved)fail('Cet article a changé. Rouvre-le avant de continuer.',409)
-  return {...view(saved,null),missing:realIssues(fields,options,row.photos.length)}
+  return view(saved,null)
 }
 
+// L'article quitte la réserve pour un compte neuf : le compte n'est choisi qu'ici.
 export async function sendReal(db,user,b,{photosFor,queueListing}){
   const row=await ownReal(db,user,b.id)
   if(row.state!=='draft'||row.version!==b.version)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
-  const account=row.fields.account_id
+  const account=remoteId(b.account)
   const {start}=await requireWorkspaceAccount(db,account,{real:true})
-  if(start){
-    const own=checked(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',user.id).eq('fields->>account_id',account).not('fields->>real','is',null))
-    const gone=[...own.filter(d=>sentStates.includes(d.state)),...otherPosts(await readPosts(db,[account]),own)]
-    const target=start.target||defaultTarget
-    if(gone.length>=target)fail('Objectif atteint : '+gone.length+' annonce'+(gone.length>1?'s':'')+' sur '+target+' pour ce compte neuf.'+(target<3?' Passe l’objectif à 3 pour en ajouter une.':''),409)
-  }
+  if(!start)fail('Ce compte n’est plus un compte neuf. Remets-le en « compte neuf » pour lui donner un article réel.',409)
+  const own=checked(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',user.id).eq('fields->>account_id',account).not('fields->>real','is',null))
+  const gone=[...own.filter(d=>sentStates.includes(d.state)),...otherPosts(await readPosts(db,[account]),own)]
+  const target=start.target||defaultTarget
+  if(gone.length>=target)fail('Objectif atteint : '+gone.length+' annonce'+(gone.length>1?'s':'')+' sur '+target+' pour ce compte neuf.'+(target<3?' Passe l’objectif à 3 pour en ajouter une.':''),409)
   const at=b.schedule?new Date(b.schedule):null
   if(at&&(!Number.isFinite(at.getTime())||at<=new Date()||at.getTime()-Date.now()>30*86400000))fail('Choisis une date future dans les 30 prochains jours.')
   const options=await workspaceCategoryOptions(db,row.fields.catalog_id)
-  row.fields=complete(row.fields,options)
+  row.fields={...complete(row.fields,options),account_id:account}
   const missing=realIssues(row.fields,options,row.photos.length)
   if(missing.length)fail('À compléter : '+missing.join(', ')+'.',409)
+  // Contrôlées à l'ajout ; refait ici pour un article ajouté avant cette règle.
+  if(await photosClaimed(db,row.id)<row.photos.length)await claimPhotos(db,row.id,row.fields.title,row.photos)
   const payload=draftPayload(row,await photosFor(db,row.photos,35*86400),account,at?.toISOString())
   const preview=await remote('items',{method:'POST',body:{...payload,dry_run:true}})
   if(preview.dry_run!==true||preview.would_queue!==true)fail(preview.reason||'Scalency ne peut pas accepter cette annonce.',409)
-  return queueListing(db,user,row,payload,at)
+  const taken=checked(await db.from('listing_drafts').update({fields:row.fields,version:row.version+1,updated_at:now(),message:null}).eq('id',row.id).eq('owner_id',user.id)
+    .eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
+  if(!taken)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
+  return queueListing(db,user,taken,payload,at)
+}
+
+// Retour dans la réserve, seulement si Scalency confirme que l'annonce n'est pas partie.
+export async function returnReal(db,user,b,{saveRecords,sentKey,request=remote}){
+  const row=await ownReal(db,user,b.id),receipt=row.payload?.scalency_job_id,account=row.fields.account_id
+  if(row.state==='draft')return view(row,null)
+  if(!['scheduled','attention'].includes(row.state)||!receipt)fail('Cet article ne peut pas revenir dans la réserve. Vérifie-le dans Scalency.',409)
+  const job=await request('jobs/'+remoteId(receipt))
+  if(job.type!=='publish'||String(job.id)!==String(receipt)||String(job.account_id)!==account)fail('Cette publication ne correspond plus à l’article.',409)
+  if(job.new_item_id||job.status==='done')fail('Cette annonce est déjà en ligne sur Vinted.',409)
+  if(!['cancelled','skipped','failed'].includes(job.status))await managePublication(db,user,{operation:'cancel',id:receipt,account},saveRecords,request)
+  // Le reçu d'envoi part en premier : sans cela, un nouvel envoi rendrait l'ancienne réponse au lieu de publier.
+  checked(await db.from('scalency_commands').delete().eq('request_id',sentKey(row.id)).eq('owner_id',user.id))
+  const fields={...row.fields,account_id:''},options=await optionsOf(db,fields.catalog_id)
+  const saved=checked(await db.from('listing_drafts').update({state:'draft',fields,scheduled_at:null,version:row.version+1,updated_at:now(),message:'Revenu dans la réserve',
+    payload:{scalency_source:'stock-vinted',...noted(fields,options,row.photos.length)}}).eq('id',row.id).eq('owner_id',user.id).in('state',['scheduled','attention'])
+    .eq('payload->>scalency_job_id',String(receipt)).select(columns).maybeSingle())
+  if(!saved)fail('Cet article a changé. Actualise la page.',409)
+  return view(saved,null)
 }
 
 export async function removeReal(db,user,b){
   const row=await ownReal(db,user,b.id)
   const gone=checked(await db.from('listing_drafts').delete().eq('id',row.id).eq('owner_id',user.id).eq('state','draft').eq('version',b.version).select('id'))
   if(!gone.length)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
+  await releasePhotos(db,row.id)
   return {removed:remoteId(row.id)}
 }

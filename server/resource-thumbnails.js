@@ -31,10 +31,12 @@ function jpegDecodeBuffer(bytes) {
   return changed?Buffer.concat([...parts,bytes.subarray(offset)]):bytes
 }
 
+export const decodable=bytes=>jpegDecodeBuffer(pngDecodeBuffer(bytes))
+
 // Loaded on demand so the native image library only starts when thumbnails are made.
 export async function makeThumbnail(bytes,max=THUMB_MAX) {
   const {createCanvas,loadImage}=await import('@napi-rs/canvas')
-  const image=await loadImage(jpegDecodeBuffer(pngDecodeBuffer(Buffer.from(bytes))))
+  const image=await loadImage(decodable(Buffer.from(bytes)))
   if(!image.width||!image.height)throw new AppError('Image illisible.')
   const scale=Math.min(1,max/Math.max(image.width,image.height))
   const width=Math.max(1,Math.round(image.width*scale)),height=Math.max(1,Math.round(image.height*scale))
