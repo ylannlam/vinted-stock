@@ -17,7 +17,7 @@ import {allocatePreparations,clearPreparations,retryGeneration,redoGeneration,di
 
 import {readAllocationFilters,saveAllocationFilters} from '../server/catalog-allocation-filters.js'
 import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
-import {dailyGoals,distributeToday,previewToday,saveAccountCategory,warmListings} from '../server/preparation-allocation.js'
+import {pickChoices,pickForAccount,dailyGoals,distributeToday,previewToday,saveAccountCategory,warmListings} from '../server/preparation-allocation.js'
 
 import {chooseDressViews,readDressViews} from '../server/dress-views.js'
 export const config = { maxDuration: 180 }
@@ -104,6 +104,11 @@ async function handler(req, res) {
       const goals=await dailyGoals(db,user,{ready})
       return res.json({...goals,sync_delayed})
     }
+    if(req.method==='GET'&&req.query?.view==='pick-choices'){
+      if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
+      res.setHeader('Cache-Control','private, no-store')
+      return res.json(await pickChoices(db,req.query))
+    }
     if(req.method==='GET'&&req.query?.view==='goals'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       return res.json(await preparationGoals(db,user))
@@ -145,6 +150,7 @@ async function handler(req, res) {
     if(req.method==='POST'&&body?.action==='save-distribution-rules')return res.json(await saveRules(db,body.rules))
     if(req.method==='POST'&&body?.action==='supplier-exclusion')return res.json(await saveExclusion(db,body))
     if(req.method==='POST'&&body?.action==='distribute-today')return res.json(await distributeToday(db,user,body))
+    if(req.method==='POST'&&body?.action==='pick-for-account')return res.json(await pickForAccount(db,user,body))
     if(req.method==='POST'&&body?.action==='distribute-preview')return res.json(await previewToday(db,body))
     if(req.method==='POST'&&body?.action==='account-category')return res.json(await saveAccountCategory(db,body))
     if(req.method==='POST'&&body?.action==='replace-preparation')return res.json(await replacePreparation(db,user,body))

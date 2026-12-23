@@ -445,7 +445,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
   }
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
   return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Le robot fait les photos, tu vérifies le résultat.</p></div>
-    <div className="sh-heading-buttons">{list?.can_allocate&&<a className="sh-secondary" href="#catalogue?repartition=1">Répartir les robes du jour</a>}<button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
+    <div className="sh-heading-buttons">{list?.can_allocate&&active&&!group?.unavailable&&<a className="sh-secondary" href={'#catalogue?'+new URLSearchParams({pour:active})}>Choisir les robes de {login}</a>}{list?.can_allocate&&<a className="sh-secondary" href="#catalogue?repartition=1">Répartir les robes du jour</a>}<button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
       {stage==='pending'&&!group?.unavailable&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
     {(error||clearError)&&<p role="alert">{error||clearError}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
     <TitleAiNotice/>

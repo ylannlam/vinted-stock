@@ -54,14 +54,14 @@ export function CategorySelect({product,isAdmin,busy,onMeta}) {
 }
 
 // Carte d'un produit Shein (vendu ou ajouté).
-export function LibraryCard({product,sales=0,skus=[],pricing,isAdmin,busy,onDetails,onMeta,onCreateListing,selected,onSelect}) {
+export function LibraryCard({product,sales=0,skus=[],pricing,isAdmin,busy,onDetails,onMeta,onCreateListing,selected,onSelect,pickLabel='Répartir',refused=''}) {
   const delta=observationChange(product),photos=Array.isArray(product.photos)?product.photos:[]
   const sku=product.supplier_sku||skus[0]||''
   const pending=['queued','running'].includes(product.collection_status)
   const sale=salePriceOf(product,pricing),gain=sale&&product.price!=null?Math.round((sale.price-product.price)*100)/100:0
   return <article className={'catalog-card'+(selected?' is-picked':'')}>
     <ArticlePhotos photos={[product.photo_url,...photos]} title={product.title} onOpen={()=>onDetails(product)} badge={pending?'Récupération…':['blocked','failed'].includes(product.collection_status)?'À vérifier':undefined}/>
-    {onSelect&&<label className="catalog-pick"><input type="checkbox" aria-label={'Sélectionner '+(product.title||'cet article')+' pour la répartition'} checked={!!selected} onChange={e=>onSelect(product.id,e.target.checked)}/> Répartir</label>}
+    {onSelect&&(refused&&!selected?<span className="catalog-pick is-refused">{refused}</span>:<label className="catalog-pick"><input type="checkbox" aria-label={pickLabel==='Répartir'?'Sélectionner '+(product.title||'cet article')+' pour la répartition':pickLabel+' '+(product.title||'cet article')} checked={!!selected} onChange={e=>onSelect(product.id,e.target.checked)}/> {refused||pickLabel}</label>)}
     <div className="catalog-card-body">
       <button className="article-title-button" onClick={()=>onDetails(product)}><h2 className="article-title">{product.title||'Article Shein'}</h2></button>
       <div className="catalog-sizes" aria-label="Tailles proposées">{(product.sizes||[]).slice(0,8).map(s=><span key={s.size} className={s.availability==='unavailable'?'is-unavailable':s.availability==='unknown'?'is-unknown':''}>{s.size}</span>)}{!product.sizes?.length&&<span className="sizes-pending">{pending?'Récupération en cours…':'Tailles à récupérer'}</span>}</div>

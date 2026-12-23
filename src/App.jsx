@@ -551,7 +551,7 @@ export default function App() {
       {({[TAB_HOME]:"home",[TAB_SALES]:"orders",[TAB_LISTINGS]:"drafts",[TAB_PUBLICATION]:"jobs",[TAB_AGENT]:"conversations",[TAB_ADSPOWER]:"items"})[activeTab] && <ScalencyWorkspace key={activeTab+JSON.stringify(navigationFilters)} kind={({[TAB_HOME]:"home",[TAB_SALES]:"orders",[TAB_LISTINGS]:"drafts",[TAB_PUBLICATION]:"jobs",[TAB_AGENT]:"conversations",[TAB_ADSPOWER]:"items"})[activeTab]} admin={isAdmin} params={navigationFilters}/>}
       {activeTab===TAB_HISTORY&&<HistoryTab isAdmin={isAdmin} onRestored={()=>{fetchItems();fetchCommandes()}}/>}
       {activeTab === TAB_BUDGET && isAdmin && <BudgetTab onOpenSale={row=>setActiveTab(TAB_SALES,row.order?{id:row.order,account:row.account}:{id:row.id,filter:'archive'})} />}
-      {activeTab === TAB_CATALOG && (userRole==='admin'||userRole==='stock') && <CatalogueTab initialProduct={navigationFilters.product} openGoals={navigationFilters.repartition==='1'} isAdmin={isAdmin} onPreparePhoto={isAdmin?setPhotoArticle:undefined} onCreateListing={isAdmin?sku=>setActiveTab(TAB_LISTINGS,{sku}):undefined} />}
+      {activeTab === TAB_CATALOG && (userRole==='admin'||userRole==='stock') && <CatalogueTab initialProduct={navigationFilters.product} openGoals={navigationFilters.repartition==='1'} pickFor={navigationFilters.pour} isAdmin={isAdmin} onPreparePhoto={isAdmin?setPhotoArticle:undefined} onCreateListing={isAdmin?sku=>setActiveTab(TAB_LISTINGS,{sku}):undefined} />}
       </PageBoundary></Suspense>
 
 

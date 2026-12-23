@@ -241,6 +241,7 @@ export default function PreparationGoals({selection=[],onClearSelection}){
             // Nothing to add is not a broken account: its places of the day are already covered.
             :<><strong className="sh-amount sh-zero">0</strong><small>{a.remaining>0?'Complet : '+((a.pending||0)+(a.drafts||0))+' déjà en attente pour '+plural(a.remaining,'place'):'Plus de place aujourd’hui'}</small></>}</td>
           <td><div className="sh-day-actions">{a.needed>0&&<button type="button" disabled={!!active||savingAny||!fresh||!actionable(a)} onClick={()=>distribute([a])} aria-label={'Répartir pour '+a.login}>{active===a.account?'En cours…':'Répartir'}</button>}
+            <a href={'#catalogue?'+new URLSearchParams({pour:a.account})} aria-label={'Choisir les robes de '+a.login}>Choisir moi-même</a>
             {(a.pending>0||lots.length>0)&&<a href={preparationLink(a.account)}>Voir les articles du compte →</a>}
             {lot&&!lots.some(o=>o.lot===lot)&&<a href={preparationLink(a.account,lot)}>Ouvrir le lot →</a>}</div></td></tr>
       })}</tbody></table></div>}

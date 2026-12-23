@@ -51,7 +51,7 @@ export default function CatalogueLibrary({products,data,busy,onDetails}) {
 
 const PERIODS=[[7,'7 jours'],[30,'30 jours'],[90,'90 jours'],[null,'Depuis le début']]
 const ago=ms=>{const d=Math.floor((Date.now()-ms)/86400000);return d<1?'aujourd’hui':d===1?'hier':`il y a ${d} j`}
-export function BestSellerList({data,search,onDetails,onCreateListing}) {
+export function BestSellerList({data,search,onDetails,onCreateListing,selection=[],onSelect,refused={}}) {
   const [days,setDays]=useState(30)
   const all=bestSellers(data,{days}),q=search.trim().toLowerCase()
   const rows=all.filter(r=>!q||`${r.sku} ${r.title}`.toLowerCase().includes(q))
@@ -65,7 +65,7 @@ export function BestSellerList({data,search,onDetails,onCreateListing}) {
       <div className="p-3 flex flex-col gap-1.5 flex-1"><p className="text-sm font-medium line-clamp-2">{r.title}</p><p className="font-mono text-xs text-gray-500 truncate">{r.sku}</p>
         <div className="flex flex-wrap gap-x-3 text-xs text-gray-600">{r.priced>0&&<span>{money(r.revenue,'EUR')}{r.priced<r.count?' (partiel)':''}</span>}{r.product?.price!=null&&<span>Shein {money(r.product.price,'EUR')}</span>}</div>
         <p className="text-xs text-gray-500">Dernière vente {ago(r.last)}</p>
-        <div className="mt-auto flex gap-1.5 pt-1">{r.product&&<button className="flex-1 rounded-lg border px-2 py-1.5 text-xs bg-white hover:bg-gray-50" onClick={()=>onDetails(r.product)}>Fiche</button>}{onCreateListing&&<button className="flex-1 rounded-lg bg-teal-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-teal-800" onClick={()=>onCreateListing(r.sku)}>Reposter</button>}</div></div>
+        <div className="mt-auto flex gap-1.5 pt-1">{r.product&&<button className="flex-1 rounded-lg border px-2 py-1.5 text-xs bg-white hover:bg-gray-50" onClick={()=>onDetails(r.product)}>Fiche</button>}{onSelect?r.product&&(refused[r.product.id]&&!selection.includes(r.product.id)?<span className="flex-1 text-xs text-gray-700 self-center">{refused[r.product.id]}</span>:<button className="flex-1 rounded-lg bg-teal-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-teal-800" aria-pressed={selection.includes(r.product.id)} onClick={()=>onSelect(r.product.id,!selection.includes(r.product.id))}>{selection.includes(r.product.id)?'✓ Choisie':'Choisir'}</button>):onCreateListing&&<button className="flex-1 rounded-lg bg-teal-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-teal-800" onClick={()=>onCreateListing(r.sku)}>Reposter</button>}</div></div>
     </article>)}</div>
     :<p className="rounded-xl border border-dashed bg-white p-10 text-center text-sm text-gray-500">{q?'Aucune vente pour cette recherche.':days?`Aucune vente avec SKU sur ${days} jours. Essaie une période plus longue.`:'Aucune vente avec SKU pour l’instant. Les prochaines ventes portant tes SKU alimenteront ce classement.'}</p>}
   </section>

@@ -1,5 +1,5 @@
 import {useCachedState} from '../lib/useCachedState'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { availabilityLabels, isStale, missingProductFields, observationChange, sheinProduct, sheinSearchUrl, variantLabel } from '../lib/catalog'
 import { safeUrl } from '../lib/fulfillment'
 import CollectionReceipts from './CollectionReceipts'
@@ -15,6 +15,7 @@ import {collectorBridge as wakeBridge} from '../lib/collectorBridge'
 import {groupPosted,productCategory,bestSellers} from '../lib/library'
 import {visibleCatalog} from '../lib/catalogRemoval'
 import SmallPhoto from './SmallPhoto'
+import AccountPick,{pickLink} from './AccountPick'
 const defaultRequest = (...args) => import('../lib/api').then(m => m.catalogRequest(...args))
 const defaultCollectorRequest = (...args) => import('../lib/api').then(m => m.collectorRequest(...args))
 const input = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-teal-600 bg-white'
@@ -93,12 +94,18 @@ function SkuRow({group,data,isAdmin,busy,onLink,onHistory}) {
   </tr>
 }
 
-export default function CatalogueTab({initialProduct,openGoals=false,isAdmin,request=defaultRequest,collectorRequest=defaultCollectorRequest,collectorBridge,onPreparePhoto,onCreateListing}) {
+export default function CatalogueTab({initialProduct,openGoals=false,pickFor,isAdmin,request=defaultRequest,collectorRequest=defaultCollectorRequest,collectorBridge,onPreparePhoto,onCreateListing}) {
   const [selection,setSelection]=useState([])
   // La répartition est une page à part (#catalogue?repartition=1) : « retour » du navigateur ramène au catalogue, filtres et sélection gardés.
   const goalsOpen=openGoals&&isAdmin
   useEffect(()=>{if(goalsOpen)window.scrollTo?.(0,0)},[goalsOpen])
   const select=(id,on)=>setSelection(old=>on?(old.includes(id)?old:[...old,id].slice(0,500)):old.filter(x=>x!==id))
+  // Choisir soi-même les robes d'un compte (#catalogue?pour=compte) : le catalogue reste le même, les cases visent ce compte.
+  const picking=!goalsOpen&&isAdmin&&pickFor!==undefined
+  const [refused,setRefused]=useState({}),[hideRefused,setHideRefused]=useState(false)
+  const clearPicked=useCallback(ids=>setSelection(old=>ids?old.filter(id=>!ids.includes(id)):[]),[])
+  useEffect(()=>{if(picking)window.scrollTo?.(0,0)},[picking])
+  const notes=picking?refused:{}
   function distributeSelection(){window.location.hash='catalogue?repartition=1'}
   const [data,setData]=useCachedState(request,'manual-supplier-catalog',{products:[],items:[],links:[],sales:[],posted:[],pricing:null,library_ready:false}), [tab,setTab]=useState('added')
   const [filtersOpen,setFiltersOpen]=useState(false)
@@ -268,7 +275,7 @@ export default function CatalogueTab({initialProduct,openGoals=false,isAdmin,req
     :sectionProducts.filter(p=>matchesTerm(p)&&inView(p))).reduce((a,p)=>{const c=productCategory(p);a[c]=(a[c]||0)+1;return a},{})
   const inCategory=p=>category==='all'||productCategory(p)===category
   const visiblePosted=postedGroups.filter(g=>inCategory(g.product||{title:g.title})&&`${g.title} ${g.sku} ${g.accounts.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase()))
-  const visibleProducts=sectionProducts.filter(p=>inCategory(p)&&matchesTerm(p)&&inView(p))
+  const visibleProducts=sectionProducts.filter(p=>inCategory(p)&&matchesTerm(p)&&inView(p)&&!(hideRefused&&notes[p.id]))
   const visibleGroups=groups.filter(g=>`${g.sku} ${g.items.map(i=>i.title).join(' ')}`.toLowerCase().includes(term))
   const visible=productView?visibleProducts:tab==='posted'?visiblePosted:visibleGroups
   const pages=Math.max(1,Math.ceil(visible.length/20)),currentPage=Math.min(page,pages-1)
@@ -277,7 +284,7 @@ export default function CatalogueTab({initialProduct,openGoals=false,isAdmin,req
   const tool=['collector','sku'].includes(tab)?tab:isAdmin?'robot':''
   return <main className="workspace-page max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-bold">{goalsOpen?'Répartition du jour':'Catalogue'}</h1><p className="mt-1 text-sm text-slate-600">{goalsOpen?'Le site choisit les robes de chaque compte, puis tu les prépares.':'Les modèles SHEIN que tu peux revendre'}</p></div>
+      <div><h1 className="text-2xl font-bold">{goalsOpen?'Répartition du jour':picking?'Choisir les robes d’un compte':'Catalogue'}</h1><p className="mt-1 text-sm text-slate-600">{goalsOpen?'Le site choisit les robes de chaque compte, puis tu les prépares.':picking?'Tu choisis les robes, le site les prépare pour ce compte.':'Les modèles SHEIN que tu peux revendre'}</p></div>
       <div className="flex flex-wrap gap-2">
         {isAdmin&&<button type="button" className={button} aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}>Filtres de répartition</button>}
         {!goalsOpen&&isAdmin&&data.library_ready&&<button type="button" className={button} aria-expanded={pricingOpen} onClick={()=>setPricingOpen(!pricingOpen)}>Prix de vente{data.pricing?.above?' : achat × '+String(data.pricing.above).replace('.',','):''}</button>}
@@ -286,20 +293,23 @@ export default function CatalogueTab({initialProduct,openGoals=false,isAdmin,req
           if(toolsOpen&&['collector','sku'].includes(tab))setTab('added')
           setToolsOpen(!toolsOpen)
         }}>Outils</button>
-        {isAdmin&&<a className={primary} href="#catalogue?repartition=1">Répartir les robes du jour</a>}</>}
+        {isAdmin&&!picking&&<a className={button} href={pickLink('')}>Choisir pour un compte</a>}
+        {isAdmin&&!picking&&<a className={primary} href="#catalogue?repartition=1">Répartir les robes du jour</a>}</>}
       </div>
     </header>
     {goalsOpen&&<PreparationGoals selection={selection} onClearSelection={()=>setSelection([])}/>}
     {/* Reste monté : une saisie en cours, les filtres et la page du catalogue sont retrouvés au retour. */}
     {filtersOpen&&<AllocationFilters request={request} close={()=>setFiltersOpen(false)} onSaved={()=>{setFiltersOpen(false);setNotice('Filtres de répartition enregistrés.')}}/>}
     {goalsOpen&&notice&&<p role="status" className="text-sm text-teal-800">{notice}</p>}
-    <div hidden={goalsOpen} className="space-y-5">
-    <div className="catalog-add">{isAdmin&&<AddReferencesPanel busy={adding} onAdd={addReferences}/>}
+    <div hidden={goalsOpen} className={goalsOpen?undefined:'flex flex-col gap-5'}>
+    {picking&&<AccountPick account={pickFor} selection={selection} products={data.products} onSelect={select} onClear={clearPicked} onRefused={setRefused} hide={hideRefused} onHide={setHideRefused}/>}
+    <div className="catalog-add" hidden={picking}>{isAdmin&&<AddReferencesPanel busy={adding} onAdd={addReferences}/>}
     <details><summary>Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details></div>
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
-    {isAdmin&&selection.length>0&&!goalsOpen&&<div role="status" className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900 shadow">
+    {isAdmin&&selection.length>0&&!goalsOpen&&!picking&&<div role="status" className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900 shadow">
       <strong>{selection.length} article{selection.length>1?'s':''} sélectionné{selection.length>1?'s':''}</strong>
       <button type="button" className={primary} onClick={distributeSelection}>Répartir la sélection</button>
+      <a className={button} href={pickLink('')}>Pour un compte précis</a>
       <button type="button" className="underline" onClick={()=>setSelection([])}>Vider la sélection</button></div>}
     {pricingOpen&&<PricingPanel pricing={data.pricing} busy={busy} onSave={savePricing} onClose={()=>setPricingOpen(false)}/>}
     {error&&!editing&&!linking&&<p role="alert" className="border border-red-200 bg-red-50 rounded-xl p-3 text-sm text-red-800">{error}</p>}
@@ -319,12 +329,12 @@ export default function CatalogueTab({initialProduct,openGoals=false,isAdmin,req
       {tab==='fluctuations'&&<p className="text-sm text-gray-500">Variation entre deux prix de même portée et de même couleur. Les prix de fiche et ceux d’une taille précise restent comparés séparément.</p>}
       {tab==='sku'&&<p className="text-sm text-gray-500">Chaque SKU vendu est recherché automatiquement sur Shein. {withoutSku>0&&`${withoutSku} ventes n’ont pas encore de SKU. Renseigne-le dans Mes ventes : la recherche démarrera dès l’enregistrement.`}</p>}
       {productView?<>
-        <div className="article-grid catalog-grid">{visibleProducts.slice(currentPage*20,(currentPage+1)*20).map(p=>{const skus=productSkus(p);return <LibraryCard key={p.id} product={p} skus={data.links.filter(l=>l.product_id===p.id).map(l=>l.sku)} sales={(data.sales||[]).filter(s=>skus.includes(String(s.sku).toLowerCase())).reduce((n,s)=>n+Number(s.quantity),0)} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onMeta={saveMeta} onCreateListing={isAdmin?onCreateListing:undefined} selected={selection.includes(p.id)} onSelect={isAdmin?select:undefined}/>})}</div>
+        <div className="article-grid catalog-grid">{visibleProducts.slice(currentPage*20,(currentPage+1)*20).map(p=>{const skus=productSkus(p);return <LibraryCard key={p.id} product={p} skus={data.links.filter(l=>l.product_id===p.id).map(l=>l.sku)} sales={(data.sales||[]).filter(s=>skus.includes(String(s.sku).toLowerCase())).reduce((n,s)=>n+Number(s.quantity),0)} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onMeta={saveMeta} onCreateListing={isAdmin?onCreateListing:undefined} selected={selection.includes(p.id)} onSelect={isAdmin&&(!picking||pickFor)?select:undefined} pickLabel={picking?'Choisir':undefined} refused={notes[p.id]}/>})}</div>
         {!visibleProducts.length&&<div className="workspace-empty" role="status"><span className="workspace-empty-symbol" aria-hidden="true">◇</span><h2>{busy?'Chargement des produits…':term||filter!=='all'||category!=='all'?'Aucun produit trouvé':tab==='fluctuations'?'Aucune variation pour le moment':tab==='added'?'Ton catalogue est vide':'Tes produits, en images'}</h2><p>{term||filter!=='all'||category!=='all'?'Essaie un autre mot-clé, une autre catégorie ou un autre filtre.':tab==='fluctuations'?'Les variations apparaîtront après deux relevés de prix comparables.':tab==='added'?'Ajoute des SKU ou des liens Shein : ils apparaîtront ici avec leurs photos, mesures et prix.':'Les photos, les tailles et le prix Shein apparaîtront ici après la récupération des produits vendus.'}</p></div>}
       </>:tab==='posted'?<>
         <div className="article-grid catalog-grid">{visiblePosted.slice(currentPage*20,(currentPage+1)*20).map(g=><PostedCard key={g.key} group={g} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onMeta={saveMeta} onCollect={g=>addReferences(g.sku,true).catch(()=>{})} onCreateListing={isAdmin?onCreateListing:undefined}/>)}</div>
         {!visiblePosted.length&&<div className="workspace-empty" role="status"><span className="workspace-empty-symbol" aria-hidden="true">◇</span><h2>{busy?'Chargement…':'Aucune annonce en ligne pour cette sélection'}</h2><p>Essaie une autre recherche ou une autre catégorie.</p></div>}
-      </>:tab==='bestsellers'?<BestSellerList data={data} search={search} onDetails={setDetails} onCreateListing={onCreateListing}/>:<div className="rounded-xl border bg-white overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-gray-50 text-gray-500 text-xs"><tr>{['Article vendu / SKU','Ventes','Fiche Shein associée','Actions'].map(t=><th key={t} className="p-4 font-medium">{t}</th>)}</tr></thead><tbody>{visibleGroups.slice(currentPage*20,(currentPage+1)*20).map(g=><SkuRow key={g.sku} group={g} data={data} isAdmin={isAdmin} busy={busy} onLink={openLink} onHistory={p=>run(()=>showHistory(p))}/>)}{!visibleGroups.length&&<tr><td colSpan="4" className="p-10 text-center text-gray-500">Aucun SKU vendu pour cette recherche. Les prochaines ventes alimenteront cette liste automatiquement.</td></tr>}</tbody></table></div>}
+      </>:tab==='bestsellers'?<BestSellerList data={data} search={search} onDetails={setDetails} onCreateListing={picking?undefined:onCreateListing} selection={selection} onSelect={picking&&pickFor?select:undefined} refused={notes}/>:<div className="rounded-xl border bg-white overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-gray-50 text-gray-500 text-xs"><tr>{['Article vendu / SKU','Ventes','Fiche Shein associée','Actions'].map(t=><th key={t} className="p-4 font-medium">{t}</th>)}</tr></thead><tbody>{visibleGroups.slice(currentPage*20,(currentPage+1)*20).map(g=><SkuRow key={g.sku} group={g} data={data} isAdmin={isAdmin} busy={busy} onLink={openLink} onHistory={p=>run(()=>showHistory(p))}/>)}{!visibleGroups.length&&<tr><td colSpan="4" className="p-10 text-center text-gray-500">Aucun SKU vendu pour cette recherche. Les prochaines ventes alimenteront cette liste automatiquement.</td></tr>}</tbody></table></div>}
       {tab!=='bestsellers'&&pages>1&&<div className="flex justify-between items-center text-xs text-gray-500"><span>{visible.length} {productView||tab==='posted'?'articles':'SKU'} · Page {currentPage+1}/{pages}</span><div className="flex gap-2"><button className={button} disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>Précédente</button><button className={button} disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>Suivante</button></div></div>}
 
     </>}

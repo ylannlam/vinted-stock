@@ -10,6 +10,7 @@ import {byPerformance,ensurePerformance} from './allocation-performance.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
 import {notifyCollector} from './collector-wake.js'
 import {parisToUtc} from '../src/lib/publicationPlan.js'
+import {reasonLabels} from '../src/lib/sheinRules.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
@@ -109,7 +110,7 @@ export async function priorWork(db,account){
   await listingSource.refresh(db,account)
   const results=await Promise.all([
     // "_" and "%" are wildcards for LIKE: the account is checked exactly on the stored value.
-    pages(()=>db.from('scalency_settings').select('value').like('id',rejectedPrefix+'%').eq('value->>account',account).order('id')).then(rows=>rows.map(r=>r.value)),
+    pages(()=>db.from('scalency_settings').select('value').like('id',rejectedPrefix+'%').eq('value->>account',account).order('id')).then(rows=>rows.map(r=>({...r.value,rejected:true}))),
     // history: work finished more than two days ago (photos deposited, listing published). It no longer blocks a dress
     // sold on this account. Recent work still blocks: the local list of listings can lag behind a fresh publication.
     pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,submitted_at').eq('account',account).order('id'))
@@ -171,7 +172,7 @@ const byDate=(a,b)=>String(a.product.created_at).localeCompare(String(b.product.
 const orderings={oldest:byDate,newest:(a,b)=>-byDate(a,b),sold:(a,b)=>Number(!!b.product.sold)-Number(!!a.product.sold)||byDate(a,b),performance:byPerformance(byDate)}
 
 // plan: the exact articles shown in the preview, in their order. Validation then gives what was previewed, or less if one became ineligible.
-export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null,spread=null,account=null}={}){
+export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null,spread=null,account=null,onSkip=null}={}){
   // A dress sold on this account comes back: its finished history no longer blocks it, only what is still
   // live (listing online, publication or preparation in progress) or a refusal does.
   // A sale linked to a catalog article frees that article only, never another one sharing its SKU; a sale known
@@ -191,6 +192,7 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   const categories=scope?.category?[].concat(scope.category):null
   const pool=[],skipped={},reasons={},recheck=[]
   function skip(reason,p,detail){
+    onSkip?.(p,reason,detail)
     skipped[reason]=(skipped[reason]||0)+1
     const group=reasons[reason]||=[]
     if(group.length<50)group.push({sku:p.supplier_sku||p.supplier_id,product_id:p.id,title:p.title||'',...(detail?{detail}:{})})
@@ -287,7 +289,9 @@ export async function allocationTasks(db,account,id){
 
 async function fill(db,command,key,catalog,budget=command.quantity){
   const {account,owner,size,quantity}=command
-  const previous=await priorWork(db,account)
+  const work=await priorWork(db,account)
+  // Chosen by hand: a dress once refused for this account may come back, the person asks for it.
+  const previous=command.manual?work.filter(r=>!r.rejected):work
   const slots=Array.from({length:quantity},(_,i)=>allocationSlot(key,i))
   const occupied=new Set(previous.map(r=>r.id))
   const free=slots.filter(id=>!occupied.has(id)).slice(0,budget)
@@ -317,6 +321,7 @@ async function fill(db,command,key,catalog,budget=command.quantity){
   const slot_indices=slots.flatMap((id,i)=>actual.has(id)?[i]:[])
   // product_ids: what this order gave. The screen sends their counters to the next group of accounts (see runTaken).
   const product_ids=slot_indices.map(i=>actual.get(slots[i])).filter(Boolean)
+  if(command.manual&&product_ids.length)check(await db.from('scalency_settings').delete().in('id',product_ids.map(id=>rejectedKey(account,id))))
   return {account,quantity,size,assigned:slot_indices.length,missing:quantity-slot_indices.length,slot_indices,product_ids,skipped,reasons}
 }
 
@@ -329,7 +334,7 @@ async function runOrder(db,entry,catalog){
     const inputs=await dayInputs(db,command.day,command.account)
     budget=command.day===todayInParis()?(await accountDay(db,inputs,command.account)).needed:0
   }
-  const result=await fill(db,command,entry.id,await ensurePerformance(db,catalog??await allocationCatalog(db,command.scope?.order?{order:command.scope.order}:null),command.scope),budget)
+  const result=await fill(db,command,entry.id,await ensurePerformance(db,catalog??await allocationCatalog(db,command.manual?command.scope:command.scope?.order?{order:command.scope.order}:null),command.scope),budget)
   const value={...command,status:'completed',result,attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').update({value}).eq('id',entry.id).eq('value->>status','allocating'))
   const winner=check(await db.from('scalency_settings').select('value').eq('id',entry.id).single())
@@ -489,19 +494,46 @@ export async function distributeToday(db,user,body){
   return accounts.map(a=>results.get(a.account))
 }
 
-export async function distribute(db,user,body,{beforeRun=null}={}){
+// picked: articles chosen by hand, in the order of the clicks. They ignore the automatic order and the account's fixed categories.
+export async function distribute(db,user,body,{beforeRun=null,picked=null}={}){
   const {account,request_id,size,quantity}=body
   if(!isId(request_id)||typeof account!=='string'||!account||typeof size!=='string'||!size.trim()||size.length>80||/[\x00-\x1f]/.test(size)||!Number.isInteger(quantity)||quantity<1||quantity>250)throw new AppError('Choisis un compte, une taille et entre 1 et 250 articles.')
   await requireWorkspaceAccount(db,account)
   const asked=allocationScope(body.scope)
-  const scope=accountScope(asked,await accountCategory(db,account))
-  const id=prefix+request_id,command={mode:'catalog',account,owner:user.id,size:size.trim(),quantity,asked:asked||null,...(scope?{scope}:{}),status:'allocating',attempt:new Date().toISOString()}
+  const scope=picked?asked:accountScope(asked,await accountCategory(db,account))
+  const id=prefix+request_id,command={mode:'catalog',account,owner:user.id,size:size.trim(),quantity,asked:asked||null,...(scope?{scope}:{}),...(picked?{plan:picked,manual:true}:{}),status:'allocating',attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').upsert({id,value:command},{onConflict:'id',ignoreDuplicates:true}))
   const existing=check(await db.from('scalency_settings').select('id,value').eq('id',id).single())
   if(['account','owner','size','quantity'].some(k=>command[k]!==existing.value[k])||allocationIntent(command)!==allocationIntent(existing.value))throw new AppError('Cette répartition correspond à une autre demande.',409)
   // beforeRun: work that must follow the recorded order (a replacement removes the original only once its order exists).
   if(beforeRun&&existing.value.status==='allocating')await beforeRun()
   return runOrder(db,existing)
+}
+
+// Robes choisies à la main pour un compte. Restent refusées : celles déjà faites pour lui, la taille indisponible, les limites
+// de prix (la file les écarterait de toute façon) et la règle « même robe sur 2 comptes par jour, 3 en changeant de taille ».
+export const pickLimit=50
+const pickText=(reason,detail,size)=>detail||{already:'Déjà faite pour ce compte',size:'Taille '+size+' indisponible',identity:'SKU à confirmer',max_price:'Dépasse ton prix d’achat maximum',
+  max_rise:'Dépasse ta hausse maximum',missing_price:'Prix d’achat manquant',missing_history:'Premier prix manquant'}[reason]||reasonLabels[reason]||'Indisponible'
+export async function pickChoices(db,{account,size}){
+  if(typeof account!=='string'||!account||account.length>150)throw new AppError('Choisis un compte.')
+  await requireWorkspaceAccount(db,account)
+  const wanted=String(size||'').trim()||check(await db.from('scalency_settings').select('value').eq('id','listing-size:'+account).maybeSingle())?.value?.size||''
+  if(!wanted)return {account,size:'',refused:{}}
+  if(badSize(wanted))throw new AppError('Taille invalide.')
+  const [catalog,previous,spread]=await Promise.all([allocationCatalog(db),priorWork(db,account),dailySpread(db)])
+  const skips=[]
+  const {pool}=allocationPool(catalog.products,previous.filter(r=>!r.rejected),wanted,catalog.filters,{policy:catalog.policy,spread,account,onSkip:(p,reason,detail)=>skips.push([p,reason,detail])})
+  // Deux fiches du même SKU : la seconde n'est pas « déjà faite », c'est la même robe.
+  const open=new Set(pool.map(i=>normalize(i.product.supplier_sku)))
+  return {account,size:wanted,refused:Object.fromEntries(skips.map(([p,reason,detail])=>[p.id,reason==='already'&&open.has(normalize(p.supplier_sku))?'Même SKU qu’une autre fiche du catalogue':pickText(reason,detail,wanted)]))}
+}
+export async function pickForAccount(db,user,body){
+  const ids=body.product_ids
+  if(!Array.isArray(ids)||!ids.length||ids.length>pickLimit||!ids.every(isId)||new Set(ids).size!==ids.length)throw new AppError('Choisis entre 1 et '+pickLimit+' robes.')
+  const result=await distribute(db,user,{account:body.account,request_id:body.request_id,size:body.size,quantity:ids.length,scope:{product_ids:ids}},{picked:ids})
+  const given=new Set(result.product_ids||[]),why=new Map(Object.entries(result.reasons||{}).flatMap(([reason,list])=>list.map(p=>[p.product_id,pickText(reason,p.detail,result.size)])))
+  return {account:body.account,lot:body.request_id,size:result.size,assigned:given.size,product_ids:[...given],refused:Object.fromEntries(ids.filter(id=>!given.has(id)).map(id=>[id,why.get(id)||'N’est plus au catalogue']))}
 }
 
 export async function allocatePreparations(db,user,goals){

@@ -230,6 +230,7 @@ select.library-category { cursor: pointer; }
 .catalog-card { position: relative; }
 .catalog-card.is-picked { border-color: var(--act); box-shadow: inset 0 0 0 1px var(--act), 0 0 0 1px var(--act); }
 .catalog-pick { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 7px; padding: 7px 11px; border-radius: 8px; background: #fff; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: 0 1px 4px #0002; }
+.catalog-pick.is-refused { max-width: calc(100% - 16px); font-weight: 500; font-size: 12px; cursor: default; color: var(--ink); }
 .catalog-pick input { width: 17px; height: 17px; accent-color: var(--act); }
 .is-picked .catalog-pick { background: var(--on); color: var(--act2); }
 .catalog-card-meta > .is-sold { padding: 3px 8px; border-radius: 6px; background: var(--okt); color: var(--ok); font-weight: 650; }

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {distribute,allocatePreparations,allocationPool,allocationScope,dailyGoals,distributeToday,previewToday,listingSource,priorWork} from './preparation-allocation.js'
+import {pickChoices,pickForAccount,distribute,allocatePreparations,allocationPool,allocationScope,dailyGoals,distributeToday,previewToday,listingSource,priorWork} from './preparation-allocation.js'
 import {replacementId} from './preparation-eligibility.js'
 import {clearPreparations,preparationList,redoGeneration,removePreparation} from './shein-preparations.js'
 import {variantForSize,measuresForSize} from '../src/lib/library.js'
@@ -245,6 +245,31 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.deepEqual(await removePreparation(db,{account,id:fresh}),{removed:1})
  assert.ok(!tasks.has(fresh));assert.equal(settings.get('allocation-rejected:'+account+':'+freshTask.product_id).value.sku,freshTask.sku)
  await assert.rejects(removePreparation(db,{account,id:fresh}),/plus à préparer/)
+ // Choix à la main : dans l'ordre des clics, sans la catégorie fixe du compte, même une robe refusée autrefois ; le reste est expliqué.
+ tasks.clear()
+ const [a,b,c,d]=[201,202,203,204].map(n=>{const p={...makeProduct(n),category:'robe',collection_status:'completed'};products.push(p);members.add(String(n));return p})
+ d.sizes=[{...d.sizes[0],price:40}]
+ settings.set('listing-category:'+account,{id:'listing-category:'+account,value:{category:'top'}})
+ settings.set('allocation-rejected:'+account+':'+b.id,{id:'allocation-rejected:'+account+':'+b.id,value:{account,product_id:b.id,sku:b.supplier_sku}})
+ tasks.set(c.id,{id:c.id,account,product_id:c.id,sku:c.supplier_sku,size_label:'L'})
+ const seenPicks=await pickChoices(db,{account,size:'L'})
+ assert.equal(seenPicks.refused[a.id],undefined);assert.equal(seenPicks.refused[b.id],undefined)
+ assert.equal(seenPicks.refused[c.id],'Déjà faite pour ce compte');assert.match(seenPicks.refused[d.id],/40,00.*plafond/)
+ const pick={account,size:'L',request_id:'44444444-4444-4444-8444-444444444444',product_ids:[b.id,c.id,a.id,d.id]}
+ const picked=await pickForAccount(db,owner,pick)
+ assert.deepEqual(picked.product_ids,[b.id,a.id]);assert.deepEqual(Object.keys(picked.refused),[c.id,d.id])
+ assert.ok(!settings.has('allocation-rejected:'+account+':'+b.id))
+ assert.deepEqual(await pickForAccount(db,owner,pick),picked,'un deuxième clic rend la même réponse')
+ assert.equal(tasks.size,3)
+ const lot=await preparationList(db,account,0,'pending',null,picked.lot)
+ assert.deepEqual(lot.rows.map(r=>r.sku),[b.supplier_sku,a.supplier_sku])
+ await assert.rejects(pickForAccount(db,owner,{...pick,product_ids:[a.id,a.id]}),/entre 1 et 50/)
+ await assert.rejects(pickForAccount(db,owner,{...pick,account:'inconnu'}))
+})
+test('une robe déjà donnée à 2 comptes dans la même taille est refusée au choix à la main, avec la raison',()=>{
+ const p=makeProduct(1),spread=new Map([['p:'+p.id,new Map([['x','L'],['y','L']])]]),seen=[]
+ allocationPool([p],[],'L',noPriceFilters,{spread,account:'z',onSkip:(q,reason,detail)=>seen.push([q.id,reason,detail])})
+ assert.deepEqual(seen,[[p.id,'daily','Déjà sur 2 comptes en L aujourd’hui.']])
 })
 
 test('la répartition respecte la catégorie, la sélection, l’ordre, les règles de publication et varie entre comptes',()=>{
