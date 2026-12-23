@@ -3,14 +3,14 @@ import {act} from '../lib/scalency'
 import {uploadListingPhoto} from '../lib/api'
 import {MAX_LISTING_PHOTOS} from '../lib/listingStudio'
 import {listingColors} from '../lib/scalencyQuick'
-import {parcelSizes,realConditions} from '../lib/realArticles'
+import {realConditions} from '../lib/realArticles'
 import {phonePhoto} from '../lib/phonePhoto'
 import {movePhoto} from '../lib/photoOrder'
 import PhotoOrderControls from './PhotoOrderControls'
 import '../scalency.css'
 import './RealArticles.css'
 
-const blank={what:'',brand:'',condition:'',size:'',price:'',colors:[],notes:'',parcel:'Petit',location:''}
+const blank={what:'',brand:'',condition:'',size:'',price:'',colors:[],notes:'',location:''}
 const sizes=['XS','S','M','L','XL','XXL'],store='real-ajout'
 // Le téléphone ferme parfois la page pendant que l'appareil photo est ouvert : la saisie est retrouvée au retour.
 function saved(){
@@ -66,7 +66,7 @@ export default function RealQuickAdd(){
     gate.current=true;setBusy('Écriture de l’annonce…');setError('')
     try{
       const row=await act('real-create',{id,...form,color_ids:form.colors,photos:photos.map(({path,type,size})=>({path,type,size}))})
-      setAdded(row);setCount(n=>n+1);setEntry({id:crypto.randomUUID(),form:{...blank,parcel:form.parcel},photos:[]})
+      setAdded(row);setCount(n=>n+1);setEntry({id:crypto.randomUUID(),form:blank,photos:[]})
       top.current?.scrollIntoView({block:'start'})
     }catch(e){setError(e.message)}finally{gate.current=false;setBusy('')}
   }
@@ -87,7 +87,6 @@ export default function RealQuickAdd(){
       <label className="sc-field"><span>Autre taille (vide si l’article n’en a pas)</span><input maxLength={80} value={form.size} onChange={e=>set('size',e.target.value)}/></label>
       <Pick label="Couleur (2 au maximum)" multiple values={listingColors} value={form.colors} onPick={pickColor}/>
       <label className="sc-field"><span>Marque écrite sur l’étiquette</span><input maxLength={50} value={form.brand} onChange={e=>set('brand',e.target.value)} placeholder="Vide = sans marque"/></label>
-      <Pick label="Taille du colis" values={named(parcelSizes)} value={form.parcel} onPick={v=>set('parcel',v)}/>
       <label className="sc-field"><span>Détails à dire à l’acheteur (défaut, mesures…)</span><textarea rows={3} maxLength={600} value={form.notes} onChange={e=>set('notes',e.target.value)} placeholder="Portée deux fois, petite trace à l’intérieur"/></label>
       <label className="sc-field"><span>Où est-il rangé chez toi ? (facultatif)</span><input maxLength={120} value={form.location} onChange={e=>set('location',e.target.value)} placeholder="B12"/></label>
       {error&&<p className="sc-error" role="alert">{error}</p>}

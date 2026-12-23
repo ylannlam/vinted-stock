@@ -6,7 +6,9 @@ export const realPrefix='REEL-'
 export const isRealSku=sku=>/^REEL-/i.test(String(sku||'').trim())
 export const realSku=id=>realPrefix+String(id).replace(/-/g,'').slice(0,10).toUpperCase()
 export const realConditions=['Neuf avec étiquette','Neuf sans étiquette','Très bon état','Bon état','Satisfaisant']
-export const parcelSizes=['Petit','Moyen','Grand']
+// Toujours le petit colis. Une catégorie qui ne l'accepte pas (gros objets : 5, 10, 20 kg) est une catégorie mal choisie.
+export const realParcel='Petit'
+export const smallParcel=options=>options?.package_sizes?.find(p=>String(p.title||p.name).trim().toLowerCase()==='petit')?.id??null
 
 const line=v=>String(v||'').replace(/\s+/g,' ').trim()
 const has=(text,word)=>!word||text.toLocaleLowerCase('fr').includes(word.toLocaleLowerCase('fr'))
@@ -34,7 +36,7 @@ export function realIssues(fields,options,photos=1){
   if(sizes.length&&!sizes.some(s=>s.id===fields.size_id))missing.push('Taille Vinted')
   else if(!vintedSizeMatches(sizes,fields.size_id,fields.size_text))missing.push(WRONG_VINTED_SIZE)
   if(!fields.color_ids?.length)missing.push('Couleur')
-  if(options.package_sizes?.length&&!options.package_sizes.some(p=>p.id===fields.package_size_id))missing.push('Taille du colis')
+  if(options.package_sizes?.length&&!smallParcel(options))missing.push('Autre catégorie Vinted (« '+(options.catalog.title||'celle-ci')+' » n’accepte pas le petit colis)')
   for(const a of options.attributes||[])if(a.required&&!fields.item_attributes?.some(x=>x.code===a.code&&x.ids?.length))missing.push(a.title||a.code)
   return missing
 }

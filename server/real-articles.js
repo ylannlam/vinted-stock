@@ -12,7 +12,7 @@ import {listingSizeLabel} from '../src/lib/library.js'
 import {listingColors} from '../src/lib/scalencyQuick.js'
 import {claimPhotos,photoUsed,photosClaimed,releasePhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
-import {realConditions,parcelSizes,realIssues,realSku,realText,sentStates,startProgress,lostAccount} from '../src/lib/realArticles.js'
+import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const fail=(message,status=400)=>{throw new ScalencyError(message,status)}
@@ -25,8 +25,7 @@ export function realFacts(b){
   const what=text(b.what,80,'Description courte').replace(/\s+/g,' ')
   if(what.length<3)fail('Dis en quelques mots ce que c’est (ex. « robe longue fleurie »).')
   if(!realConditions.includes(b.condition))fail('Choisis l’état réel de l’article.')
-  if(!parcelSizes.includes(b.parcel||'Petit'))fail('Taille de colis inconnue.')
-  return {what,brand:text(b.brand,50,'Marque').replace(/\s+/g,' '),condition:b.condition,parcel:b.parcel||'Petit',
+  return {what,brand:text(b.brand,50,'Marque').replace(/\s+/g,' '),condition:b.condition,parcel:realParcel,
     notes:text(b.notes,600,'Détails'),location:text(b.location,120,'Emplacement')}
 }
 const written=fields=>realText(fields.real,{size:fields.size_text,color:listingColors.filter(c=>fields.color_ids?.includes(c.id)).map(c=>c.title).join(', ')})
@@ -35,18 +34,19 @@ async function optionsOf(db,category){
   try{return await workspaceCategoryOptions(db,category)}
   catch(error){if(error.status===404||error instanceof CatalogTemporarilyUnavailable)return null;throw error}
 }
-// Taille, état et colis de Vinted viennent de la catégorie choisie ; un choix encore valable est gardé.
+// Taille et état de Vinted viennent de la catégorie choisie ; le colis est toujours le petit.
 function complete(fields,options){
   if(!options)return fields
   const status=(options.conditions||[]).find(c=>(c.title||c.name)===fields.real.condition)?.id??null
-  return {...applyListingPresets(fields,options,{condition:fields.real.condition,package:fields.real.parcel}),status_id:status}
+  return {...applyListingPresets(fields,options,{condition:fields.real.condition,package:realParcel}),status_id:status,package_size_id:smallParcel(options)}
 }
 function guessCategory(what,catalogs){
   try{return generateListingText({fields:{title:what}},[],catalogs,listingColors,{quick:true}).catalog_id}catch{return null}
 }
 const view=(row,photo,urls)=>({id:row.id,version:row.version,state:row.state,fields:row.fields,photo,count:row.photos?.length||0,message:row.message||null,
   published_at:row.published_at,scheduled_at:row.scheduled_at,updated_at:row.updated_at,vinted_id:row.vinted_id||null,
-  missing:row.payload?.missing||null,category:row.payload?.category||null,ready:row.state==='draft'&&row.payload?.missing?.length===0,...(urls?{urls}:{})})
+  // Ancien message, écrit avant le petit colis automatique : c'est la catégorie qui est à revoir.
+  missing:row.payload?.missing?.map(m=>m==='Taille du colis'?'Catégorie Vinted à revoir':m)||null,category:row.payload?.category||null,ready:row.state==='draft'&&row.payload?.missing?.length===0,...(urls?{urls}:{})})
 // Ce que la liste affiche sans relire Scalency ; l'envoi refait toujours le contrôle complet.
 const noted=(fields,options,count)=>({missing:realIssues(fields,options,count),category:options?.catalog?.title||options?.catalog?.name||null})
 async function ownReal(db,user,id){
@@ -104,7 +104,9 @@ export async function createReal(db,user,b){
   let fields=listingFields({account_id:'',sku:realSku(b.id),price:String(b.price),size_text:listingSizeLabel(String(b.size||'').trim()),color_ids:b.color_ids||[],
     title:'',description:'',notes:'',item_attributes:[]},{scalency:true})
   fields={...fields,real,brand_title:real.brand||'Sans marque',catalog_id:guessCategory(real.what,catalogs)}
-  const options=await optionsOf(db,fields.catalog_id)
+  let options=await optionsOf(db,fields.catalog_id)
+  // « Boîte GTA » n'est pas une « boîte à rythmes » : une catégorie devinée sans petit colis est fausse, elle reste à choisir.
+  if(options?.package_sizes?.length&&!smallParcel(options)){fields.catalog_id=null;options=null}
   fields={...complete(fields,options),...written(fields)}
   await claimPhotos(db,b.id,fields.title,photos)
   const saved=await db.from('listing_drafts').insert({id:b.id,owner_id:user.id,state:'draft',fields,photos,payload:{scalency_source:'stock-vinted',...noted(fields,options,photos.length)}}).select(columns).single()
@@ -122,7 +124,6 @@ export async function saveReal(db,user,b){
   const before=written(old),after=written(fields)
   for(const key of ['title','description'])if(fields[key]===before[key])fields[key]=after[key]
   const options=await optionsOf(db,fields.catalog_id)
-  if(real.parcel!==old.real.parcel)fields.package_size_id=null
   fields=complete(fields,options)
   const saved=checked(await db.from('listing_drafts').update({fields,payload:{...row.payload,...noted(fields,options,row.photos.length)},version:row.version+1,updated_at:now(),message:null}).eq('id',row.id).eq('owner_id',user.id)
     .eq('state','draft').eq('version',row.version).select(columns).maybeSingle())

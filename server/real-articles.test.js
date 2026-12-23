@@ -171,6 +171,21 @@ test('l’ajout ne demande aucun compte, réserve les photos, et la suppression 
   assert.equal(claims(),1)
   await removeReal(db,me,{id:uuid(9),version:1});assert.equal(claims(),0)
 })
+const heavy={catalog:{id:5022,title:'boîtes à rythmes'},conditions:[{id:3,title:'Bon état'}],package_sizes:[{id:8,title:'5 kg'},{id:9,title:'10 kg'}],size_groups:[],attributes:[]}
+test('le colis est toujours petit : une catégorie devinée qui le refuse est écartée, un ancien « Moyen » est corrigé',async()=>{
+  const owner='22222222-2222-4222-8222-222222222222',path=owner+'/44444444-4444-4444-8444-444444444444.jpg',at=new Date().toISOString()
+  const db=withPhotos({listing_drafts:[{...draft(12,'draft',{account_id:''}),owner_id:owner}]},{[path]:await picture(8)})
+  const wide={...options,package_sizes:[{id:1,title:'Petit'},{id:2,title:'Moyen'}]}
+  db.tables.scalency_settings.push({id:'category-options-fr:1',value:{at,options:wide}},{id:'category-options-fr:5022',value:{at,options:heavy}},
+    {id:'listing-catalogs-fr',value:{at,rows:[{id:5022,title:'boîtes à rythmes',parent_id:null}]}})
+  const base=db.from;db.from=name=>{const q=base(name);if(name==='listing_drafts')q.insert=row=>{db.tables.listing_drafts.push({version:1,...structuredClone(row)});return db.from(name).eq('id',row.id)};return q}
+  const row=await createReal(db,{id:owner},{id:uuid(11),what:'Boîte GTA six sans le jeu',brand:'Sony',condition:'Bon état',parcel:'Moyen',price:'20',size:'',color_ids:[1],photos:[{path}]})
+  assert.equal(row.fields.catalog_id,null);assert.deepEqual(row.missing,['Catégorie Vinted'])
+  const old=db.tables.listing_drafts[0].fields
+  const saved=await saveReal(db,{id:owner},{id:uuid(12),version:1,fields:{...old,price:'12',description:'Belle robe',catalog_id:1,size_id:9,size_text:'M',color_ids:[9],package_size_id:2,real:{...real,parcel:'Moyen'}}})
+  assert.equal(saved.fields.package_size_id,1);assert.equal(saved.fields.real.parcel,'Petit');assert.ok(!saved.missing.some(m=>/colis/i.test(m)))
+  assert.match(realIssues({...saved.fields,catalog_id:5022,size_id:null,size_text:''},heavy).join(),/boîtes à rythmes » n’accepte pas le petit colis/)
+})
 const job=(status,extra={})=>({id:'77',type:'publish',account_id:'neuf',status,...extra})
 const waiting=state=>({...draft(4,state),payload:{scalency_job_id:'77'},scheduled_at:'2026-12-24T17:30:00Z'})
 const back=(db,answers)=>{const calls=[];return {calls,deps:{saveRecords:async()=>{},sentKey:id=>'publish-'+id,request:async(path,o)=>{calls.push((o?.method||'GET')+' '+path);return answers.shift()}}}}

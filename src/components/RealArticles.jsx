@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {act,query,formatDate,formatMoney} from '../lib/scalency'
 import {listingSizes} from '../lib/listingStudio'
 import {listingColors} from '../lib/scalencyQuick'
-import {parcelSizes,realConditions,startSlots} from '../lib/realArticles'
+import {realConditions,startSlots} from '../lib/realArticles'
 import {categoryIndex} from '../lib/categoryPicker'
 import ListingCategoryPicker from './ListingCategoryPicker'
 import '../scalency.css'
@@ -99,7 +99,6 @@ function Review({id,onDone,onClose}){
         <Field label="Prix (€)"><input type="number" min=".5" step=".01" inputMode="decimal" value={fields.price} onChange={e=>edit({price:e.target.value})}/></Field>
         <Field label="Marque"><input maxLength={50} value={fields.real.brand} placeholder="Sans marque" onChange={e=>editReal({brand:e.target.value})}/></Field>
         <Field label="État réel"><select value={fields.real.condition} onChange={e=>editReal({condition:e.target.value})}>{conditionChoices}</select></Field>
-        <Field label="Taille du colis"><select value={fields.real.parcel} onChange={e=>editReal({parcel:e.target.value})}>{parcelSizes.map(p=><option key={p}>{p}</option>)}</select></Field>
         {(options?.attributes||[]).filter(a=>a.required).map(a=><Field key={a.code} label={a.title}><select value={fields.item_attributes?.find(x=>x.code===a.code)?.ids[0]||''}
           onChange={e=>edit({item_attributes:[...(fields.item_attributes||[]).filter(x=>x.code!==a.code),...(e.target.value?[{code:a.code,ids:[Number(e.target.value)]}]:[])]})}><option value="">Choisir</option>{(a.options||[]).map(o=><option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>)}
         <Colors value={fields.color_ids||[]} onChange={color_ids=>edit({color_ids})}/>
