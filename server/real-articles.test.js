@@ -206,13 +206,19 @@ test('une annonce déjà en ligne, ou un arrêt non confirmé, ne revient jamais
   }
 })
 test('heures proposées : 2 jours à partir d’aujourd’hui, jamais dans le passé, et la suite après la dernière annonce',()=>{
-  const now=new Date(2026,11,23,15,0),show=(a,h)=>startSlots(a,h,now).map(s=>s.at.getDate()+' '+s.at.getHours()+':'+String(s.at.getMinutes()).padStart(2,'0'))
-  assert.deepEqual(show({target:2,sent:0}),['23 18:30','24 18:30'])
-  assert.deepEqual(show({target:3,sent:0}),['24 12:30','24 18:30','25 18:30'])
-  assert.deepEqual(show({target:2,sent:1,last:new Date(2026,11,22,16).toISOString()}),['23 18:30'])
+  const now=new Date(2026,11,23,15,0),show=(a,h,at=now,random=()=>0)=>startSlots(a,h,at,random).map(s=>s.at.getDate()+' '+s.at.getHours()+':'+String(s.at.getMinutes()).padStart(2,'0'))
+  // La première part 5 à 30 min après, au hasard ; les suivantes gardent leur heure.
+  assert.deepEqual(show({target:2,sent:0}),['23 15:05','24 18:30'])
+  assert.deepEqual(show({target:2,sent:0},{},now,()=>.999999),['23 15:29','24 18:30'])
+  assert.deepEqual(show({target:3,sent:0}),['23 15:05','23 18:30','24 18:30'])
+  const late=new Date(2026,11,23,17,0)
+  assert.deepEqual(show({target:3,sent:0},{},late),['23 17:05','24 12:30','24 18:30'])
+  for(let i=0;i<200;i++){const at=new Date(2026,11,23,15,0,i%60),gap=(startSlots({target:2,sent:0},{},at)[0].at-at)/60000;assert.ok(gap>=5&&gap<=30)}
+  assert.deepEqual(show({target:2,sent:1,last:new Date(2026,11,22,16).toISOString()}),['23 15:05'])
+  assert.deepEqual(show({target:2,sent:1,last:new Date(2026,11,24,18,30).toISOString()}),['25 18:30'])
   assert.deepEqual(show({target:2,sent:1,last:new Date(2026,11,23,9).toISOString()}),['24 18:30'])
   assert.deepEqual(show({target:3,sent:1,last:new Date(2026,11,23,12,30).toISOString()}),['23 18:30','24 18:30'])
-  assert.deepEqual(show({target:2,sent:0},{'2-0':'20:15'}),['23 20:15','24 18:30'])
+  assert.deepEqual(show({target:2,sent:0},{'2-0':'20:15','2-1':'19:00'}),['23 15:05','24 19:00'])
   assert.deepEqual(show({target:2,sent:2}),[])
 })
 test('un compte devenu normal ou choisi sans être neuf ne reçoit pas d’article de la réserve',async()=>{

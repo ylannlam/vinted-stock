@@ -49,14 +49,27 @@ export const lostAccount=kind=>['banned','temporary','blocked'].includes(kind)
 // Les 2 jours d'un démarrage : 1 puis 1 annonce, ou 2 puis 1.
 const layout={2:[[0,'18:30'],[1,'18:30']],3:[[0,'12:30'],[0,'18:30'],[1,'18:30']]}
 export const slotKey=(target,i)=>target+'-'+i
+// La première annonce à partir n'attend pas l'heure du soir : une minute au hasard, 5 à 30 min après.
+export function soonAt(now=new Date(),random=Math.random){return new Date(Math.ceil((now.getTime()+(5+random()*24)*60000)/60000)*60000)}
 // Heures proposées pour les annonces qui restent à programmer. last : la dernière annonce déjà partie ou programmée.
-export function startSlots({target,sent,last},hours={},now=new Date()){
+export function startSlots({target,sent,last},hours={},now=new Date(),random=Math.random){
   const plan=layout[target]||layout[2],rest=plan.slice(sent)
   if(!rest.length)return []
   const at=(day,hour)=>{const d=new Date(now);d.setDate(d.getDate()+day);const [h,m]=hour.split(':');d.setHours(Number(h),Number(m),0,0);return d}
   const first=rest[0][0],hour=i=>/^\d\d:\d\d$/.test(hours[slotKey(target,i)]||'')?hours[slotKey(target,i)]:plan[i][1]
+  // Une annonce déjà partie ou prévue aujourd'hui, ou plus tard : la suivante garde son heure habituelle.
+  if(!sent||last&&dayNumber(parisDay(last))<dayNumber(parisDay(now))){
+    const start=soonAt(now,random)
+    return rest.map(([day],i)=>{
+      const key=slotKey(target,sent+i)
+      if(!i)return {key,at:start,soon:true}
+      const usual=at(day-first,hour(sent+i))
+      // Deux annonces le même jour restent à 2 h d'écart au moins, sinon la deuxième part le lendemain midi.
+      return {key,at:usual-start>=2*3600000?usual:at(day-first+1,plan[0][1])}
+    })
+  }
   let base=0
-  if(sent&&last){
+  if(last){
     const midnight=d=>{const x=new Date(d);x.setHours(0,0,0,0);return x},gap=Math.round((midnight(last)-midnight(now))/86400000)
     base=Math.max(0,gap+(first>plan[sent-1][0]?1:0))
   }

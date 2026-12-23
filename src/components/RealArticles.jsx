@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {act,query,formatDate,formatMoney} from '../lib/scalency'
 import {listingSizes} from '../lib/listingStudio'
 import {listingColors} from '../lib/scalencyQuick'
-import {realConditions,startSlots} from '../lib/realArticles'
+import {realConditions,soonAt,startSlots} from '../lib/realArticles'
 import {categoryIndex} from '../lib/categoryPicker'
 import ListingCategoryPicker from './ListingCategoryPicker'
 import '../scalency.css'
@@ -25,7 +25,7 @@ const readHours=()=>{try{return JSON.parse(localStorage.getItem(hoursKey))||{}}c
 function Launch({onDone,onClose,...opened}){
   // Figés à l'ouverture : une actualisation de la page ne change pas ce qui est en cours d'envoi.
   const [{account,ready}]=useState(opened)
-  const [rows,setRows]=useState(()=>startSlots(account,readHours()).slice(0,ready.length).map((s,i)=>({key:s.key,at:local(s.at),id:ready[i].id,sent:false})))
+  const [rows,setRows]=useState(()=>startSlots(account,readHours()).slice(0,ready.length).map((s,i)=>({key:s.key,at:local(s.at),soon:!!s.soon,id:ready[i].id,sent:false})))
   const [busy,setBusy]=useState(''),[error,setError]=useState(''),gate=useRef(false)
   const left=account.target-account.sent,change=(key,patch)=>setRows(list=>list.map(r=>r.key===key?{...r,...patch}:r))
   const article=id=>ready.find(a=>a.id===id),todo=rows.filter(r=>!r.sent&&r.id)
@@ -36,10 +36,13 @@ function Launch({onDone,onClose,...opened}){
     try{
       for(const row of todo){
         setBusy('Annonce '+(done+1)+' sur '+(todo.length+rows.filter(r=>r.sent).length)+'…')
-        await act('real-send',{id:row.id,version:article(row.id).version,account:account.id,schedule:row.at?new Date(row.at).toISOString():null})
+        // Formulaire resté ouvert : le départ proposé est repoussé pour rester dans les 5 à 30 min.
+        const at=row.soon&&new Date(row.at)-Date.now()<4*60000?local(soonAt()):row.at
+        if(at!==row.at)change(row.key,{at})
+        await act('real-send',{id:row.id,version:article(row.id).version,account:account.id,schedule:at?new Date(at).toISOString():null})
         done++;change(row.key,{sent:true})
       }
-      try{localStorage.setItem(hoursKey,JSON.stringify({...readHours(),...Object.fromEntries(rows.filter(r=>r.at).map(r=>[r.key,r.at.slice(11,16)]))}))}catch{/* heures par défaut la prochaine fois */}
+      try{localStorage.setItem(hoursKey,JSON.stringify({...readHours(),...Object.fromEntries(rows.filter(r=>r.at&&!r.soon).map(r=>[r.key,r.at.slice(11,16)]))}))}catch{/* heures par défaut la prochaine fois */}
       onDone(plural(done,'annonce')+(done>1?' programmées':' programmée')+' pour '+account.login+'.')
     }catch(e){setError((done?plural(done,'annonce')+' déjà chez Scalency. ':'')+e.message)}finally{gate.current=false;setBusy('')}
   }
@@ -48,7 +51,7 @@ function Launch({onDone,onClose,...opened}){
       {a?.photo?<img className="sc-thumb" src={a.photo} alt=""/>:<span className="sc-thumb blank" aria-hidden="true">?</span>}
       <label className="sc-field"><span>Annonce {account.sent+i+1} sur {account.target}</span><select value={r.id} disabled={r.sent} onChange={e=>change(r.key,{id:e.target.value})}><option value="">Ne rien envoyer</option>
         {ready.filter(x=>x.id===r.id||!rows.some(o=>o.id===x.id)).map(x=><option key={x.id} value={x.id}>{x.fields.title} · {formatMoney(x.fields.price)}</option>)}</select>{a?.category&&<small>{a.category} · {a.fields.real.condition}</small>}</label>
-      {r.sent?<strong className="ra-sent">Chez Scalency</strong>:<label className="sc-field"><span>Départ (vide = tout de suite)</span><input type="datetime-local" value={r.at} onChange={e=>change(r.key,{at:e.target.value})}/></label>}</li>})}</ol>
+      {r.sent?<strong className="ra-sent">Chez Scalency</strong>:<label className="sc-field"><span>Départ (vide = tout de suite)</span><input type="datetime-local" value={r.at} onChange={e=>change(r.key,{at:e.target.value,soon:false})}/>{r.soon&&<small>Au hasard, dans 5 à 30 min</small>}</label>}</li>})}</ol>
       {rows.length<left&&<p className="ra-note">Il manque {plural(left-rows.length,'article')} prêt{left-rows.length>1?'s':''} pour finir ce compte. <a href="#comptes/ajout">Ajouter un article</a></p>}
       {error&&<p className="sc-error" role="alert">{error}</p>}
       <button type="button" className="sc-primary" disabled={!todo.length} onClick={launch}>{busy||(todo.length?'Programmer '+plural(todo.length,'annonce'):'Aucun article choisi')}</button>
