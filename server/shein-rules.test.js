@@ -50,6 +50,7 @@ function database(){
      settings.set(id,{id,...body});return Response.json({id})
    }
    if(q.get('id')?.startsWith('eq.'))return Response.json(settings.get(eq('id'))||null)
+   if(q.get('id')?.startsWith('in.'))return Response.json([...settings.values()].filter(r=>q.get('id').slice(4,-1).split(',').includes(r.id)))
    const prefix=q.get('id').slice(5,-1)
    return Response.json([...settings.values()].filter(r=>r.id.startsWith(prefix)))
  }}})
@@ -155,7 +156,7 @@ test('deux comptes peuvent tester une nouveauté malgré les clics simultanés, 
  assert.equal(await reserveTrial(db,{...p,sold:true},'z',2),true)
 })
 test('un envoi unitaire ou en lot est arrêté avant Scalency et conserve le brouillon',async()=>{
- const {db}=database(),p=product([size('M',15),size('L',35)])
+ const {db,settings}=database(),p=product([size('M',15),size('L',35)])
  const row={id:'draft',fields:{size_text:'L',sku:'SZ-1',price:'64.90',description:'Mesures : 98 cm'},photos:['cover']}
  const snapshot=structuredClone(row),guard=()=>guardSupplierSend(db,row,{product:p,stock:null})
  await assert.rejects(guard,/Envoi en pause.*35,00.*15,00/)
@@ -163,6 +164,8 @@ test('un envoi unitaire ou en lot est arrêté avant Scalency et conserve le bro
  await runLotEntry({prepare:guard,authorizeSend:()=>true,publish:()=>{sent=true},finish:(...args)=>{finished=args}})
  assert.equal(sent,false);assert.equal(finished[0],'failed');assert.match(finished[1],/Envoi en pause/)
  assert.deepEqual(row,snapshot)
+ // Choisie à la main pour ce compte : le prix ne l'arrête plus.
+ settings.set('hand-picked:draft',{id:'hand-picked:draft',value:true});await guard();settings.delete('hand-picked:draft')
  row.fields.size_text='M';await guard()
 })
 

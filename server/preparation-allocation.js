@@ -1,5 +1,6 @@
 import {dayInputs,accountDay,todayInParis,dayOrderPrefix} from './preparation-day.js'
-import {pages,allocationSlot,replacementId} from './preparation-eligibility.js'
+import {pages,allocationSlot,replacementId,activePreparationRows} from './preparation-eligibility.js'
+import {markPicked} from './hand-picked.js'
 export {allocationSlot} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {remote} from './scalency-api.js'
@@ -10,7 +11,6 @@ import {byPerformance,ensurePerformance} from './allocation-performance.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
 import {notifyCollector} from './collector-wake.js'
 import {parisToUtc} from '../src/lib/publicationPlan.js'
-import {reasonLabels} from '../src/lib/sheinRules.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
@@ -110,7 +110,7 @@ export async function priorWork(db,account){
   await listingSource.refresh(db,account)
   const results=await Promise.all([
     // "_" and "%" are wildcards for LIKE: the account is checked exactly on the stored value.
-    pages(()=>db.from('scalency_settings').select('value').like('id',rejectedPrefix+'%').eq('value->>account',account).order('id')).then(rows=>rows.map(r=>({...r.value,rejected:true}))),
+    pages(()=>db.from('scalency_settings').select('value').like('id',rejectedPrefix+'%').eq('value->>account',account).order('id')).then(rows=>rows.map(r=>r.value)),
     // history: work finished more than two days ago (photos deposited, listing published). It no longer blocks a dress
     // sold on this account. Recent work still blocks: the local list of listings can lag behind a fresh publication.
     pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,submitted_at').eq('account',account).order('id'))
@@ -171,8 +171,15 @@ export function allocationScope(raw){
 const byDate=(a,b)=>String(a.product.created_at).localeCompare(String(b.product.created_at))||a.product.id.localeCompare(b.product.id)
 const orderings={oldest:byDate,newest:(a,b)=>-byDate(a,b),sold:(a,b)=>Number(!!b.product.sold)-Number(!!a.product.sold)||byDate(a,b),performance:byPerformance(byDate)}
 
+// « 48 (2XL) » is the account's XXL: the account size is kept, never Shein's spelling.
+function givenSize(variant,size){
+  const literal=String(variant?.size||size).trim(),key=size.toUpperCase()
+  const simple=(literal.toUpperCase().split(/[^A-Z0-9]+/).includes(key)&&(!/^\d+$/.test(key)||!/(US|UK|IT|DE)/i.test(literal)))
+    ||(!!letterSize(key)&&letterSize(literal)===letterSize(key))
+  return simple?size:literal
+}
 // plan: the exact articles shown in the preview, in their order. Validation then gives what was previewed, or less if one became ineligible.
-export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null,spread=null,account=null,onSkip=null}={}){
+export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null,spread=null,account=null}={}){
   // A dress sold on this account comes back: its finished history no longer blocks it, only what is still
   // live (listing online, publication or preparation in progress) or a refusal does.
   // A sale linked to a catalog article frees that article only, never another one sharing its SKU; a sale known
@@ -192,7 +199,6 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   const categories=scope?.category?[].concat(scope.category):null
   const pool=[],skipped={},reasons={},recheck=[]
   function skip(reason,p,detail){
-    onSkip?.(p,reason,detail)
     skipped[reason]=(skipped[reason]||0)+1
     const group=reasons[reason]||=[]
     if(group.length<50)group.push({sku:p.supplier_sku||p.supplier_id,product_id:p.id,title:p.title||'',...(detail?{detail}:{})})
@@ -217,11 +223,7 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
       if(blocked.recheck)recheck.push(p)
       continue
     }
-    const literal=String(variant?.size||size).trim(),key=size.toUpperCase()
-    // « 48 (2XL) » is the account's XXL: the account size is kept, never Shein's spelling.
-    const simple=(literal.toUpperCase().split(/[^A-Z0-9]+/).includes(key)&&(!/^\d+$/.test(key)||!/(US|UK|IT|DE)/i.test(literal)))
-      ||(!!letterSize(key)&&letterSize(literal)===letterSize(key))
-    pool.push({product:p,size:simple?size:literal})
+    pool.push({product:p,size:givenSize(variant,size)})
     usedProducts.add(p.id);usedSkus.add(sku)
   }
   // The old deposited preparation of a resold dress holds its place (one per account and article): it is replaced.
@@ -281,7 +283,8 @@ export async function allocationDetail(db,account,id){
   const order=check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value
   if(!order||order.account!==account)throw new AppError('Cette répartition est introuvable pour ce compte.',404)
   const rows=await pages(()=>db.from('shein_preparations').select('id').eq('account',account).order('id'))
-  return {entry:{id:key,value:order},ids:selectedSlots(order,key,rows).map(s=>s.id)}
+  // kept_ids: dresses chosen by hand that were already waiting on this account; they join the lot as they are.
+  return {entry:{id:key,value:order},ids:[...selectedSlots(order,key,rows).map(s=>s.id),...(order.result?.kept_ids||[])]}
 }
 export async function allocationTasks(db,account,id){
   return (await allocationDetail(db,account,id)).ids
@@ -289,9 +292,7 @@ export async function allocationTasks(db,account,id){
 
 async function fill(db,command,key,catalog,budget=command.quantity){
   const {account,owner,size,quantity}=command
-  const work=await priorWork(db,account)
-  // Chosen by hand: a dress once refused for this account may come back, the person asks for it.
-  const previous=command.manual?work.filter(r=>!r.rejected):work
+  const previous=await priorWork(db,account)
   const slots=Array.from({length:quantity},(_,i)=>allocationSlot(key,i))
   const occupied=new Set(previous.map(r=>r.id))
   const free=slots.filter(id=>!occupied.has(id)).slice(0,budget)
@@ -321,7 +322,6 @@ async function fill(db,command,key,catalog,budget=command.quantity){
   const slot_indices=slots.flatMap((id,i)=>actual.has(id)?[i]:[])
   // product_ids: what this order gave. The screen sends their counters to the next group of accounts (see runTaken).
   const product_ids=slot_indices.map(i=>actual.get(slots[i])).filter(Boolean)
-  if(command.manual&&product_ids.length)check(await db.from('scalency_settings').delete().in('id',product_ids.map(id=>rejectedKey(account,id))))
   return {account,quantity,size,assigned:slot_indices.length,missing:quantity-slot_indices.length,slot_indices,product_ids,skipped,reasons}
 }
 
@@ -334,7 +334,7 @@ async function runOrder(db,entry,catalog){
     const inputs=await dayInputs(db,command.day,command.account)
     budget=command.day===todayInParis()?(await accountDay(db,inputs,command.account)).needed:0
   }
-  const result=await fill(db,command,entry.id,await ensurePerformance(db,catalog??await allocationCatalog(db,command.manual?command.scope:command.scope?.order?{order:command.scope.order}:null),command.scope),budget)
+  const result=command.manual?await fillPicked(db,command,entry.id):await fill(db,command,entry.id,await ensurePerformance(db,catalog??await allocationCatalog(db,command.scope?.order?{order:command.scope.order}:null),command.scope),budget)
   const value={...command,status:'completed',result,attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').update({value}).eq('id',entry.id).eq('value->>status','allocating'))
   const winner=check(await db.from('scalency_settings').select('value').eq('id',entry.id).single())
@@ -510,30 +510,103 @@ export async function distribute(db,user,body,{beforeRun=null,picked=null}={}){
   return runOrder(db,existing)
 }
 
-// Robes choisies à la main pour un compte. Restent refusées : celles déjà faites pour lui, la taille indisponible, les limites
-// de prix (la file les écarterait de toute façon) et la règle « même robe sur 2 comptes par jour, 3 en changeant de taille ».
-export const pickLimit=50
-const pickText=(reason,detail,size)=>detail||{already:'Déjà faite pour ce compte',size:'Taille '+size+' indisponible',identity:'SKU à confirmer',max_price:'Dépasse ton prix d’achat maximum',
-  max_rise:'Dépasse ta hausse maximum',missing_price:'Prix d’achat manquant',missing_history:'Premier prix manquant'}[reason]||reasonLabels[reason]||'Indisponible'
+// Robes choisies à la main pour un compte. Une seule limite : le même article déjà fait pour ce compte il y a moins de 36 h
+// (préparé, en brouillon, en ligne ou programmé). Prix, taille, catégorie, places du jour et répartition ne comptent pas.
+export const pickLimit=50,pickDelayHours=36
+const pickDelay=pickDelayHours*3600000
+const agoText=ms=>ms<3600000?'Déjà faite il y a moins d’1 h':'Déjà faite il y a '+Math.floor(ms/3600000)+' h'
+// at : dernière fois que l'article a été fait. soon : envoi programmé ou en cours. pending : il attend dans la préparation.
+async function pickedWork(db,account,now=Date.now()){
+  await listingSource.refresh(db,account)
+  const since=new Date(now-pickDelay).toISOString(),latest=(...dates)=>Math.max(0,...dates.map(d=>Date.parse(d)||0))
+  const jobs=()=>db.from('scalency_records').select('sku:payload->refs->>sku,done:payload->>done_at').eq('kind','jobs').eq('account',account).eq('payload->>type','publish')
+  const [tasks,...others]=await Promise.all([
+    pages(()=>db.from('shein_preparations').select('id,account,product_id,sku,size_label,created_at,submitted_at').eq('account',account).order('id')),
+    pages(()=>db.from('listing_drafts').select('id,product_id:catalog_product_id,sku:fields->>sku,state,created_at,published_at').eq('fields->>account_id',account).order('id'))
+      .then(rows=>rows.map(r=>({...r,at:latest(r.created_at,r.published_at),soon:['preparing','scheduled'].includes(r.state)}))),
+    pages(()=>db.from('scalency_catalog_inventory').select('product_id,sku:resolved_sku,published:payload->>published_at,age:payload->>age_days,sold:payload->>sold,status:payload->>status').eq('account',account).order('remote_id'))
+      .then(rows=>rows.map(r=>({...r,at:Date.parse(r.published)||(r.age==null||!Number.isFinite(Number(r.age))?0:now-Number(r.age)*86400000),online:r.sold!=='true'&&r.status!=='deleted'}))),
+    pages(()=>jobs().in('payload->>status',activeJobs).order('remote_id')).then(rows=>rows.map(r=>({...r,soon:true}))),
+    pages(()=>jobs().eq('payload->>status','done').gte('payload->>done_at',since).order('remote_id')).then(rows=>rows.map(r=>({...r,at:latest(r.done)}))),
+    pages(()=>db.from('scalency_lot_entries').select('sku,status,next_attempt,lot:scalency_publication_lots!inner(account)').eq('lot.account',account).not('status','in','(failed,stopped)').order('id'))
+      .then(rows=>rows.map(r=>['queued','uncertain'].includes(r.status)?{...r,at:latest(r.next_attempt)}:{...r,soon:true})),
+  ])
+  const active=new Set((await activePreparationRows(db,tasks.filter(t=>!t.submitted_at))).map(t=>t.id))
+  return [...tasks.map(t=>t.submitted_at?{...t,task:true,at:latest(t.submitted_at)}:{...t,task:true,pending:active.has(t.id)}),...others.flat()]
+}
+// Ce que devient chaque robe choisie : à ajouter (old : ses préparations terminées, une seule est permise par article), déjà en
+// attente (keep), ou refusée avec la raison.
+export function judgePicked(products,work,size,now=Date.now()){
+  const add=[],keep=[],refused=new Map(),notes=new Map(),seen=new Set()
+  for(const product of products){
+    const sku=normalize(product.supplier_sku)
+    if(!sku){refused.set(product.id,'SKU à confirmer');continue}
+    if(seen.has(sku)){refused.set(product.id,'Même SKU qu’une autre robe choisie');continue}
+    const own=work.filter(r=>r.product_id===product.id||normalize(r.sku)===sku),waiting=own.find(r=>r.pending)
+    const last=Math.max(0,...own.map(r=>r.at||0))
+    if(waiting&&!sameGivenSize(product,waiting.size_label,size)){refused.set(product.id,'Déjà dans la préparation en '+waiting.size_label);continue}
+    if(own.some(r=>r.soon)){refused.set(product.id,'Déjà programmée sur ce compte');continue}
+    if(last&&now-last<pickDelay){refused.set(product.id,agoText(Math.max(0,now-last)));continue}
+    seen.add(sku)
+    const variant=variantForSize({sizes:usableSizes(product)},size)
+    if(waiting){keep.push({product,id:waiting.id});notes.set(product.id,'déjà en préparation');continue}
+    if(own.some(r=>r.online))notes.set(product.id,'déjà en ligne')
+    else if(product.sizes?.length&&!variant)notes.set(product.id,'pas de taille '+size)
+    else if(variant?.availability==='unavailable')notes.set(product.id,'taille '+size+' épuisée')
+    add.push({product,size:givenSize(variant,size),old:own.filter(r=>r.task).map(r=>r.id)})
+  }
+  return {add,keep,refused,notes}
+}
+async function fillPicked(db,command,key){
+  const {account,owner,size,quantity,plan}=command
+  const [{products},work]=await Promise.all([allocationCatalog(db,{product_ids:plan}),pickedWork(db,account)])
+  const byId=new Map(products.map(p=>[p.id,p])),slots=plan.map((_,i)=>allocationSlot(key,i)),mine=new Set(slots)
+  // Reprise après une coupure : ce que cette demande a déjà ajouté n'est pas « déjà fait ».
+  const placed=new Set(work.filter(r=>r.task&&mine.has(r.id)).map(r=>r.product_id))
+  const {add,keep,refused}=judgePicked(plan.filter(id=>byId.has(id)&&!placed.has(id)).map(id=>byId.get(id)),work.filter(r=>!mine.has(r.id)),size)
+  for(const id of plan)if(!byId.has(id))refused.set(id,'N’est plus au catalogue')
+  const rows=add.map(({product,size})=>({id:slots[plan.indexOf(product.id)],account,owner_id:owner,product_id:product.id,sku:product.supplier_sku,size_label:size}))
+  await markPicked(db,[...rows.map(r=>r.id),...keep.map(k=>k.id)])
+  const old=add.flatMap(a=>a.old)
+  if(old.length)check(await db.from('shein_preparations').delete().eq('account',account).in('id',old))
+  if(rows.length){
+    const batch=await db.from('shein_preparations').insert(rows)
+    if(batch.error&&batch.error.code!=='23505')throw batch.error
+    if(batch.error)for(const row of rows){
+      const {error}=await db.from('shein_preparations').insert(row)
+      if(error&&error.code!=='23505')throw error
+    }
+  }
+  const actual=new Map((await pages(()=>db.from('shein_preparations').select('id,product_id').eq('account',account).order('id'))).map(t=>[t.id,t.product_id]))
+  const slot_indices=slots.flatMap((id,i)=>actual.has(id)?[i]:[])
+  const product_ids=[...slot_indices.map(i=>actual.get(slots[i])),...keep.map(k=>k.product.id)],given=new Set(product_ids)
+  for(const {product} of add)if(!given.has(product.id))refused.set(product.id,'Ajoutée au même moment dans un autre onglet')
+  if(product_ids.length)check(await db.from('scalency_settings').delete().in('id',product_ids.map(id=>rejectedKey(account,id))))
+  const reasons=refused.size?{recent:[...refused].map(([id,detail])=>({sku:byId.get(id)?.supplier_sku||'',product_id:id,title:byId.get(id)?.title||'',detail}))}:{}
+  return {account,quantity,size,assigned:product_ids.length,missing:quantity-product_ids.length,slot_indices,kept_ids:keep.map(k=>k.id),product_ids,skipped:refused.size?{recent:refused.size}:{},reasons}
+}
 export async function pickChoices(db,{account,size}){
   if(typeof account!=='string'||!account||account.length>150)throw new AppError('Choisis un compte.')
   await requireWorkspaceAccount(db,account)
   const wanted=String(size||'').trim()||check(await db.from('scalency_settings').select('value').eq('id','listing-size:'+account).maybeSingle())?.value?.size||''
-  if(!wanted)return {account,size:'',refused:{}}
+  if(!wanted)return {account,size:'',refused:{},notes:{}}
   if(badSize(wanted))throw new AppError('Taille invalide.')
-  const [catalog,previous,spread]=await Promise.all([allocationCatalog(db),priorWork(db,account),dailySpread(db)])
-  const skips=[]
-  const {pool}=allocationPool(catalog.products,previous.filter(r=>!r.rejected),wanted,catalog.filters,{policy:catalog.policy,spread,account,onSkip:(p,reason,detail)=>skips.push([p,reason,detail])})
-  // Deux fiches du même SKU : la seconde n'est pas « déjà faite », c'est la même robe.
-  const open=new Set(pool.map(i=>normalize(i.product.supplier_sku)))
-  return {account,size:wanted,refused:Object.fromEntries(skips.map(([p,reason,detail])=>[p.id,reason==='already'&&open.has(normalize(p.supplier_sku))?'Même SKU qu’une autre fiche du catalogue':pickText(reason,detail,wanted)]))}
+  const [{products},work]=await Promise.all([allocationCatalog(db),pickedWork(db,account)])
+  // Chaque robe est jugée seule : deux fiches du même SKU restent proposées, seule la première cochée part.
+  const refused={},notes={}
+  for(const product of products){
+    const one=judgePicked([product],work,wanted)
+    if(one.refused.size)refused[product.id]=one.refused.get(product.id)
+    if(one.notes.size)notes[product.id]=one.notes.get(product.id)
+  }
+  return {account,size:wanted,refused,notes}
 }
 export async function pickForAccount(db,user,body){
   const ids=body.product_ids
   if(!Array.isArray(ids)||!ids.length||ids.length>pickLimit||!ids.every(isId)||new Set(ids).size!==ids.length)throw new AppError('Choisis entre 1 et '+pickLimit+' robes.')
   const result=await distribute(db,user,{account:body.account,request_id:body.request_id,size:body.size,quantity:ids.length,scope:{product_ids:ids}},{picked:ids})
-  const given=new Set(result.product_ids||[]),why=new Map(Object.entries(result.reasons||{}).flatMap(([reason,list])=>list.map(p=>[p.product_id,pickText(reason,p.detail,result.size)])))
-  return {account:body.account,lot:body.request_id,size:result.size,assigned:given.size,product_ids:[...given],refused:Object.fromEntries(ids.filter(id=>!given.has(id)).map(id=>[id,why.get(id)||'N’est plus au catalogue']))}
+  const given=new Set(result.product_ids||[]),why=new Map(Object.values(result.reasons||{}).flat().map(p=>[p.product_id,p.detail]))
+  return {account:body.account,lot:body.request_id,size:result.size,assigned:given.size,product_ids:ids.filter(id=>given.has(id)),refused:Object.fromEntries(ids.filter(id=>!given.has(id)).map(id=>[id,why.get(id)||'N’est plus au catalogue']))}
 }
 
 export async function allocatePreparations(db,user,goals){

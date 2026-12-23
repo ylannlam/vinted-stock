@@ -3,6 +3,7 @@ import {checkVariant,reasonLabels,norm} from '../src/lib/sheinRules.js'
 import {readRules} from './shein-rule-store.js'
 import {attachObservations,variantObservations,requestPriceCheck} from './shein-quotes.js'
 import {ScalencyError} from './scalency-api.js'
+import {liftable,readPicked} from './hand-picked.js'
 
 export async function inspectSupplier(db,product,size,salePrice,stage){
   const [policy,observations,meta]=await Promise.all([
@@ -17,7 +18,7 @@ export async function guardSupplierSend(db,row,source){
   if(source.stock||!source.product)return
   const p=source.product,sku=p.supplier_sku||row.fields.sku
   const result=await inspectSupplier(db,{...p,supplier_sku:sku},row.fields.size_text,row.fields.price,'publication')
-  if(!result.reason)return
+  if(!result.reason||row.id&&liftable(result.reason)&&(await readPicked(db,[row.id])).has(row.id))return
   const firstAlert=['history','spread'].includes(result.reason)&&variantForSize(p,row.fields.size_text)?.price_alert!==result.reason
   if(result.reason==='unverified'||firstAlert)await requestPriceCheck(db,{...p,supplier_sku:sku},{user:row.owner_id||null})
   const label=reasonLabels[result.reason],why=norm(result.detail)===norm(label)?label:label+' · '+result.detail

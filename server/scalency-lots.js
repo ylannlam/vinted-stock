@@ -1,3 +1,4 @@
+import {readPicked} from './hand-picked.js'
 import {capacityResult} from './scalency-cadence.js'
 import {lotDays} from '../src/lib/lotSchedule.js'
 import {requireWorkspaceAccount} from './scalency-account-health.js'
@@ -90,11 +91,12 @@ export async function reviewDuplicates(db,user,{account,ids}){
   for(const item of checked(inventory))if(/^\d+$/.test(item.remote_id)){
     add(variantKey(item.payload.sku,item.size),{label:'Même SKU et taille dans le dressing de ce compte.',url:'https://www.vinted.fr/items/'+item.remote_id})
   }
-  const matches={}
+  // Choisie à la main : la personne la remet exprès sur ce compte.
+  const matches={},picked=known.size?await readPicked(db,selected.map(r=>r.id)):new Set()
   for(const row of selected){
     const key=variantKey(row.fields.sku,row.fields.size_text)
     if(!key)continue
-    const notices=[...(known.get(key)||[])]
+    const notices=picked.has(row.id)?[]:[...(known.get(key)||[])]
     if(selected.some(r=>r.id!==row.id&&variantKey(r.fields.sku,r.fields.size_text)===key))notices.push({label:'Ce SKU et cette taille figurent deux fois dans ta sélection.'})
     if(notices.length)matches[row.id]=notices
   }

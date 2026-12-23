@@ -1,13 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {pickChoices,pickForAccount,distribute,allocatePreparations,allocationPool,allocationScope,dailyGoals,distributeToday,previewToday,listingSource,priorWork} from './preparation-allocation.js'
+import {pickChoices,pickForAccount,judgePicked,distribute,allocatePreparations,allocationPool,allocationScope,dailyGoals,distributeToday,previewToday,listingSource,priorWork} from './preparation-allocation.js'
 import {replacementId} from './preparation-eligibility.js'
 import {clearPreparations,preparationList,redoGeneration,removePreparation} from './shein-preparations.js'
 import {variantForSize,measuresForSize} from '../src/lib/library.js'
 import {syncDraftMeasures} from '../src/lib/vintedSeo.js'
 
-import {allocationFilters,noPriceFilters,priceReason} from './catalog-allocation-filters.js'
+import {allocationFilters,noPriceFilters,priceReason,preparationTerms} from './catalog-allocation-filters.js'
 import {parisDay} from '../src/lib/publications.js'
 
 // The Scalency listing read is covered by its own test; the other scenarios use their own fixtures.
@@ -124,7 +124,9 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
      if(q.get('submitted_at')==='not.is.null')rows=rows.filter(r=>r.submitted_at)
      if(q.get('submitted_at')==='is.null')rows=rows.filter(r=>!r.submitted_at)
      if(method==='DELETE'){
-       assert.equal(eq('account'),account);assert.equal(q.get('submitted_at'),'is.null');assert.ok(q.has('id'))
+       assert.equal(eq('account'),account);assert.ok(q.has('id'))
+       // Sans ce filtre, seules des préparations déjà déposées peuvent partir (remplacées par un choix à la main).
+       if(q.get('submitted_at')!=='is.null')assert.ok(rows.every(r=>r.submitted_at))
        for(const row of rows)tasks.delete(row.id)
        return response(rows.map(({id})=>({id})))
      }
@@ -245,31 +247,60 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.deepEqual(await removePreparation(db,{account,id:fresh}),{removed:1})
  assert.ok(!tasks.has(fresh));assert.equal(settings.get('allocation-rejected:'+account+':'+freshTask.product_id).value.sku,freshTask.sku)
  await assert.rejects(removePreparation(db,{account,id:fresh}),/plus à préparer/)
- // Choix à la main : dans l'ordre des clics, sans la catégorie fixe du compte, même une robe refusée autrefois ; le reste est expliqué.
+ // Choix à la main : dans l'ordre des clics, sans aucune règle de prix, de taille ou de catégorie. Seule limite : 36 h.
  tasks.clear()
- const [a,b,c,d]=[201,202,203,204].map(n=>{const p={...makeProduct(n),category:'robe',collection_status:'completed'};products.push(p);members.add(String(n));return p})
- d.sizes=[{...d.sizes[0],price:40}]
+ const ago=h=>new Date(Date.now()-h*3600000).toISOString()
+ const [a,b,c,d,e,g]=[201,202,203,204,205,206].map(n=>{const p={...makeProduct(n),category:'robe',collection_status:'completed'};products.push(p);members.add(String(n));return p})
+ d.sizes=[{...d.sizes[0],price:40}];g.sizes=[{...g.sizes[0],availability:'unavailable'}]
  settings.set('listing-category:'+account,{id:'listing-category:'+account,value:{category:'top'}})
  settings.set('allocation-rejected:'+account+':'+b.id,{id:'allocation-rejected:'+account+':'+b.id,value:{account,product_id:b.id,sku:b.supplier_sku}})
- tasks.set(c.id,{id:c.id,account,product_id:c.id,sku:c.supplier_sku,size_label:'L'})
+ const put=(p,extra)=>tasks.set(p.id,{id:p.id,account,product_id:p.id,sku:p.supplier_sku,size_label:'L',...extra})
+ put(c,{created_at:ago(40),submitted_at:ago(35)});put(e,{created_at:ago(60),submitted_at:ago(37)})
  const seenPicks=await pickChoices(db,{account,size:'L'})
- assert.equal(seenPicks.refused[a.id],undefined);assert.equal(seenPicks.refused[b.id],undefined)
- assert.equal(seenPicks.refused[c.id],'Déjà faite pour ce compte');assert.match(seenPicks.refused[d.id],/40,00.*plafond/)
- const pick={account,size:'L',request_id:'44444444-4444-4444-8444-444444444444',product_ids:[b.id,c.id,a.id,d.id]}
+ for(const p of [a,b,d,e,g])assert.equal(seenPicks.refused[p.id],undefined)
+ assert.equal(seenPicks.refused[c.id],'Déjà faite il y a 35 h');assert.equal(seenPicks.notes[g.id],'taille L épuisée')
+ const pick={account,size:'L',request_id:'44444444-4444-4444-8444-444444444444',product_ids:[b.id,c.id,a.id,d.id,e.id,g.id]}
  const picked=await pickForAccount(db,owner,pick)
- assert.deepEqual(picked.product_ids,[b.id,a.id]);assert.deepEqual(Object.keys(picked.refused),[c.id,d.id])
+ assert.deepEqual(picked.product_ids,[b.id,a.id,d.id,e.id,g.id]);assert.deepEqual(picked.refused,{[c.id]:'Déjà faite il y a 35 h'})
  assert.ok(!settings.has('allocation-rejected:'+account+':'+b.id))
+ assert.ok(!tasks.has(e.id),'l’ancienne préparation laisse sa place');assert.ok(tasks.has(c.id))
  assert.deepEqual(await pickForAccount(db,owner,pick),picked,'un deuxième clic rend la même réponse')
- assert.equal(tasks.size,3)
+ assert.equal(tasks.size,6)
+ // La file les garde toutes, même au-dessus du plafond ou épuisées ; la même robe répartie automatiquement resterait écartée.
  const lot=await preparationList(db,account,0,'pending',null,picked.lot)
- assert.deepEqual(lot.rows.map(r=>r.sku),[b.supplier_sku,a.supplier_sku])
+ assert.deepEqual(lot.rows.map(r=>r.sku).sort(),[a,b,d,e,g].map(p=>p.supplier_sku).sort());assert.equal(lot.blocked,0)
+ const dear=[...tasks.values()].find(r=>r.product_id===d.id)
+ assert.equal((await preparationTerms(db,dear)).reason,null)
+ settings.delete('hand-picked:'+dear.id)
+ assert.equal((await preparationTerms(db,dear)).reason,'ceiling')
+ assert.equal((await preparationList(db,account,0,'pending',null,picked.lot)).blocked,1)
+ settings.set('hand-picked:'+dear.id,{id:'hand-picked:'+dear.id,value:true})
+ // Déjà en attente dans la préparation : elle rejoint le nouveau lot, sans doublon ni photos perdues.
+ const again=await pickForAccount(db,owner,{account,size:'L',request_id:'55555555-5555-4555-8555-555555555555',product_ids:[d.id]})
+ assert.deepEqual(again.product_ids,[d.id]);assert.equal(tasks.size,6)
+ assert.deepEqual((await preparationList(db,account,0,'pending',null,again.lot)).rows.map(r=>r.id),[dear.id])
  await assert.rejects(pickForAccount(db,owner,{...pick,product_ids:[a.id,a.id]}),/entre 1 et 50/)
  await assert.rejects(pickForAccount(db,owner,{...pick,account:'inconnu'}))
 })
-test('une robe déjà donnée à 2 comptes dans la même taille est refusée au choix à la main, avec la raison',()=>{
- const p=makeProduct(1),spread=new Map([['p:'+p.id,new Map([['x','L'],['y','L']])]]),seen=[]
- allocationPool([p],[],'L',noPriceFilters,{spread,account:'z',onSkip:(q,reason,detail)=>seen.push([q.id,reason,detail])})
- assert.deepEqual(seen,[[p.id,'daily','Déjà sur 2 comptes en L aujourd’hui.']])
+test('au choix à la main, seul un article fait il y a moins de 36 h ou déjà programmé est refusé',()=>{
+ const at=Date.parse('2026-12-23T12:00:00Z'),h=3600000,p=makeProduct(1),sku=p.supplier_sku
+ const judge=(work,size='L',list=[p])=>judgePicked(list,work,size,at)
+ const why=(...work)=>judge(work).refused.get(p.id)
+ assert.equal(why(),undefined)
+ assert.equal(why({product_id:p.id,at:at-36*h}),undefined)
+ assert.equal(why({product_id:p.id,at:at-36*h+1}),'Déjà faite il y a 35 h')
+ assert.equal(why({sku:sku.toLowerCase(),at:at-10*60000}),'Déjà faite il y a moins d’1 h')
+ assert.equal(why({sku,soon:true}),'Déjà programmée sur ce compte')
+ // En ligne depuis longtemps, ou date inconnue : elle repart, avec une simple note.
+ assert.equal(why({sku,at:at-90*h,online:true}),undefined);assert.equal(judge([{sku,at:0,online:true}]).notes.get(p.id),'déjà en ligne')
+ // Déjà en attente : gardée dans sa taille, jamais remplacée par une autre taille.
+ assert.deepEqual(judge([{id:'t',sku,size_label:'L',pending:true}]).keep.map(k=>k.id),['t'])
+ assert.equal(judge([{id:'t',sku,size_label:'S',pending:true}]).refused.get(p.id),'Déjà dans la préparation en S')
+ // Une taille absente de la fiche est acceptée telle que demandée ; deux fiches du même SKU ne partent qu'une fois.
+ assert.equal(judge([],'XS').add[0].size,'XS');assert.equal(judge([],'XS').notes.get(p.id),'pas de taille XS')
+ const twin={...makeProduct(2),supplier_sku:sku}
+ assert.deepEqual([...judge([],'L',[p,twin]).refused],[[twin.id,'Même SKU qu’une autre robe choisie']])
+ assert.equal(judge([],'L',[{...p,supplier_sku:''}]).refused.get(p.id),'SKU à confirmer')
 })
 
 test('la répartition respecte la catégorie, la sélection, l’ordre, les règles de publication et varie entre comptes',()=>{

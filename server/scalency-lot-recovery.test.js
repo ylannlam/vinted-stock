@@ -173,8 +173,12 @@ test('la reprise est refusée tant que l’échec n’est pas confirmé, ou pour
   // Un envoi encore en file reste, lui, signalé comme doublon possible.
   const queued=failedJobFixture({id:'77',account_id:'compte-a',type:'publish',status:'queued'}),twin=randomUUID()
   queued.tables.listing_drafts.push({id:twin,owner_id:queued.user.id,version:1,state:'draft',fields:queued.fields,photos:[],payload:{batch:{status:'ready'}}})
+  queued.tables.scalency_settings=[]
   const found=await reviewDuplicates(queued.db,queued.user,{account:queued.account,ids:[twin]})
   assert.match(found[twin][0].label,/Autre envoi enregistré/)
+  // Choisie à la main pour ce compte : elle repart sans cet avertissement.
+  queued.tables.scalency_settings=[{id:'hand-picked:'+twin,value:true}]
+  assert.deepEqual(await reviewDuplicates(queued.db,queued.user,{account:queued.account,ids:[twin]}),{})
 })
 
 test('un brouillon de reprise supprimé peut être recréé sous un nouvel identifiant',async()=>{
