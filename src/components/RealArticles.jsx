@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {act,query,formatDate,formatMoney} from '../lib/scalency'
 import {listingSizes} from '../lib/listingStudio'
 import {listingColors} from '../lib/scalencyQuick'
-import {realConditions,soonAt,startSlots} from '../lib/realArticles'
+import {realConditions,soonAt,startSlots,waitingText} from '../lib/realArticles'
 import {categoryIndex} from '../lib/categoryPicker'
 import ListingCategoryPicker from './ListingCategoryPicker'
 import '../scalency.css'
@@ -56,6 +56,34 @@ function Launch({onDone,onClose,...opened}){
       {error&&<p className="sc-error" role="alert">{error}</p>}
       <button type="button" className="sc-primary" disabled={!todo.length} onClick={launch}>{busy||(todo.length?'Programmer '+plural(todo.length,'annonce'):'Aucun article choisi')}</button>
       <p className="ra-note">Scalency doit être ouvert sur ton PC à ces heures.</p></fieldset></section>
+}
+
+// Les annonces d'un compte encore en file chez Scalency : seule l'heure change, l'article et le compte restent.
+function Move({login,onDone,onClose,...opened}){
+  const [rows,setRows]=useState(()=>opened.waiting.map(a=>{const at=a.scheduled_at?local(new Date(a.scheduled_at)):'';return {id:a.id,title:a.fields.title,photo:a.photo,at,old:at,moved:null}}))
+  const [busy,setBusy]=useState(''),[error,setError]=useState(''),gate=useRef(false)
+  const todo=rows.filter(r=>!r.moved&&r.at!==r.old),change=(id,patch)=>setRows(list=>list.map(r=>r.id===id?{...r,...patch}:r))
+  const told=list=>list.map(r=>'« '+r.title+' » partira le '+formatDate(r.moved)+'.').join(' ')
+  async function save(){
+    if(gate.current)return
+    gate.current=true;setError('');setBusy('Enregistrement…')
+    const done=rows.filter(r=>r.moved)
+    try{
+      for(const r of todo){
+        const {at}=await act('real-move',{id:r.id,schedule:r.at?new Date(r.at).toISOString():null})
+        done.push({...r,moved:at});change(r.id,{moved:at})
+      }
+      onDone(told(done))
+    }catch(e){setError((done.length?told(done)+' ':'')+e.message)}finally{gate.current=false;setBusy('')}
+  }
+  return <section className="sc-panel ra-form" aria-label={'Reprogrammer '+login}><div className="sc-title"><h2>Reprogrammer {login}</h2><button type="button" onClick={()=>rows.some(r=>r.moved)?onDone(''):onClose()} disabled={!!busy}>Fermer</button></div>
+    <fieldset disabled={!!busy}><ol className="ra-launch">{rows.map(r=><li key={r.id}>
+      {r.photo?<img className="sc-thumb" src={r.photo} alt=""/>:<span className="sc-thumb blank" aria-hidden="true">?</span>}
+      <div className="ra-name"><b>{r.title}</b><small>Prévue le {formatDate(r.old)}</small></div>
+      {r.moved?<strong className="ra-sent">Départ le {formatDate(r.moved)}</strong>:<label className="sc-field"><span>Nouveau départ (vide = tout de suite)</span><input type="datetime-local" value={r.at} onChange={e=>change(r.id,{at:e.target.value})}/></label>}</li>)}</ol>
+      {error&&<p className="sc-error" role="alert">{error}</p>}
+      <button type="button" className="sc-primary" disabled={!todo.length} onClick={save}>{busy||(todo.length?'Reprogrammer '+plural(todo.length,'annonce'):'Aucune heure changée')}</button>
+      <p className="ra-note">Entre 00 h 30 et 07 h 45, Scalency repousse le départ au matin.</p></fieldset></section>
 }
 
 function Review({id,onDone,onClose}){
@@ -154,6 +182,7 @@ export default function RealArticles({article=''}){
   const done=text=>{setOpen(null);if(text)setNotice(text);load()}
   const accounts=data?.accounts||[],articles=data?.articles||[],others=data?.others||[],fresh=others.filter(a=>a.fresh)
   const accountOf=id=>accounts.find(a=>a.id===id)
+  const waitingOf=id=>articles.filter(a=>a.state==='scheduled'&&a.movable&&a.fields.account_id===id).sort((a,b)=>String(a.scheduled_at).localeCompare(String(b.scheduled_at)))
   const order={attention:1,preparing:2,scheduled:3,published:4},rows=articles.filter(a=>a.state!=='draft').sort((a,b)=>(order[a.state]??5)-(order[b.state]??5))
   // Le plus ancien part en premier ; « à compléter » reste en tête pour ne pas être oublié.
   const stock=articles.filter(a=>a.state==='draft').sort((a,b)=>Number(a.ready)-Number(b.ready)||a.updated_at.localeCompare(b.updated_at)),ready=stock.filter(a=>a.ready)
@@ -167,9 +196,10 @@ export default function RealArticles({article=''}){
         {!accounts.length&&<p className="ra-note">Aucun compte neuf pour l’instant. Un compte que tu relies à Scalency à partir de maintenant arrive ici tout seul.</p>}
         <ul className="ra-accounts">{accounts.map(a=><li key={a.id}>
           <div className="ra-name"><b>{a.login}</b><small>{a.blocked||(a.ready?'Prêt à passer en normal':a.day?'Jour '+a.day+' du démarrage':'Pas encore commencé')}</small></div>
-          <div className="ra-count"><strong>{a.sent} sur {a.target}</strong><small>{plural(a.online,'annonce')} en ligne</small></div>
+          <div className="ra-count"><strong>{a.online} sur {a.target} en ligne</strong><small>{waitingText(a)}</small></div>
           <label className="ra-goal"><span>Objectif sur 2 jours</span><select value={a.target} disabled={!!busy} onChange={e=>start(a.id,'starter',Number(e.target.value))}><option value={2}>2 annonces</option><option value={3}>3 annonces</option></select></label>
-          <div className="ra-actions"><button type="button" className={a.ready?'':'sc-primary'} disabled={!!a.blocked||a.sent>=a.target||!ready.length} onClick={()=>setOpen({kind:'launch',id:a.id})}>{a.sent?'Programmer la suite':'Lancer le démarrage'}</button>
+          <div className="ra-actions">{a.sent>=a.target&&waitingOf(a.id).length?<button type="button" onClick={()=>setOpen({kind:'move',id:a.id})}>Reprogrammer</button>
+            :<button type="button" className={a.ready?'':'sc-primary'} disabled={!!a.blocked||a.sent>=a.target||!ready.length} onClick={()=>setOpen({kind:'launch',id:a.id})}>{a.sent?'Programmer la suite':'Lancer le démarrage'}</button>}
             <button type="button" className={a.ready?'sc-primary':''} disabled={busy===a.id} onClick={()=>finish(a)}>Passer en normal</button></div></li>)}</ul>
         {others.length>0&&<form className="ra-add" onSubmit={async e=>{e.preventDefault();const found=others.find(a=>a.id===pick);if(await start(pick,'starter',target))setNotice(found.login+' est coupé du catalogue.')}}>
           <Field label="Mettre un compte existant en compte neuf"><select required value={pick} onChange={e=>setPick(e.target.value)}><option value="">Choisir un compte</option>
@@ -179,6 +209,7 @@ export default function RealArticles({article=''}){
           <button disabled={!pick||!!busy}>Couper du catalogue</button></form>}
       </section>
       <div ref={panel} className="ra-panel">{open?.kind==='launch'&&accountOf(open.id)&&<Launch key={key} account={accountOf(open.id)} ready={ready} onClose={()=>setOpen(null)} onDone={done}/>}
+        {open?.kind==='move'&&waitingOf(open.id).length>0&&<Move key={key} login={waitingOf(open.id)[0].login} waiting={waitingOf(open.id)} onClose={()=>setOpen(null)} onDone={done}/>}
         {open?.kind==='review'&&<Review key={key} id={open.id} onClose={()=>done('')} onDone={done}/>}</div>
       <section className="sc-panel"><h2>Réserve · {ready.length} {ready.length>1?'prêts':'prêt'}{stock.length>ready.length?', '+(stock.length-ready.length)+' à compléter':''}</h2>
         {!stock.length&&<p className="ra-note">Réserve vide. Ajoute tes articles depuis ton téléphone, ils attendront ici.</p>}
@@ -191,6 +222,6 @@ export default function RealArticles({article=''}){
         {r.photo?<img className="sc-thumb" src={r.photo} alt="" loading="lazy"/>:<span className="sc-thumb blank" aria-hidden="true">?</span>}
         <div className="ra-name"><b>{r.fields.title}</b><small>{r.login} · {formatMoney(r.fields.price)} · {r.fields.real.condition}</small></div>
         <div className={'ra-state '+r.state}><span>{stateText[r.state]||r.state}</span><small>{r.state==='published'?formatDate(r.published_at):r.state==='scheduled'?formatDate(r.scheduled_at):r.message}</small></div>
-        {r.returnable?<button type="button" disabled={busy===r.id} onClick={()=>giveBack(r)}>Remettre en réserve</button>:r.state==='attention'?<a href="#publication">Voir le suivi</a>:<span/>}</li>)}</ul></section>}
+        {r.returnable?<button type="button" disabled={busy===r.id} onClick={()=>giveBack(r)}>Remettre en réserve</button>:r.state==='scheduled'&&r.movable?<button type="button" aria-label={'Reprogrammer '+r.fields.title} onClick={()=>setOpen({kind:'move',id:r.fields.account_id})}>Reprogrammer</button>:r.state==='attention'?<a href="#publication">Voir le suivi</a>:<span/>}</li>)}</ul></section>}
     </>}</main>
 }

@@ -12,6 +12,7 @@ import {listingSizeLabel} from '../src/lib/library.js'
 import {listingColors} from '../src/lib/scalencyQuick.js'
 import {claimPhotos,photoUsed,photosClaimed,releasePhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
+import {canMoveJob} from './scalency-reschedule.js'
 import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -78,6 +79,7 @@ export async function realArticles(db,user){
     articles:drafts.map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id,
       // En attente chez Scalency sur un compte perdu : la page le ramène dans la réserve.
       lost:d.state==='scheduled'&&!!d.payload?.scalency_job_id&&lostAccount(byId.get(d.fields.account_id)?.block?.kind),
+      movable:d.state==='scheduled'&&!!d.payload?.scalency_job_id,
       returnable:d.state==='attention'&&!!d.payload?.scalency_job_id}))}
 }
 export async function realArticle(db,user,id,photosFor){
@@ -157,6 +159,27 @@ export async function sendReal(db,user,b,{photosFor,queueListing}){
     .eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
   if(!taken)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
   return queueListing(db,user,taken,payload,at)
+}
+
+// Change l'heure ou le jour d'une annonce encore en file. Sans date : elle part dans la minute.
+// La date gardée est celle que Scalency confirme : il peut la repousser au matin (pause de nuit).
+export async function moveReal(db,user,b,{saveRecords,request=remote}){
+  const row=await ownReal(db,user,b.id),receipt=row.payload?.scalency_job_id,account=row.fields.account_id
+  if(row.state!=='scheduled'||!receipt)fail('Cette annonce n’est plus en attente. Actualise la page.',409)
+  const at=b.schedule?new Date(b.schedule):null
+  if(at&&(!Number.isFinite(at.getTime())||at<=new Date()||at.getTime()-Date.now()>30*86400000))fail('Choisis une date future dans les 30 prochains jours.')
+  const path='jobs/'+remoteId(receipt),job=await request(path)
+  if(job.type!=='publish'||String(job.id)!==String(receipt)||String(job.account_id)!==account)fail('Cette publication ne correspond plus à l’article.',409)
+  if(!canMoveJob(job))fail('Cette annonce est déjà partie ou arrêtée : son heure ne peut plus changer.',409)
+  const reply=await request(path+'/schedule',{method:'POST',body:at?{scheduled_at:at.toISOString()}:{delay_minutes:1}})
+  const due=Date.parse(reply.job?.not_before)
+  if(reply.status!=='scheduled'||!Number.isFinite(due))fail('Scalency n’a pas confirmé la nouvelle heure. Actualise la page avant de recommencer.',502)
+  const scheduled_at=new Date(due).toISOString()
+  checked(await db.from('listing_drafts').update({scheduled_at,updated_at:now()}).eq('id',row.id).eq('owner_id',user.id).eq('state','scheduled')
+    .eq('payload->>scalency_job_id',String(receipt)))
+  // L'heure est déjà changée chez Scalency : une copie en retard ne doit pas faire croire à un échec.
+  await saveRecords(db,'jobs',[{...job,...reply.job}]).catch(()=>{})
+  return {id:row.id,at:scheduled_at,note:reply.note||reply.job.note||null}
 }
 
 // Retour dans la réserve, seulement si Scalency confirme que l'annonce n'est pas partie.

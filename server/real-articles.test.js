@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import {readAccountHealth,requireListingAccount} from './scalency-account-health.js'
 import {readStarts,saveStart} from './account-start.js'
 import {draftPayload} from './scalency-api.js'
-import {createReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
+import {createReal,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
 import {claimPhotos,lookOf,photoUsed,sameLook} from './real-photos.js'
-import {isRealSku,realIssues,realSku,realText,startProgress,startSlots} from '../src/lib/realArticles.js'
+import {isRealSku,realIssues,realSku,realText,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
 import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
 import {arrivalInfo} from '../src/lib/packing.js'
 
@@ -94,10 +94,19 @@ test('contrôle avant envoi : ni mesures ni « Très bon état » exigés, mais 
 })
 test('avancement : prêt seulement quand l’objectif est en ligne et que les 2 jours sont passés',()=>{
   const now=Date.parse('2026-12-24T10:00:00Z'),row=(state,day)=>({state,published_at:'2026-12-'+day+'T10:00:00Z'})
-  assert.deepEqual(startProgress([row('published',22),row('published',23)],2,now),{sent:2,online:2,day:3,today:0,ready:true})
+  assert.deepEqual(startProgress([row('published',22),row('published',23)],2,now),{sent:2,online:2,next:null,day:3,today:0,ready:true})
   assert.equal(startProgress([row('published',23),row('published',24)],2,now).ready,false)
   assert.equal(startProgress([row('published',22),row('scheduled',25)],2,now).ready,false)
   assert.equal(startProgress([row('attention',22),row('draft',22)],2,now).sent,0)
+})
+test('compteur : seules les annonces en ligne comptent, la programmée est dite à part avec son heure de Paris',()=>{
+  const now=Date.parse('2026-12-24T13:52:00Z'),say=(rows,target=2)=>{const p=startProgress(rows,target,now);return [p.online,waitingText({...p,target},now)]}
+  const up={state:'published',published_at:'2026-12-23T15:00:00Z'},due=at=>({state:'scheduled',scheduled_at:at})
+  assert.deepEqual(say([up,due('2026-12-24T17:30:00Z')]),[1,'1 programmée aujourd’hui à 18 h 30'])
+  assert.deepEqual(say([due('2026-12-25T17:30:00Z'),due('2026-12-24T23:10:00Z')],3),[0,'2 programmées, la prochaine demain à 00 h 10'])
+  assert.deepEqual(say([up,due('2026-12-26T17:30:00Z')]),[1,'1 programmée le 26 déc. à 18 h 30'])
+  assert.deepEqual(say([up,due('2026-12-24T13:00:00Z')]),[1,'1 en attente d’envoi'])
+  assert.deepEqual(say([up]),[1,'1 à programmer']);assert.deepEqual(say([up,up]),[2,''])
 })
 test('vendu, un article réel n’est jamais racheté sur SHEIN et s’affiche « déjà chez toi »',()=>{
   const sale=(id,sku)=>({id,account:'neuf',accountId:'neuf',date:'2026-12-22T08:00:00Z',state:'to_order',status:'',lines:[{id:'l',sku,size:'M',title:'Robe',state:'to_order'}]})
@@ -197,6 +206,26 @@ test('compte bloqué : l’annonce en attente est arrêtée puis revient dans la
   assert.equal(row.state,'draft');assert.equal(row.fields.account_id,'')
   // Le reçu du premier envoi est effacé, sinon le prochain envoi serait pris pour un doublon.
   assert.equal(db.tables.scalency_commands.length,0);assert.equal(db.tables.listing_drafts[0].payload.scalency_job_id,undefined)
+})
+test('reprogrammer : l’heure change chez Scalency, et la date gardée est celle qu’il confirme',async()=>{
+  const db=memory({listing_drafts:[waiting('scheduled')]}),want=new Date(Date.now()+26*3600000).toISOString(),given=new Date(Date.now()+30*3600000).toISOString()
+  const sent=[],saved=[],answers=[job('queued'),{status:'scheduled',job:job('queued',{not_before:given})}]
+  const move=(b,list=answers)=>moveReal(db,user,{id:uuid(4),...b},{saveRecords:async(_,kind,rows)=>saved.push([kind,rows[0].not_before]),request:async(path,o)=>{sent.push([path,o?.body]);return list.shift()}})
+  assert.equal((await move({schedule:want})).at,given)
+  assert.deepEqual(sent,[['jobs/77',undefined],['jobs/77/schedule',{scheduled_at:want}]]);assert.deepEqual(saved,[['jobs',given]])
+  assert.equal(db.tables.listing_drafts[0].scheduled_at,given);assert.equal(db.tables.listing_drafts[0].fields.account_id,'neuf')
+  await move({schedule:null},[job('queued'),{status:'scheduled',job:job('queued',{not_before:want})}])
+  assert.deepEqual(sent.at(-1),['jobs/77/schedule',{delay_minutes:1}])
+})
+test('reprogrammer est refusé sans rien changer : annonce partie, autre compte, date passée, heure non confirmée',async()=>{
+  const soon=new Date(Date.now()+3600000).toISOString()
+  for(const [answers,schedule,calls] of [[[job('running')],soon,1],[[job('queued',{sent_at:soon})],soon,1],[[job('done',{new_item_id:'9'})],soon,1],[[job('cancelled')],soon,1],
+    [[job('queued',{account_id:'autre'})],soon,1],[[],'2020-01-01T10:00:00Z',0],[[],new Date(Date.now()+40*86400000).toISOString(),0],[[job('queued'),{status:'scheduled',job:job('queued')}],soon,2]]){
+    const db=memory({listing_drafts:[waiting('scheduled')]});let n=0
+    await assert.rejects(moveReal(db,user,{id:uuid(4),schedule},{saveRecords:async()=>{},request:async()=>{n++;return answers.shift()}}))
+    assert.equal(n,calls);assert.equal(db.tables.listing_drafts[0].scheduled_at,'2026-12-24T17:30:00Z')
+  }
+  for(const state of ['draft','published'])await assert.rejects(moveReal(memory({listing_drafts:[waiting(state)]}),user,{id:uuid(4),schedule:soon},{request:assert.fail}),{status:409})
 })
 test('une annonce déjà en ligne, ou un arrêt non confirmé, ne revient jamais dans la réserve',async()=>{
   for(const answers of [[job('done',{new_item_id:'9'})],[job('failed',{new_item_id:'9'})],[job('scheduled'),job('scheduled'),{status:'sent'}],[job('running'),job('running')]]){

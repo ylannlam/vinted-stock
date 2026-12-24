@@ -83,5 +83,15 @@ export function startProgress(rows,target,now=Date.now()){
   const sent=rows.filter(r=>sentStates.includes(r.state)),online=sent.filter(r=>r.state==='published').length
   const days=sent.map(r=>parisDay(sentAt(r))).sort(),today=parisDay(now)
   const day=days.length?Math.max(0,dayNumber(today)-dayNumber(days[0])+1):0
-  return {sent:sent.length,online,day,today:days.filter(d=>d===today).length,ready:online>=target&&day>2}
+  const next=sent.filter(r=>r.state==='scheduled'&&r.scheduled_at).map(r=>r.scheduled_at).sort()[0]||null
+  return {sent:sent.length,online,next,day,today:days.filter(d=>d===today).length,ready:online>=target&&day>2}
+}
+// Sous « 1 sur 2 en ligne » : ce qui est programmé et pour quand, ou ce qui reste à programmer.
+export function waitingText({sent,online,target,next},now=Date.now()){
+  const waiting=sent-online,left=target-sent,s=n=>n>1?'s':''
+  if(waiting<1)return left>0?left+' à programmer':''
+  if(!next||Date.parse(next)<=now)return waiting+' en attente d’envoi'
+  const gap=dayNumber(parisDay(next))-dayNumber(parisDay(now)),show=o=>new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',...o}).format(new Date(next))
+  const day=gap===0?'aujourd’hui':gap===1?'demain':'le '+show({day:'numeric',month:'short'})
+  return waiting+' programmée'+s(waiting)+(waiting>1?', la prochaine ':' ')+day+' à '+show({hour:'2-digit',minute:'2-digit'}).replace(':',' h ')
 }
