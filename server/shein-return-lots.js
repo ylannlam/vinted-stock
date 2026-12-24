@@ -40,7 +40,7 @@ export async function createLot(db,body,user,{readRows,now=Date.now()}){
     const row=rows.find(r=>r.id===w.id),name=row?.title||'Article'
     if(!row)throw new AppError('Un article choisi n’est plus dans tes commandes livrées. Actualise la liste.',409)
     if(row.lot)throw new AppError(name+' : déjà dans un lot de retour.',409)
-    if(!['toReturn','decide','sold'].includes(row.group)||row.refused||row.expired||row.daysLeft!=null&&row.daysLeft<0)throw new AppError(name+' : le retour n’est plus possible.',409)
+    if(!['toReturn','decide','sold','kept'].includes(row.group)||row.refused||row.expired||row.daysLeft!=null&&row.daysLeft<0)throw new AppError(name+' : le retour n’est plus possible.',409)
     const units=Number(w.units||row.quantity)
     if(!Number.isInteger(units)||units<1||units>row.quantity)throw new AppError(name+' : quantité invalide.')
     if(units>row.quantity-row.linked&&w.confirm_sold!==true)throw new AppError(name+' : cet article est vendu. Confirme que tu veux quand même le retourner.',409)
@@ -57,7 +57,11 @@ export async function createLot(db,body,user,{readRows,now=Date.now()}){
 // Actions de l'utilisateur : state de départ autorisés → changement.
 const actions={
   return_lot_cancel:{from:['queued','review','checked'],patch:()=>({state:'cancelled',message:''})},
-  return_lot_submit:{from:['checked','review'],wake:true,patch:()=>({state:'queued',mode:'submit',attempts:0,next_at:null,message:''})},
+  return_lot_submit:{from:['checked','review'],wake:true,patch:(now,lot,body)=>{
+    // Des frais ne sont acceptés que pour le montant exact affiché à l'utilisateur : s'il a changé, il décide à nouveau.
+    if(body.accept_fee!=null&&!(lot.fee>0&&Math.abs(Number(body.accept_fee)-lot.fee)<.005))throw new AppError('Le montant des frais a changé. Actualise la page.',409)
+    return {state:'queued',mode:'submit',attempts:0,next_at:null,message:'',fee:null,max_fee:body.accept_fee!=null?lot.fee:0}
+  }},
   return_lot_deposited:{from:['ready','submitted'],patch:now=>({state:'deposited',deposited_at:stamp(now),message:''})},
   // Envoi incertain : soit le robot relit l'historique SHEIN, soit l'utilisateur confirme que rien n'est parti.
   return_lot_recheck:{from:['uncertain'],wake:true,patch:()=>({state:'submitting',attempts:0,next_at:null,lease_until:null,message:''})},
@@ -67,7 +71,7 @@ export const lotActions=new Set(['return_lot_create','return_lot_label',...Objec
 export async function changeLot(db,op,body,now=Date.now()){
   const lot=await readLot(db,body.id),action=actions[op]
   if(!action?.from.includes(lot.state))throw new AppError('Cette action n’est plus possible : le lot a changé. Actualise la page.',409)
-  const next=await writeLot(db,lot,action.patch(now),now)
+  const next=await writeLot(db,lot,action.patch(now,lot,body),now)
   if(action.wake)await notifyCollector(db).catch(()=>{})
   return publicLot(next)
 }
@@ -89,7 +93,7 @@ export async function claimLot(db,device,now=Date.now()){
   let taken
   try{taken=await writeLot(db,lot,{...(phase==='fill'&&{state:'running'}),lease:randomUUID(),lease_until:stamp(now,leaseMs),collector:device.id},now)}
   catch(error){if(error.status===409)return {lot:null};throw error}
-  return {lot:{id:taken.id,lease:taken.lease,phase,mode:taken.mode,baseline:taken.baseline||[],returns:taken.returns||[],
+  return {lot:{id:taken.id,lease:taken.lease,phase,mode:taken.mode,baseline:taken.baseline||[],returns:taken.returns||[],max_fee:taken.max_fee||0,
     items:taken.items.map(({id,ref,sku,size,color,title,units,reason,detail,comment})=>({id,ref,sku,size,color,title,units,reason,detail,comment}))}}
 }
 const free={lease:null,lease_until:null}
@@ -102,6 +106,10 @@ export async function reportLot(db,device,body,now=Date.now()){
   const only=(...states)=>{if(!states.includes(lot.state))throw new AppError('Étape de retour refusée.',409)}
   const patch=(()=>{switch(body.event){
     case 'step':return {message,lease_until:stamp(now,leaseMs)}
+    // Articles que SHEIN ne montre plus : ils sortent du lot et reviennent dans la liste, les autres partent quand même.
+    case 'left':{only('running');const why=new Map((Array.isArray(body.items)?body.items:[]).map(i=>[i?.id,text(i?.message)])),gone=lot.items.filter(i=>why.has(i.id))
+      if(!gone.length||gone.length===lot.items.length)throw new AppError('Étape de retour refusée.',409)
+      return {items:lot.items.filter(i=>!why.has(i.id)),left:[...(lot.left||[]),...gone.map(({id,title,size,color})=>({id,title,size,color,message:why.get(id)}))].slice(-40),lease_until:stamp(now,leaseMs)}}
     case 'checked':only('running');if(lot.mode!=='check')throw new AppError('Étape de retour refusée.',409);return {state:'checked',checked_at:stamp(now),message,...free}
     // Reçu durable écrit AVANT le clic final : après lui, le robot ne remplit plus jamais ce lot.
     case 'submitting':only('running');if(lot.mode!=='submit')throw new AppError('Étape de retour refusée.',409)
@@ -113,7 +121,7 @@ export async function reportLot(db,device,body,now=Date.now()){
     case 'retry':only('running','submitting');if(body.waiting===true)return {state:lot.state==='running'?'queued':lot.state,message,next_at:stamp(now,5*60000),...free}
       if(attempts<4)return {state:lot.state==='running'?'queued':lot.state,attempts,message,next_at:stamp(now,2*60000),...free}
       return {state:lot.state==='running'?'review':'uncertain',message,...free}
-    case 'review':only('running');return {state:'review',message:message||'Le robot s’est arrêté avant l’envoi.',...free}
+    case 'review':{only('running');const fee=Number(body.fee);return {state:'review',fee:fee>0&&fee<100?Math.round(fee*100)/100:null,message:message||'Le robot s’est arrêté avant l’envoi.',...free}}
     default:throw new AppError('Étape de retour inconnue.')
   }})()
   return {saved:true,state:(await writeLot(db,lot,patch,now)).state}
@@ -127,5 +135,12 @@ export async function saveLotLabel(db,device,body,now=Date.now()){
   const path='retours-shein/'+lot.id+(pdf?'.pdf':'.png')
   check(await db.storage.from(bucket).upload(path,bytes,{contentType:pdf?'application/pdf':'image/png',upsert:true}))
   return {saved:true,state:(await writeLot(db,lot,{state:'ready',label_path:path,label_at:stamp(now),message:'',next_at:null,...free},now)).state}
+}
+// SHEIN a scanné le colis : le lot est déposé, sans attendre un clic.
+export async function markDropped(db,ids,now=Date.now()){
+  for(const lot of await readLots(db)){
+    if(!['submitted','ready'].includes(lot.state)||!lot.returns?.some(r=>ids.has(r.return_order_id)))continue
+    await writeLot(db,lot,{state:'deposited',deposited_at:stamp(now),message:'',next_at:null,...free},now).catch(error=>{if(error.status!==409)throw error})
+  }
 }
 export const heldByLot=lots=>new Map(lots.filter(l=>!closed.has(l.state)).flatMap(l=>l.items.map(i=>[i.id,{id:l.id,state:l.state}])))

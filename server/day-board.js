@@ -79,7 +79,10 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
     sales:arrivals?daySales(shop.sales,arrivals,now):null,
     cart:cart&&dayCart(cart,now),
     returns:groups&&{open:open.length,value:Math.round(open.reduce((n,r)=>n+(r.expected||0),0)*100)/100,first:open.map(r=>r.deadline).filter(Boolean).sort()[0]||null,
-      soon:open.filter(r=>r.daysLeft!=null&&r.daysLeft<=7).length,lateRefunds:groups.returning.filter(r=>r.late).length},
+      soon:open.filter(r=>r.daysLeft!=null&&r.daysLeft<=7).length,lateRefunds:groups.returning.filter(r=>r.late).length+(returns.parcels||[]).filter(p=>['move','pay'].includes(p.late)).length,
+      // Un retour arrêté ou un colis demandé et jamais déposé : la robe n'est pas remboursée tant que personne n'agit.
+      stopped:(returns.lots||[]).filter(l=>['review','uncertain'].includes(l.state)).length,
+      drop:(returns.lots||[]).filter(l=>l.state==='ready').length+(returns.parcels||[]).filter(p=>p.late==='drop'&&!(returns.lots||[]).some(l=>l.state==='ready'&&l.returns?.some(r=>p.ids.includes(r.return_order_id)))).length},
     starters,
     places:planning?.accounts?.map(a=>({account:a.account,login:a.login,posted:a.posted,ready:a.ready,remaining:a.capacity?.remaining??0,limit:a.capacity?.day_limit??0}))||null,
     robots:devices&&statuses?dayRobots({devices,statuses,chain},now):null}

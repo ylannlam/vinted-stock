@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync} from 'node:fs'
-import {createReturnsRobot,pickRows,sameSize} from './returns.mjs'
+import {createReturnsRobot,pickRows,readReturnTrack,sameSize} from './returns.mjs'
 import {allowedPage} from './collector.mjs'
 
 // Fausse page SHEIN, calquée sur la vraie page de retour (classes, libellés) et sur les captures de l'étape « Méthode de retour ».
@@ -62,15 +62,19 @@ async function run(options,lot={},returns=[]){
       return page('<html><body>Accueil</body></html>')
     })
     let given=false
-    const robot=createReturnsRobot({context:()=>context,allowed:allowedPage,log:l=>logs.push(l),patience:1500,limit:options.limit||120000,
+    const robot=createReturnsRobot({context:()=>context,allowed:allowedPage,log:l=>logs.push(l),patience:1500,labelPatience:options.nolabel?4000:25000,limit:options.limit||120000,
       // Aucune vraie adresse n'est jamais appelée.
       readFile:async url=>{site.read=url;return url==='https://fr.shein.com/bon.pdf'?pdf:Buffer.from('non')},api:async body=>{
       calls.push(structuredClone(body))
       if(body.action!=='returns_claim')return {saved:true}
       if(given)return {lot:null}
-      given=true;return {lot:{id:'11111111-1111-4111-8111-111111111111',lease:'bail',phase:'fill',mode:'submit',baseline:[],returns:[],items,...lot}}
+      given=true;if(options.read)return {lot:null,read:options.read}
+      return {lot:{id:'11111111-1111-4111-8111-111111111111',lease:'bail',phase:'fill',mode:'submit',baseline:[],returns:[],items,...lot}}
     }})
-    assert.equal(await robot.turn(),true);assert.equal(context.pages().filter(p=>!/^edge:/.test(p.url())).length,1,'l’onglet du retour est refermé')
+    const tabs=()=>context.pages().filter(p=>!/^edge:/.test(p.url())).length
+    assert.equal(await robot.turn(),!options.read);assert.equal(tabs(),options.login?2:1,options.login?'l’onglet à connecter reste ouvert':'l’onglet du retour est refermé')
+    // L'onglet laissé pour la connexion n'est ni fermé ni rechargé tant que la page n'a pas changé.
+    if(options.login){robot.soon();assert.equal(await robot.turn(),false);assert.equal(tabs(),2);assert.equal(calls.filter(c=>c.action==='returns_claim').length,1)}
     return {site,logs,calls,events:calls.filter(c=>c.action!=='returns_claim').map(c=>c.event||c.action).filter(e=>e!=='step'),last:calls.at(-1)}
   }finally{await app.close()}
 }
@@ -101,7 +105,7 @@ test('l’essai va jusqu’au bouton « Soumettre » sans cliquer dessus',{skip:
   const r=await run({},{mode:'check'});assert.deepEqual(r.events,['checked'],r.logs.join('\n'));assert.equal(r.site.sent.length,0)
 })
 for(const [name,options,message] of [
-  ['étiquette payante',{price:'4,50 €'},/0,00 €/],['frais affichés',{fees:true},/frais de 4,50/],['choix non retenu',{stuck:true},/bien sélectionné/],
+  ['étiquette payante',{price:'4,50 €'},/demande 4,50/],['frais affichés',{fees:true},/frais de 4,50/],['choix non retenu',{stuck:true},/bien sélectionné/],
   ['nombre d’articles différent',{extra:1},/nombre d’articles/],['offre partielle au refus ambigu',{partial:'strange'},/remboursement partiel/],
 ])test('arrêt avant envoi : '+name,{skip:!chrome},async()=>{
   const r=await run(options);assert.deepEqual(r.events,['review'],r.logs.join('\n'));assert.match(r.last.message,message);assert.deepEqual([r.site.sent.length,r.site.accepted],[0,0])
@@ -126,4 +130,36 @@ test('page figée : le robot abandonne l’étape et rend la main',{skip:!chrome
 test('bon d’envoi pas encore prêt : il sera redemandé, sans refaire le retour',{skip:!chrome},async()=>{
   const r=await run({nolabel:true},{phase:'label',returns:[{ref:'GTESTRETOUR1',return_order_id:'R900'}]})
   assert.deepEqual(r.events,['label_wait']);assert.equal(r.site.sent.length,0)
+})
+test('un article absent de SHEIN est mis de côté, les autres sont renvoyés',{skip:!chrome},async()=>{
+  const r=await run({},{items:[{...base,id:'i1',ref:'GTESTRETOUR1'},{...base,id:'i9',ref:'GTESTRETOUR1',sku:'sz999'}]})
+  assert.deepEqual(r.events,['left','submitting','submitted','returns_label'],r.logs.join('\n'))
+  const left=r.calls.find(c=>c.event==='left').items;assert.deepEqual(left.map(i=>i.id),['i9']);assert.match(left[0].message,/introuvable/)
+  assert.deepEqual(r.site.sent[0].rows.map(x=>x.id),['g1'])
+  const none=await run({},{items:[{...base,id:'i9',ref:'GTESTRETOUR1',sku:'sz999'}]});assert.deepEqual(none.events,['review']);assert.equal(none.site.sent.length,0)
+})
+test('frais : arrêt avec le montant, puis envoi seulement jusqu’au montant accepté ; un prix barré ne compte pas',{skip:!chrome},async()=>{
+  const stop=await run({price:'4,50 €'});assert.equal(stop.last.fee,4.5);assert.equal(stop.site.sent.length,0)
+  assert.equal((await run({price:'4,50 €',fees:true},{max_fee:4.5})).site.sent.length,1)
+  const more=await run({price:'6,00 €'},{max_fee:4.5});assert.deepEqual([more.events.join(),more.last.fee,more.site.sent.length],['review',6,0])
+  assert.equal((await run({price:'<s style="text-decoration:line-through">4,50 €</s> 0,00 €'})).site.sent.length,1)
+})
+test('sans retour à faire, le robot lit le suivi des retours déjà partis',{skip:!chrome},async()=>{
+  const r=await run({read:['GTESTRETOUR1']},{},[{id:'R1',refs:['GTESTRETOUR1'],goods:[goods[0]]}])
+  assert.deepEqual(r.events,['returns_track'],r.logs.join('\n'));assert.equal(r.last.ref,'GTESTRETOUR1');assert.equal(r.last.returns[0].id,'R1')
+})
+// Extrait réel de l'historique SHEIN (numéros raccourcis) : deux retours d'une même commande, chacun avec son remboursement.
+test('historique SHEIN : dates, montant et taille lus, jamais l’adresse',()=>{
+  const size=v=>[{attr_id:27,attr_name:'Couleur',attr_name_en:'Color',attr_value_name:'Noir'},{attr_id:87,attr_name:'Taille',attr_name_en:'Size',attr_value_name:v}]
+  globalThis.GB_OrderReturnRefundList={billno:'GNGJ',return_refund_history:{return_order_list:[
+    {return_order_id:'R34083',union_no:'U0FPHY',refund_bill_id:'B96611',shipping_status:6,refund_shipping_fee:0,order_date_time:1797433518,arrive_time:1798029507,refund_time:1798033821,tracking_no:'TRK1',return_order_additional:{address:'12 rue secrète'},
+      return_order_goods_list:[{goods_sn:'sz13557',size:'',quantity:1,sku_sale_attr:size('M')}]},
+    {return_order_id:'R56224',union_no:'U0U0YL',refund_bill_id:'B94789',shipping_status:4,refund_shipping_fee:'4.50',order_date_time:1797433000,arrive_time:0,refund_time:0,tracking_no:null,return_order_goods_list:[{goods_sn:'sz42577',size:'',quantity:1,sku_sale_attr:size('L')}]}],
+    refund_order_list:[{amount:'9.47',refund_bill_id:'B96611'}]},returnTrackList:[{return_no:'U0U0YL',tracking_no:'TRK2',package_status_code:'on_the_way',timestamp:1797943500,details:'[]'}]}
+  try{
+    const [a,b]=readReturnTrack()
+    assert.deepEqual([a.parcel,a.amount,a.arrived,a.refunded,a.goods],['U0FPHY',9.47,1798029507000,1798033821000,[{sku:'sz13557',quantity:1,size:'M',color:'Noir'}]])
+    assert.deepEqual([b.amount,b.arrived,b.refunded,b.tracking,b.code,b.seen,b.fee],[null,null,null,'TRK2','on_the_way',1797943500000,4.5])
+    assert.doesNotMatch(JSON.stringify([a,b]),/secr/)
+  }finally{delete globalThis.GB_OrderReturnRefundList}
 })

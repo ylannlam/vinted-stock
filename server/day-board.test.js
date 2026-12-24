@@ -50,6 +50,8 @@ test('l’accueil sépare ce qui est à faire de ce qui attend',()=>{
   assert.deepEqual(keys(todo),['late:1','pack:2','pay:2','sku:1','messages:202','new-ready:1','new-todo:1','places:5'])
   assert.deepEqual(keys(later),['paused:1','returns:14','drop:3','coming:4','buy:2','label:1'])
   assert.match(todo.find(l=>l.key==='places').text,/Aucune annonce prête/)
+  const returns={open:0,soon:0,value:0,first:null,lateRefunds:1,stopped:1,drop:2}
+  assert.deepEqual(keys(todayLines({day:{returns},groups:{},health:null,admin:false,at:now}).now),['returns-stop:1','returns-drop:2','refunds:1'],'un retour bloqué et un colis à déposer sont à faire maintenant')
   assert.match(later.find(l=>l.key==='returns').text,/160 € au total · première date le 02\/01/)
 })
 test('sans les achats SHEIN, l’accueil garde l’ancien décompte ; un rôle stock ne voit pas les comptes',()=>{

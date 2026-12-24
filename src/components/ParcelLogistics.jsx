@@ -110,7 +110,7 @@ export default function ParcelLogistics({canSync=false}){
   const code=params.get('tracking')||''
   const initial=/^[A-Z0-9-]{6,40}$/i.test(code)?code.toUpperCase():''
   const focus=initial?'':params.get('piece')||''
-  const [tracking,setTracking]=useState(initial),[search,setSearch]=useState(initial),[tab,setTab]=useState(()=>!initial&&(focus||params.get('view')==='stock')?'stock':!initial&&params.get('view')==='returns'?'returns':'receive')
+  const [tracking,setTracking]=useState(initial),[search,setSearch]=useState(initial),[tab,setTab]=useState(()=>!initial&&(focus||params.get('view')==='stock')?'stock':!initial&&['receive','returns'].includes(params.get('view'))?params.get('view'):!initial?'returns':'receive')
   const [data,setData]=useCachedState(logisticsRequest,'logistics/'+search,null)
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[label,setLabel]=useState(null)
   const serial=useRef(0),write=useRef(false),located=useRef(false)
@@ -150,10 +150,9 @@ export default function ParcelLogistics({canSync=false}){
   // Pièce ouverte depuis le panier SHEIN : afficher la liste qui la contient.
   useEffect(()=>{const p=focus&&!located.current&&data?.pieces.find(x=>x.stock_id===focus)
     if(p){located.current=true;const g=group(p,data.today,data.linked[p.stock_id]);setTab(g==='refunded'?'returns':g)}},[data,focus])
-  const count=id=>id==='returns'?' · '+groups.returns.length+' à traiter'+(groups.refunded.length?' · '+groups.refunded.length+' remboursé'+(groups.refunded.length>1?'s':''):''):' · '+groups[id].length
   groups.returns.sort((a,b)=>Number(!!a.return_stage)-Number(!!b.return_stage)||returnInfo(a,data.today).deadline.localeCompare(returnInfo(b,data.today).deadline))
   return <main className="logistics"><h1>Colis et retours</h1>
-    <nav aria-label="Gestion des colis">{[['receive','Réception'],['send','À réexpédier'],['stock','Stock à revendre'],['returns','Retours SHEIN'],['sent','Réexpédiés']].map(([id,name])=><button key={id} aria-pressed={tab===id} onClick={()=>setTab(id)}>{name}{groups[id]&&data&&(id!=='returns'||groups.returns.length||groups.refunded.length)?count(id):''}</button>)}</nav>
+    <nav aria-label="Gestion des colis">{[['returns','Retours SHEIN'],['receive','Réception'],['send','À réexpédier'],['stock','Stock à revendre'],['sent','Réexpédiés']].filter(([id])=>['returns','receive',tab].includes(id)||groups[id]?.length).map(([id,name])=><button key={id} aria-pressed={tab===id} onClick={()=>setTab(id)}>{name}{id!=='returns'&&groups[id]&&data?' · '+groups[id].length:''}</button>)}</nav>
     {error&&<p role="alert">{error} <button onClick={load}>Actualiser</button></p>}
     {notice&&<p role="status">{notice}</p>}
     {tab==='receive'&&<><form className="log-search" onSubmit={e=>{e.preventDefault();const next=tracking.trim().toUpperCase();setNotice('');if(next===search)load();else{setData(null);setSearch(next)}}}>
@@ -170,7 +169,7 @@ export default function ParcelLogistics({canSync=false}){
           {!articles.length&&<p>Aucune ligne d’article identifiée sur cette commande.</p>}
           {articles.map(a=><ReceiveLine key={order.parcel.tracking_number+a.id} order={order} article={a} pieces={pieces} associated={data.associated?.[a.id]||[]} suggested={data.suggested?.[a.id]||[]} choices={choices(a.id)} today={data.today} save={save} busy={busy}/>)}</section>
       })}</>}
-    {!data&&!error&&<p role="status">Chargement…</p>}
+    {!data&&!error&&tab!=='returns'&&<p role="status">Chargement…</p>}
     {tab==='returns'&&<SheinReturns/>}
     {tab==='returns'&&data&&groups.returns.length>0&&<h2>Pièces réceptionnées à retourner</h2>}
     {tab!=='receive'&&data&&(tab!=='returns'||groups.returns.length>0)&&(groups[tab].length?groups[tab].map(p=><Piece key={p.stock_id} piece={p} tab={tab} choices={choices(p.supplier_line)} linked={data.linked[p.stock_id]} today={data.today} save={save} busy={busy} onLabel={setLabel} focused={p.stock_id===focus}/>):<p>{tab==='returns'&&groups.refunded.length?'Aucun retour à traiter.':'Aucune pièce dans cette liste.'}</p>)}

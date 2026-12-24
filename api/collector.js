@@ -60,7 +60,7 @@ export function robotDiagnostic(input,job){
   return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
-const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_report','returns_label','cart_claim','cart_sync','cart_report'])
+const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report'])
 
 async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -103,7 +103,14 @@ async function handler(req,res) {
       }
       if(body.action.startsWith('returns_')){
         const lots=await import('../server/shein-return-lots.js')
-        if(body.action==='returns_claim')return res.json(await lots.claimLot(db,device))
+        const track=()=>import('../server/shein-return-track.js')
+        if(body.action==='returns_claim'){
+          const claimed=await lots.claimLot(db,device)
+          // Rien à remplir : le robot en profite pour relire le suivi des retours déjà partis.
+          if(!claimed.lot&&device.enabled)claimed.read=await (await track()).refsToRead(db).catch(error=>{console.warn('shein_return_refs_failed',{code:error.code||'unknown'});return []})
+          return res.json(claimed)
+        }
+        if(body.action==='returns_track')return res.json(await (await track()).saveReturnTrack(db,device,body))
         return res.json(await (body.action==='returns_report'?lots.reportLot:lots.saveLotLabel)(db,device,body))
       }
       if(body.action==='orders_finish') {

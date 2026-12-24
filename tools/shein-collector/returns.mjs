@@ -7,7 +7,8 @@ export const returnForm=ref=>home+'/orders/return/'+encodeURIComponent(ref)
 export const returnHistory=ref=>home+'/user/order_return/return_refund_list/'+encodeURIComponent(ref)
 export const returnLabel=(ref,id)=>home+'/orders/returnLabelNew/'+encodeURIComponent(ref)+'?return_order_id='+encodeURIComponent(id)
 // Arrêt volontaire : la page ne correspond pas à ce qui est attendu. Rien n'a été envoyé.
-class Stop extends Error{constructor(message,code='review'){super(message);this.code=code}}
+class Stop extends Error{constructor(message,code='review',fee=null){super(message);this.code=code;this.fee=fee}}
+const euros=n=>n.toFixed(2).replace('.',',')+' €'
 
 // ——— Fonctions exécutées dans la page : elles ne dépendent de rien d'extérieur. ———
 function pageState(){
@@ -46,7 +47,9 @@ export function markOption({want,others,key}){
   document.querySelectorAll('[data-robot-'+key+']').forEach(n=>n.removeAttribute('data-robot-'+key));leaf.setAttribute('data-robot-'+key,'')
   const radios=[...block.querySelectorAll('input[type="radio"],[role="radio"]')],on=n=>n.checked===true||n.getAttribute('aria-checked')==='true'
   const marked=[block,...block.querySelectorAll('*')].some(n=>{const c=String(n.className?.baseVal??n.className??'');return /(?:^|[\s_-])(?:active|selected|checked)(?:$|[\s_-])/i.test(c)&&!/(?:un|not|no|de)[_-]?(?:active|selected|checked)/i.test(c)})
-  return {count:1,text:value.slice(0,600),prices:[...value.matchAll(/(\d+(?:[.,]\d{1,2})?)\s*€/g)].map(m=>Number(m[1].replace(',','.'))),free:/gratuit/.test(norm(value)),
+  // Un ancien prix barré n'est pas demandé : « 4,50 € » rayé puis « 0,00 € » reste gratuit.
+  const struck=[...block.querySelectorAll('*')].filter(n=>/line-through/.test(getComputedStyle(n).textDecorationLine||'')),shown=struck.reduce((v,n)=>{const old=text(n);return old?v.replace(old,' '):v},value)
+  return {count:1,text:value.slice(0,600),prices:[...shown.matchAll(/(\d+(?:[.,]\d{1,2})?)\s*€/g)].map(m=>Number(m[1].replace(',','.'))),free:/gratuit/.test(norm(value)),
     selected:radios.length?radios.some(on):marked,radios:radios.length}
 }
 function readSummary(){
@@ -73,6 +76,31 @@ export function readReturnList(){
   roots.forEach(r=>walk(r,0))
   return [...found.values()]
 }
+// Suivi et remboursement de chaque retour d'une commande. Nom, adresse, e-mail et moyen de paiement ne sont jamais lus.
+export function readReturnTrack(){
+  const root=globalThis.GB_OrderReturnRefundList,h=root?.return_refund_history
+  if(!Array.isArray(h?.return_order_list))return null
+  const day=v=>{const n=Number(v);return n>1e12?Math.round(n):n>1e9?n*1000:null}
+  const money=v=>{const n=Number(String(v??'').replace(',','.').replace(/[^\d.]/g,''));return Number.isFinite(n)&&String(v??'')!==''?n:null}
+  const refunds=Array.isArray(h.refund_order_list)?h.refund_order_list:[],tracks=Array.isArray(root.returnTrackList)?root.returnTrackList:[]
+  return h.return_order_list.map(o=>{
+    const parcel=String(o.union_no||o.return_order_no||o.return_order_id),track=tracks.find(t=>String(t.return_no)===parcel)||(h.return_order_list.length===1?tracks[0]:null)||{}
+    const paid=refunds.filter(r=>r.refund_bill_id&&String(r.refund_bill_id)===String(o.refund_bill_id)),code=String(track.package_status_code||'').slice(0,40)
+    const amounts=(paid.length?paid:h.return_order_list.length===1?refunds:[]).map(r=>money(r.amount)).filter(n=>n!=null)
+    return {id:String(o.return_order_id),parcel,tracking:String(o.tracking_no||track.tracking_no||''),code,shipping:Number(o.shipping_status)||0,
+      asked:day(o.order_date_time),seen:day(track.timestamp)||day(o.tracking_time_stamp),arrived:day(o.arrive_time),refunded:day(o.refund_time),
+      amount:amounts.length?Math.round(amounts.reduce((a,n)=>a+n,0)*100)/100:null,fee:money(o.refund_shipping_fee)||0,
+      goods:(o.return_order_goods_list||[]).map(g=>{
+        const attrs=Array.isArray(g.sku_sale_attr)?g.sku_sale_attr:[],named=re=>String(attrs.find(a=>re.test(String(a.attr_name_en||a.attr_name||'')))?.attr_value_name||'')
+        return {sku:String(g.goods_sn||''),quantity:Number(g.quantity)||1,size:named(/size|taille/i)||String(g.size||''),color:named(/colou?r|couleur/i)}
+      })}
+  })
+}
+// Ce que SHEIN propose à l'étape « Méthode de retour » : seulement les lignes de choix, jamais une adresse.
+function readChoices(){
+  return [...new Set((document.body?.innerText||'').split('\n').map(s=>s.replace(/\s+/g,' ').trim())
+    .filter(s=>s.length<90&&/inpost|relay|chronopost|colissimo|imprim|portefeuille|compte initial|\d\s*€/i.test(s)&&!/\d{5}/.test(s)))].slice(0,8).join(' / ')
+}
 function readEmbeddedLabel(){
   const frame=[...document.querySelectorAll('iframe,embed,object')].map(n=>n.src||n.data||'').find(v=>/^blob:|\.pdf(?:$|\?)/i.test(v))
   const image=[...document.querySelectorAll('[role="dialog"] img')].filter(n=>n.naturalWidth>=400&&n.naturalHeight>=400)[0]?.src
@@ -97,8 +125,10 @@ export function sameSize(a,b){
   const forms=v=>{const t=plain(v).replace(/\s/g,''),m=t.match(/^(.*?)\(([^)]+)\)$/);return new Set([t,...(m?[m[1],m[2]]:[])].filter(Boolean))}
   const x=forms(a),y=forms(b);return [...x].some(v=>y.has(v))
 }
-export function pickRows(rows,items){
+// Avec « aside », un article introuvable est mis de côté au lieu d'arrêter tout le lot : les autres robes partent quand même.
+export function pickRows(rows,items,aside=null){
   const taken=new Set(),picks=[]
+  const refuse=(item,message)=>{if(!aside)throw new Stop(message);aside.push({id:item.id,message});for(const p of picks.filter(p=>p.id===item.id))taken.delete(p.goods);picks.splice(0,picks.length,...picks.filter(p=>p.id!==item.id))}
   for(const item of items){
     let left=item.units,tooMany=false
     for(const row of rows){
@@ -111,8 +141,8 @@ export function pickRows(rows,items){
       const count=row.max?Math.min(left,row.max):row.quantity||1
       taken.add(row.goods);left-=count;picks.push({...item,goods:row.goods,taken:count,...(row.max&&{adjust:true})})
     }
-    if(left>0&&tooMany)throw new Stop('SHEIN regroupe plusieurs exemplaires sur une seule ligne : fais ce retour partiel à la main ('+(item.title||item.sku).slice(0,80)+').')
-    if(left>0)throw new Stop('Article introuvable ou non retournable sur la page SHEIN : '+(item.title||item.sku).slice(0,80)+' ('+[item.color,item.size].filter(Boolean).join(' · ')+', commande '+item.ref+').')
+    if(left>0&&tooMany){refuse(item,'SHEIN regroupe plusieurs exemplaires sur une seule ligne : fais ce retour partiel à la main ('+(item.title||item.sku).slice(0,80)+').');continue}
+    if(left>0)refuse(item,'Article introuvable ou non retournable sur la page SHEIN : '+(item.title||item.sku).slice(0,80)+' ('+[item.color,item.size].filter(Boolean).join(' · ')+', commande '+item.ref+').')
   }
   return picks
 }
@@ -123,12 +153,18 @@ const decline=/^(?:non,? )?(?:(?:continuer|poursuivre|maintenir)(?: .*)?(?:retou
 const accept=/accept|obtenir|profiter|recevoir|garder|conserver|rembours/
 const hosts=/(^|\.)(?:shein\.com|ltwebstatic\.com)$/
 
-export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=()=>Date.now(),wait=pause,every=300000,patience=20000,limit=8*60000,
+export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=()=>Date.now(),wait=pause,every=300000,patience=20000,labelPatience=25000,limit=8*60000,
   // Téléchargement avec la session du navigateur, quand le fichier ne se lit pas directement.
   readFile=async url=>Buffer.from(await (await context().request.get(url,{timeout:20000})).body())}){
-  let nextClaim=0,page=null
+  let nextClaim=0,nextRead=0,page=null,waiting=false
   const open=()=>page&&!page.isClosed()
-  const close=async()=>{const tab=page;page=null;await closeTab(tab)}
+  const close=async()=>{waiting=false;const tab=page;page=null;await closeTab(tab)}
+  // Connexion ou vérification demandée : l'onglet reste ouvert pour toi, et le robot n'y touche plus tant que ce n'est pas fait.
+  const freed=async()=>{
+    if(!waiting||!open())return true
+    if(await page.evaluate(pageState).catch(()=>'ok')!=='ok')return false
+    waiting=false;return true
+  }
   async function state(){
     const s=await page.evaluate(pageState).catch(()=>'ok')
     if(s!=='ok')throw new Stop(s==='login_required'?'Connecte-toi à SHEIN dans la fenêtre du robot. Le retour reprendra tout seul.':'SHEIN demande une vérification dans la fenêtre du robot. Le retour reprendra après.','waiting')
@@ -204,10 +240,12 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     }
     await refusePartial()
   }
-  async function option(name,want,others,key,free){
+  async function option(name,want,others,key,free,allowed=0){
     const first=await until(async()=>{await refusePartial();const o=await page.evaluate(markOption,{want,others,key});return o.count===1?o:null})
-    if(!first)throw new Stop('Choix « '+name+' » introuvable sur SHEIN.')
-    if(free&&(first.prices.some(p=>p>0)||!first.prices.length&&!first.free))throw new Stop('« '+name+' » n’est pas affiché à 0,00 € : '+(first.prices.length?first.prices.join(' / ')+' €':'prix illisible')+'.')
+    if(!first){const seen=await page.evaluate(readChoices).catch(()=>'');throw new Stop('Choix « '+name+' » introuvable sur SHEIN.'+(seen?' SHEIN propose : '+seen:''))}
+    if(free&&!first.prices.length&&!first.free)throw new Stop('« '+name+' » : prix illisible sur SHEIN.')
+    const fee=Math.max(0,...first.prices)
+    if(free&&fee>allowed)throw new Stop('SHEIN demande '+euros(fee)+' pour « '+name+' ». Rien n’a été envoyé.','fee',fee)
     if(!first.selected)await page.locator('[data-robot-'+key+']').click()
     if(!await until(async()=>(await page.evaluate(markOption,{want,others,key})).selected,6000))throw new Stop('Impossible de vérifier que « '+name+' » est bien sélectionné.')
   }
@@ -228,7 +266,14 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     const rows=await until(async()=>{const r=await page.evaluate(readReturnRows,refs);return r.length?r:null})
     if(!rows)throw Error('Page de retour illisible.')
     if(rows.some(r=>r.checked))throw new Stop('Des articles sont déjà cochés sur la page SHEIN.')
-    const picks=pickRows(rows,lot.items),goods=picks.map(p=>p.goods).sort(),units=picks.reduce((n,p)=>n+p.taken,0)
+    const left=[],found=pickRows(rows,lot.items,left)
+    if(!found.length)throw new Stop(left[0]?.message||'Aucun article à retourner.')
+    if(left.length){
+      await api({action:'returns_report',id:lot.id,lease:lot.lease,event:'left',items:left})
+      lot.items=lot.items.filter(i=>!left.some(l=>l.id===i.id))
+      log('Retour SHEIN : '+left.length+' article(s) laissé(s) de côté, les autres continuent.')
+    }
+    const picks=found,goods=picks.map(p=>p.goods).sort(),units=picks.reduce((n,p)=>n+p.taken,0)
     for(const pick of picks){await tell('Sélection des articles sur SHEIN ('+(picks.indexOf(pick)+1)+' / '+picks.length+')…');await choose(pick)}
     const checked=(await page.evaluate(readReturnRows,refs)).filter(r=>r.checked).map(r=>r.goods).sort()
     if(checked.join()!==goods.join())throw new Stop('Les articles cochés ne sont pas exactement ceux du lot.')
@@ -240,14 +285,15 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     await page.locator('[data-robot-button="'+confirm.id+'"]').click()
     await tell('Choix de Mondial Relay et du remboursement…')
     const limits=['methodes? de retour','methodes? de remboursement','soumettre']
-    await option('InPost - Imprimer l’étiquette (Mondial Relay)',"inpost\\s*-\\s*imprimer l'etiquette",['aucune imprimante','chronopost','colissimo',...limits],'method',true)
+    await option('InPost - Imprimer l’étiquette (Mondial Relay)',"inpost\\s*-\\s*imprimer l'etiquette",['aucune imprimante','chronopost','colissimo',...limits],'method',true,lot.max_fee||0)
     await option('Compte initial de paiement','compte initial de paiement',['portefeuille',...limits],'refund',false)
     await refusePartial()
     // Le second choix ne doit pas avoir changé le premier.
-    await option('InPost - Imprimer l’étiquette (Mondial Relay)',"inpost\\s*-\\s*imprimer l'etiquette",['aucune imprimante','chronopost','colissimo',...limits],'method',true)
+    await option('InPost - Imprimer l’étiquette (Mondial Relay)',"inpost\\s*-\\s*imprimer l'etiquette",['aucune imprimante','chronopost','colissimo',...limits],'method',true,lot.max_fee||0)
     const recap=await page.evaluate(readSummary)
     if(!fits(recap.count))throw new Stop('Le récapitulatif SHEIN n’affiche pas le bon nombre d’articles.')
-    if(recap.fees.some(f=>f>0))throw new Stop('SHEIN affiche des frais de '+Math.max(...recap.fees).toFixed(2).replace('.',',')+' € pour ce retour.')
+    const fees=Math.max(0,...recap.fees)
+    if(fees>(lot.max_fee||0))throw new Stop('SHEIN affiche des frais de '+euros(fees)+' pour ce retour. Rien n’a été envoyé.','fee',fees)
     const send=page.getByRole('button',{name:/^\s*soumettre\s*$/i})
     if(await send.count()!==1||!await send.isEnabled())throw new Stop('Le bouton « Soumettre » n’est pas disponible.')
     await keep(lot,'avant-envoi')
@@ -281,7 +327,7 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     try{
       const press=async name=>{const b=page.getByText(name).filter({visible:true});if(await b.count()){await b.last().click({timeout:5000}).catch(()=>{});return true}return false}
       if(!await until(()=>press(/^\s*imprime[rz] l[’']étiquette\s*$/i),patience))return null
-      for(const end=now()+25000;now()<end;){
+      for(const end=now()+labelPatience;now()<end;){
         const bytes=await Promise.race([got,wait(1000).then(()=>null)])
         if(bytes)return bytes
         const inside=await soft(page.evaluate(readEmbeddedLabel))
@@ -329,22 +375,45 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
       await keep(lot,'arret').catch(()=>{})
       if(error.status===401||error.status===403)throw error
       log('Retour SHEIN : '+error.message)
+      if(lot.phase==='label'&&error.code==='waiting')waiting=true
       if(lot.phase==='label')await report('label_wait',{message:error instanceof Stop?error.message:'Bon d’envoi à reprendre : '+error.message})
-      else if(error.code==='waiting')await report('retry',{waiting:true,message:error.message})
-      else if(error instanceof Stop&&!sent)await report('review',{message:error.message})
+      else if(error.code==='waiting'){waiting=true;await report('retry',{waiting:true,message:error.message})}
+      else if(error instanceof Stop&&!sent)await report('review',{message:error.message,...(error.fee>0&&{fee:error.fee})})
       else await report('retry',{message:error.message})
+    }
+  }
+  // Suivi des retours déjà demandés, faits par le robot ou à la main : dépôt, réception, remboursement. Lecture seule.
+  async function track(refs){
+    for(const ref of refs.slice(0,4)){
+      try{
+        await go(returnHistory(ref))
+        const returns=await until(()=>page.evaluate(readReturnTrack))
+        if(!returns)throw Error('Historique des retours illisible.')
+        await api({action:'returns_track',ref,returns})
+      }catch(error){
+        if(error.status===401||error.status===403)throw error
+        if(error.code==='waiting')waiting=true
+        nextRead=now()+30*60000
+        log('Suivi des retours SHEIN : '+error.message)
+        return
+      }
     }
   }
   // Un lot au plus par passage : les fiches ne restent jamais bloquées longtemps.
   async function turn(){
-    if(now()<nextClaim)return false
+    if(now()<nextClaim||!await freed())return false
     nextClaim=now()+every
-    const {lot}=await api({action:'returns_claim'})
-    if(!lot)return false
+    const {lot,read}=await api({action:'returns_claim'})
+    if(!lot){
+      if(!read?.length||now()<nextRead)return false
+      const guard=setTimeout(()=>{log('Suivi des retours SHEIN : page trop longue, reprise plus tard.');close()},limit)
+      try{await track(read)}finally{clearTimeout(guard);if(!waiting)await close()}
+      return false
+    }
     nextClaim=0
     // Page figée : la fermer fait échouer l'étape en cours. Le lot est repris plus tard et les fiches continuent.
     const watchdog=setTimeout(()=>{log('Retour SHEIN : page trop longue, reprise plus tard.');close()},limit)
-    try{await work(lot)}finally{clearTimeout(watchdog);await close()}
+    try{await work(lot)}finally{clearTimeout(watchdog);if(!waiting)await close()}
     return true
   }
   return {turn,close,soon:()=>{nextClaim=0}}

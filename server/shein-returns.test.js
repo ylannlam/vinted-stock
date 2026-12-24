@@ -74,7 +74,7 @@ test('les jours restants partent de la livraison réelle et du délai de l’art
   assert.deepEqual([row().delivered,row().deadline,row().daysLeft,row().certainty,row().group],['2026-12-01','2026-12-31',16,'computed','decide'])
   const short=row({return_observation:{eligible:true,days:14,basis:'delivery'}})
   assert.equal(short.deadline,'2026-12-15');assert.equal(short.daysLeft,0);assert.equal(short.group,'decide','le dernier jour compte encore')
-  assert.equal(returnRow({order:order(),item:item({return_observation:{eligible:true,days:14,basis:'delivery'}})},'2026-12-16').group,'closed')
+  assert.equal(returnRow({order:order(),item:item({return_observation:{eligible:true,days:14,basis:'delivery'}})},'2026-12-16').group,'missed')
   assert.equal(row({return_observation:null}).certainty,'estimated')
   const unknown=row({},{order:{shipment_observations:[]}});assert.equal(unknown.daysLeft,null);assert.equal(unknown.group,'decide','sans date, l’article reste visible')
   assert.deepEqual(returnDeadline({days:30,basis:'order'},'2026-12-01','2026-11-20'),{deadline:'2026-12-20',certainty:'computed'})
@@ -82,7 +82,7 @@ test('les jours restants partent de la livraison réelle et du délai de l’art
 })
 test('vendu, gardé, à renvoyer, en retour et remboursé sont rangés séparément ; un remboursement tardif est signalé',()=>{
   assert.equal(row({},{linked:1}).group,'sold');assert.equal(row({quantity:2},{linked:1}).group,'decide')
-  assert.equal(row({},{choice:'keep'}).group,'closed');assert.equal(row({},{choice:'return',linked:1}).group,'toReturn')
+  assert.equal(row({},{choice:'keep'}).group,'kept');assert.equal(row({},{choice:'return',linked:1}).group,'toReturn')
   assert.equal(row({status:'shipped',status_text:'Expédiés'}).group,null);assert.equal(row({status:'exception',status_text:'Annulé'}).group,null)
   const returning=since=>row({status:'exception',status_text:'Retour en cours'},{seen:{returning:since}})
   assert.equal(returning('2026-12-01T10:00:00Z').late,false);assert.equal(returning('2026-11-30T10:00:00Z').late,true)
@@ -100,7 +100,7 @@ function fakeDb(tables){
   const writes=[]
   const from=name=>{
     let rows=[...(tables[name]||[])]
-    const q={select:()=>q,order:()=>q,limit:n=>{rows=rows.slice(0,n);return q},like:(k,v)=>{rows=rows.filter(r=>r[k].startsWith(v.slice(0,-1)));return q},
+    const q={select:()=>q,order:()=>q,is:()=>q,limit:n=>{rows=rows.slice(0,n);return q},like:(k,v)=>{rows=rows.filter(r=>r[k].startsWith(v.slice(0,-1)));return q},
       eq:(k,v)=>{rows=rows.filter(r=>r[k]===v);if(q.removing)tables[name]=tables[name].filter(r=>r[k]!==v);return q},delete:()=>{q.removing=true;return q},
       range:(a,b)=>Promise.resolve({data:rows.slice(a,b+1),count:rows.length}),maybeSingle:()=>Promise.resolve({data:rows[0]||null}),
       upsert:(value,options)=>{for(const v of [value].flat()){const old=tables[name].find(r=>r.id===v.id);if(!old)tables[name].push(v);else if(!options.ignoreDuplicates)Object.assign(old,v)}writes.push(name);return Promise.resolve({data:null})},
@@ -112,7 +112,7 @@ function fakeDb(tables){
 test('choix Garder / Retourner : enregistré, annulable, et refusé pour un article inconnu',async()=>{
   const db=fakeDb({shein_orders:[{...order({ref:'GTEST00001',observed_at:'2026-12-05T15:00:00Z'}),shein_order_items:[]},{...order({observed_at:'2026-12-15T22:01:00Z'}),shein_order_items:[item(),item({id:'x',present:false})]}],shein_order_items:[{id}],shein_order_links:[],scalency_settings:[],shein_sync_runs:[{state:'blocked'}]})
   const first=await readSheinReturns(db,today)
-  assert.equal(first.rows.length,1);assert.equal(first.rows[0].group,'decide');assert.deepEqual(first.sync,{read_at:'2026-12-15T22:01:00Z',blocked:true})
+  assert.equal(first.rows.length,1);assert.equal(first.rows[0].group,'decide');assert.deepEqual(first.sync,{read_at:'2026-12-15T22:01:00Z',tracked_at:null,seen_at:null,blocked:true})
   await saveReturnChoice(db,{item:id,choice:'return'},{id:'u'})
   assert.equal((await readSheinReturns(db,today)).rows[0].group,'toReturn')
   await saveReturnChoice(db,{item:id,choice:null},{id:'u'})
@@ -156,7 +156,7 @@ test('la page montre l’urgence, le retard de remboursement et le blocage du ro
   mod.require=name=>name==='../lib/logisticsRequest'?{}:name==='react'?{...React,useState:v=>v===null&&first?(first=false,[{rows,today,sync:{blocked:true,read_at:'2026-12-15T10:00:00Z'}},()=>{}]):[v,()=>{}]}:require(name)
   mod._compile(compiled.outputFiles[0].text,source)
   const html=renderToStaticMarkup(React.createElement(mod.exports.default))
-  for(const text of [/connecte-toi à SHEIN/,/Dernier jour aujourd’hui/,/Remboursement en retard/,/À décider · 1/,/<summary>Vendus · 1/,/12,50/,/>Retourner</,/>Garder</])assert.match(html,text)
+  for(const text of [/connecte-toi à SHEIN/,/Dernier jour/,/Remboursement en retard/,/À renvoyer ou à garder · 1/,/<summary>Vendues · 1 robe/,/12,50/,/Prochain colis : 1 robe/,/type="checkbox"/,/>Garder</])assert.match(html,text)
 })
 test('le robot et l’extension lisent les commandes avec le même code',()=>{
   for(const name of ['orders-dom.js','orders-engine.js'])
