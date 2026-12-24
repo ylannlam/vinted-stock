@@ -4,6 +4,7 @@ import {purchaseDay,sameSize} from '../src/lib/dailyPurchases.js'
 import {scalencyPurchaseCart,cartStock} from '../src/lib/scalencyPurchaseCart.js'
 import {uncoveredSales,returnInfo,stockMatch} from '../src/lib/parcelLogistics.js'
 import {cartLineKey} from '../src/lib/sheinCart.js'
+import {sheinProduct} from '../src/lib/catalog.js'
 
 // Panier SHEIN tenu par le robot. Une seule ligne dans scalency_settings : aucune migration.
 // Règle de base : chaque vente n'est ajoutée qu'une fois. Une robe sortie du panier (payée ou retirée) n'y revient
@@ -56,7 +57,10 @@ export const publicCart=v=>{const {holder,rev,before,...rest}=v||empty();return 
 export const readCartRobot=async db=>publicCart(await read(db))
 
 // Même calcul que l'écran « Panier du jour » : ventes à envoyer, moins les pièces en stock et les achats déjà payés.
-export function cartWants({sales,pieces,transit,returned=[],unclear=[],owned=[]},now=Date.now()){
+export function cartWants({sales,pieces,transit,returned=[],unclear=[],owned=[],shelf=[]},now=Date.now()){
+  // Robe rangée à la main dans le Stock : pas de SKU, mais la même fiche SHEIN et la même taille. Une pièce ne retient qu'une vente.
+  const left=shelf.map(i=>({...i,product:sheinProduct(i.shein_url)?.supplier_id})).filter(i=>i.product&&i.size)
+  const onShelf=g=>{const id=sheinProduct(g.product)?.supplier_id,at=id?left.findIndex(i=>i.product===id&&sameSize(i.size,g.size)):-1;return at<0?null:left.splice(at,1)[0]}
   const keys=list=>new Set(list.map(r=>r.sale+'|'+r.sale_line)),back=keys(returned),maybe=keys(unclear),mine=keys(owned)
   const today=purchaseDay(now)
   const stocked=pieces.filter(p=>!p.sale&&p.physical?.status==='en_stock'&&!p.return_stage),free=stocked.filter(p=>!returnInfo(p,today).due),due=stocked.filter(p=>!free.includes(p))
@@ -68,8 +72,10 @@ export function cartWants({sales,pieces,transit,returned=[],unclear=[],owned=[]}
     for(const e of [...g.entries].sort((a,b)=>a.day.localeCompare(b.day)||String(a.sale.id).localeCompare(String(b.sale.id)))){
       const used=Math.min(covered,e.quantity),line=String(e.sale.id)+'|'+String(e.line);covered-=used
       if(used===e.quantity)continue
+      const hold=!g.sku?'sku_missing':!g.size?'size_missing':g.packed?'packed':stock.unsure?'stock_check':back.has(line)?'returned':maybe.has(line)?'unclear':mine.has(line)?'owned':due.some(p=>stockMatch(p.article||{},g))?'stock_due':null
+      const piece=hold?null:onShelf(g)
       wants.push({id:cartLineKey(e.sale,e.line),sku:g.sku,size:g.size,quantity:e.quantity-used,title:g.title,url:g.product||null,day:e.day,
-        hold:!g.sku?'sku_missing':!g.size?'size_missing':g.packed?'packed':stock.unsure?'stock_check':back.has(line)?'returned':maybe.has(line)?'unclear':mine.has(line)?'owned':due.some(p=>stockMatch(p.article||{},g))?'stock_due':null})
+        hold:piece?'shelf':hold,...(piece?.emplacement&&{place:String(piece.emplacement).slice(0,20)})})
     }
   }
   return wants
@@ -91,7 +97,7 @@ export function planCart({wants,lines={},cart,now=Date.now()}){
     const memo=lines[w.id]
     if(take(w)){note(w,'in_cart');continue}
     if(memo&&settled.has(memo.status)){next[w.id]=memo;continue}
-    if(held(w,memo)){note(w,'hold',{code:w.hold});continue}
+    if(held(w,memo)){note(w,'hold',{code:w.hold,...(w.place&&{place:w.place})});continue}
     const force=memo?.force&&{force:true}
     if(!due(memo,now)){next[w.id]=memo;continue}
     if(add.length>=perTurn){note(w,'waiting',{attempts:memo?.attempts||0,...force});continue}

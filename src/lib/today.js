@@ -81,8 +81,8 @@ const cartProblem={refused:'SHEIN refuse les pages pour l’instant : le robot f
 export function robotLines({day,health,now=Date.now()}){
   const list=[],robots=day?.robots
   if(robots){
-    const {shein,photos}=robots,problem=cartProblem[shein.needs]||cartProblem[day.cart?.problem]
-    if(shein.installed)list.push({key:'shein',name:'Robot SHEIN',tone:!shein.on?'off':problem?'wait':'on',text:!shein.on?(shein.seen_at?'Éteint, dernier signe '+since(shein.seen_at,now)+' : rallume le PC portable':'Jamais vu : lance-le sur le PC portable'):problem||(day.cart?.paused?'En marche, panier automatique en pause':'En marche'),href:'catalogue'})
+    const {shein,photos}=robots,unread=day.unread||[],problem=cartProblem[shein.needs]||cartProblem[day.cart?.problem]
+    if(shein.installed)list.push({key:'shein',name:'Robot SHEIN',tone:!shein.on?'off':problem||unread.length?'wait':'on',text:!shein.on?(shein.seen_at?'Éteint, dernier signe '+since(shein.seen_at,now)+' : rallume le PC portable':'Jamais vu : lance-le sur le PC portable'):problem||(unread.length?unread.length+' commande'+(unread.length>1?'s illisibles':' illisible')+' ('+unread.join(', ')+') : robes peut-être affichées comme non achetées':day.cart?.paused?'En marche, panier automatique en pause':'En marche'),href:'catalogue'})
     if(photos)list.push({key:'photos',name:'Photos des annonces',tone:photos.on?'on':photos.waiting>0?'wait':'idle',text:photos.stopped?'Arrêtées par toi'+(photos.waiting?' · '+photos.waiting+' en attente':''):photos.on?'En cours · '+photos.waiting+' en attente':photos.waiting>0?photos.waiting+' en attente, aucune page ne les génère':'Rien en attente',href:'alicia'})
   }
   if(health?.error)list.push({key:'scalency',name:'Comptes Scalency',tone:'off',text:'État illisible pour l’instant : '+health.error,href:'comptes/scalency'})

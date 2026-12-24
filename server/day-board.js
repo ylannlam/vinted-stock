@@ -60,7 +60,7 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
   const shop=await board(db,user,false)
   const matches=await safe('achats',()=>readPurchaseMatches(db,user,{board:async()=>shop}))
   const admin=role==='admin'
-  const [received,cart,returns,starters,planning,devices,statuses,chain]=await Promise.all([
+  const [received,cart,returns,starters,planning,devices,statuses,chain,lastRead]=await Promise.all([
     safe('réception',()=>readBoardRows(()=>db.from('shein_receipts').select('sale,sale_line,return_stage,physical:items!inner(emplacement,deleted_at)',{count:'exact'}).is('physical.deleted_at',null).not('sale','is',null).order('stock_id'))),
     safe('panier',()=>readCartRobot(db)),
     safe('retours',()=>readSheinReturns(db,undefined,{matches})),
@@ -68,7 +68,8 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
     admin?safe('places',async()=>checked(await db.rpc('scalency_publication_planning',{p_owner:user.id,p_day:parisDay(new Date(now)),p_filter:'planned',p_account:null,p_page:0}))):null,
     safe('robots',async()=>checked(await db.from('catalog_collectors').select('id,name,last_seen_at,enabled').is('revoked_at',null))),
     safe('robots',async()=>checked(await db.from('scalency_settings').select('id,value').like('id','collector-status:%'))),
-    safe('photos',()=>chainStatus(db,now))
+    safe('photos',()=>chainStatus(db,now)),
+    safe('robots',async()=>checked(await db.from('shein_sync_runs').select('errors').not('finished_at','is',null).order('finished_at',{ascending:false}).limit(1)))
   ])
   const here=(received||[]).filter(p=>!p.return_stage).map(p=>({sale:p.sale,sale_line:p.sale_line,state:'arrived',location:p.physical?.emplacement||null}))
   const known=new Set(here.map(r=>r.sale+'|'+r.sale_line))
@@ -86,5 +87,7 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
       drop:(returns.lots||[]).filter(l=>l.state==='ready').length+(returns.parcels||[]).filter(p=>p.late==='drop'&&!(returns.lots||[]).some(l=>l.state==='ready'&&l.returns?.some(r=>p.ids.includes(r.return_order_id)))).length},
     starters,
     places:planning?.accounts?.map(a=>({account:a.account,login:a.login,posted:a.posted,ready:a.ready,remaining:a.capacity?.remaining??0,limit:a.capacity?.day_limit??0}))||null,
-    robots:devices&&statuses?dayRobots({devices,statuses,chain},now):null}
+    robots:devices&&statuses?dayRobots({devices,statuses,chain},now):null,
+    // Commandes que le robot n'a pas su lire à son dernier passage : leurs robes peuvent manquer partout.
+    unread:[...new Set((lastRead?.[0]?.errors||[]).map(e=>e.ref).filter(Boolean))].slice(0,5)}
 }

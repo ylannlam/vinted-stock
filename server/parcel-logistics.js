@@ -83,9 +83,11 @@ export function withoutLots(pieces,lots){
 // Ce qu'il faut pour savoir quoi acheter, lu sans tolérance : une lecture qui manque arrête le panier automatique.
 export async function readCartContext(db,user){
   const board=await readShopBoard(db,user,false)
-  const [pieces,linked,matches,lots]=await Promise.all([receipts(db),paidTransit(db),readPurchaseMatches(db,user,{board:async()=>board}),readLots(db)])
+  const [pieces,linked,matches,lots,stock]=await Promise.all([receipts(db),paidTransit(db),readPurchaseMatches(db,user,{board:async()=>board}),readLots(db),
+    readBoardRows(()=>db.from('items').select('id,size,emplacement,shein_url',{count:'exact'}).is('deleted_at',null).eq('status','en_stock').not('shein_url','is',null).order('id'))])
+  const received=new Set(pieces.map(p=>p.stock_id)) // déjà suivies par leur réception, avec leur SKU
   return {sales:board.sales,pieces:withoutLots(pieces.filter(p=>!p.return_stage),lots),transit:mergeTransit([linked,matchedTransit(matches)]),returned:matches.returned,
-    unclear:matches.unclear,owned:ownedUnits(matches,purchaseDay())}
+    unclear:matches.unclear,owned:ownedUnits(matches,purchaseDay()),shelf:stock.filter(i=>!received.has(i.id))}
 }
 export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurchaseMatches}){
   res.setHeader('Cache-Control','private, no-store')

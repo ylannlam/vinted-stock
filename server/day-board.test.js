@@ -67,6 +67,8 @@ test('un robot éteint est dit, avec son dernier signe',()=>{
   assert.match(photos.text,/3 en attente, aucune page/)
   assert.match(robotLines({day:{robots:{shein:{installed:true,on:true}},cart:{problem:'human_check'}},now})[0].text,/demande une vérification/)
   const waiting=dayRobots({devices:[{id:'1',name:'Robot Windows SHEIN',last_seen_at:new Date(now).toISOString(),enabled:true}],statuses:[{id:'collector-status:1',value:{needs:'login_required'}}]},now)
+  const [read]=robotLines({day:{robots:{shein:{installed:true,on:true}},cart:{},unread:['GSH1','GSH2']},now})
+  assert.equal(read.tone,'wait');assert.match(read.text,/^2 commandes illisibles \(GSH1, GSH2\)/)
   assert.equal(robotLines({day:{robots:waiting},now})[0].tone,'wait')
   assert.deepEqual(keys(todayLines({day:{robots:waiting},groups:{},health:null,admin:false,at:now}).now),['robot:1'],'une connexion à refaire est à faire maintenant')
   assert.equal(dayRobots({devices:[{id:'1',name:'Robot Windows SHEIN',last_seen_at:'2026-12-24T10:00:00Z',enabled:true}],statuses:[{id:'collector-status:1',value:{needs:'login_required'}}]},now).shein.needs,null,'robot éteint : son dernier état ne compte plus')

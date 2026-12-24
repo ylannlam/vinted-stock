@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {cartWants,planCart,cartWork,robotCart,changeCart,cartKey} from './shein-cart.js'
-import {cartLineKey} from '../src/lib/sheinCart.js'
+import {cartLineKey,cartLineState} from '../src/lib/sheinCart.js'
 
 const now=Date.parse('2026-12-22T10:00:00Z')
 const sale=(id,patch={},line={})=>({id,accountId:'c1',account:'vendeur',date:'2026-12-21T10:00:00Z',status:'label_sent',state:'to_order',title:'Robe',
@@ -26,6 +26,15 @@ test('un article déjà mis à la main compte : aucun doublon',()=>{
   assert.deepEqual(r.add.map(x=>[x.id,x.quantity]),[[id(b),1]]);assert.equal(r.lines[id(a)].status,'in_cart')
   assert.deepEqual(plan([a],[at('sz111','L')]).add.length,1,'une autre taille ne compte pas')
   assert.equal(plan([a],[at('sz111','0XL')]).add.length,0,'0XL et XL sont le même 44')
+})
+test('robe déjà rangée dans le Stock, même fiche et même taille : le robot demande avant de racheter',()=>{
+  const shelf=[{id:'i1',size:'XL',emplacement:'C15',shein_url:'https://fr.shein.com/Robe-p-1.html?x=2'}],wants=(sales,stock=shelf)=>cartWants({...context(sales),shelf:stock},now)
+  const [first,second]=wants([sale('1'),sale('2')])
+  assert.deepEqual([first.hold,first.place,second.hold],['shelf','C15',null],'une seule pièce ne couvre qu’une vente')
+  assert.equal(wants([sale('1')],[{...shelf[0],size:'M'}])[0].hold,null);assert.equal(wants([sale('1')],[{...shelf[0],shein_url:'https://fr.shein.com/Robe-p-12.html'}])[0].hold,null)
+  const memo=planCart({wants:[first],lines:{},cart:[],now});assert.equal(memo.add.length,0)
+  const state=cartLineState(memo.lines[first.id]);assert.match(state.text,/Stock, même taille : rayon C15/);assert.equal(state.action,'force')
+  assert.equal(planCart({wants:[first],lines:{[first.id]:{status:'waiting',force:true}},cart:[],now}).add.length,1,'acheter quand même reste possible')
 })
 test('sortie du panier (payée ou retirée) : jamais remise toute seule, seulement sur demande',()=>{
   const a=sale('1'),b=sale('2',{date:'2026-12-22T08:00:00Z'}),lines={[id(a)]:{status:'in_cart',sku:'sz111',size:'XL',quantity:1},[id(b)]:{status:'in_cart',sku:'sz111',size:'XL',quantity:1}}
