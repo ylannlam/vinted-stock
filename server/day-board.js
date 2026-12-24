@@ -5,7 +5,7 @@ import {readSheinReturns} from './shein-returns.js'
 import {readCartRobot} from './shein-cart.js'
 import {chainStatus} from './photo-chain-lease.js'
 import {starterSummary} from './real-articles.js'
-import {arrivalInfo,arrivalMap,deadlineInfo,packStage} from '../src/lib/packing.js'
+import {arrivalInfo,arrivalMap,deadlineInfo,dressMissing,packStage} from '../src/lib/packing.js'
 import {saleBucket} from '../src/lib/shopView.js'
 import {returnGroups} from '../src/lib/sheinReturns.js'
 import {parisDay} from '../src/lib/publications.js'
@@ -23,21 +23,26 @@ export function daySales(sales,arrivals,now=Date.now()){
     const stage=packStage(r),info=arrivalInfo(r,arrivals),limit=deadlineInfo(r.deadline,now)
     const step=stage==='packed'?'drop':info?.state==='arrived'?(stage==='pack'?'pack':'label'):['transit','ordered'].includes(info?.state)?'coming':'buy'
     return {id:r.id,account:r.account,title:r.lines?.[0]?.title||r.article?.title||r.title,photo:photoOf(r),deadline:r.deadline||null,step,late:limit.tone==='late',soon:limit.soon,
-      note:info?.label||null}
+      // Colis fermé dont la robe n'est pas là : bordereau imprimé d'avance, ou emballage noté par erreur.
+      empty:stage==='packed'&&dressMissing(r,arrivals)}
   }).sort((a,b)=>due(a)-due(b))
   const count=step=>rows.filter(r=>r.step===step).length
   const late=rows.filter(r=>r.late&&r.step!=='drop')
   return {total:rows.length,late:late.length,lateReady:late.filter(r=>r.step==='pack').length,
     // Les colis en retard ont leur propre ligne : ils ne sont pas comptés deux fois.
-    pack:rows.filter(r=>r.step==='pack'&&!r.late).length,label:count('label'),coming:count('coming'),buy:count('buy'),drop:count('drop'),
+    pack:rows.filter(r=>r.step==='pack'&&!r.late).length,label:count('label'),coming:count('coming'),buy:count('buy'),drop:rows.filter(r=>r.step==='drop'&&!r.empty).length,empty:rows.filter(r=>r.empty).length,
     // Échéance d'ici demain et robe pas encore là : la vente risque d'être annulée par Vinted.
     risk:rows.filter(r=>r.soon&&!r.late&&['coming','buy'].includes(r.step)).length,
     next:[...rows.filter(r=>r.step==='pack'),...rows.filter(r=>r.step!=='pack'&&r.step!=='drop')].slice(0,6)}
 }
 // Panier SHEIN tenu par le robot : ce qui attend le paiement, et ce qui bloque un achat.
-export function dayCart(cart){
+export function dayCart(cart,now=Date.now()){
   const lines=Object.values(cart?.lines||{}),n=test=>lines.filter(test).reduce((sum,l)=>sum+(Number(l.quantity)||1),0)
   return {pay:n(l=>l.status==='in_cart'),sku:n(l=>l.status==='hold'&&['sku_missing','size_missing'].includes(l.code)),failed:n(l=>l.status==='failed'),
+    // Le robot attend une réponse : peut-être déjà achetée, pièce au stock, robe renvoyée. Les colis emballés sans robe ont leur propre ligne.
+    decide:n(l=>l.status==='hold'&&!['sku_missing','size_missing','packed'].includes(l.code)),
+    // Sortie du panier depuis plus de deux heures sans commande retrouvée : paiement non passé, ou robe retirée à la main.
+    lost:n(l=>l.status==='gone'&&now-Date.parse(l.at)>2*3600000),
     extra:(cart?.extra||[]).length,paused:cart?.paused===true,problem:cart?.problem?.code||null,checked_at:cart?.checked_at||null}
 }
 // Robots : dernier contact connu. Sans contact récent, l'accueil le dit au lieu de laisser croire que tout tourne.
@@ -72,7 +77,7 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
   return {at:new Date(now).toISOString(),checkedAt:shop.salesCheckedAt||null,missing:[...new Set(missing)],
     // Sans les achats, l'étape de chaque vente est inconnue : l'écran garde l'ancien décompte au lieu d'inventer « à commander ».
     sales:arrivals?daySales(shop.sales,arrivals,now):null,
-    cart:cart&&dayCart(cart),
+    cart:cart&&dayCart(cart,now),
     returns:groups&&{open:open.length,value:Math.round(open.reduce((n,r)=>n+(r.expected||0),0)*100)/100,first:open.map(r=>r.deadline).filter(Boolean).sort()[0]||null,
       soon:open.filter(r=>r.daysLeft!=null&&r.daysLeft<=7).length,lateRefunds:groups.returning.filter(r=>r.late).length},
     starters,

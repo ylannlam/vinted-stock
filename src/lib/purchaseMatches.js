@@ -1,4 +1,4 @@
-import {purchaseDay,purchaseSize,shiftPurchaseDay} from './dailyPurchases.js'
+import {purchaseDay,sameSize,shiftPurchaseDay} from './dailyPurchases.js'
 import {closedLine} from './scalencyOrderStatus.js'
 import {saleBucket} from './shopView.js'
 import {returnStage} from './sheinReturns.js'
@@ -6,6 +6,10 @@ import {returnStage} from './sheinReturns.js'
 const norm=v=>String(v??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,'')
 const paid=new Set(['processing','shipped','delivered'])
 export const purchaseWindow=10
+// Une vente encore à envoyer attend toujours sa robe : son achat peut arriver plus tard que dix jours après elle.
+const windowOf=line=>line.ref.bucket==='dispatch'?20:purchaseWindow
+const boughtFor=(item,line)=>line.day<=item.order_date&&item.order_date<=shiftPurchaseDay(line.day,windowOf(line))
+const maybeBought=i=>['unknown','unpaid'].includes(i.status)||i.status==='exception'&&Number(i.quantity||1)>1&&String(i.status_text||'').includes(' · ')&&!returnStage(i.status_text)
 const lineKey=(sale,line)=>JSON.stringify([String(sale),String(line)])
 // Même article : SKU identique, puis taille identique et connue des deux côtés. Une couleur inconnue ne bloque pas
 // (le SKU SHEIN est propre à une couleur), deux couleurs différentes si.
@@ -13,7 +17,7 @@ export function sameArticle(item,line){
   if(!item.sku||norm(item.sku)!==norm(line.sku))return 'no'
   if(item.color&&line.color&&norm(item.color)!==norm(line.color))return 'no'
   if(!item.size||!line.size)return 'unsure'
-  return purchaseSize(item.size)===purchaseSize(line.size)?'yes':'no'
+  return sameSize(item.size,line.size)?'yes':'no'
 }
 // Associe chaque exemplaire acheté chez SHEIN à une ligne de vente encore valable.
 // items : {id,sku,size,color,quantity,status,order_date} ; sales : ventes du tableau Scalency ;
@@ -53,7 +57,7 @@ export function matchPurchases({items,sales,fixed=[],held={}}){
   // 1. Acheté pour une vente : commande passée le jour même ou dans les jours qui suivent. Les plus anciennes d’abord.
   for(const item of buyable)for(const line of open){
     if(item.left<=0)break
-    if(line.left>0&&line.day<=item.order_date&&item.order_date<=shiftPurchaseDay(line.day,purchaseWindow)&&sameArticle(item,line)==='yes')give(item,line,'sku')
+    if(line.left>0&&boughtFor(item,line)&&sameArticle(item,line)==='yes')give(item,line,'sku')
   }
   // 2. Exemplaire resté libre (vente annulée, achat d’avance), revendu plus tard.
   for(const item of buyable)for(const line of open){
@@ -70,9 +74,16 @@ export function matchPurchases({items,sales,fixed=[],held={}}){
   // Vente encore ouverte dont la robe, achetée pour elle, est repartie : à signaler, jamais à racheter sans accord.
   for(const item of rows.filter(i=>sentBack(i)&&i.order_date))for(const line of open){
     if(item.left<=0)break
-    if(line.left>0&&line.day<=item.order_date&&item.order_date<=shiftPurchaseDay(line.day,purchaseWindow)&&sameArticle(item,line)==='yes'){
+    if(line.left>0&&boughtFor(item,line)&&sameArticle(item,line)==='yes'){
       item.left--;line.left--;returned.push({item:item.id,sale:line.ref.sale,sale_line:line.ref.sale_line})
     }
   }
-  return {matches:result,unsure,returned}
+  // Commande au statut inconnu, pas encore payée, ou ligne de plusieurs pièces dont une seule est annulée : peut-être déjà achetée.
+  // Le panier attend ta vérification au lieu de racheter.
+  const unclear=[]
+  for(const item of rows.filter(i=>maybeBought(i)&&i.order_date))for(const line of open){
+    if(item.left<=0)break
+    if(line.left>0&&boughtFor(item,line)&&sameArticle(item,line)==='yes'){item.left--;line.left--;unclear.push({item:item.id,sale:line.ref.sale,sale_line:line.ref.sale_line})}
+  }
+  return {matches:result,unsure,returned,unclear}
 }

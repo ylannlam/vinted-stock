@@ -46,6 +46,11 @@ export async function authorizeCollector(req) {
   return {db,device}
 }
 
+// L'association d'un PC dure 90 jours. Un robot qui donne signe de vie la prolonge : sans cela il s'arrêtait un matin, sans explication.
+export function seenPatch(device,now=Date.now()){
+  const day=86400000
+  return {last_seen_at:new Date(now).toISOString(),...(Date.parse(device.expires_at)-now<60*day&&{expires_at:new Date(now+90*day).toISOString()})}
+}
 export async function resumeOpenCollection(db,device,job) {
   if(!device.enabled)throw new AppError('Ce PC est en pause. Reprends la récupération sur le site.',409)
   const {data,error}=await db.from('catalog_collection_jobs').update({status:'running',lease:randomUUID(),

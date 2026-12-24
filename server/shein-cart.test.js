@@ -14,7 +14,7 @@ const plan=(sales,cart=[],lines={},when=now)=>planCart({wants:cartWants(context(
 test('une vente à envoyer sans achat part au panier ; payée, expédiée, annulée ou emballée, non',()=>{
   const a=sale('1'),transit=[{account:'c1',login:'vendeur',sale:'2',sale_line:'l2'}]
   const wants=cartWants(context([a,sale('2'),sale('3',{status:'shipped'}),sale('4',{status:'cancelled'}),sale('5',{packed:true})],[],transit),now)
-  assert.deepEqual(wants.map(w=>w.id),[id(a)]);assert.equal(wants[0].size,'XL');assert.equal(wants[0].hold,null)
+  assert.deepEqual(wants.map(w=>[w.id,w.hold]),[[id(a),null],[id(sale('5')),'packed']]);assert.equal(wants[0].size,'XL');assert.equal(wants[0].hold,null)
   assert.equal(cartWants(context([sale('6',{},{sku:null})]),now)[0].hold,'sku_missing')
   assert.equal(cartWants(context([sale('7',{localPacked:'2026-12-21'})]),now)[0].hold,'packed')
   const piece={stock_id:'p',physical:{status:'en_stock'},delivered_on:'2026-12-20',article:{sku:'sz111',size:'44(XL)',color:'Noir'}}
@@ -86,4 +86,35 @@ test('robe renvoyée à SHEIN : jamais rachetée toute seule, seulement si l’u
   const first=planCart({wants,lines:{},cart:[],now});assert.equal(first.add.length,0);assert.equal(first.lines[id].code,'returned');assert.equal(cartWork({wants,lines:first.lines,now}),false)
   const asked={[id]:{...first.lines[id],status:'waiting',code:null,force:true}};assert.equal(cartWork({wants,lines:asked,now}),true)
   const next=planCart({wants,lines:asked,cart:[],now});assert.equal(next.add.length,1);assert.equal(next.lines[id].force,true)
+})
+
+test('une taille écrite autrement par SHEIN ne fait jamais ajouter la robe deux fois',async()=>{
+  for(const [sold,shown] of [['38','38(M)'],['M','38(M)'],['16Y','16A(16Y)'],['2XL','48(XXL)'],['L','Large / 40']]){
+    const db=fakeDb(),pc={id:'pc1',enabled:true},a=sale('1',{},{size:sold}),cart=[];let clicks=0
+    for(let turn=0;turn<5;turn++){
+      const when=now+turn*2*3600000,go=body=>robotCart(db,pc,body,async()=>context([a]),when)
+      if(!(await go({action:'cart_claim'})).work)continue
+      const {add}=await go({action:'cart_sync',cart})
+      if(!add.length)continue
+      clicks++;cart.push(at('sz111',shown))
+      await go({action:'cart_report',cart,results:add.map(x=>({id:x.id,code:'clicked'}))})
+    }
+    assert.equal(clicks,1,sold+' affichée « '+shown+' »');assert.equal(db.rows.get(cartKey).lines[id(a)].status,'in_cart')
+  }
+})
+test('même SKU en deux tailles : une taille refusée ne prend pas la place de l’autre',async()=>{
+  const db=fakeDb(),pc={id:'pc1',enabled:true},a=sale('1',{},{size:'XL'}),b=sale('2',{},{size:'M'}),go=body=>robotCart(db,pc,body,async()=>context([a,b]),now)
+  await go({action:'cart_claim'});const {add}=await go({action:'cart_sync',cart:[]});assert.equal(add.length,2)
+  await go({action:'cart_report',cart:[at('sz111','38(M)')],results:[{id:id(a),code:'size_unavailable'},{id:id(b),code:'clicked'}]})
+  const {lines}=db.rows.get(cartKey);assert.deepEqual([lines[id(a)].status,lines[id(a)].code,lines[id(b)].status],['failed','size_unavailable','in_cart'])
+})
+test('robe déjà emballée, déjà achetée ou commande incertaine : le robot attend, et n’achète que sur demande',async()=>{
+  const wants=(patch,more={})=>cartWants({...context([sale('1',patch)]),...more},now),line=[{sale:'1',sale_line:'l1'}]
+  assert.equal(wants({localPacked:'x'})[0].hold,'packed');assert.equal(wants({},{unclear:line})[0].hold,'unclear');assert.equal(wants({},{owned:line})[0].hold,'owned')
+  const due={stock_id:'p',physical:{status:'en_stock'},delivered_on:'2026-11-20',article:{sku:'sz111',size:'XL'}}
+  assert.equal(cartWants(context([sale('1')],[due]),now)[0].hold,'stock_due')
+  const db=fakeDb(),pc={id:'pc1',enabled:true},a=sale('1',{localPacked:'x'}),go=body=>robotCart(db,pc,body,async()=>context([a]),now)
+  assert.deepEqual(await go({action:'cart_claim'}),{work:false});assert.equal(db.rows.get(cartKey).lines[id(a)].code,'packed')
+  await changeCart(db,'cart_line',{id:id(a),do:'force'},now)
+  assert.deepEqual(await go({action:'cart_claim'}),{work:true});assert.equal((await go({action:'cart_sync',cart:[]})).add.length,1)
 })

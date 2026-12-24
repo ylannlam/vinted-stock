@@ -64,12 +64,13 @@ test('une pièce en stock couvre un exemplaire, le solde reste à acheter et une
   assert.deepEqual([unsure.pieces[0].sure,unsure.pieces[0].missing,unsure.buy,unsure.unsure],[false,['couleur'],1,1])
 })
 
-test('une vente emballée ici mais « à commander » chez Scalency reste au panier jusqu’à l’achat SHEIN payé qui lui est lié',()=>{
+test('une vente marquée emballée sans achat retrouvé reste signalée, à part de la liste à commander',()=>{
   const sales=[sale('local',[{...line,quantity:2}],{localPacked:'2026-11-25T23:30:00Z'}),sale('autre'),sale('scalency',[line],{packed:'2026-11-25T23:40:00Z'})]
-  const cart=links=>scalencyPurchaseCart(uncoveredSales(sales,[],transitUnits(links)),day)
+  assert.deepEqual(scalencyPurchaseCart(sales,day).groups.map(g=>g.sales.map(s=>s.id)),[['autre']])
+  const cart=links=>scalencyPurchaseCart(uncoveredSales(sales,[],transitUnits(links)),day,{packed:true})
   assert.equal(cart([]).units,3)
   const bought={item:'shein-1',quantity:1,receipts:[],sales:[{account:'seller',login:'vendeur',sale:'local',sale_line:'line'}]}
-  // Un exemplaire payé en transit : il reste réellement 1 + 1 robes à acheter.
+  // Un exemplaire payé en transit : il reste 1 + 1 robes sans achat.
   assert.deepEqual([cart([bought]).units,cart([bought]).groups[0].quantity,cart([bought]).orders],[2,2,2])
   // Réceptionné sans affectation : l’achat n’est plus déduit, la pièce en stock est proposée à la place.
   const stocked={stock_id:'p1',physical:{emplacement:'B3'},article:{sku:'SZ123',size:'XL',color:''}}

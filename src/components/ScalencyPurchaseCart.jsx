@@ -35,10 +35,10 @@ function RobotBar({robot,busy,onAuto}){
     {robot.extra?.map((x,n)=><p key={n} className="shop-alert">À retirer du panier SHEIN, plus aucune vente ne l’attend : {x.title||x.sku} · taille {x.size}</p>)}
   </div>
 }
-function RobotLines({group,robot,busy,onLine}){
+function RobotLines({group,robot,busy,onLine,packed}){
   const seen=new Map()
   for(const e of group.entries){
-    const id=cartLineKey(e.sale,e.line),memo=robot.lines?.[id]||(!group.sku?{status:'hold',code:'sku_missing'}:!group.size?{status:'hold',code:'size_missing'}:null),state=cartLineState(memo)
+    const id=cartLineKey(e.sale,e.line),memo=robot.lines?.[id]||(!group.sku?{status:'hold',code:'sku_missing'}:!group.size?{status:'hold',code:'size_missing'}:packed?{status:'hold',code:'packed'}:null),state=cartLineState(memo)
     seen.set(state.text,{...state,ids:[...(seen.get(state.text)?.ids||[]),id],accounts:[...(seen.get(state.text)?.accounts||[]),e.sale.account]})
   }
   return [...seen.values()].map(s=><p key={s.text} className="shop-robot-line" data-tone={s.tone}><span>{s.text}{seen.size>1?' ('+s.accounts.join(', ')+')':''}</span>
@@ -84,7 +84,9 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
   const summary=useMemo(()=>cartDaySummary(sales,outstanding,day),[sales,outstanding,day])
   const yesterday=shiftPurchaseDay(today,-1),pick=value=>setChosen(value===today?'':value)
   const coming=useMemo(()=>outstanding===received?0:scalencyPurchaseCart(received,day,{only}).units-cart.units,[outstanding,received,cart,day,only])
-  const plan=useMemo(()=>cartStock(cart.groups,available),[cart,available])
+  // Colis marqués emballés sans achat retrouvé : à part, pour ne pas laisser une robe jamais commandée passer inaperçue.
+  const closed=useMemo(()=>scalencyPurchaseCart(outstanding,today,{packed:true}).groups.map(g=>({...g,key:'packed '+g.key})),[outstanding,today])
+  const plan=useMemo(()=>cartStock([...cart.groups,...closed],available),[cart,closed,available]),doubtful=checking?[]:closed.filter(g=>plan.get(g.key).buy>0)
   const back=key=>({jour:day,...(only&&{seul:'1'}),...(key&&{article:key})})
   useEffect(()=>{
     const hash=window.location?.hash||''
@@ -143,6 +145,13 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
           s.buy>0?<a className="shop-link" href={saleLink(g.entries[0].sale,g.entries[0].line,back(g.key))}>Vérifier la référence</a>:
           link&&<a className="shop-link" target="_blank" rel="noopener noreferrer" href={link}>Fiche SHEIN si la pièce ne convient pas</a>}</article></Fragment>})}</>:
       !cart.incomplete.length&&<p className="shop-empty">{only?'Aucun article à commander pour cette journée.':'Aucun article restant à commander jusqu’à cette journée.'}</p>}
+    {doubtful.length>0&&<section className="shop-cart-closed"><h3 className="shop-cart-part">Marquées emballées, sans achat SHEIN retrouvé ({doubtful.length})</h3>
+      <p>Si la robe est bien dans le colis, il n’y a rien à faire. Sinon, demande au robot de l’acheter.</p>
+      {doubtful.map(g=><article key={g.key} className="shop-cart-row"><div className="shop-mini"><ShopCover src={g.photo} title={g.title} small/></div>
+        <div><strong>{g.title}</strong><p>{[g.size?'Taille '+g.size:'Taille à vérifier',g.sales.map(v=>v.account).join(', ')].join(' · ')}</p>
+          {g.sku&&<small>SKU {g.sku} <CopySkuButton sku={g.sku}/></small>}
+          {robot&&!robot.paused&&g.sku&&g.size&&<RobotLines group={g} robot={robot} busy={robotBusy} packed onLine={(ids,action)=>command(ids.map(id=>({op:'cart_line',id,do:action})))}/>}</div>
+        <a className="shop-link" href={saleLink(g.entries[0].sale,g.entries[0].line,back())}>Voir la vente</a></article>)}</section>}
     {cart.incomplete.map(s=><p key={[s.accountId,s.id].join('/')} className="shop-alert">Articles ou quantité à vérifier · <a href={saleLink(s,null,back())}>{s.title||s.id} · {s.account}</a></p>)}
   </section>
 }

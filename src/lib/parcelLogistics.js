@@ -1,12 +1,12 @@
 import {closedLine} from './scalencyOrderStatus.js'
-import {purchaseDay,purchaseSize,shiftPurchaseDay} from './dailyPurchases.js'
+import {purchaseDay,sameSize,shiftPurchaseDay} from './dailyPurchases.js'
 import {saleBucket} from './shopView.js'
 
 const norm=v=>String(v??'').normalize('NFKC').trim().toLowerCase()
 export const saleKey=(account,sale,line)=>JSON.stringify([account,sale,line].map(String))
 export function sameVariant(a,b){
   return !!a.sku&&norm(a.sku)===norm(b.sku)&&
-    (!a.size||!b.size||purchaseSize(a.size)===purchaseSize(b.size))&&
+    (!a.size||!b.size||sameSize(a.size,b.size))&&
     (!a.color||!b.color||norm(a.color)===norm(b.color))
 }
 // Pièce physique face à une ligne à acheter : 'sure' si taille et couleur sont connues des deux côtés et concordent,

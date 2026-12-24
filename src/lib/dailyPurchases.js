@@ -9,6 +9,14 @@ const norm=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,
 // SHEIN écrit « 0XL » pour le 44 des grandes tailles, et « 2XL » ou « XXL » selon la fiche : ce sont les mêmes tailles.
 const sizeNames={'0xl':'xl','2xl':'xxl','3xl':'xxxl'}
 export const purchaseSize=value=>{const size=norm(String(value||'').replace(/^\s*\d+(?:\s*\/\s*\d+)*\s*\(([A-Za-z0-9]+)\)\s*$/,'$1'));return sizeNames[size]||size}
+// Deux écritures de la même taille : « 38 », « M » et « 38(M) », ou « 16Y » et « 16A(16Y) ». Le robot choisit sur la fiche avec la même
+// règle : sans elle, un ajout réussi passait pour raté et la robe était ajoutée de nouveau.
+const sizeForms=value=>{const all=norm(value),parts=all.match(/^(.*?)\(([^)]+)\)$/);return [all,...(parts?[parts[1],parts[2]]:[])].filter(Boolean).map(s=>sizeNames[s]||s)}
+export function sameSize(a,b){
+  if(purchaseSize(a)===purchaseSize(b))return true
+  const forms=new Set(sizeForms(b))
+  return sizeForms(a).some(s=>forms.has(s))
+}
 const paidStates=new Set(['processing','shipped','delivered'])
 const boughtStages=new Set(['ordered','in_transit','received','prepared','shipped'])
 

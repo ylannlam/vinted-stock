@@ -55,6 +55,8 @@ function SalesGrid({board,params,reread}){
   const change=setter=>value=>{setter(value);setPage(0)}
   // Ventes = seulement ce que Scalency dit encore à envoyer. Les ventes annulées, expédiées ou terminées n'y sont jamais.
   const sales=useMemo(()=>board.sales.filter(r=>saleBucket(r)==='dispatch').map(r=>({...r,isPacked:marks.has(r.id)?marks.get(r.id):!!(r.packed||r.localPacked)})),[board,marks])
+  // Statut que le site ne connaît pas : la vente n'est dans aucune étape. Elle est montrée à part plutôt que cachée.
+  const strange=useMemo(()=>board.sales.filter(r=>saleBucket(r)==='other'&&Date.now()-Date.parse(r.date)<45*86400000),[board])
   // Commande sans lignes : l'annonce retrouvée (r.article) sert à l'affichage et à la recherche, jamais aux quantités.
   const shown=r=>r.lines.length?r.lines:[r.article||{title:r.title}]
   const found=sales.filter(r=>(!account||account===r.account)&&textMatch(r.article?{...r,lines:shown(r)}:r,search))
@@ -107,6 +109,8 @@ function SalesGrid({board,params,reread}){
     {notice&&<p className="pack-notice" role="status">{notice.packed?plural(notice.rows.length,'vente marquée emballée','ventes marquées emballées'):plural(notice.rows.length,'vente remise à emballer','ventes remises à emballer')}.
       {notice.packed&&!labels&&<button className="shop-link" onClick={()=>mark(notice.rows,false)}>Annuler</button>}<button className="shop-link" onClick={()=>setNotice(null)}>Masquer</button></p>}
     {noArrivals&&<p className="pack-carriers">Les arrivées SHEIN n’ont pas pu être lues : l’état de chaque robe peut manquer.</p>}
+    {strange.length>0&&<details className="pack-strange"><summary>{plural(strange.length,'vente au statut inconnu : vérifie si elle est à envoyer','ventes au statut inconnu : vérifie si elles sont à envoyer')}</summary>
+      {strange.map(r=><a key={key(r)} href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{r.account} · {shown(r)[0].title||r.title||r.id} · {r.label||r.status||r.state||'sans statut'}</a>)}</details>}
     {carriers.length>0&&<p className="pack-carriers">À déposer · {carriers.map(([name,n])=>name+' : '+n).join(' · ')}</p>}
     {rows.length>0&&<SelectionBar count={0} label="Tout cocher" totalVisible={rows.length} noun={rows.length>1?'ventes':'vente'} selection={selection} pageKeys={rows.map(key)}/>}
     {rows.length?<div className={'pack-list'+(racks?' racks':'')}>{groups.map(group=>{

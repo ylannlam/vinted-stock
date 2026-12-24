@@ -3,26 +3,29 @@ import {sheinProduct,sheinSearchUrl} from './catalog.js'
 import {saleBucket} from './shopView.js'
 import {stockMatch} from './parcelLogistics.js'
 import {isRealSku} from './realArticles.js'
+import {closedLine} from './scalencyOrderStatus.js'
 
 // « unknown_product » : Scalency ne reconnaît pas l’article vendu, mais la robe reste à acheter. Elle va au panier, signalée.
 const pending=state=>state==='to_order'||state==='unknown_product'
+export const isPacked=sale=>!!(sale.packed||sale.localPacked||sale.status==='packed')
 const dated=sale=>sale.date&&Number.isFinite(Date.parse(sale.date))
 const saleId=sale=>JSON.stringify([sale.accountId||sale.account,sale.id])
 
 // Par défaut : tout ce qui reste à commander jusqu’au jour choisi inclus ; « only » limite au seul jour.
-export function scalencyPurchaseCart(sales,day,{only=false}={}){
+// « packed » : à l'inverse, seulement les colis déjà marqués emballés. Leur robe n'a peut-être jamais été achetée.
+export function scalencyPurchaseCart(sales,day,{only=false,packed=false}={}){
   const groups=new Map(),incomplete=[]
   let units=0,orders=0,late=0
   for(const sale of sales){
     if(!dated(sale))continue
     const sold=purchaseDay(sale.date)
     if(only?sold!==day:sold>day)continue
-    if(sale.packed||sale.status==='packed'||saleBucket(sale)!=='dispatch')continue
+    if(isPacked(sale)!==packed||saleBucket(sale)!=='dispatch')continue
     // Un article réel est déjà chez l'utilisateur : jamais au panier SHEIN.
     if(sale.lines.length&&sale.lines.every(line=>isRealSku(line.sku)))continue
-    const lines=sale.lines.filter(line=>pending(line.state||sale.state)&&!isRealSku(line.sku))
+    const lines=sale.lines.filter(line=>(packed?!closedLine(line):pending(line.state||sale.state))&&!isRealSku(line.sku))
     if(!lines.length){
-      if(!sale.lines.length&&pending(sale.state))incomplete.push(sale)
+      if(!packed&&!sale.lines.length&&pending(sale.state))incomplete.push(sale)
       continue
     }
     orders++
@@ -68,7 +71,7 @@ export function cartDaySummary(sales,remaining,day){
     if(bucket==='closed')out.closed++
     else if(bucket==='other')out.other++
     else if(bucket!=='dispatch')out.sent++
-    else if(sale.packed||sale.status==='packed')out.packed++
+    else if(isPacked(sale))out.packed++
     else if(!rest)out.covered++
     else if(rest.lines.length?rest.lines.some(l=>pending(l.state||rest.state)):pending(rest.state))out.order++
     // Il ne reste que des lignes annulées ou prêtes : ce qui était à commander a été couvert.

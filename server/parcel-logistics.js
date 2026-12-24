@@ -4,9 +4,10 @@ import {AppError} from './dotb.js'
 import {saleChoices,deliveryDay,transitUnits} from '../src/lib/parcelLogistics.js'
 import {purchaseDay} from '../src/lib/dailyPurchases.js'
 import {readSheinReturns,saveReturnChoice} from './shein-returns.js'
-import {linkedOrderLines,matchedTransit,readPurchaseMatches,saleArrivals} from './shein-sales.js'
-import {changeLot,createLot,lotActions,lotLabel} from './shein-return-lots.js'
+import {linkedOrderLines,matchedTransit,ownedUnits,readPurchaseMatches,saleArrivals} from './shein-sales.js'
+import {changeLot,createLot,lotActions,lotLabel,readLots} from './shein-return-lots.js'
 import {salesStart} from '../src/lib/shopPeriod.js'
+import {saleBucket} from '../src/lib/shopView.js'
 import {cartActions,changeCart,readCartRobot} from './shein-cart.js'
 
 const messages={piece_deja_recue:'Cet exemplaire a déjà été reçu dans un autre colis.',quantite_invalide:'Vérifie le numéro de l’exemplaire.',
@@ -73,11 +74,18 @@ function mergeTransit([linked,matched]){
   const key=t=>String(t.sale)+'|'+String(t.sale_line),left=linked.map(key)
   return [...linked,...matched.filter(t=>{const at=left.indexOf(key(t));if(at<0)return true;left.splice(at,1);return false})]
 }
+// Une pièce partie dans un lot de retour n'est plus au stock, même si SHEIN n'a pas encore confirmé.
+export function withoutLots(pieces,lots){
+  const gone=new Map()
+  for(const lot of lots)if(!['cancelled','review'].includes(lot.state))for(const i of lot.items||[])gone.set(i.id,(gone.get(i.id)||0)+(Number(i.units)||1))
+  return pieces.filter(p=>{const n=!p.sale&&gone.get(p.article?.id);if(!n)return true;gone.set(p.article.id,n-1);return false})
+}
 // Ce qu'il faut pour savoir quoi acheter, lu sans tolérance : une lecture qui manque arrête le panier automatique.
 export async function readCartContext(db,user){
   const board=await readShopBoard(db,user,false)
-  const [pieces,linked,matches]=await Promise.all([receipts(db),paidTransit(db),readPurchaseMatches(db,user,{board:async()=>board})])
-  return {sales:board.sales,pieces:pieces.filter(p=>!p.return_stage),transit:mergeTransit([linked,matchedTransit(matches)]),returned:matches.returned}
+  const [pieces,linked,matches,lots]=await Promise.all([receipts(db),paidTransit(db),readPurchaseMatches(db,user,{board:async()=>board}),readLots(db)])
+  return {sales:board.sales,pieces:withoutLots(pieces.filter(p=>!p.return_stage),lots),transit:mergeTransit([linked,matchedTransit(matches)]),returned:matches.returned,
+    unclear:matches.unclear,owned:ownedUnits(matches,purchaseDay())}
 }
 export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurchaseMatches}){
   res.setHeader('Cache-Control','private, no-store')
@@ -96,19 +104,23 @@ export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurc
   if(req.method==='GET'){
     const cart=req.query.view==='stock'
     // A failed read of the purchases must not hide the stock: `transit:null` makes the cart warn instead of deducting.
-    const [pieces,board,orders,transit,robot]=await Promise.all([receipts(db),cart?null:readShopBoard(db,user,false),
+    const [pieces,board,orders,transit,robot,lots]=await Promise.all([receipts(db),cart?null:readShopBoard(db,user,false),
       !cart&&req.query.tracking?lookup(db,req.query.tracking):[],
       cart?Promise.all([paidTransit(db),readMatches(db,user).then(matchedTransit).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return []})]).then(mergeTransit).catch(error=>{console.warn('logistics_transit_failed',{code:error.code||'unknown'});return null}):null,
-      cart?readCartRobot(db).catch(()=>null):null])
-    if(cart)return res.json({pieces:pieces.filter(p=>!p.return_stage),transit,robot})
+      cart?readCartRobot(db).catch(()=>null):null,cart?readLots(db).catch(()=>[]):[]])
+    if(cart)return res.json({pieces:withoutLots(pieces.filter(p=>!p.return_stage),lots),transit,robot})
     const associated=await linkedOrderLines(db,[...new Set(orders.flatMap(o=>o.articles.map(i=>i.id)))])
+    // Vente retrouvée par SKU et taille, comme dans Ventes : proposée d'office à la réception.
+    const matched=orders.length?await readMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null}):null
+    const suggested=Object.fromEntries(orders.flatMap(o=>o.articles.map(i=>[i.id,(matched?.matches.get(i.id)||[]).map(({sale,sale_line})=>({sale,sale_line}))])))
     const choices=new Map()
     for(const article of [...pieces.filter(p=>p.physical.status==='en_stock'||stuck(p)).map(p=>p.article),...orders.flatMap(o=>o.articles)]){
       if(!choices.has(article.id))choices.set(article.id,saleChoices(article,board.sales))
     }
     const linked=pieces.filter(p=>p.sale).map(p=>{const s=board.sales.find(s=>String(s.id)===p.sale&&String(s.accountId||s.account)===p.account)
-      return [p.stock_id,{login:s?.account||p.account,hasLabel:!!s?.hasLabel}]})
-    return res.json({pieces,orders,associated,choices:Object.fromEntries(choices),linked:Object.fromEntries(linked),today:purchaseDay()})
+      // Vinted a déjà scanné le colis : la pièce est partie, sans attendre une deuxième confirmation ici.
+      return [p.stock_id,{login:s?.account||p.account,hasLabel:!!s?.hasLabel,shipped:!!s&&['transit','complete'].includes(saleBucket(s))}]})
+    return res.json({pieces,orders,associated,suggested,choices:Object.fromEntries(choices),linked:Object.fromEntries(linked),today:purchaseDay()})
   }
   const {op,...params}=req.body||{}
   if(req.method==='POST'&&lotActions.has(op)){

@@ -1,22 +1,23 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {logisticsRequest} from '../lib/logisticsRequest'
 import {deliveryDay,orderPage,returnInfo,saleKey} from '../lib/parcelLogistics'
-import {purchaseSize} from '../lib/dailyPurchases'
+import {sameSize} from '../lib/dailyPurchases'
 import {query} from '../lib/scalency'
 import {useCachedState} from '../lib/useCachedState'
 import {collectorBridge} from '../lib/collectorBridge'
 import BatchLabelsDialog from './BatchLabelsDialog'
 import SheinReturns from './SheinReturns'
 import SmallPhoto from './SmallPhoto'
+import ScanButton from './ScanButton'
 import './ParcelLogistics.css'
 
 const statuses={requested:'Demandé',deposited:'Déposé',refunded:'Remboursé'}
 const day=value=>value?value.split('-').reverse().join('/'):''
 const clean=v=>String(v||'').toLowerCase().trim()
-function group(piece,today){
+function group(piece,today,linked){
   if(piece.return_stage==='refunded')return 'refunded'
   if(piece.return_stage)return 'returns'
-  if(piece.physical.status==='envoye')return 'sent'
+  if(piece.physical.status==='envoye'||piece.physical.status==='vendu'&&linked?.shipped)return 'sent'
   if(piece.physical.status==='vendu')return 'send'
   return returnInfo(piece,today).due?'returns':'stock'
 }
@@ -29,13 +30,14 @@ function Choices({choices=[],value,onChange,required=false}){
       {c.login} · commande {c.sale} · {c.size||'taille à vérifier'} · {c.color||'couleur à vérifier'}
     </option>)}</select></label>
 }
-function ReceiveLine({order,article,pieces,choices,associated=[],today,save,busy}){
+function ReceiveLine({order,article,pieces,choices,associated=[],suggested=[],today,save,busy}){
   const received=pieces.filter(p=>p.supplier_line===article.id)
   const free=Array.from({length:article.quantity},(_,n)=>n+1).filter(n=>!received.some(p=>p.unit_no===n))
-  const known=choices.filter(c=>associated.some(a=>a.sale===c.sale&&a.line===c.sale_line&&(a.account===c.account||a.login===c.login)))
+  const linked=choices.filter(c=>associated.some(a=>a.sale===c.sale&&a.line===c.sale_line&&(a.account===c.account||a.login===c.login)))
+  const known=linked.length?linked:choices.filter(c=>suggested.some(s=>s.sale===c.sale&&s.sale_line===c.sale_line))
   const [chosen,setChosen]=useState(null),[slot,setSlot]=useState(''),[location,setLocation]=useState('')
   const [date,setDate]=useState(deliveryDay(order.parcel)),[verified,setVerified]=useState(false),[existing,setExisting]=useState('')
-  const legacy=order.legacy.filter(s=>(!s.sku||clean(s.sku)===clean(article.sku))&&purchaseSize(s.size)===purchaseSize(article.size))
+  const legacy=order.legacy.filter(s=>(!s.sku||clean(s.sku)===clean(article.sku))&&sameSize(s.size,article.size))
   const unit=free.includes(Number(slot))?Number(slot):free[0]
   const choice=chosen===null?(known.length===1?known[0]:null):choices.find(c=>c.key===chosen),matched=legacy.find(l=>l.id===existing)
   // Pièce existante déjà « vendu » dans Stock physique : sans sa vente elle resterait bloquée dans « À réexpédier ».
@@ -144,10 +146,10 @@ export default function ParcelLogistics({canSync=false}){
   for(const p of pieces)if(p.sale){const key=saleKey(p.account,p.sale,p.sale_line);taken.set(key,(taken.get(key)||0)+1)}
   const choices=id=>(data?.choices[id]||[]).filter(c=>(taken.get(c.key)||0)<c.quantity)
   const groups={send:[],stock:[],returns:[],refunded:[],sent:[]}
-  if(data)for(const p of pieces)groups[group(p,data.today)].push(p)
+  if(data)for(const p of pieces)groups[group(p,data.today,data.linked[p.stock_id])].push(p)
   // Pièce ouverte depuis le panier SHEIN : afficher la liste qui la contient.
   useEffect(()=>{const p=focus&&!located.current&&data?.pieces.find(x=>x.stock_id===focus)
-    if(p){located.current=true;const g=group(p,data.today);setTab(g==='refunded'?'returns':g)}},[data,focus])
+    if(p){located.current=true;const g=group(p,data.today,data.linked[p.stock_id]);setTab(g==='refunded'?'returns':g)}},[data,focus])
   const count=id=>id==='returns'?' · '+groups.returns.length+' à traiter'+(groups.refunded.length?' · '+groups.refunded.length+' remboursé'+(groups.refunded.length>1?'s':''):''):' · '+groups[id].length
   groups.returns.sort((a,b)=>Number(!!a.return_stage)-Number(!!b.return_stage)||returnInfo(a,data.today).deadline.localeCompare(returnInfo(b,data.today).deadline))
   return <main className="logistics"><h1>Colis et retours</h1>
@@ -155,6 +157,7 @@ export default function ParcelLogistics({canSync=false}){
     {error&&<p role="alert">{error} <button onClick={load}>Actualiser</button></p>}
     {notice&&<p role="status">{notice}</p>}
     {tab==='receive'&&<><form className="log-search" onSubmit={e=>{e.preventDefault();const next=tracking.trim().toUpperCase();setNotice('');if(next===search)load();else{setData(null);setSearch(next)}}}>
+      <ScanButton onCode={code=>{setTracking(code);setNotice('');setData(null);setSearch(code)}}/>
       <label>Numéro de suivi SHEIN<input type="search" value={tracking} onChange={e=>setTracking(e.target.value)} placeholder="Saisir ou scanner le suivi du carton" required maxLength={40}/></label>
       <button className="log-primary" disabled={busy}>Rechercher le colis</button></form>
       <details className="log-connect"><summary>Connexion SHEIN</summary><p>Le robot Windows lit tes commandes et les délais de retour toutes les heures environ. L’extension reste disponible pour une lecture immédiate.</p>
@@ -165,7 +168,7 @@ export default function ParcelLogistics({canSync=false}){
         return <section key={order.ref}><h2>Commande {order.ref}</h2>
           {order.parcel_count>1&&<p>Commande en plusieurs colis. Confirme uniquement les exemplaires présents dans ce carton.</p>}
           {!articles.length&&<p>Aucune ligne d’article identifiée sur cette commande.</p>}
-          {articles.map(a=><ReceiveLine key={order.parcel.tracking_number+a.id} order={order} article={a} pieces={pieces} associated={data.associated?.[a.id]||[]} choices={choices(a.id)} today={data.today} save={save} busy={busy}/>)}</section>
+          {articles.map(a=><ReceiveLine key={order.parcel.tracking_number+a.id} order={order} article={a} pieces={pieces} associated={data.associated?.[a.id]||[]} suggested={data.suggested?.[a.id]||[]} choices={choices(a.id)} today={data.today} save={save} busy={busy}/>)}</section>
       })}</>}
     {!data&&!error&&<p role="status">Chargement…</p>}
     {tab==='returns'&&<SheinReturns/>}

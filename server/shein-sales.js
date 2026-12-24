@@ -59,6 +59,18 @@ export function matchedTransit(m){
   }
   return units
 }
+// Robe payée avant la vente (vente précédente annulée, achat d'avance) et jamais enregistrée à la réception : elle est sans doute
+// déjà chez l'utilisateur. Le panier attend son avis au lieu de la racheter. Au-delà de deux mois, plus rien ne le laisse penser.
+export function ownedUnits(m,today){
+  const units=[]
+  for(const [id,list] of m.matches){
+    const item=m.items.get(id)
+    if(!item?.order_date||Date.parse(today)-Date.parse(item.order_date)>60*86400000)continue
+    const free=Math.max(0,Number(item.quantity||1)-(m.held[id]||0)-(m.received[id]||0))
+    units.push(...list.filter(s=>s.origin==='sku'&&s.before).slice(0,free).map(({sale,sale_line})=>({sale,sale_line,ref:item.order_ref})))
+  }
+  return units
+}
 // Où en est la robe de chaque vente : « livrée » par SHEIN, « en route » ou « commandée ». Sans achat retrouvé, la vente n'y figure pas.
 export function saleArrivals(m){
   const rows=[]

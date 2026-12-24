@@ -1,7 +1,7 @@
 import CopySkuButton from './CopySkuButton'
 import {ShopCover} from './ShopControls'
 import {closedLine} from '../lib/scalencyOrderStatus'
-import {arrivalInfo,deadlineInfo,packStage,placeOf} from '../lib/packing'
+import {arrivalInfo,deadlineInfo,dressMissing,packStage,placeOf} from '../lib/packing'
 import {calendar,price} from '../lib/shopView'
 import {saleDateLabel} from '../lib/salesOrder'
 
@@ -27,7 +27,7 @@ export default function PackingRow({row:r,lines,arrivals,checked,busy,main,racks
           <small>{line.sku?'SKU '+line.sku:'SKU à identifier'} <CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>})}{unread&&<p className="pack-bad">{unread}</p>}</div>
     <div className="pack-sale"><b>{r.account}</b><small>{saleDate(r)}</small><small>{[r.carrier,price(r.amount,r.currency)].filter(Boolean).join(' · ')}</small></div>
     <div className="pack-state"><span className={'pack-due '+deadline.tone}>{deadline.label}</span>
-      {arrival&&stage!=='packed'&&<span className={'pack-badge '+arrival.state}>{arrival.label}</span>}
+      {arrival&&(stage!=='packed'||dressMissing(r,arrivals))&&<span className={'pack-badge '+arrival.state}>{arrival.label}</span>}
       <small>{stage==='waiting'?(r.label||'Vente en cours')+' · bordereau pas encore disponible':r.printed?'Bordereau déjà imprimé':''}</small></div>
     <div className="pack-actions">
       {stage!=='waiting'&&r.hasLabel&&<button className={main?'shop-primary':'shop-button'} disabled={busy} onClick={onPrint}>{stage==='packed'||r.printed?'Réimprimer':'Imprimer'}</button>}

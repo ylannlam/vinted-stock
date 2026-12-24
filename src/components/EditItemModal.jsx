@@ -8,10 +8,9 @@ const initQty = () => Object.fromEntries(SIZES.map(s => [s, 0]))
 export default function EditItemModal({ item, items = [], takenEmplacements, onClose, onUpdated }) {
   const [size, setSize] = useState(item.size)
   const isPending = item.status === 'vendu'
-  const [status, setStatus] = useState(
-    item.status === 'a_recevoir' ? 'a_recevoir' :
-    item.status === 'vendu'      ? 'vendu'      : 'en_stock'
-  )
+  // Une pièce envoyée reste envoyée : modifier sa photo ou son lien ne la remet pas en stock.
+  const sent = item.status === 'envoye'
+  const [status, setStatus] = useState(['a_recevoir', 'vendu', 'envoye'].includes(item.status) ? item.status : 'en_stock')
   const [sheinUrl, setSheinUrl] = useState(item.shein_url ?? '')
   const [emplacement, setEmplacement] = useState(item.emplacement ?? '')
   const [photo, setPhoto] = useState(null)
@@ -79,9 +78,11 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
         .from('items')
         .update({ size, status, photo_url: photoUrl, shein_url: sheinUrl.trim() || null, emplacement: emplacement.trim() || null })
         .eq('id', item.id)
+        .eq('status', item.status)
         .select()
-        .single()
+        .maybeSingle()
       if (updateErr) throw updateErr
+      if (!updatedItem) throw new Error('Cet article a changé entre-temps (vendu, envoyé ou reçu ailleurs). Ferme cette fenêtre et actualise la page.')
 
       // Insertion des exemplaires supplémentaires
       let newItems = []
@@ -195,7 +196,7 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
           {/* Statut */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Statut</label>
-            <div className="flex rounded-xl border-2 border-gray-200 overflow-hidden">
+            {sent ? <p className="text-sm text-gray-600">Envoyé. Pour le remettre en vente, utilise le bouton de sa carte.</p> : <div className="flex rounded-xl border-2 border-gray-200 overflow-hidden">
               {isPending ? (
                 <button
                   type="button"
@@ -232,7 +233,7 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
               >
                 À recevoir
               </button>
-            </div>
+            </div>}
           </div>
 
           {/* Emplacement */}

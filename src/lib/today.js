@@ -6,12 +6,12 @@ const euro=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:0})+' €'
 const shortDay=day=>day?day.slice(8,10)+'/'+day.slice(5,7):''
 // Ce qu'un compte neuf attend maintenant : une annonce à programmer, ou le passage en normal.
 export const starterWork=accounts=>({ready:(accounts||[]).filter(a=>a.ready),todo:(accounts||[]).filter(a=>!a.ready&&a.sent<a.target)})
-// Un ban se signale trois jours, puis il est connu : une alerte qui reste pour toujours n'est plus lue.
+// Un ban se signale deux jours, puis il est connu : une alerte qui reste pour toujours n'est plus lue.
 // « Compte neuf » n'est pas un blocage ; « non relié » et « shadowban » sont des choix faits dans l'onglet Comptes.
-const banDays=3
+const banDays=2
 export function accountAlerts(health,now=Date.now()){
   const rows=(health?.report?.accounts||[]).filter(a=>a.linked!==false&&a.block)
-  const banned=rows.filter(a=>a.block.kind==='banned'&&now-Date.parse(a.block.observedAt)<banDays*86400000)
+  const banned=rows.filter(a=>a.block.kind==='banned'&&now-Date.parse(a.block.observedAt)<banDays*86400000).sort((a,b)=>Date.parse(b.block.observedAt)-Date.parse(a.block.observedAt))
   const check=rows.filter(a=>a.block.kind!=='banned'&&(a.block.kind==='review'||a.block.observed))
   return {banned,check,paused:rows.filter(a=>['restricted','temporary','blocked','publication'].includes(a.block.kind)&&!check.includes(a))}
 }
@@ -38,6 +38,8 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
   if(cart){
     add(now,'pay',cart.pay,x(cart.pay,'robe à payer sur SHEIN','robes à payer sur SHEIN'),'Déjà dans ton panier : il ne reste que le paiement','Voir le panier','ventes/panier','warn')
     add(now,'sku',cart.sku,x(cart.sku,'robe que le robot ne peut pas acheter','robes que le robot ne peut pas acheter'),'Il manque le SKU ou la taille','Compléter','ventes/panier','warn')
+    add(now,'lost',cart.lost,x(cart.lost,'robe sortie du panier sans commande','robes sorties du panier sans commande'),'Si tu l’as payée, sa commande sera lue ; sinon remets-la au panier','Vérifier','ventes/panier','warn')
+    add(now,'decide',cart.decide,x(cart.decide,'robe à confirmer avant achat','robes à confirmer avant achat'),'Peut-être déjà chez toi ou déjà commandée : le robot attend ta réponse','Répondre','ventes/panier','warn')
     add(now,'cart-failed',cart.failed,x(cart.failed,'robe refusée par SHEIN','robes refusées par SHEIN'),'Taille épuisée ou fiche introuvable','Voir','ventes/panier','warn')
   }
   add(now,'messages',conversations?.total,x(conversations?.total,'message non lu','messages non lus'),few((conversations?.rows||[]).map(r=>r.payload?.login))||'Des acheteurs attendent une réponse','Répondre','messages?filter=unread','warn')
@@ -61,10 +63,11 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
     add(later,'returns',returns.open-returns.soon,x(returns.open-returns.soon,'robe livrée sans vente','robes livrées sans vente'),'À garder ou à renvoyer'+(returns.value?' · '+euro(returns.value)+' au total':'')+(returns.first?' · première date le '+shortDay(returns.first):''),'Décider','colis-retours?view=returns')
   }
   if(sales){
+    add(now,'empty',sales.empty,x(sales.empty,'colis marqué emballé sans sa robe','colis marqués emballés sans leur robe'),'Aucune robe arrivée pour cette vente : vérifie, ou remets-la à emballer','Vérifier','ventes?etape=deposer','warn')
     add(later,'drop',sales.drop,x(sales.drop,'colis fermé à déposer','colis fermés à déposer'),'Emballé, pas encore scanné par le transporteur','Voir','ventes?etape=deposer')
     add(later,'coming',sales.coming,x(sales.coming,'vente attend sa robe','ventes attendent leur robe'),'Commandée chez SHEIN ou en route : rien à faire','Voir','ventes')
-    add(later,'buy',Math.max(0,sales.buy-(cart?cart.pay+cart.sku+cart.failed:0)),x(sales.buy,'vente sans achat retrouvé','ventes sans achat retrouvé'),'Le robot les ajoutera au panier, ou la commande n’est pas encore lue','Voir','ventes/panier')
-    add(later,'label',sales.label,x(sales.label,'colis sans bordereau','colis sans bordereau'),'La robe est là, Vinted n’a pas encore donné le bordereau','Voir','ventes?etape=bordereau')
+    add(later,'buy',Math.max(0,sales.buy-(cart?cart.pay+cart.sku+cart.failed+(cart.lost||0)+(cart.decide||0):0)),x(sales.buy,'vente sans achat retrouvé','ventes sans achat retrouvé'),'Le robot les ajoutera au panier, ou la commande n’est pas encore lue','Voir','ventes/panier')
+    add(later,'label',sales.label,x(sales.label,'colis sans bordereau','colis sans bordereau'),'L’article est là, Vinted n’a pas encore donné le bordereau','Voir','ventes?etape=bordereau')
   }
   return {now,later}
 }

@@ -1,8 +1,8 @@
 import {AppError} from './dotb.js'
 import {notifyCollector} from './collector-wake.js'
-import {purchaseDay,purchaseSize} from '../src/lib/dailyPurchases.js'
+import {purchaseDay,sameSize} from '../src/lib/dailyPurchases.js'
 import {scalencyPurchaseCart,cartStock} from '../src/lib/scalencyPurchaseCart.js'
-import {uncoveredSales,returnInfo} from '../src/lib/parcelLogistics.js'
+import {uncoveredSales,returnInfo,stockMatch} from '../src/lib/parcelLogistics.js'
 import {cartLineKey} from '../src/lib/sheinCart.js'
 
 // Panier SHEIN tenu par le robot. Une seule ligne dans scalency_settings : aucune migration.
@@ -12,7 +12,23 @@ export const cartKey='shein-cart'
 const holdMs=10*60000,hour=3600000,perTurn=5
 const check=r=>{if(r.error)throw r.error;return r.data}
 const stamp=now=>new Date(now).toISOString()
-const unit=(sku,size)=>String(sku).toLowerCase()+'|'+purchaseSize(size)
+const sameSku=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase()
+// Contenu du panier SHEIN, dont on retire ce qui est attribué à chaque vente. Une taille se compare comme sur la fiche :
+// « 38 » et « 38(M) » sont le même article.
+function cartContent(cart){
+  const rows=cart.map(i=>({...i,left:i.quantity}))
+  const of=w=>w.sku&&w.size?rows.filter(r=>sameSku(r.sku,w.sku)&&(sameSize(r.size,w.size)||w.cart_size&&r.size===w.cart_size)):[]
+  return {
+    has:w=>of(w).reduce((n,r)=>n+r.left,0),
+    take(w,all=true){
+      const found=of(w),have=found.reduce((n,r)=>n+Math.max(0,r.left),0)
+      if(all&&have<w.quantity)return 0
+      let wanted=Math.min(have,w.quantity);const used=wanted
+      for(const r of found){const n=Math.min(Math.max(0,r.left),wanted);r.left-=n;wanted-=n}
+      return used
+    }
+  }
+}
 const empty=()=>({rev:0,paused:false,lines:{},extra:[]})
 
 async function read(db){
@@ -36,40 +52,38 @@ async function update(db,change){
   }
   throw new AppError('Le panier vient de changer. Réessaie.',409)
 }
-export const publicCart=v=>{const {holder,rev,...rest}=v||empty();return rest}
+export const publicCart=v=>{const {holder,rev,before,...rest}=v||empty();return rest}
 export const readCartRobot=async db=>publicCart(await read(db))
 
 // Même calcul que l'écran « Panier du jour » : ventes à envoyer, moins les pièces en stock et les achats déjà payés.
-export function cartWants({sales,pieces,transit,returned=[]},now=Date.now()){
-  const back=new Set(returned.map(r=>r.sale+'|'+r.sale_line))
+export function cartWants({sales,pieces,transit,returned=[],unclear=[],owned=[]},now=Date.now()){
+  const keys=list=>new Set(list.map(r=>r.sale+'|'+r.sale_line)),back=keys(returned),maybe=keys(unclear),mine=keys(owned)
   const today=purchaseDay(now)
-  const free=pieces.filter(p=>!p.sale&&p.physical?.status==='en_stock'&&!p.return_stage&&!returnInfo(p,today).due)
-  const {groups}=scalencyPurchaseCart(uncoveredSales(sales,pieces,transit),today),plan=cartStock(groups,free),wants=[]
+  const stocked=pieces.filter(p=>!p.sale&&p.physical?.status==='en_stock'&&!p.return_stage),free=stocked.filter(p=>!returnInfo(p,today).due),due=stocked.filter(p=>!free.includes(p))
+  // Un colis déjà marqué emballé n'est pas racheté tout seul, mais il reste visible : son bordereau a pu être imprimé avant l'arrivée de la robe.
+  const open=uncoveredSales(sales,pieces,transit),groups=[...scalencyPurchaseCart(open,today).groups,...scalencyPurchaseCart(open,today,{packed:true}).groups.map(g=>({...g,key:'packed '+g.key,packed:true}))]
+  const plan=cartStock(groups,free),wants=[]
   for(const g of groups){
     const stock=plan.get(g.key);let covered=g.quantity-stock.buy
     for(const e of [...g.entries].sort((a,b)=>a.day.localeCompare(b.day)||String(a.sale.id).localeCompare(String(b.sale.id)))){
-      const used=Math.min(covered,e.quantity);covered-=used
+      const used=Math.min(covered,e.quantity),line=String(e.sale.id)+'|'+String(e.line);covered-=used
       if(used===e.quantity)continue
       wants.push({id:cartLineKey(e.sale,e.line),sku:g.sku,size:g.size,quantity:e.quantity-used,title:g.title,url:g.product||null,day:e.day,
-        hold:!g.sku?'sku_missing':!g.size?'size_missing':stock.unsure?'stock_check':e.sale.localPacked?'packed':back.has(String(e.sale.id)+'|'+String(e.line))?'returned':null})
+        hold:!g.sku?'sku_missing':!g.size?'size_missing':g.packed?'packed':stock.unsure?'stock_check':back.has(line)?'returned':maybe.has(line)?'unclear':mine.has(line)?'owned':due.some(p=>stockMatch(p.article||{},g))?'stock_due':null})
     }
   }
   return wants
 }
 const settled=new Set(['in_cart','gone','skipped'])
-// Robe renvoyée à SHEIN : le robot ne la rachète que si l'utilisateur l'a demandé.
-const held=(w,memo)=>!!w.hold&&!(w.hold==='returned'&&memo?.force)
+// Robe renvoyée, déjà emballée ou peut-être déjà achetée : le robot ne la rachète que si l'utilisateur l'a demandé.
+// Sans SKU ni taille, il ne peut rien acheter, même sur demande.
+const held=(w,memo)=>!!w.hold&&(['sku_missing','size_missing'].includes(w.hold)||!memo?.force)
 const due=(memo,now)=>memo?.status!=='failed'||(memo.next_at&&Date.parse(memo.next_at)<=now)
 // Compare les ventes, la mémoire du robot et le contenu réel du panier. Rien n'est écrit ni cliqué ici.
 export function planCart({wants,lines={},cart,now=Date.now()}){
-  const left=new Map(),next={},add=[];let gone=0
-  for(const i of cart)left.set(unit(i.sku,i.size),(left.get(unit(i.sku,i.size))||0)+i.quantity)
-  const take=(w,all=true)=>{
-    const k=unit(w.sku,w.size),have=w.sku&&w.size?left.get(k)||0:0
-    if(all&&have<w.quantity)return 0
-    const used=Math.min(have,w.quantity);left.set(k,have-used);return used
-  }
-  const note=(w,status,more={})=>{next[w.id]={status,sku:w.sku,size:w.size,quantity:w.quantity,title:String(w.title||'').slice(0,120),at:lines[w.id]?.status===status?lines[w.id].at:stamp(now),...more}}
+  const content=cartContent(cart),next={},add=[];let gone=0
+  const take=(w,all=true)=>content.take({...w,cart_size:lines[w.id]?.cart_size||w.cart_size},all)
+  const note=(w,status,more={})=>{next[w.id]={status,sku:w.sku,size:w.size,quantity:w.quantity,title:String(w.title||'').slice(0,120),...(lines[w.id]?.cart_size&&{cart_size:lines[w.id].cart_size}),at:lines[w.id]?.status===status?lines[w.id].at:stamp(now),...more}}
   const known=wants.filter(w=>lines[w.id]?.status==='in_cart'),others=wants.filter(w=>lines[w.id]?.status!=='in_cart')
   // Les plus récentes gardent leur place : ce qui manque au panier est rattaché aux ventes les plus anciennes, achetées d'abord.
   for(const w of [...known].sort((a,b)=>b.day.localeCompare(a.day)))if(take(w))note(w,'in_cart');else{note(w,'gone');gone++}
@@ -105,6 +119,8 @@ const cleanCart=list=>{
   })
 }
 const codes=new Set(['size_unavailable','size_not_found','size_not_selected','sku_not_found','sku_mismatch','button_missing','page_unavailable','not_confirmed'])
+// Le robot n'a cliqué sur rien : aucune ligne du panier ne peut venir de cette vente.
+const refused=new Set(['size_unavailable','size_not_found','size_not_selected','sku_not_found','sku_mismatch','button_missing'])
 const problems=new Set(['login_required','human_check','cart_unreadable','orders_unread'])
 // Taille épuisée ou SKU introuvable : inutile d'insister. Le reste est repris dans l'heure, quatre fois au plus.
 function failure(memo,code,now){
@@ -132,7 +148,8 @@ export async function robotCart(db,device,body,context,now=Date.now()){
     await update(db,v=>{
       if(v.paused||!mine(v)){plan={add:[],gone:0,more:false};return null}
       plan=planCart({wants,lines:v.lines,cart,now})
-      return {lines:plan.lines,extra:plan.extra,checked_at:stamp(now),problem:null,holder:hold()}
+      // Quantités d'avant l'ajout : elles prouvent qu'une robe est entrée même si SHEIN écrit sa taille autrement.
+      return {lines:plan.lines,extra:plan.extra,checked_at:stamp(now),problem:null,holder:hold(),before:cart.filter(i=>plan.add.some(a=>sameSku(a.sku,i.sku)))}
     })
     return {add:plan.add,gone:plan.gone,more:plan.more}
   }
@@ -145,18 +162,23 @@ export async function robotCart(db,device,body,context,now=Date.now()){
   await update(db,v=>{
     if(!mine(v))return null
     added=0
-    const lines={...v.lines},left=new Map()
-    for(const i of cart)left.set(unit(i.sku,i.size),(left.get(unit(i.sku,i.size))||0)+i.quantity)
-    for(const m of Object.values(lines))if(['in_cart','extra'].includes(m.status))left.set(unit(m.sku,m.size),(left.get(unit(m.sku,m.size))||0)-m.quantity)
-    for(const r of results){
-      const memo=lines[r?.id]
-      if(!memo||memo.status!=='waiting')continue
-      const k=unit(memo.sku,memo.size)
-      // Seul le panier relu fait foi, jamais le clic.
-      if((left.get(k)||0)>=memo.quantity){left.set(k,left.get(k)-memo.quantity);lines[r.id]={...memo,status:'in_cart',at:stamp(now),by:'robot',attempts:0};added++}
+    const lines={...v.lines},content=cartContent(cart)
+    for(const m of Object.values(lines))if(['in_cart','extra'].includes(m.status))content.take(m,false)
+    const confirm=(id,memo)=>{lines[id]={...memo,status:'in_cart',at:stamp(now),by:'robot',attempts:0};added++}
+    const open=results.filter(r=>lines[r?.id]?.status==='waiting')
+    // Seul le panier relu fait foi, jamais le clic.
+    for(const r of open)if(content.take(lines[r.id]))confirm(r.id,lines[r.id])
+    // Clic fait, taille introuvable : une ligne de ce SKU qui a grossi pendant l'ajout est cette robe, écrite autrement par SHEIN.
+    // La déclarer ratée la ferait ajouter une deuxième fois.
+    const was=i=>(v.before||[]).filter(b=>sameSku(b.sku,i.sku)&&b.size===i.size).reduce((n,b)=>n+b.quantity,0)
+    for(const r of open){
+      const memo=lines[r.id]
+      if(memo.status!=='waiting')continue
+      const grown=!refused.has(r.code)&&cart.find(i=>sameSku(i.sku,memo.sku)&&i.quantity>was(i)&&content.has({sku:i.sku,size:i.size})>0)
+      if(grown&&content.take({...memo,cart_size:grown.size},false))confirm(r.id,{...memo,cart_size:grown.size})
       else lines[r.id]=failure(memo,codes.has(r.code)?r.code:'not_confirmed',now)
     }
-    return {lines,checked_at:stamp(now),problem:null,holder:null}
+    return {lines,checked_at:stamp(now),problem:null,holder:null,before:null}
   })
   return {saved:true,added}
 }
@@ -169,11 +191,11 @@ export async function changeCart(db,op,body,now=Date.now()){
       wake=body.on
       return {paused:!body.on}
     }
-    if(typeof body.id!=='string'||body.id.length>300||!['skip','retry'].includes(body.do))throw new AppError('Article du panier invalide.')
+    if(typeof body.id!=='string'||body.id.length>300||!['skip','retry','force'].includes(body.do))throw new AppError('Article du panier invalide.')
     const lines={...v.lines},memo=lines[body.id]
     if(body.do==='skip')lines[body.id]={...memo,status:'skipped',at:stamp(now)}
     else{
-      if(memo?.force||memo?.code==='returned')lines[body.id]={...memo,status:'waiting',code:null,next_at:null,attempts:0,force:true,at:stamp(now)}
+      if(memo?.force||memo?.status==='hold'||body.do==='force')lines[body.id]={...memo,status:'waiting',code:null,next_at:null,attempts:0,force:true,at:stamp(now)}
       else delete lines[body.id]
       wake=true
     }

@@ -6,13 +6,15 @@ import {arrivalMap} from '../src/lib/packing.js'
 import {accountAlerts,robotLines,todayLines} from '../src/lib/today.js'
 
 const now=Date.parse('2026-12-24T17:00:00Z')
-const sale=(id,more={})=>({id,account:'lola',state:'to_order',status:'ready',normalized_status:'ready',deadline:'2026-12-28T20:00:00Z',lines:[{id:1,title:'Robe '+id,sku:'SK'+id,state:'to_order'}],hasLabel:true,...more})
+const sale=(id,more={})=>({id,account:'lola',state:'to_order',status:'ready',normalized_status:'ready',deadline:'2026-12-28T20:00:00Z',lines:[{id:1,title:'Robe '+id,sku:'SK'+id,size:'M',state:'to_order'}],hasLabel:true,...more})
 const at=(id,state)=>({sale:id,sale_line:1,state})
 
 test('une vente n’est « à emballer » que si sa robe est là',()=>{
   const rows=[sale('a'),sale('b'),sale('c',{hasLabel:false}),sale('d'),sale('e',{localPacked:true}),sale('f',{deadline:'2026-12-23T20:00:00Z'}),sale('g',{deadline:'2026-12-25T10:00:00Z'})]
   const r=daySales(rows,arrivalMap([at('a','arrived'),at('b','transit'),at('c','arrived'),at('f','arrived'),at('g','ordered')]),now)
-  assert.deepEqual([r.pack,r.label,r.coming,r.buy,r.drop,r.late,r.lateReady,r.risk],[1,1,2,1,1,1,1,1])
+  assert.deepEqual([r.pack,r.label,r.coming,r.buy,r.drop,r.late,r.lateReady,r.risk],[1,1,2,1,0,1,1,1])
+  assert.equal(r.empty,1,'colis marqué emballé, aucune robe arrivée')
+  assert.equal(daySales([sale('e',{localPacked:true})],arrivalMap([at('e','arrived')]),now).drop,1)
   // Prochains envois : les robes déjà là d'abord, jamais un colis fermé.
   assert.deepEqual(r.next.map(x=>x.id),['f','a','g','b','c','d'])
 })
@@ -34,8 +36,8 @@ test('une publication ratée ne reste pas affichée pour toujours',()=>{
 })
 const account=(id,block)=>({id,login:id,linked:true,block})
 const health=accounts=>({report:{accounts}})
-test('un ban se signale trois jours, un compte à vérifier tant qu’il l’est, un compte neuf jamais',()=>{
-  const r=accountAlerts(health([account('neuf',{kind:'starter'}),account('hier',{kind:'banned',observedAt:'2026-12-23T10:00:00Z'}),account('vieux',{kind:'banned',observedAt:'2026-12-01T10:00:00Z'}),account('main',{kind:'banned'}),
+test('un ban se signale deux jours, un compte à vérifier tant qu’il l’est, un compte neuf jamais',()=>{
+  const r=accountAlerts(health([account('neuf',{kind:'starter'}),account('hier',{kind:'banned',observedAt:'2026-12-23T10:00:00Z'}),account('vieux',{kind:'banned',observedAt:'2026-12-22T10:00:00Z'}),account('main',{kind:'banned'}),
     account('fin',{kind:'review'}),account('pause',{kind:'publication',until:'2026-12-27T23:59:00Z'}),account('ombre',{kind:'shadowban'}),account('ok',null)]),now)
   assert.deepEqual([r.banned,r.check,r.paused].map(l=>l.map(a=>a.id)),[['hier'],['fin'],['pause']])
 })
@@ -73,4 +75,9 @@ test('une partie illisible est nommée sans effacer le reste',async()=>{
     assert.equal(day.sales,null);assert.equal(day.cart,null)
     assert.ok(day.missing.includes('achats')&&day.missing.includes('panier'))
   }finally{console.warn=quiet}
+})
+test('panier : une robe sortie sans commande et une robe à confirmer sont comptées à part',()=>{
+  const at=h=>new Date(now-h*3600000).toISOString()
+  const cart=dayCart({lines:{1:{status:'gone',quantity:1,at:at(3)},2:{status:'gone',quantity:1,at:at(1)},3:{status:'hold',code:'owned',quantity:1},4:{status:'hold',code:'unclear',quantity:1},5:{status:'hold',code:'packed',quantity:1},6:{status:'hold',code:'size_missing',quantity:1}}},now)
+  assert.deepEqual([cart.lost,cart.decide,cart.sku],[1,2,1],'payée il y a une heure : la commande sera lue, rien à signaler')
 })

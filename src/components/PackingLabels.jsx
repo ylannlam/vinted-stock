@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import ResourceDialog from './ResourceDialog'
 import {ShopCover} from './ShopControls'
 import {mergeLabels} from '../lib/batchLabels'
-import {labelNote,parcelLines,pool} from '../lib/packing'
+import {arrivalInfo,dressMissing,labelNote,parcelLines,patient,pool} from '../lib/packing'
 import {query} from '../lib/scalency'
 import {usePersistedState} from '../lib/usePersistedState'
 import './ShopBoard.css'
@@ -18,12 +18,13 @@ export default function PackingLabels({rows,arrivals,mark,onClose}){
   const [items,setItems]=useState(()=>Object.fromEntries(rows.map(r=>[r.id,{state:'waiting'}])))
   const [withNote,setWithNote]=usePersistedState('vs-label-note',true)
   const [file,setFile]=useState(null),[error,setError]=useState(''),[ready,setReady]=useState(false)
+  const [pause,setPause]=useState(0),[anyway,setAnyway]=useState(false)
   const [work,setWork]=useState(''),[packed,setPacked]=useState([]),[local,setLocal]=useState(0)
   const frame=useRef(null),live=useRef(true)
   const put=(id,value)=>{if(live.current)setItems(before=>({...before,[id]:value}))}
   const load=list=>pool(list,async row=>{
     put(row.id,{state:'running'})
-    try{const blob=await query('label',{id:row.id});put(row.id,{state:'done',pdf:await blob.arrayBuffer()})}
+    try{const blob=await patient(()=>query('label',{id:row.id}),{onWait:s=>{if(live.current)setPause(s)}});if(live.current)setPause(0);put(row.id,{state:'done',pdf:await blob.arrayBuffer()})}
     catch(e){put(row.id,{state:'error',message:e.message})}
   })
   useEffect(()=>{live.current=true;load(rows);return ()=>{live.current=false}},[])
@@ -40,7 +41,8 @@ export default function PackingLabels({rows,arrivals,mark,onClose}){
     }).catch(()=>{if(!stopped)setError('Les bordereaux n’ont pas pu être réunis en un seul PDF. Ferme cette fenêtre puis réessaie.')})
     return ()=>{stopped=true;setFile(null);if(url)URL.revokeObjectURL(url)}
   },[finished,ids,withNote])
-  const todo=done.filter(r=>!packed.includes(r.id)&&!r.isPacked)
+  // Imprimer marque la vente emballée, sauf si sa robe n'est pas encore là : elle sortirait de la liste à acheter et n'arriverait jamais.
+  const fresh=done.filter(r=>!packed.includes(r.id)&&!r.isPacked),absent=fresh.filter(r=>dressMissing(r,arrivals)),todo=anyway?fresh:fresh.filter(r=>!absent.includes(r))
   function print(){
     if(!printsInPage()||!ready){window.open(file.url,'_blank','noopener,noreferrer');return}
     try{frame.current.contentWindow.focus();frame.current.contentWindow.print()}catch{window.open(file.url,'_blank','noopener,noreferrer')}
@@ -57,18 +59,21 @@ export default function PackingLabels({rows,arrivals,mark,onClose}){
   return <ResourceDialog title={plural(rows.length,'bordereau','bordereaux')+' à imprimer'} onClose={onClose}>
     <div className="pack-print">
       <div className="pack-print-list">
-        <p role="status">{finished?plural(done.length,'bordereau prêt','bordereaux prêts')+(failed.length?' · '+failed.length+' en erreur':''):'Récupération des bordereaux… '+(done.length+failed.length)+' / '+rows.length}</p>
+        <p role="status">{finished?plural(done.length,'bordereau prêt','bordereaux prêts')+(failed.length?' · '+failed.length+' en erreur':''):'Récupération des bordereaux… '+(done.length+failed.length)+' / '+rows.length+(pause?' · pause de '+pause+' s demandée par Scalency':'')}</p>
         <ol>{rows.map((r,i)=>{const s=items[r.id],lines=parcelLines(r),first=lines[0]||{}
           return <li key={r.id} className={s.state}><b aria-hidden="true">{s.state==='error'?'!':i+1}</b><span className="shop-mini"><ShopCover src={first.photo} title={first.title} small/></span>
             <span><strong>{first.title||r.title}{lines.length>1?' + '+(lines.length-1):''}</strong><small>{[r.account,first.size&&'Taille '+first.size,packed.includes(r.id)&&'emballée'].filter(Boolean).join(' · ')}</small>
+              {!r.isPacked&&dressMissing(r,arrivals)&&<small className="pack-bad">{arrivalInfo(r,arrivals).label}</small>}
               {s.state==='error'&&<small className="pack-bad">{s.message}</small>}</span></li>})}</ol>
         {finished&&failed.length>0&&<button className="shop-button" onClick={()=>load(failed)}>Réessayer {failed.length>1?'les '+failed.length+' bordereaux':'ce bordereau'} en erreur</button>}
       </div>
       <div className="pack-print-act">
         {error&&<p role="alert" className="shop-alert">{error}</p>}
         {file?<>
-          {todo.length>0?<button className="shop-primary" disabled={!!work} onClick={()=>{print();change(todo,true)}}>{verb} et marquer {todo.length>1?'emballées':'emballée'} ({todo.length})</button>
-            :<button className="shop-primary" onClick={print}>{verb} à nouveau ({done.length})</button>}
+          {todo.length>0?<button className="shop-primary" disabled={!!work} onClick={()=>{print();change(todo,true)}}>{todo.length<done.length?verb+' les '+done.length+' et en marquer '+todo.length+' '+(todo.length>1?'emballées':'emballée'):verb+' et marquer '+(todo.length>1?'emballées':'emballée')+' ('+todo.length+')'}</button>
+            :<button className="shop-primary" onClick={print}>{verb}{absent.length?'':' à nouveau'} ({done.length})</button>}
+          {absent.length>0&&<div className="pack-absent"><p>{absent.length>1?absent.length+' robes ne sont pas encore là : leurs ventes restent':'La robe n’est pas encore là : la vente reste'} dans « À emballer » après l’impression.</p>
+            <label><input type="checkbox" checked={anyway} onChange={e=>setAnyway(e.target.checked)}/>{absent.length>1?'Les marquer emballées quand même':'La marquer emballée quand même'}</label></div>}
           <div className="pack-print-more">{todo.length>0&&<button className="shop-button" onClick={print}>{verb} seulement</button>}
             <a className="shop-button" href={file.url} download={file.name}>Télécharger le PDF</a></div>
           <label className="pack-note"><input type="checkbox" checked={withNote} onChange={e=>setWithNote(e.target.checked)}/>Écrire la taille, l’article et le SKU en bas du bordereau</label>

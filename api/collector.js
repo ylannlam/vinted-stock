@@ -5,7 +5,7 @@ import {wakeSettings,notifyCollector} from '../server/collector-wake.js'
 import {retryManualColorFailures,unreadableColorMessage} from '../server/manual-catalog.js'
 import { authorize } from '../server/auth.js'
 import { AppError, isId } from '../server/dotb.js'
-import { authorizeCollector, newCollectorToken, validateCollection, preserveSizeReadings, preserveGallery, resumeOpenCollection, retryCollections } from '../server/collector.js'
+import { authorizeCollector, newCollectorToken, seenPatch, validateCollection, preserveSizeReadings, preserveGallery, resumeOpenCollection, retryCollections } from '../server/collector.js'
 import {reconcileCatalogMeasures} from '../src/lib/library.js'
 import {recordCollection,requestPriceCheck} from '../server/shein-quotes.js'
 import {queueDuePriceChecks,recordNextPriceCheck} from '../server/shein-price-cadence.js'
@@ -26,6 +26,14 @@ async function maintainPriceQueue(db){
     }).finally(()=>{nextPriceSweep=Date.now()+300000;priceSweep=null})
   }
   await priceSweep
+}
+export async function freshSales(db,{load=()=>import('../server/shop-refresh.js'),limit=12000}={}){
+  let timer
+  const read=load().then(({refreshShopPage})=>Promise.allSettled(['ventes','annulations'].map(source=>refreshShopPage(db,source)))).then(results=>{
+    for(const r of results)if(r.status==='rejected')console.warn('cart_sales_refresh_failed',{code:r.reason?.code||r.reason?.status||'unknown'})
+  }).catch(error=>console.warn('cart_sales_refresh_failed',{code:error?.code||'unknown'}))
+  await Promise.race([read,new Promise(done=>{timer=setTimeout(done,limit)})])
+  clearTimeout(timer)
 }
 async function claimQueued(db,id){
   if(Date.now()>=retryManualClaimAt){
@@ -82,13 +90,15 @@ async function handler(req,res) {
         }
         return res.json(await claimQueued(db,device.id))
       }
-      const seen=await db.from('catalog_collectors').update({last_seen_at:new Date().toISOString()}).eq('id',device.id);check(seen.error)
+      const seen=await db.from('catalog_collectors').update(seenPatch(device)).eq('id',device.id);check(seen.error)
       if(body.action==='orders_context')return res.json(await sheinSyncContext(db,device,body))
       if(body.action==='orders_report')return res.json(await reportSheinSync(db,device,body))
       if(body.action==='assistant_summary')return res.json(await assistantSummary(db,{day:body.day,include_earlier:body.include_earlier}))
       if(body.action==='orders_import')return res.json(await importSheinOrder(db,device,body.order))
       if(body.action.startsWith('cart_')){
         const [cart,{readCartContext}]=await Promise.all([import('../server/shein-cart.js'),import('../server/parcel-logistics.js')])
+        // Site fermé, personne ne relit Scalency : le robot demande lui-même les dernières ventes et annulations avant d'acheter.
+        if(body.action==='cart_claim')await freshSales(db)
         return res.json(await cart.robotCart(db,device,body,()=>readCartContext(db,{id:device.created_by})))
       }
       if(body.action.startsWith('returns_')){

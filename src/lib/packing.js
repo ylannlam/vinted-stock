@@ -53,6 +53,13 @@ export function arrivalInfo(row,arrivals){
   if(lines.length>1&&(found.length<lines.length||state!=='arrived'))return {state:'transit',label:here+' robe'+(here>1?'s':'')+' livrée'+(here>1?'s':'')+' sur '+lines.length}
   return {state,label:arrivalText[state]}
 }
+// La robe n'est sûrement pas là : en route, commandée, renvoyée, ou jamais achetée alors que le SKU et la taille sont connus.
+// Sans SKU, le site ne peut rien affirmer : la vente se comporte comme d'habitude.
+export function dressMissing(row,arrivals){
+  const info=arrivalInfo(row,arrivals)
+  if(!info||info.state==='arrived')return false
+  return info.state!=='unknown'||parcelLines(row).every(l=>l.sku&&l.size)
+}
 // Texte écrit sous le bordereau : de quoi retrouver la robe sans hésiter.
 export function labelNote(row,arrivals){
   const lines=parcelLines(row),places=[...new Set(lines.map(l=>placeOf(row,l,arrivals)).filter(Boolean))]
@@ -65,11 +72,22 @@ export async function pool(rows,run,size=3){
   const queue=[...rows]
   await Promise.all(Array.from({length:Math.min(size,queue.length)},async()=>{while(queue.length)await run(queue.shift())}))
 }
+// Scalency accepte 60 demandes par minute : un gros lot attend le temps indiqué puis reprend, au lieu d'échouer.
+export async function patient(run,{wait=s=>new Promise(done=>setTimeout(done,s*1000)),onWait,tries=3}={}){
+  for(let k=1;;k++){
+    try{return await run()}
+    catch(error){
+      if(!(error.retryAfterSeconds>0)||k>=tries)throw error
+      const seconds=Math.min(75,error.retryAfterSeconds+1)
+      onWait?.(seconds);await wait(seconds)
+    }
+  }
+}
 // Marque des ventes emballées, ou les remet à emballer. Un refus n'arrête pas les autres ventes.
-export async function markPacked(rows,packed,{send,printed=false,onDone}){
+export async function markPacked(rows,packed,{send,printed=false,onDone,wait}){
   const failed=[];let local=0
   await pool(rows,async row=>{
-    try{const r=await send(packed?'pack':'unpack',{id:row.id,...(packed&&(printed?{label:true}:{confirmed:true}))});if(r?.local)local++;onDone?.(row,packed)}
+    try{const r=await patient(()=>send(packed?'pack':'unpack',{id:row.id,...(packed&&(printed?{label:true}:{confirmed:true}))}),{wait});if(r?.local)local++;onDone?.(row,packed)}
     catch(error){failed.push({row,message:error.message})}
   })
   return {failed,local}

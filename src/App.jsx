@@ -228,60 +228,33 @@ export default function App() {
     setSoldItem(null)
   }
 
+  // Chaque action part de l'état affiché : si la pièce a changé ailleurs (autre téléphone, réception, retour), rien n'est écrasé.
+  async function changeItem(item, values) {
+    const { data, error } = await supabase.from('items').update(values).eq('id', item.id).eq('status', item.status).select().maybeSingle()
+    if (error) { setStockError('La modification n’a pas été enregistrée. Réessaie.'); return null }
+    if (!data) { await fetchItems(); setStockError('Cette pièce a changé entre-temps. La liste vient d’être relue : vérifie, puis recommence.'); return null }
+    setItems(prev => prev.map(i => i.id === data.id ? data : i))
+    return data
+  }
+
   async function handleMarkSent(item) {
-    const { data, error } = await supabase
-      .from('items')
-      .update({ status: 'envoye', sent_at: new Date().toISOString(), emplacement: null })
-      .eq('id', item.id)
-      .select()
-      .single()
-    if (error) { alert('Erreur : ' + error.message); return }
-    if (data) {
-      setItems(prev => prev.map(i => i.id === data.id ? data : i))
-      setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_ENVOYES)
-    }
+    if (await changeItem(item, { status: 'envoye', sent_at: new Date().toISOString(), emplacement: null })) setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_ENVOYES)
   }
 
   async function handleDelete(itemId) {await trash('items',itemId)}
 
   async function handleRemettreEnStock(item) {
     const others = items.filter(i => i.id !== item.id)
-    const emplacement = item.emplacement || firstFreeSlot(getCapacities(others), getOccupied(others)) || null
-    const { data, error } = await supabase
-      .from('items')
-      .update({ status: 'en_stock', bordereau_url: null, sold_at: null, emplacement })
-      .eq('id', item.id)
-      .select()
-      .single()
-    if (error) { alert('Erreur : ' + error.message); return }
-    if (data) setItems(prev => prev.map(i => i.id === data.id ? data : i))
+    await changeItem(item, { status: 'en_stock', bordereau_url: null, sold_at: null, emplacement: item.emplacement || firstFreeSlot(getCapacities(others), getOccupied(others)) || null })
   }
 
   async function handleRemettreEnVente(item) {
-    const nonSent = items.filter(i => i.id !== item.id && i.status !== 'envoye')
-    const emplacement = firstFreeSlot(getCapacities(nonSent), getOccupied(nonSent)) || null
-    const { data, error } = await supabase
-      .from('items')
-      .update({ status: 'en_stock', bordereau_url: null, sold_at: null, sent_at: null, emplacement })
-      .eq('id', item.id)
-      .select()
-      .single()
-    if (error) { alert('Erreur : ' + error.message); return }
-    if (data) {
-      setItems(prev => prev.map(i => i.id === data.id ? data : i))
-      setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_TOUT)
-    }
+    const others = items.filter(i => i.id !== item.id && i.status !== 'envoye')
+    if (await changeItem(item, { status: 'en_stock', bordereau_url: null, sold_at: null, sent_at: null, emplacement: firstFreeSlot(getCapacities(others), getOccupied(others)) || null })) setActiveTab(TAB_TOUT)
   }
 
   async function handleMarkUnsent(item) {
-    const { data, error } = await supabase
-      .from('items')
-      .update({ status: 'vendu', sent_at: null })
-      .eq('id', item.id)
-      .select()
-      .single()
-    if(error){setStockError('La modification n’a pas été enregistrée. Réessaie.');return}
-    if(data)setItems(prev=>prev.map(i=>i.id===data.id?data:i))
+    await changeItem(item, { status: 'vendu', sent_at: null })
   }
 
   // Same database path as the order view: the linked order closes with its last piece.

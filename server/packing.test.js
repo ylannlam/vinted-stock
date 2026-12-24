@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PDFDocument} from 'pdf-lib'
-import {arrivalInfo,arrivalMap,deadlineInfo,labelNote,markPacked,packFailure,packGroups,packStage,sortByRack} from '../src/lib/packing.js'
+import {arrivalInfo,arrivalMap,deadlineInfo,dressMissing,labelNote,markPacked,packFailure,packGroups,packStage,sortByRack} from '../src/lib/packing.js'
 import {mergeLabels} from '../src/lib/batchLabels.js'
 import {saleArrivals} from './shein-sales.js'
 
@@ -85,4 +85,17 @@ test('emballer puis remettre à emballer : noté sur Stock Vinted quand Scalency
     order.packed_at='2026-12-21T10:00:00Z';writes.length=0
     await assert.rejects(send({action:'unpack',id:'ag-1'}),/dans Scalency/);assert.equal(marked(),'')
   }finally{globalThis.fetch=before;if(key===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=key}
+})
+
+test('robe pas encore là : l’impression ne la fait pas sortir des achats ; sans SKU, le site ne se prononce pas',()=>{
+  const row=(line={})=>({id:'v1',lines:[{id:'a',sku:'S1',size:'M',...line}]}),map=state=>arrivalMap(state?[{sale:'v1',sale_line:'a',state}]:[])
+  assert.deepEqual(['arrived','transit','ordered','returned',null].map(s=>dressMissing(row(),map(s))),[false,true,true,true,true])
+  assert.equal(dressMissing(row({sku:null}),map()),false);assert.equal(dressMissing(row({size:''}),map()),false);assert.equal(dressMissing(row(),null),false,'achats illisibles')
+})
+test('limite Scalency : un gros lot attend puis reprend, un refus métier n’est pas répété',async()=>{
+  let n=0;const waits=[],limited=()=>Object.assign(Error('limite'),{retryAfterSeconds:20})
+  const r=await markPacked([{id:'1',lines:[]}],true,{send:async()=>{if(++n<3)throw limited();return {}},wait:async s=>{waits.push(s)}})
+  assert.deepEqual([r.failed.length,n,waits],[0,3,[21,21]])
+  n=0;const refused=await markPacked([{id:'1',lines:[]}],true,{send:async()=>{n++;throw Error('refus')},wait:async()=>{}})
+  assert.deepEqual([refused.failed.length,n],[1,1])
 })
