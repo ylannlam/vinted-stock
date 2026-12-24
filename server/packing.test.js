@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PDFDocument} from 'pdf-lib'
-import {arrivalInfo,arrivalMap,deadlineInfo,dressMissing,labelNote,markPacked,packFailure,packGroups,packStage,sortByRack} from '../src/lib/packing.js'
+import {nextParcel,arrivalInfo,arrivalMap,deadlineInfo,dressMissing,labelNote,markPacked,packFailure,packGroups,packStage,sortByRack} from '../src/lib/packing.js'
 import {mergeLabels} from '../src/lib/batchLabels.js'
 import {saleArrivals} from './shein-sales.js'
 
@@ -98,4 +98,14 @@ test('limite Scalency : un gros lot attend puis reprend, un refus métier n’es
   assert.deepEqual([r.failed.length,n,waits],[0,3,[21,21]])
   n=0;const refused=await markPacked([{id:'1',lines:[]}],true,{send:async()=>{n++;throw Error('refus')},wait:async()=>{}})
   assert.deepEqual([refused.failed.length,n],[1,1])
+})
+
+test('ventes : le bouton principal va au colis dont la robe est là, jamais à une robe pas encore achetée',()=>{
+  const sale=(id,sku,hasLabel=true)=>({id,hasLabel,lines:[{id:'1',sku,size:'M'}]})
+  const rows=[sale('sans-sku',''),sale('en-route','sz1'),sale('livree','sz2'),sale('livree-sans-bordereau','sz3',false)]
+  const arrivals=arrivalMap([{sale:'en-route',sale_line:'1',state:'transit'},{sale:'livree',sale_line:'1',state:'arrived'},{sale:'livree-sans-bordereau',sale_line:'1',state:'arrived'}])
+  assert.equal(nextParcel(rows,arrivals).id,'livree')
+  assert.equal(nextParcel(rows.slice(0,2),arrivals).id,'sans-sku')
+  assert.equal(nextParcel(rows.slice(1,2),arrivals),null,'aucune robe là : aucun bouton mis en avant')
+  assert.equal(nextParcel(rows,null).id,'sans-sku','arrivées pas lues : comme avant, la plus urgente')
 })

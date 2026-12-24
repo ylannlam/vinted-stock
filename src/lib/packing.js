@@ -60,6 +60,11 @@ export function dressMissing(row,arrivals){
   if(!info||info.state==='arrived')return false
   return info.state!=='unknown'||parcelLines(row).every(l=>l.sku&&l.size)
 }
+// Le colis à fermer en premier : la vente la plus haute dont la robe est livrée, sinon celle dont rien ne dit qu'elle manque.
+export function nextParcel(rows,arrivals){
+  const ready=rows.filter(r=>r.hasLabel)
+  return ready.find(r=>arrivalInfo(r,arrivals)?.state==='arrived')||ready.find(r=>!dressMissing(r,arrivals))||null
+}
 // Texte écrit sous le bordereau : de quoi retrouver la robe sans hésiter.
 export function labelNote(row,arrivals){
   const lines=parcelLines(row),places=[...new Set(lines.map(l=>placeOf(row,l,arrivals)).filter(Boolean))]

@@ -8,7 +8,7 @@ import ScalencyLinkNotice from './ScalencyLinkNotice'
 import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {saleBucket,sortSales,textMatch} from '../lib/shopView'
 import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
-import {arrivalInfo,arrivalMap,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack} from '../lib/packing'
+import {nextParcel,arrivalInfo,arrivalMap,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack} from '../lib/packing'
 import {logisticsRequest} from '../lib/logisticsRequest'
 import {act} from '../lib/scalency'
 import {salesPeriodLabel} from '../lib/shopPeriod'
@@ -88,7 +88,7 @@ function SalesGrid({board,params,reread}){
   const count=stage=>found.filter(r=>packStage(r,r.isPacked)===stage).length
   const late=stage=>found.some(r=>packStage(r,r.isPacked)===stage&&deadlineInfo(r.deadline).tone==='late')
   // Un titre coupé par le changement de page compte et coche toutes ses ventes, pas seulement celles affichées.
-  const groups=packGroups(rows,sort,arrivals),first=tab==='pack'&&!picked.length?displayed.find(r=>r.hasLabel):null
+  const groups=packGroups(rows,sort,arrivals),first=tab==='pack'&&!picked.length?nextParcel(displayed,arrivals):null
   const day={today,yesterday}[focus],working=picked.some(r=>busy.has(r.id))
   const carriers=tab==='packed'?Object.entries(rows.reduce((n,r)=>({...n,[r.carrier||'Transporteur inconnu']:(n[r.carrier||'Transporteur inconnu']||0)+1}),{})).sort((a,b)=>b[1]-a[1]):[]
   const actions=<>
