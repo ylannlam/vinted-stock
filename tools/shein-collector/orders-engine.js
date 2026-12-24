@@ -63,7 +63,7 @@ export function createOrderEngine(port) {
     const context=await port.api({action:'orders_context',...s.request,mode,run_id:s.runId})
     if(!context.enabled)return save({enabled:false,message:'Ce navigateur est en pause sur le site.'})
     const queue=[...new Set(context.pending_refs||[])]
-    await save({mode,sinceDate:context.since_date,untilDate:context.until_date||'2099-12-31',known:context.known||{},queue,seen:[],pages:0,cursor:0,done:0,total:queue.length,errors:[],outbox:null,retryAt:0,failures:0,listComplete:true,message:'Recherche des commandes…'})
+    await save({mode,sinceDate:context.since_date,untilDate:context.until_date||'2099-12-31',known:context.known||{},knownRefs:mode==='incremental'?Object.keys(context.known||{}):s.knownRefs||[],queue,seen:[],pages:0,cursor:0,done:0,total:queue.length,errors:[],outbox:null,retryAt:0,failures:0,listComplete:true,message:'Recherche des commandes…'})
     if(mode==='targeted'){const ref=orderReference(s.request?.reference);if(!ref)throw Error('Colle un numéro ou un lien de commande Shein valide.');await save({queue:[ref],total:1});return nextOrder()}
     // Une commande livrée n'est plus relue chaque heure : un retour fait à la main se voit ici d'abord.
     await navigate(mode==='incremental'?RETURN_LIST:ORDER_LIST,mode==='incremental'?'returns':'list')
@@ -72,8 +72,11 @@ export function createOrderEngine(port) {
     if(s.cursor>=s.queue.length) {
       await save({phase:'finish',message:'Vérification des associations…'})
       const complete=s.listComplete&&!s.errors.length
+      // Une commande déjà lue une fois et illisible aujourd'hui ne bloque plus les achats : ses robes sont connues du site.
+      // Une commande jamais lue les bloque encore : c'est peut-être celle qui vient d'être payée.
+      const clean=s.listComplete&&s.errors.every(e=>e.ref&&(s.knownRefs||[]).includes(e.ref))
       const r=await port.api({action:'orders_finish',count:s.done,run_id:s.runId,discovered:s.total,errors:s.errors,complete,mode:s.mode})
-      await save({phase:complete?'done':'partial',lastCompletedAt:port.now(),lastCleanAt:complete?port.now():s.lastCleanAt||0,lastFullAt:complete&&s.mode==='full'?port.now():s.lastFullAt,nextAt:port.now()+(port.interval||600000),
+      await save({phase:complete?'done':'partial',lastCompletedAt:port.now(),lastCleanAt:clean?port.now():s.lastCleanAt||0,lastFullAt:complete&&s.mode==='full'?port.now():s.lastFullAt,nextAt:port.now()+(port.interval||600000),
         message:`${s.done} commande(s) lue(s), ${s.errors.length} à vérifier · ${r.linked||0} vente(s) associée(s).`,retryAt:0,failures:0,runId:null,request:null})
     } else {
       await save({message:`Lecture ${s.cursor+1} / ${s.total} · ${s.done} enregistrée(s)…`})
@@ -92,7 +95,7 @@ export function createOrderEngine(port) {
     const incoming=(s.outbox.parcels||[]).map(p=>({tracking:p.tracking_number,order:s.outbox.ref,carrier:p.carrier||''}))
     const keys=new Set(incoming.map(p=>p.tracking)),mark=(s.returnMarks||{})[s.outbox.ref]
     const recentParcels=[...new Map(incoming.map(p=>[p.tracking,p])).values(),...recent.filter(p=>!keys.has(p.tracking))].slice(0,8)
-    await save({recentParcels,...(mark&&{returnSeen:{...s.returnSeen,[s.outbox.ref]:mark}}),outbox:null,done:s.done+1,cursor:s.cursor+1,retryAt:0,failures:0,phase:'advance'})
+    await save({recentParcels,knownRefs:[...new Set([...(s.knownRefs||[]),s.outbox.ref])],...(mark&&{returnSeen:{...s.returnSeen,[s.outbox.ref]:mark}}),outbox:null,done:s.done+1,cursor:s.cursor+1,retryAt:0,failures:0,phase:'advance'})
     await nextOrder()
   }
   async function selectSection(){

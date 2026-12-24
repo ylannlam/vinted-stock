@@ -49,6 +49,8 @@ async function claimQueued(db,id){
 // Robot health, without a schema change: version, last contact and last failure per PC.
 const statusKey=id=>'collector-status:'+id
 const shortText=(v,max=40)=>typeof v==='string'?v.slice(0,max):null
+// Ce que le robot attend de l'utilisateur, ou de SHEIN. Un ancien robot n'envoie rien.
+export const robotNeeds=v=>['login_required','human_check','refused'].includes(v)?v:null
 async function noteRobot(db,device,patch){
   const key=statusKey(device.id)
   const old=(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle()).data?.value||{}
@@ -125,9 +127,10 @@ async function handler(req,res) {
         }
         // The robot's version and last contact are for display: one write every 5 minutes is enough (2 requests saved per heartbeat).
         const noted=robotNotes.get(device.id)
-        if(typeof body.version==='string'&&(noted?.version!==body.version||noted.photos!==(body.photos===true)||Date.now()-noted.at>300000)){
-          await noteRobot(db,device,{version:shortText(body.version,20),seen_at:new Date().toISOString(),photos:body.photos===true})
-            .then(()=>robotNotes.set(device.id,{version:body.version,photos:body.photos===true,at:Date.now()})).catch(()=>{})
+        const needs=robotNeeds(body.attention)
+        if(typeof body.version==='string'&&(noted?.version!==body.version||noted.needs!==needs||noted.photos!==(body.photos===true)||Date.now()-noted.at>300000)){
+          await noteRobot(db,device,{version:shortText(body.version,20),seen_at:new Date().toISOString(),photos:body.photos===true,needs})
+            .then(()=>robotNotes.set(device.id,{version:body.version,photos:body.photos===true,needs,at:Date.now()})).catch(()=>{})
         }
         // A failure here must not cost the robot its heartbeat: the request stays for the next one.
         const open_photos=body.photos===true&&device.enabled?await claimChainOpen(db).catch(()=>false):false

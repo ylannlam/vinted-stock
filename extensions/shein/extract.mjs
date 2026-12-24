@@ -1,6 +1,8 @@
 // This function is self-contained so the PC can run it against the rendered product DOM.
 // It reads the displayed SKU/price, not recommendations, internal APIs, cookies or account data.
 export function readSheinPage(mode) {
+  // Panier et clic sur une taille : le prix ne sert pas, une promotion ou un bon de réduction ne doit pas les bloquer.
+  const priceless=mode==='cart'||Boolean(mode?.control)
   const text=document.body?.innerText||''
   const blocked=/\/(?:risk\/challenge|captcha|challenge)(?:\/|$)/i.test(location.pathname||'')
     || /vérifi(?:er|cation).{0,40}(?:humain|sécurité)|je (?:ne )?suis (?:pas )?(?:un robot|humain)|verify (that )?you are human|security verification|not a robot|captcha|accès refusé|access denied/i.test(text+' '+(document.title||'')+' '+location.pathname)
@@ -25,12 +27,12 @@ export function readSheinPage(mode) {
   const conditional=/(?:après|avec|after|with)\s+(?:(?:le|un|your|a|the|application du)\s+)?(?:code|coupon|bons? de réduction|points?)|(?:prix|offre|price|deal)\s+(?:(?:de|du|for)\s+)?(?:membre|member|bienvenue|welcome|nouveau client|nouvel utilisateur)|(?:à partir de|starting (?:at|from)|as low as)/i
   const wrapper=priceNode?.parentElement
   const context=[label,shown,priceNode?.getAttribute('title'),wrapper?.innerText?.length<=160?wrapper.innerText:''].filter(Boolean).join(' ')
-  if(conditional.test(context))return {error:'price_unreadable'}
+  if(!priceless&&conditional.test(context))return {error:'price_unreadable'}
   const amount=/^(?:€|EUR)?\s*\d[\d\s]*(?:[.,]\d{1,2})?\s*(?:€|EUR)?$/i
   const priceText=amount.test(shown)&&/€|EUR/i.test(shown)?shown:!/[€\d]|EUR/i.test(shown)&&amount.test(label)?label:shown
   const price=priceText.replace(/\s|\u00a0|\u202f/g,'').replace(/€|EUR/gi,'').replace(',','.')
   if(!title||!sku)return {error:'page_unavailable'}
-  if(!/€|EUR/i.test(priceText)||!/^\d{1,5}(\.\d{1,2})?$/.test(price)||Number(price)<=0)return {error:'price_unreadable'}
+  if(!priceless&&(!/€|EUR/i.test(priceText)||!/^\d{1,5}(\.\d{1,2})?$/.test(price)||Number(price)<=0))return {error:'price_unreadable'}
   function readDescription() {
     const descriptionButton=[...document.querySelectorAll('button')].find(e=>e.innerText.trim().startsWith('Description')&&e.getAttribute('aria-expanded')==='true')
     const detailName=/^(?:détails (?:du produit|de l['’]article)|description(?: du produit)?|product (?:details|description)|caractéristiques du produit)$/i

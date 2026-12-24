@@ -93,14 +93,15 @@ test('commande en plusieurs colis : chaque onglet « Colis 2, 3 » est lu, et «
     assert.ok(await h.reader.lastRead()>0)
   }finally{await app.close()}
 })
-test('une commande illisible : la lecture ne vaut pas feu vert pour remplir le panier',{skip:!chrome},async()=>{
+for(const [name,known] of [['une commande jamais lue et illisible : la lecture ne vaut pas feu vert pour remplir le panier',false],['une commande déjà connue mais illisible aujourd’hui ne bloque plus les achats',true]])test(name,{skip:!chrome},async()=>{
   const {app,context}=await browser()
   try{
-    await context.newPage();const h=setup({context})
+    await context.newPage();const h=setup({context,...(known&&{known:{[ref]:{stable:false,observed_at:new Date().toISOString()}}})})
+    if(known)h.files['commandes.json']={lastFullAt:Date.now()}
     await context.route('**/*',route=>{const url=new URL(route.request().url());if(url.hostname!=='fr.shein.com')return route.abort()
       return route.fulfill({contentType:'text/html; charset=utf-8',body:url.pathname==='/user/orders/list'?listPage:'<html><body>Accueil</body></html>'})})
     for(let k=0;k<12&&!h.calls.some(c=>c.action==='orders_finish');k++){await h.reader.turn();h.advance(400000)}
-    assert.equal(h.calls.find(c=>c.action==='orders_finish')?.complete,false,h.logs.join('\n'));assert.equal(await h.reader.lastRead(),0)
+    assert.equal(h.calls.find(c=>c.action==='orders_finish')?.complete,false,h.logs.join('\n'));assert.equal(await h.reader.lastRead()>0,known)
   }finally{await app.close()}
 })
 test('sans connexion SHEIN, le robot attend dans l’onglet sans bloquer les fiches, puis reprend seul',{skip:!chrome},async()=>{

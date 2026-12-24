@@ -1,5 +1,6 @@
 import {appendFile,mkdir,readdir,rename,stat,unlink,writeFile} from 'node:fs/promises'
 import path from 'node:path'
+import {spawn} from 'node:child_process'
 import {format} from 'node:util'
 
 // Journal written next to the robot (.data/journal.log): every console line, dated, kept across restarts.
@@ -23,6 +24,29 @@ export function startJournal(dataDir,{limit=2*1024*1024,write=appendFile}={}){
 export function within(work,ms){
   let timer
   return Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('Le navigateur ne répond plus.'),{code:'stuck'})),ms)})]).finally(()=>clearTimeout(timer))
+}
+// Les captures montrent l'adresse de livraison : elles sont effacées de ce PC après un mois.
+export async function purgeOld(dir,days=30,now=Date.now()){
+  let removed=0
+  for(const entry of await readdir(dir,{withFileTypes:true}).catch(()=>[])){
+    if(!entry.isFile()||!/\.(png|json|pdf|html)$/i.test(entry.name))continue
+    const file=path.join(dir,entry.name)
+    if(now-(await stat(file).catch(()=>({mtimeMs:now}))).mtimeMs>days*86400000)await unlink(file).then(()=>removed++,()=>{})
+  }
+  return removed
+}
+// Robot ouvert et PC branché : Windows ne se met pas en veille tout seul. Sur batterie, rien ne change.
+// L'aide s'arrête d'elle-même avec le robot ; aucun réglage de Windows n'est modifié.
+export function keepAwake(pid=process.pid,{platform=process.platform,start=spawn}={}){
+  if(platform!=='win32')return ()=>{}
+  const script="$k=Add-Type -PassThru -Namespace Stock -Name Veille -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);';"+
+    "Add-Type -AssemblyName System.Windows.Forms;while(Get-Process -Id "+Number(pid)+" -ErrorAction SilentlyContinue){"+
+    "if([System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -eq 'Online'){[void]$k::SetThreadExecutionState(1)};Start-Sleep -Seconds 45}"
+  try{
+    const child=start('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'ignore',windowsHide:true})
+    child.once('error',()=>{});child.unref()
+    return ()=>child.kill()
+  }catch{return ()=>{}}
 }
 let leftOpen=0
 export const stuckTabs=()=>leftOpen

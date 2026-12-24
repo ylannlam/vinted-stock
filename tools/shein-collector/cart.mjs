@@ -36,9 +36,19 @@ export function pickSize(sizes,wanted){
 }
 
 export function createCartRobot({context,allowed,api,orders,log=console.log,now=()=>Date.now(),wait=pause,every=cartEvery,patience=20000,limit=6*60000}){
-  let next=0,page=null,waitingSince=0,lastClaim=0
+  let next=0,page=null,waitingSince=0,lastClaim=0,waiting=null
   const open=()=>page&&!page.isClosed()
-  const close=async()=>{const tab=page;page=null;await closeTab(tab)}
+  const close=async()=>{waiting=null;const tab=page;page=null;await closeTab(tab)}
+  // SHEIN attend une connexion ou une vérification : l'onglet reste ouvert, sans y toucher, jusqu'à ce que ce soit fait.
+  const freed=async()=>{
+    if(!waiting)return true
+    if(open()){
+      const seen=await Promise.all([page.evaluate(readCart),page.evaluate(readSheinPage,'cart')]).catch(()=>null)
+      if(!seen||seen.some(s=>['login_required','human_check'].includes(s?.error)))return false
+    }
+    waiting=null;next=0
+    return true
+  }
   async function go(url){
     if(!allowed(url)||payPage(url))throw Error('Adresse refusée pour le panier.')
     if(!open()){
@@ -63,7 +73,7 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
   async function openProduct(item){
     const wanted=item.sku.toLowerCase()
     let seen=null
-    const look=async()=>until(async()=>{const p=await page.evaluate(readSheinPage);seen=p.error||seen;return p.error&&p.error!=='human_check'?null:p})
+    const look=async()=>until(async()=>{const p=await page.evaluate(readSheinPage,'cart');seen=p.error||seen;return p.error&&p.error!=='human_check'?null:p})
     if(item.url){
       await go(item.url)
       const shown=await look()
@@ -83,7 +93,7 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
       if(shown?.error==='human_check'||shown?.supplier_sku?.toLowerCase()===wanted)return shown
       await wait(1500)
     }
-    return {error:seen==='price_unreadable'?'page_unavailable':'sku_not_found'}
+    return {error:seen==='page_unavailable'&&results?.urls?.length?'page_unavailable':'sku_not_found'}
   }
   async function add(item){
     const product=await openProduct(item)
@@ -91,7 +101,7 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
     const choice=pickSize(product.sizes||[],item.size)
     if(choice.error)return choice.error
     const same=async()=>{
-      const v=await page.evaluate(readSheinPage,'variant')
+      const v=await page.evaluate(readSheinPage,'cart')
       return v.supplier_sku===product.supplier_sku&&v.supplier_url===product.supplier_url&&v.selected_size===choice.size
     }
     // La fiche s'affiche avant de réagir aux clics : la taille est recliquée tant que SHEIN ne la montre pas choisie.
@@ -115,6 +125,7 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
   }
   const problem=async code=>{
     next=now()+(code==='cart_unreadable'?every:blockedWait)
+    if(code!=='cart_unreadable')waiting=code
     log(code==='login_required'?'Panier SHEIN : connecte-toi à SHEIN dans la fenêtre du robot.':code==='human_check'?'Panier SHEIN : SHEIN demande une vérification.':'Panier SHEIN illisible. Nouvel essai plus tard.')
     await api({action:'cart_report',problem:code})
   }
@@ -146,7 +157,7 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
     if(plan.more)next=now()
   }
   async function turn(){
-    if(now()<next)return false
+    if(!await freed()||now()<next)return false
     if(waitingSince){
       if(now()-await orders.lastRead()>orderAge){
         if(now()-waitingSince<orderPatience)return false
@@ -161,9 +172,9 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
     const {work:needed}=await api({action:'cart_claim'})
     if(!needed)return false
     const watchdog=setTimeout(()=>{log('Panier SHEIN : page trop longue, reprise plus tard.');close()},limit)
-    try{await work()}finally{clearTimeout(watchdog);await close()}
+    try{await work()}finally{clearTimeout(watchdog);if(!waiting)await close()}
     return true
   }
   // Réveil du site (nouvelle vente) : au plus une vérification par minute.
-  return {turn,close,soon:()=>{next=Math.min(next,Math.max(now(),lastClaim+60000))}}
+  return {turn,close,needs:()=>open()?waiting:null,soon:()=>{next=Math.min(next,Math.max(now(),lastClaim+60000))}}
 }

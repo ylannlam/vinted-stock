@@ -416,5 +416,5 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     try{await work(lot)}finally{clearTimeout(watchdog);if(!waiting)await close()}
     return true
   }
-  return {turn,close,soon:()=>{nextClaim=0}}
+  return {turn,close,needs:()=>waiting&&open()?'login_required':null,soon:()=>{nextClaim=0}}
 }

@@ -26,23 +26,40 @@ async function release(){
   if(!versionPattern.test(m.version)||!/^[a-f0-9]{64}$/.test(m.sha256))throw Error('Version de mise à jour invalide.')
   return m
 }
+// Que faire quand le robot s'arrête : 0 = arrêt demandé, 3 = PC dissocié, 75 = redémarrage voulu, le reste = plantage.
+// Un plantage relance après 1, 5 puis 15 minutes. Une mise à jour qui plante deux fois de suite dès le départ est mise de côté.
+const pauses=[1,5,15],minute=Number(process.env.STOCK_SHEIN_MINUTE_MS)||60000
+function afterExit(state,{code,ran,updated}){
+  if(code===75)return {state:{crashes:0,quick:0},minutes:0}
+  if(code===0||code===3)return {stop:true}
+  const quick=ran<3*60000?state.quick+1:0
+  if(updated&&quick>=2)return {state:{crashes:0,quick:0},minutes:0,refuse:true}
+  const crashes=ran>30*60000?1:state.crashes+1
+  return {state:{crashes,quick},minutes:pauses[Math.min(crashes,pauses.length)-1]}
+}
+// Le robot figé garderait son navigateur ouvert : les deux sont fermés ensemble.
+const killTree=child=>spawn('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true}).once('error',()=>child.kill())
 function runWorker(dir,root,args,version){
   return new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,[path.join(dir,'collector.mjs'),...args],{
       cwd:dir,stdio:['inherit','inherit','inherit','ipc'],
       env:{...process.env,STOCK_SHEIN_DATA_DIR:path.join(root,'.data')}
     })
+    // Le robot donne signe de vie toutes les 30 secondes. Compté en passages, pas en heures : la mise en veille ne compte pas.
+    let missed=0,heard=false
+    child.on('message',m=>{if(m?.type==='alive'){heard=true;missed=0}})
+    const watch=setInterval(()=>{if(heard&&++missed===6){console.log('Le robot ne répond plus. Il est redémarré.');killTree(child)}},minute)
     let checking=false
     const timer=setInterval(async()=>{
       if(checking)return
       checking=true
       try{
         const m=await release()
-        if(compare(m.version,version)>0&&child.connected)child.send({type:'update-ready'},()=>{})
+        if(compare(m.version,version)>0&&m.version!==await refused(root)&&child.connected)child.send({type:'update-ready'},()=>{})
       }catch{}finally{checking=false}
     },30*60*1000)
-    child.once('error',e=>{clearInterval(timer);reject(e)})
-    child.once('exit',code=>{clearInterval(timer);resolve(code??1)})
+    child.once('error',e=>{clearInterval(timer);clearInterval(watch);reject(e)})
+    child.once('exit',code=>{clearInterval(timer);clearInterval(watch);resolve(code??1)})
   })
 }
 function run(file,args,options){
@@ -63,7 +80,22 @@ async function installDependencies(dir){
     return
   }
 }
-async function stage(root,m){
+const readMark=async(root,name)=>{const v=(await fs.readFile(path.join(root,'.updates',name),'utf8').catch(()=>'')).trim();return versionPattern.test(v)?v:null}
+const refused=async root=>{const v=await readMark(root,'refused');return v==='0.0.0'?null:v}
+// An interrupted write never leaves a half-written marker.
+async function writeMark(root,name,value){
+  const temp=path.join(root,'.updates',name+'-'+randomUUID()+'.tmp')
+  await fs.mkdir(path.dirname(temp),{recursive:true})
+  await fs.writeFile(temp,value)
+  await fs.rename(temp,path.join(root,'.updates',name))
+}
+// Retour à la version qui marchait avant. La version refusée n'est plus reprise ; la suivante le sera.
+async function goBack(root,version,base){
+  const previous=await readMark(root,'previous')
+  await writeMark(root,'refused',version)
+  await writeMark(root,'active',previous&&previous!==version?previous:base)
+}
+async function stage(root,m,from){
   const updates=path.join(root,'.updates')
   await fs.mkdir(updates,{recursive:true})
   const temp=await fs.mkdtemp(path.join(updates,'stage-'))
@@ -87,9 +119,9 @@ async function stage(root,m){
     const dest=path.join(updates,m.version)
     try{await fs.rename(temp,dest)}catch(e){if(!await fs.stat(dest).then(x=>x.isDirectory(),()=>false))throw e}
     // An interrupted download or installation never replaces the working release.
-    const marker=path.join(updates,'active-'+randomUUID()+'.tmp')
-    await fs.writeFile(marker,m.version)
-    await fs.rename(marker,path.join(updates,'active'))
+    if(from)await writeMark(root,'previous',from)
+    await writeMark(root,'refused','0.0.0')
+    await writeMark(root,'active',m.version)
     await syncLauncher(dest,root)
     return dest
   }finally{
@@ -116,23 +148,30 @@ async function syncLauncher(from,root){
 async function main(){
   const root=__dirname,base=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8')).version
   const args=process.argv.slice(2)
-  let restarted=false
+  let restarted=false,state={crashes:0,quick:0}
   for(;;){
     let version=base,dir=root
-    const active=(await fs.readFile(path.join(root,'.updates','active'),'utf8').catch(()=>'' )).trim()
-    if(versionPattern.test(active)&&compare(active,base)>0){
+    const active=await readMark(root,'active')
+    if(active&&compare(active,base)>0){
       const cached=path.join(root,'.updates',active)
       if(await fs.stat(path.join(cached,'collector.mjs')).then(f=>f.isFile(),()=>false)){dir=cached;version=active;await syncLauncher(cached,root)}
     }
     try{
       const m=await release()
-      if(compare(m.version,version)>0){dir=await stage(root,m);version=m.version;console.log('Robot mis à jour en version '+m.version+'.')}
+      if(compare(m.version,version)>0&&m.version!==await refused(root)){dir=await stage(root,m,version);version=m.version;console.log('Robot mis à jour en version '+m.version+'.')}
     }catch(e){console.log('Mise à jour différée. '+e.message)}
-    await installDependencies(dir)
-    const code=await runWorker(dir,root,restarted?args.filter(x=>x!=='--associer'):args,version)
-    if(code!==75)return code
-    restarted=true
+    const started=Date.now()
+    let code=1
+    try{
+      await installDependencies(dir)
+      code=await runWorker(dir,root,restarted?args.filter(x=>x!=='--associer'):args,version)
+    }catch(e){console.log(e.message)}
+    const next=afterExit(state,{code,ran:Date.now()-started,updated:version!==base&&!await refused(root)})
+    if(next.stop)return code
+    state=next.state;restarted=true
+    if(next.refuse){await goBack(root,version,base);console.log('La version '+version+' s’arrête dès le départ. Retour à la version précédente.')}
+    if(next.minutes){console.log('Le robot s’est arrêté tout seul. Il repart dans '+next.minutes+' minute'+(next.minutes>1?'s':'')+'. Pour l’arrêter vraiment, ferme cette fenêtre.');await new Promise(done=>setTimeout(done,next.minutes*minute))}
   }
 }
-module.exports={compare,release,stage}
+module.exports={afterExit,compare,goBack,readMark,release,stage,writeMark}
 if(require.main===module)main().then(c=>{process.exitCode=c}).catch(e=>{console.error(e.message);process.exitCode=1})

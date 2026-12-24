@@ -48,9 +48,10 @@ export function dayCart(cart,now=Date.now()){
 // Robots : dernier contact connu. Sans contact récent, l'accueil le dit au lieu de laisser croire que tout tourne.
 export function dayRobots({devices,statuses,chain},now=Date.now()){
   const health=new Map(statuses.map(r=>[r.id,r.value]))
-  const seen=devices.filter(d=>d.enabled!==false&&/^Robot Windows/.test(d.name||'')).map(d=>({name:d.name,at:[d.last_seen_at,health.get(statusKey(d.id))?.seen_at].filter(Boolean).sort((a,b)=>Date.parse(b)-Date.parse(a))[0]||null}))
+  const seen=devices.filter(d=>d.enabled!==false&&/^Robot Windows/.test(d.name||'')).map(d=>({name:d.name,needs:health.get(statusKey(d.id))?.needs||null,at:[d.last_seen_at,health.get(statusKey(d.id))?.seen_at].filter(Boolean).sort((a,b)=>Date.parse(b)-Date.parse(a))[0]||null}))
     .sort((a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0))
-  return {shein:{installed:seen.length>0,seen_at:seen[0]?.at||null,on:now-Date.parse(seen[0]?.at)<15*60000},
+  const on=now-Date.parse(seen[0]?.at)<15*60000
+  return {shein:{installed:seen.length>0,seen_at:seen[0]?.at||null,on,needs:on?seen[0].needs:null},
     photos:chain?{on:chain.active,stopped:!!chain.stop_at,waiting:chain.waiting,last:chain.last_deposit}:null}
 }
 export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}={}){

@@ -42,6 +42,8 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
     add(now,'decide',cart.decide,x(cart.decide,'robe à confirmer avant achat','robes à confirmer avant achat'),'Peut-être déjà chez toi ou déjà commandée : le robot attend ta réponse','Répondre','ventes/panier','warn')
     add(now,'cart-failed',cart.failed,x(cart.failed,'robe refusée par SHEIN','robes refusées par SHEIN'),'Taille épuisée ou fiche introuvable','Voir','ventes/panier','warn')
   }
+  const needs=day?.robots?.shein?.needs
+  add(now,'robot',['login_required','human_check'].includes(needs)?1:0,'robot SHEIN bloqué',(needs==='login_required'?'Reconnecte-toi à SHEIN':'Termine la vérification SHEIN')+' dans sa fenêtre, sur le PC portable : achats et retours attendent','Voir','catalogue','late')
   add(now,'messages',conversations?.total,x(conversations?.total,'message non lu','messages non lus'),few((conversations?.rows||[]).map(r=>r.payload?.login))||'Des acheteurs attendent une réponse','Répondre','messages?filter=unread','warn')
   add(now,'withdraw',items?.total,x(items?.total,'annonce à retirer','annonces à retirer'),'Robes déjà vendues, encore en ligne sur un autre compte','Retirer','dressing?filter=withdraw','warn')
   if(admin){
@@ -74,12 +76,12 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
   return {now,later}
 }
 const since=(at,now)=>{const m=Math.max(0,Math.round((now-Date.parse(at))/60000));return m<2?'à l’instant':m<90?'il y a '+m+' min':m<36*60?'il y a '+Math.round(m/60)+' h':'il y a '+Math.round(m/1440)+' jours'}
-const cartProblem={login_required:'SHEIN demande de te reconnecter, dans la fenêtre du robot',human_check:'SHEIN demande une vérification, dans la fenêtre du robot',cart_unreadable:'Le panier SHEIN n’a pas pu être lu',orders_unread:'Les commandes SHEIN n’ont pas pu être relues'}
+const cartProblem={refused:'SHEIN refuse les pages pour l’instant : le robot fait une pause et reprendra seul',login_required:'SHEIN demande de te reconnecter, dans la fenêtre du robot',human_check:'SHEIN demande une vérification, dans la fenêtre du robot',cart_unreadable:'Le panier SHEIN n’a pas pu être lu',orders_unread:'Les commandes SHEIN n’ont pas pu être relues'}
 // État des automatismes : ce qui tourne, ce qui est arrêté et depuis quand.
 export function robotLines({day,health,now=Date.now()}){
   const list=[],robots=day?.robots
   if(robots){
-    const {shein,photos}=robots,problem=cartProblem[day.cart?.problem]
+    const {shein,photos}=robots,problem=cartProblem[shein.needs]||cartProblem[day.cart?.problem]
     if(shein.installed)list.push({key:'shein',name:'Robot SHEIN',tone:!shein.on?'off':problem?'wait':'on',text:!shein.on?(shein.seen_at?'Éteint, dernier signe '+since(shein.seen_at,now)+' : rallume le PC portable':'Jamais vu : lance-le sur le PC portable'):problem||(day.cart?.paused?'En marche, panier automatique en pause':'En marche'),href:'catalogue'})
     if(photos)list.push({key:'photos',name:'Photos des annonces',tone:photos.on?'on':photos.waiting>0?'wait':'idle',text:photos.stopped?'Arrêtées par toi'+(photos.waiting?' · '+photos.waiting+' en attente':''):photos.on?'En cours · '+photos.waiting+' en attente':photos.waiting>0?photos.waiting+' en attente, aucune page ne les génère':'Rien en attente',href:'alicia'})
   }

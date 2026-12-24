@@ -6,7 +6,7 @@ export function readSheinOrders(action='read') {
   const visible=n=>n&&!n.closest('[hidden],[aria-hidden="true"]')&&(!n.getClientRects||n.getClientRects().length>0)
   const url=new URL(location.href)
   if(url.protocol!=='https:'||!['fr.shein.com','www.shein.com'].includes(url.hostname))return {error:'page_unavailable'}
-  if(/captcha|challenge|robot/.test(url.pathname)||[...document.querySelectorAll('iframe')].some(n=>/captcha|challenge/.test(n.src||'')))return {error:'human_check'}
+  if(/\/(?:risk\/challenge|captcha|challenge|robot)(?:[/_.-]|$)/i.test(url.pathname)||[...document.querySelectorAll('iframe')].some(n=>visible(n)&&/captcha|challenge/i.test(n.src||'')))return {error:'human_check'}
   if(/auth|login|signin/.test(url.pathname))return {error:'login_required'}
   const date=value=>{
     const validated=(year,month,day)=>{

@@ -66,6 +66,10 @@ test('un robot éteint est dit, avec son dernier signe',()=>{
   assert.match(shein.text,/Éteint, dernier signe il y a 5 h/)
   assert.match(photos.text,/3 en attente, aucune page/)
   assert.match(robotLines({day:{robots:{shein:{installed:true,on:true}},cart:{problem:'human_check'}},now})[0].text,/demande une vérification/)
+  const waiting=dayRobots({devices:[{id:'1',name:'Robot Windows SHEIN',last_seen_at:new Date(now).toISOString(),enabled:true}],statuses:[{id:'collector-status:1',value:{needs:'login_required'}}]},now)
+  assert.equal(robotLines({day:{robots:waiting},now})[0].tone,'wait')
+  assert.deepEqual(keys(todayLines({day:{robots:waiting},groups:{},health:null,admin:false,at:now}).now),['robot:1'],'une connexion à refaire est à faire maintenant')
+  assert.equal(dayRobots({devices:[{id:'1',name:'Robot Windows SHEIN',last_seen_at:'2026-12-24T10:00:00Z',enabled:true}],statuses:[{id:'collector-status:1',value:{needs:'login_required'}}]},now).shein.needs,null,'robot éteint : son dernier état ne compte plus')
 })
 test('une partie illisible est nommée sans effacer le reste',async()=>{
   const failed={data:null,error:Object.assign(new Error('coupé'),{code:'57014'})}

@@ -69,6 +69,7 @@ export function createOrdersReader({context,allowed,api,load,save,log=console.lo
       return full?.kind==='track'?full:result
     }})
   const close=async()=>{const tab=page;page=null;await closeTab(tab)}
+  let needs=null
   const finished=s=>['done','partial'].includes(s.phase)&&s.nextAt>now()
   // SHEIN asks for a sign-in or a verification: the tab stays open for the user and nothing is clicked meanwhile.
   async function unblock(s){
@@ -85,13 +86,14 @@ export function createOrdersReader({context,allowed,api,load,save,log=console.lo
   async function turn(budget=45000){
     const end=now()+budget
     let s=await state()
+    needs=null
     if(!s.enabled){
       if(started&&now()-(s.pausedAt||0)<retryLater)return 'off'
       await store({...s,enabled:true,needsConnection:false,pausedAt:null,phase:'idle',runId:null})
     }
     const resumable=s.phase!=='blocked'||await unblock(s)
     started=true
-    if(!resumable)return 'blocked'
+    if(!resumable){needs=open()&&human.has(s.blockedCode)?s.blockedCode:null;return 'blocked'}
     for(;;){
       s=await state()
       if(finished(s)){await close();return 'idle'}
@@ -101,6 +103,7 @@ export function createOrdersReader({context,allowed,api,load,save,log=console.lo
       if(!s.enabled){await store({...s,pausedAt:now()});await close();return 'off'}
       if(s.phase==='blocked'){
         await store({...s,blockedAt:now()})
+        needs=human.has(s.blockedCode)?s.blockedCode:null
         log(s.blockedCode==='login_required'?'Commandes SHEIN : connecte-toi à ton compte SHEIN dans l’onglet ouvert par le robot. La lecture reprendra toute seule.':
           s.blockedCode==='human_check'?'Commandes SHEIN : termine la vérification dans l’onglet ouvert par le robot. La lecture reprendra toute seule.':'Commandes SHEIN : '+s.message)
         return 'blocked'
@@ -119,5 +122,5 @@ export function createOrdersReader({context,allowed,api,load,save,log=console.lo
   const soon=async()=>{const s=await state();if(finished(s))await store({...s,nextAt:0})}
   // Seule une lecture sans aucune commande en erreur compte : la commande illisible est peut-être celle qui vient d'être payée.
   const lastRead=async()=>(await state()).lastCleanAt||0
-  return {turn,close,soon,lastRead}
+  return {turn,close,soon,lastRead,needs:()=>needs}
 }

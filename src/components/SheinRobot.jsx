@@ -7,6 +7,7 @@ const button='rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font
 const primary='inline-flex items-center justify-center rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40'
 const failureLabel={page_hidden:'onglet du robot caché (fenêtre réduite)',size_readings_missing:'aucun prix ni mesure lus',sku_mismatch:'SKU différent sur la fiche',
   sku_not_found:'SKU introuvable',price_unreadable:'prix illisible',photos_unreadable:'photos illisibles',human_check:'vérification SHEIN',page_unavailable:'fiche inaccessible'}
+export const robotNeed={login_required:'Reconnecte-toi à SHEIN dans la fenêtre du robot : les achats et les retours attendent.',human_check:'SHEIN demande une vérification dans la fenêtre du robot. Il reprendra tout seul après.',refused:'SHEIN refuse les pages pour l’instant. Le robot fait une pause et reprendra tout seul.'}
 function when(at){
   const date=new Date(at);if(!at||!Number.isFinite(date.getTime()))return ''
   const time=date.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})
@@ -21,14 +22,15 @@ function Device({device,busy,onRevoke}){
   const [asking,setAsking]=useState(false)
   const robot=isRobot(device),online=device.enabled&&collectorOnline(device),report=device.robot,failure=report?.last_failure
   const name=robot?device.name.slice(robotName.length+3)||'Robot Windows':device.name
-  const seen=device.last_seen_at||report?.seen_at
+  const seen=device.last_seen_at||report?.seen_at,need=online?robotNeed[report?.needs]:null
   return <li className="space-y-2 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0"><p className="font-semibold text-slate-900 break-words">{name}</p>
         <p className="mt-0.5 text-sm text-slate-600">{robot?'Robot'+(report?.version?' '+report.version:seen?' (version inconnue)':''):'Extension du navigateur'}{seen?' · vu '+when(seen):' · code pas encore utilisé'}{device.created_at?' · associé '+when(device.created_at).replace(/ à .*/,''):''}</p></div>
-      <div className="flex items-center gap-2"><Badge tone={online?'on':'off'}>{online?'En marche':'Éteint'}</Badge>
+      <div className="flex items-center gap-2"><Badge tone={need?'wait':online?'on':'off'}>{need?'Attend':online?'En marche':'Éteint'}</Badge>
         {!asking&&<button type="button" className={button} disabled={busy} onClick={()=>setAsking(true)} aria-label={'Dissocier '+name}>Dissocier</button>}</div>
     </div>
+    {need&&<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{need}</p>}
     {robot&&report?.version&&report.version!==release.version&&<p className="text-sm text-amber-900">Mise à jour {release.version} en attente : elle se fait toute seule quand le robot tourne.</p>}
     {robot&&!report&&seen&&<p className="text-sm text-slate-600">Robot ancien ? Ferme sa fenêtre, puis <a className="font-semibold text-teal-800 underline" href="/downloads/activer-mises-a-jour-shein.cmd" download>active les mises à jour automatiques</a>.</p>}
     {failure&&<p className="text-sm text-slate-600">Dernière erreur {when(failure.at)} : {failureLabel[failure.code]||failure.code}{failure.retried?', après un second essai':''}{failure.sku&&<span className="block break-all text-xs text-slate-500">{failure.sku}</span>}</p>}

@@ -2,6 +2,7 @@ import {readFile,writeFile,mkdir,rename,unlink} from 'node:fs/promises'
 import {createInterface} from 'node:readline/promises'
 import {stdin,stdout} from 'node:process'
 import {fileURLToPath} from 'node:url'
+import {spawn} from 'node:child_process'
 import path from 'node:path'
 import {queueWake} from './queue-wake.mjs'
 import {clearSelectedSize,collectVariants} from './variants.mjs'
@@ -14,7 +15,7 @@ import {createOrdersReader,ordersInterval} from './orders.mjs'
 import {createReturnsRobot} from './returns.mjs'
 import {createCartRobot} from './cart.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
-import {keepActive,pageVisibility,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
+import {keepActive,keepAwake,pageVisibility,purgeOld,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
@@ -28,7 +29,12 @@ export function allowedPage(value) {
 export async function apiCall(token,body,fetcher=fetch) {
   const response=await fetcher(apiUrl,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)})
   const result=await response.json().catch(()=>null)
-  if(!response.ok){const e=new Error(result?.error||`Serveur indisponible (${response.status}).`);e.status=response.status;throw e}
+  if(!response.ok){
+    const e=new Error(result?.error||`Serveur indisponible (${response.status}).`)
+    // Un refus sans explication ne vient pas du site mais du réseau ou de l'hébergeur : c'est une panne passagère, pas une dissociation.
+    e.status=[401,403].includes(response.status)&&typeof result?.error!=='string'?502:response.status
+    throw e
+  }
   if(!result||typeof result!=='object')throw Error('Réponse du site illisible. Nouvelle tentative nécessaire.')
   if(body.action==='complete'&&(result.saved!==true||!(result.product_id===null||typeof result.product_id==='string'&&result.product_id.length>0))){
     throw Error('Enregistrement non confirmé par le site. Le résultat reste en attente.')
@@ -159,6 +165,12 @@ async function main() {
   const {chromium}=await import('playwright-core')
   await mkdir(dataDir,{recursive:true})
   const journal=startJournal(dataDir)
+  const startedAt=Date.now()
+  let unhandled=0
+  process.on('unhandledRejection',e=>{console.log('Étape abandonnée : '+(e?.message||e));if(++unhandled>=25)process.exit(75)})
+  // Un plantage après dix minutes de travail redémarre le robot ; au départ, le lanceur attend avant de réessayer.
+  process.on('uncaughtException',e=>{console.log('Plantage : '+(e?.stack||e));journal.flush().finally(()=>process.exit(Date.now()-startedAt>600000?75:1))})
+  for(const dir of ['echecs','retours'])purgeOld(path.join(dataDir,dir)).catch(()=>{})
   const version=await robotVersion()
   const terminal=createInterface({input:stdin,output:stdout})
   let connection=process.argv.includes('--associer')?null:await loadJSON('connection.json')
@@ -172,11 +184,19 @@ async function main() {
   }
   const explicitBrowser=process.argv.includes('--opera')?'opera':process.argv.includes('--navigateur-robot')?'robot':null
   const browserMode=explicitBrowser||(await loadJSON('browser.json'))?.mode||'robot'
-  const openRobotBrowser=async()=>{
+  // Une fenêtre du robot restée ouverte après un arrêt brutal garde son profil : elle seule est fermée.
+  const closeLeftovers=()=>new Promise(done=>{
+    if(process.platform!=='win32')return done()
+    const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command',"Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:STOCK_PROFILE) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+      {stdio:'ignore',windowsHide:true,env:{...process.env,STOCK_PROFILE:path.join(dataDir,'navigateur')}})
+    child.once('error',done);child.once('exit',()=>setTimeout(done,1500))
+  })
+  const openRobotBrowser=async again=>{
     let context
     for(const channel of ['msedge','chrome']) {
       try {context=await chromium.launchPersistentContext(path.join(dataDir,'navigateur'),{channel,headless:false,locale:'fr-FR',viewport:{width:1280,height:900},acceptDownloads:true});break}catch{}
     }
+    if(!context&&!again){await closeLeftovers();return openRobotBrowser(true)}
     if(!context)throw Error('Installe Microsoft Edge ou Google Chrome, ou utilise run.bat --opera avec Opera GX.')
     return {page:context.pages()[0]||await context.newPage(),close:()=>context.close()}
   }
@@ -194,6 +214,13 @@ async function main() {
   let readingStarted=0,readingFinished=0,timings={}
   let nextPreparationCheck=0,preparationPending=false,nextScheduledClaim=0
   let stopping=false,currentJob=null,heartbeatBusy=false
+  // Passages de 30 s sans avancer : au-delà de 20 minutes, le robot est figé et redémarre.
+  let silent=0
+  const alive=()=>{silent=0}
+  // SHEIN refuse les pages (trop de demandes) : tout s'arrête 10, 20, 40 puis 60 minutes, au lieu d'insister.
+  let restUntil=0,refusals=0
+  let sheetCheck=false,busySince=0
+  const attention=()=>Date.now()<restUntil?'refused':sheetCheck?'human_check':returns?.needs()||cart?.needs()||orders?.needs()||null
   // Orders and returns: read in their own tab, between two sheets. --once only handles one sheet.
   const orders=process.argv.includes('--once')?null:createOrdersReader({context:()=>page.context(),allowed:allowedPage,load:loadJSON,save:saveJSON,
     api:body=>apiCall(connection.token,body),interval:Number(process.env.STOCK_SHEIN_ORDERS_MS)||ordersInterval})
@@ -212,13 +239,24 @@ async function main() {
   // Closing the robot's black window (or Ctrl+C) still stops it. With Opera GX, closing the tab stops the robot.
   let browserClosed=false,blockedOnClose=null
   const onBrowserClosed=()=>{if(stopping)return;if(browserMode==='opera')return stop();browserClosed=true;wake.notify()}
-  const watchBrowser=()=>{page.once('close',onBrowserClosed);page.context().once('close',onBrowserClosed)}
+  const watchBrowser=()=>{page.once('crash',()=>{if(!stopping&&browserMode!=='opera')restart('La page SHEIN a planté.')});page.once('close',onBrowserClosed);page.context().once('close',onBrowserClosed)}
   watchBrowser()
   // Robot figé : le lanceur le redémarre avec un navigateur neuf (code 75). La file et la progression sont gardées.
   const restart=reason=>{console.log(reason+' Le robot redémarre tout seul.');process.exitCode=75;stop()}
-  const turnOf=async(robot,label,ms)=>{
+  // Un refus est confirmé avant d'arrêter le robot : une panne d'un instant ne le dissocie pas.
+  let confirming=null
+  const dissociated=()=>confirming||=(async()=>{
+    await wait(Number(process.env.STOCK_SHEIN_CONFIRM_MS)||8000)
+    try{await apiCall(connection.token,{action:'heartbeat',version});return false}
+    catch(e){
+      if(![401,403].includes(e.status)||stopping)return stopping
+      console.log(e.message+' Pour l’associer à nouveau : run.bat --associer');process.exitCode=3;stop();return true
+    }
+  })().finally(()=>{confirming=null})
+  const turnOf=async(robot,label,ms,...args)=>{
     if(!robot||browserClosed||currentJob||stopping)return false
-    try{return await within(robot.turn(),ms)}
+    alive()
+    try{return await within(robot.turn(...args),ms)}
     catch(e){
       if(e.code==='stuck')restart(label+' : le navigateur ne répond plus.')
       else if(!stopping&&!browserClosed)console.log(label+' à reprendre : '+e.message)
@@ -229,17 +267,34 @@ async function main() {
   const sideWork=async()=>{
     if(await turnOf(returns,'Retour SHEIN',12*60000))return 'again'
     if(await turnOf(cart,'Panier SHEIN',10*60000))return 'again'
-    const orderTurn=await turnOf(orders,'Commandes SHEIN',10*60000)
+    const orderTurn=await turnOf(orders,'Commandes SHEIN',10*60000,120000)
     if(stuckTabs()>=5&&!stopping)restart('Plusieurs onglets ne se ferment plus.')
     return orderTurn
   }
+  // L'utilisateur est en train de se connecter ou de vérifier dans un onglet du robot : la fiche attend, son écran n'est pas repris.
+  const userBusy=async()=>{
+    if(!(orders?.needs()||returns?.needs()||cart?.needs())){busySince=0;return false}
+    const tabs=page.context().pages().filter(p=>p!==page)
+    const typing=(await Promise.all(tabs.map(p=>within(p.evaluate(()=>document.hasFocus()),2000).catch(()=>false)))).some(Boolean)
+    if(!typing){busySince=0;return false}
+    busySince||=Date.now()
+    return Date.now()-busySince<10*60000
+  }
   // The persisted queue also works while Realtime is offline or the server is updating.
-  apiCall(connection.token,{action:'wake_config'}).then(settings=>wake.connect(settings.wake)).catch(()=>{})
+  // Sans réveil instantané, le robot ne regarde sa file que de temps en temps : la connexion est retentée.
+  let wakeReady=false,nextWake=0
+  const connectWake=()=>{
+    if(wakeReady||Date.now()<nextWake)return
+    nextWake=Date.now()+300000
+    apiCall(connection.token,{action:'wake_config'}).then(settings=>wake.connect(settings.wake)).then(()=>{wakeReady=true}).catch(()=>{})
+  }
+  connectWake()
+  const sleepAgain=process.argv.includes('--once')?()=>{}:keepAwake()
   apiCall(connection.token,{action:'retry_missing_colors'}).then(({queued})=>{
     if(queued){console.log('Fiches remises en file après un échec de lecture de couleur : '+queued+'.');wake.notify()}
   }).catch(()=>console.log('Reprise des anciennes fiches indisponible. Tu peux recoller leurs SKU dans le catalogue.'))
   process.once('SIGINT',()=>{stop();session.close().catch(()=>{})})
-  let lastBeat=0
+  let lastBeat=0,told=null
   // Photo generation asked from a phone: this PC opens the page in the browser that holds the photo extension.
   let photoBrowser=null,photoLookup=0
   const lookForPhotos=async()=>{
@@ -248,28 +303,38 @@ async function main() {
     photoBrowser=await findPhotoBrowser().catch(()=>null)
   }
   const pulse=setInterval(async()=>{
+    if(++silent>=40){
+      console.log('Le robot n’avance plus depuis 20 minutes. Il redémarre tout seul.')
+      await within(journal.flush(),2000).catch(()=>{})
+      process.exit(75)
+    }
+    if(process.connected)process.send({type:'alive'},()=>{})
     if(heartbeatBusy||stopping)return
+    const now=attention()
     // Idle: one beat a minute is enough to stay « joignable » (2 min). A reading keeps its lease every 30 s.
-    if(!currentJob&&Date.now()-lastBeat<55000)return
+    if(!currentJob&&now===told&&Date.now()-lastBeat<55000)return
     lastBeat=Date.now()
     heartbeatBusy=true
     try{
       await lookForPhotos()
-      const beat=await apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})
+      const beat=await apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,attention:now,...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})
+      told=now
       if(beat?.open_photos&&photoBrowser)await openInBrowser(photoBrowser)
         .then(()=>console.log('Génération des photos demandée à distance : page ouverte dans '+photoBrowser.name+'.'))
         .catch(e=>{photoLookup=0;console.log('Page de génération non ouverte : '+e.message)})
     }
-    catch(e){if([401,403].includes(e.status)){console.log('PC déconnecté depuis le site.');stop()}}
+    catch(e){if([401,403].includes(e.status))await dissociated()}
     finally{heartbeatBusy=false}
   },30000)
   console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. '+(browserMode==='opera'?'Ferme l’onglet du robot pour arrêter.':'Si tu fermes sa fenêtre Edge, il la rouvre 10 minutes plus tard. Pour l’arrêter, ferme cette fenêtre-ci.'))
   try {
     while(!stopping) {
+      alive();connectWake()
+      if(Date.now()<restUntil){await wait(Math.min(5000,restUntil-Date.now()));continue}
       if(browserClosed){
         console.log('Fenêtre du robot fermée. Elle se rouvrira dans '+Math.round(reopenDelay/60000)+' minutes (ferme cette fenêtre-ci pour arrêter le robot).')
         const until=Date.now()+reopenDelay
-        while(!stopping&&Date.now()<until)await wait(Math.min(5000,until-Date.now()))
+        while(!stopping&&Date.now()<until){alive();await wait(Math.min(5000,until-Date.now()))}
         if(stopping)break
         try{session=await openRobotBrowser();page=session.page;await keepActive(page);watchBrowser();browserClosed=false;console.log('Fenêtre du robot rouverte. La lecture reprend.')}
         catch(e){console.log('Réouverture impossible : '+e.message);continue}
@@ -318,7 +383,7 @@ async function main() {
           nextPreparationCheck=Date.now()+180000
           preparationPending=true
           apiCall(connection.token,{action:'preparation_tick'}).catch(e=>{
-            if([401,403].includes(e.status))stop()
+            if([401,403].includes(e.status))dissociated()
             else console.log('Répartition à reprendre lors du prochain passage.')
           }).finally(()=>{preparationPending=false})
         }
@@ -326,6 +391,7 @@ async function main() {
         if(ordersTurn==='again')continue
         if(stopping)break
         if(browserClosed)continue
+        if(await userBusy()){await wait(5000);continue}
         const checkSchedule=Date.now()>=nextScheduledClaim
         const {job,paused}=await apiCall(connection.token,{action:'claim',queued_only:!checkSchedule&&!currentJob})
         if(checkSchedule)nextScheduledClaim=Date.now()+60000
@@ -333,12 +399,13 @@ async function main() {
         currentJob=job
         readingStarted=performance.now();readingFinished=0;timings={}
         console.log(`Récupération : ${job.expected_sku||job.expected_supplier_id}`)
-        await page.bringToFront().catch(()=>{})
+        await within(page.bringToFront(),10000).catch(()=>{})
         // A visible human verification always takes precedence over opening the next link.
-        const existing=allowedPage(page.url())?await page.evaluate(readSheinPage).catch(()=>null):null
-        const readJob=async()=>{
-          try{return await collect(page,job,timings)}catch(e){return {error:e.code||'page_unavailable'}}
-        }
+        const existing=allowedPage(page.url())?await within(page.evaluate(readSheinPage),15000).catch(()=>null):null
+        // Une fiche ne prend jamais plus de six minutes : au-delà, elle est mise de côté et le robot repart avec un navigateur neuf.
+        let stuck=false
+        const bounded=work=>within(work(),Number(process.env.STOCK_SHEIN_SHEET_MS)||6*60000).catch(e=>{if(e.code==='stuck')stuck=true;return {error:!e.code||e.code==='stuck'?'page_unavailable':e.code}})
+        const readJob=()=>{alive();return bounded(()=>collect(page,job,timings))}
         let result=existing?.error==='human_check'?existing:await readJob()
         while(result.error==='human_check'&&!stopping){
           await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'blocked',code:'human_check'})
@@ -346,7 +413,7 @@ async function main() {
           currentJob=null
           console.log('SHEIN demande une vérification humaine. Valide-la dans la fenêtre SHEIN ouverte par le robot. La lecture reprendra automatiquement.')
           // La vérification peut durer des heures : pendant ce temps, commandes, retours et panier continuent dans leurs onglets.
-          let verified=false
+          let verified=false;sheetCheck=true
           const gone=()=>stopping||browserClosed||page.isClosed()
           while(!verified&&!gone()){
             const slice=Date.now()+(Number(process.env.STOCK_SHEIN_HUMAN_MS)||180000)
@@ -355,18 +422,29 @@ async function main() {
             if(updateRequested){restart('Nouvelle version disponible.');break}
             await sideWork()
           }
+          sheetCheck=false
           if(!verified){if(browserMode!=='opera'&&!stopping){browserClosed=true;blockedOnClose=blockedJob}else stop();break}
           const resumed=await apiCall(connection.token,{action:'resume_blocked',job_id:job.id,lease:blockedJob.lease,keep_page:true})
           currentJob=resumed.job
           const open=await readOpenProduct(page,job)
           if(open.error==='human_check')result=open
-          else if(!open.error)result=await readProductDetails(page,open,timings)
+          else if(!open.error)result=await bounded(()=>readProductDetails(page,open,timings))
           else result=await readJob()
         }
         if(stopping)break
         // Window closed during the reading: nothing is reported. The heartbeat keeps the sheet reserved and the
         // robot claims the same sheet again once its window is back.
         if(browserClosed||page.isClosed()){if(browserMode==='opera')stop();else browserClosed=true;continue}
+        if(result.refused){
+          const minutes=Math.min(60,10*2**refusals++)
+          restUntil=Date.now()+minutes*60000
+          console.log('SHEIN refuse les pages pour l’instant. Pause de '+minutes+' minutes, puis reprise de la même fiche.')
+          await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'blocked',code:'page_unavailable'})
+          blockedOnClose=currentJob;currentJob=null
+          if(process.argv.includes('--once'))break
+          continue
+        }
+        if(!result.error)refusals=0
         // Nothing read on any size: often a tab the browser stopped painting. Wake it and read once more.
         let firstAttempt=null
         if(result.error==='size_readings_missing'&&!stopping){
@@ -391,15 +469,16 @@ async function main() {
         if(!result.error&&job.expected_sku&&result.supplier_sku?.toLowerCase()!==job.expected_sku.toLowerCase())result={error:'sku_mismatch'}
         if(!result.error&&result.selected_size)result={error:'selected_size'}
         if(result.error){
-          const seen=await pageVisibility(page)
+          const seen=stuck?{hidden:null,focused:null}:await within(pageVisibility(page),5000).catch(()=>({hidden:null,focused:null}))
           if(result.error==='size_readings_missing'&&(seen.hidden||firstAttempt?.hidden))result={error:'page_hidden'}
           const diagnostic={code:result.error,version,hidden:seen.hidden,focused:seen.focused,first_attempt_hidden:firstAttempt?.hidden??null,retried:!!firstAttempt}
-          const capture=await saveFailure(dataDir,page,job,{...diagnostic,sku:job.expected_sku||null,timings})
+          const capture=stuck?null:await within(saveFailure(dataDir,page,job,{...diagnostic,sku:job.expected_sku||null,timings}),20000).catch(()=>null)
           if(capture)console.log('Capture de l’échec : .data/echecs/'+capture+'.png')
           await apiCall(connection.token,{action:'fail',job_id:job.id,lease:currentJob.lease,status:'failed',code:result.error,diagnostic})
           const reason=result.error==='size_readings_missing'?'aucun prix par taille et aucune mesure lus':result.error==='page_hidden'?'onglet du robot caché : garde sa fenêtre ouverte, non réduite':result.error
           console.log(`Fiche à vérifier (${reason}). Le robot passe à la suivante.`)
           currentJob=null
+          if(stuck){restart('Une fiche SHEIN n’a pas répondu.');break}
           if(process.argv.includes('--once'))break
         }else{
           readingFinished=performance.now()
@@ -407,11 +486,11 @@ async function main() {
         }
       } catch(error) {
         nextScheduledClaim=0
-        if([401,403].includes(error.status)){console.log(error.message);break}
+        if([401,403].includes(error.status)&&await dissociated())break
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {await journal.flush();clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
+  } finally {sleepAgain();await journal.flush();clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
     // Un navigateur figé garderait ce programme ouvert : le lanceur attend sa fin pour redémarrer.
     if(process.exitCode===75)setTimeout(()=>process.exit(75),3000).unref()}
 }
