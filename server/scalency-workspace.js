@@ -96,6 +96,25 @@ export async function settleOpenJobs(db,read=remote){
   await saveRecords(db,'jobs',jobs)
   return jobs.length
 }
+// La lecture courante ne voit que les 100 conversations les plus récentes : un message lu ensuite dans Scalency restait
+// « non lu » ici pour toujours. La liste officielle des non lus, quand elle est complète, remplace la nôtre.
+export async function settleUnread(db,read=remote){
+  const rows=[];let cursor=null,total=0
+  for(let turn=0;turn<5;turn++){
+    const page=await read('conversations',{query:{view:'unread',limit:100,...(cursor?{cursor}:{})}})
+    if(!Array.isArray(page?.data))return 0
+    rows.push(...page.data.filter(r=>r.unread===true));total=Number(page.total)||0
+    cursor=page.has_more?page.next_cursor:null
+    if(!cursor)break
+  }
+  if(cursor||rows.length<total)return 0
+  const stamp=now(),key=(account,id)=>account+' '+id,live=new Set(rows.map(r=>key(String(r.account_id),String(r.id))))
+  if(rows.length)await saveRecords(db,'conversations',rows,stamp)
+  const known=checked(await db.from(table).select('kind,account,remote_id,payload,sort_at').eq('kind','conversations').eq('payload->>unread','true').order('remote_id').limit(1000))||[]
+  const readSince=known.filter(r=>!live.has(key(r.account,r.remote_id)))
+  if(readSince.length)checked(await db.from(table).upsert(readSince.map(r=>({...r,payload:{...r.payload,unread:false},seen_at:stamp})),{onConflict:'kind,account,remote_id'}))
+  return readSince.length
+}
 export async function syncPage(db,kind,{older=false,force=false}={}){
   if(!collections.includes(kind))fail('Collection inconnue.')
   if(older)return nextHistoryPage(db,kind)
@@ -110,6 +129,7 @@ export async function syncPage(db,kind,{older=false,force=false}={}){
   await saveRecords(db,kind,result.data||[],stamp)
   // A missed check is made again at the next reading; it never hides the page just received.
   if(kind==='jobs')await settleOpenJobs(db).catch(e=>console.warn('Demandes Scalency à relire :',e.message))
+  if(kind==='conversations')await settleUnread(db).catch(e=>console.warn('Messages non lus à relire :',e.message))
   const next={kind,updated_at:stamp,...(!state||older?{cursor_value:result.next_cursor||null,complete:!result.has_more}:{})}
   if(!state)checked(await db.from('scalency_sync').upsert(next,{onConflict:'kind',ignoreDuplicates:true}))
   else {
