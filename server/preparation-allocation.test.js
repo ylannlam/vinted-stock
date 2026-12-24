@@ -293,6 +293,8 @@ test('au choix à la main, seul un article fait il y a moins de 36 h ou déjà p
  assert.equal(why({sku,soon:true}),'Déjà programmée sur ce compte')
  // En ligne depuis longtemps, ou date inconnue : elle repart, avec une simple note.
  assert.equal(why({sku,at:at-90*h,online:true}),undefined);assert.equal(judge([{sku,at:0,online:true}]).notes.get(p.id),'déjà en ligne')
+ // Un brouillon jamais envoyé n'interdit rien, mais il est annoncé.
+ assert.equal(judge([{sku,at:at-90*h,state:'draft'}]).notes.get(p.id),'un brouillon attend déjà')
  // Déjà en attente : gardée dans sa taille, jamais remplacée par une autre taille.
  assert.deepEqual(judge([{id:'t',sku,size_label:'L',pending:true}]).keep.map(k=>k.id),['t'])
  assert.equal(judge([{id:'t',sku,size_label:'S',pending:true}]).refused.get(p.id),'Déjà dans la préparation en S')

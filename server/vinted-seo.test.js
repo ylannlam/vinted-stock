@@ -62,7 +62,9 @@ test('le titre précise la pièce et le volume visible prime sur la seule longue
    ['Robe de bal longue noire tulle bustier',{},1777],
    ['Robe longue bleu marine col halter froncée jupe volants fluide soirée',{},1778],
    ['Robe longue de soirée taille XS',{isDress:true,ball:true},1777],
-   ['Jupe bouffante style robe de bal',{catalogId:198},198]
+   ['Jupe bouffante style robe de bal',{catalogId:198},198],
+   ['Robe longue de soirée élégante pour jeune fille',{isDress:true},1778],
+   ['Robe de princesse jeune fille 8 ans',{isDress:true},null],['Robe fille à volants',{isDress:true},null]
  ])assert.equal(garmentCategory(title,visual),expected)
 })
 

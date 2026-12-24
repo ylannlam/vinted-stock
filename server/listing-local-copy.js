@@ -82,7 +82,7 @@ export function localCopy(fields,facts,colors,categoryTitle){
  // Jamais la composition du tissu dans la description (demande du 13/12/2026).
  const sentences=[first,detail].filter(Boolean)
  if(sentences.length===1)sentences.push('La taille et l’état figurent ci-dessous.')
- const audienceExcluded=/\b(?:enfants?|filles?|garcons?|bebes?|hommes?|kids?|girls?|boys?|baby|men)\b/.test(fold(source+' '+safeTitle))
+ const audienceExcluded=/\b(?:enfants?|(?<!\bjeunes? )filles?|\d+ ?ans|garcons?|bebes?|hommes?|kids?|girls?|boys?|baby|men)\b/.test(fold(source+' '+safeTitle))
  return {title,own_title:!safeTitle,sentences,color_ids:matches.map(c=>c.id),category,ball,audienceExcluded}
 }
 

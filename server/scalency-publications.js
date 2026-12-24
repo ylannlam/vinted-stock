@@ -2,6 +2,7 @@ import {remote,remoteId,ScalencyError} from './scalency-api.js'
 import {listingCovers} from './listing-covers.js'
 import {removalKey} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
+import {beyond} from './pagination.js'
 const pageSize=20
 const checked=r=>{if(r.error)throw r.error;return r.data||[]}
 const activeStates=['queued','sent','waiting','pending','scheduled','planned','running','retry']
@@ -56,7 +57,7 @@ async function localRows(db,user,{account,accounts,tab,page,term,draft}){
     const literal='"%'+term.replace(/[\\"]/g,'\\$&').replace(/[%_]/g,'\\$&')+'%"'
     read=read.or('fields->>title.ilike.'+literal+',fields->>sku.ilike.'+literal)
   }
-  const result=await read.order('updated_at',{ascending:false}).order('id').range(page*pageSize,(page+1)*pageSize-1)
+  const result=beyond(await read.order('updated_at',{ascending:false}).order('id').range(page*pageSize,(page+1)*pageSize-1))
   const drafts=checked(result),links=await covers(db,user.id,drafts.map(d=>d.photos?.[0]?.path))
   const preparing=drafts.filter(d=>d.state==='preparing')
   const entries=preparing.length?checked(await db.from('scalency_lot_entries').select('draft_id,reviewed_version,status,scheduled_for').in('draft_id',preparing.map(d=>d.id))):[]

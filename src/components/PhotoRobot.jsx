@@ -178,6 +178,21 @@ export function forgetChainTried(ids){for(const id of ids)chainTried.delete(id)}
 const idleWait=180000
 const againWait=600000
 const chainAgain=new Set(),chainRetries=new Map()
+// The screen is rebuilt at every account change: the robes followed elsewhere and the failures already shown stay known.
+const kept={others:{},local:{}}
+// This browser: the extension, its chats and their photos belong to it, whatever the tab.
+function photoStation(){
+  try{
+    const kept=localStorage.getItem('photo-station')
+    if(/^[0-9a-f-]{36}$/.test(kept||''))return kept
+    const id=crypto.randomUUID()
+    localStorage.setItem('photo-station',id)
+    return id
+  }catch{return chainHolder}
+}
+const busyStates=['generated','submitted','sent','prepared','running','depositing','check']
+// A robe found again after a restart is given two minutes to be taken over before the chain goes on without it.
+const orphanWait=120000
 // A restart asked from another device reloads the driving page once, like a manual refresh. No clock is compared:
 // the request seen at the first reading is the baseline, only a later one counts.
 let restartBaseline
@@ -199,7 +214,7 @@ async function followOrders(restarts){
     return {restart:true}
   }catch{return null}
 }
-export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerated,loadAllRows=null,allCount=0}) {
+export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerated,loadAllRows=null,allCount=0,accountName=()=>''}) {
   const [extension,setExtension]=useState(false)
   const olderThan=version=>Boolean(extension&&extension.localeCompare(version,'en',{numeric:true})<0)
   // 1.4.8 is the oldest release still in use. It imports the views and reads the FINI marker.
@@ -209,14 +224,18 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
   const tabLimit=adjustable&&Number.isInteger(preferredTabs)&&preferredTabs>=1&&preferredTabs<=10?preferredTabs:4
   const connected=extension||typeof window.stockVintedPhotoRobot==='function'
   const request=extension?requestPhotoExtension:window.stockVintedPhotoRobot
-  const [status,setStatus]=useState({}),[local,setLocal]=useState({}),[checked,setChecked]=useState(null)
+  const [status,setStatus]=useState({}),[local,setLocal]=useState(()=>kept.local),[checked,setChecked]=useState(null)
   const [mode,setMode]=usePersistedPhotoLevel(),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState('')
   const lock=useRef(false),live=useRef(true),controller=useRef(null)
-  const [lastBatch,setLastBatch]=useState({ids:[],startedAt:0})
+  const [lastBatch,setLastBatch]=useState({ids:[],startedAt:0}),[recovery,setRecovery]=useState({})
   const batchIds=lastBatch.ids
   const api={getTask,getResources,getViews}
   // The robes still queued from another account are followed too: the stop button must know about them.
-  const ids=JSON.stringify([...new Set([...rows.map(r=>r.id),...batchIds,...(extension?acceptedIds():[])])].slice(0,100))
+  // Robes launched or found again on the other accounts: followed until their photos are saved, shown when they need the user.
+  const [others,setOthers]=useState(()=>kept.others)
+  const ids=JSON.stringify([...new Set([...rows.map(r=>r.id),...batchIds,...Object.keys(others),...(extension?acceptedIds():[])])].slice(0,100))
+  useEffect(()=>{kept.others=others},[others])
+  useEffect(()=>{kept.local=Object.fromEntries(Object.entries(local).filter(([,s])=>['error','blocked'].includes(s.state)))},[local])
   const [stopping,setStopping]=useState(false),[halted,setHalted]=useState(null)
   useEffect(()=>watchPhotoExtension(setExtension),[])
   useEffect(()=>{
@@ -252,7 +271,9 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     if(own?.tracked&&remote?.state==='ready'&&Date.now()-own.tracked>5000)return {state:'error',again:true,text:'Préparation interrompue avant l’envoi. Rien n’est parti.'}
     return own||remote||{}
   }
-  const available=rows.filter(r=>!r.submitted_at&&!['generated','submitted','sent','prepared','running','depositing','check'].includes(state(r.id).state))
+  const available=rows.filter(r=>!r.submitted_at&&!busyStates.includes(state(r.id).state))
+  const away=Object.values(others).filter(r=>!rows.some(x=>x.id===r.id))
+  const awayToCheck=away.filter(r=>['error','check','blocked'].includes(state(r.id).state)||recovery[r.id]?.error)
   // Not sent yet, on any account: what the stop button can still take back.
   const waitingToSend=!!extension&&(busy||JSON.parse(ids).some(id=>status[id]?.state==='running'))
   const inChat=JSON.parse(ids).filter(id=>['submitted','sent','depositing'].includes(status[id]?.state)).length
@@ -288,6 +309,9 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     window.addEventListener('stock-vinted:photos-deposited',deposited)
     return ()=>{window.removeEventListener('stock-vinted:photos-deposited',deposited);window.removeEventListener('stock-vinted:photos-deposited',listingAfterDeposit)}
   },[])
+  function follow(list){
+    setOthers(prev=>Object.fromEntries([...Object.entries(prev).filter(([id])=>{const s=state(id);return s.state!=='generated'&&!s.deposited}),...list.map(r=>[r.id,r])].slice(-60)))
+  }
   // source: every account's queue, account after account. Otherwise the robes ticked on this page.
   function launch(source=null) {
     if(lock.current||stopping||preparing||needsUpdate||!ready||(!source&&!picked.length)) return
@@ -299,8 +323,12 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     let batch
     if(source){
       try{
-        const busyStates=['generated','submitted','sent','prepared','running','depositing','check']
         batch=(await source())
+        // The extension already knows some of them (browser restarted, page reloaded): they are followed, never sent twice.
+        const known=extension&&batch.length?await request({action:'status',ids:batch.slice(0,100).map(r=>r.id)}).catch(()=>({})):{}
+        const back=batch.filter(r=>busyStates.includes(known[r.id]?.state))
+        if(live.current&&back.length){setStatus(prev=>({...prev,...known}));follow(back)}
+        batch=batch.filter(r=>!back.includes(r))
         // Stopped while the list was being read: nothing is launched.
         if(signal.aborted)batch=[]
         batch=batch.filter(r=>!r.submitted_at&&!r.images_generated&&!busyStates.includes(state(r.id).state)).slice(0,MAX_QUEUE)
@@ -309,6 +337,18 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       if(!batch.length){quietUntil.current=Date.now()+idleWait;lock.current=false;if(live.current)setBusy(false);return}
       quietUntil.current=0
     }else batch=rows.filter(r=>picked.includes(r.id))
+    // Another computer is generating some of them: they stay there. The check itself never prevents a launch.
+    if(extension){
+      const {taken=[]}=await laterRequest('POST',{action:'photo-claims',station:photoStation(),ids:batch.map(r=>r.id)}).catch(()=>({}))
+      if(taken.length){
+        const elsewhere=batch.filter(r=>taken.includes(r.id))
+        batch=batch.filter(r=>!taken.includes(r.id))
+        for(const r of elsewhere){chainTried.add(r.id);const id=r.id;setTimeout(()=>chainTried.delete(id),againWait)}
+        if(live.current)setLocal(old=>({...old,...Object.fromEntries(elsewhere.map(r=>[r.id,{state:'elsewhere',text:'Déjà en cours sur un autre ordinateur.'}]))}))
+        if(!batch.length){if(source)quietUntil.current=Date.now()+idleWait;lock.current=false;if(live.current)setBusy(false);return}
+      }
+    }
+    follow(batch)
     for(const r of batch)chainTried.add(r.id)
     setLastBatch({ids:batch.map(r=>r.id),startedAt:Date.now()})
     setLocal(old=>({...old,...Object.fromEntries(batch.map(r=>[r.id,{state:'running',text:'Lecture de la fiche…'}]))}))
@@ -358,6 +398,7 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     try{
       const stopped=await stopQueue(JSON.parse(ids))
       for(const id of stopped){chainTried.delete(id);chainRetries.delete(id)}
+      if(stopped.length)void laterRequest('POST',{action:'photo-claims',station:photoStation(),release:stopped.slice(0,100)}).catch(()=>{})
       result.count=stopped.length
       if(live.current)setLocal(old=>({...old,...Object.fromEntries(stopped.map(id=>[id,{state:'cancelled',text:'Arrêtée avant l’envoi.'}]))}))
       try{await confirmStop(await told)}
@@ -405,7 +446,15 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     return ()=>{current=false;unfollow();clearInterval(timer)}
   },[follows,restarts])
   // A chat the extension reports stalled (no result for 30 min) no longer holds the chain: the other robes go on.
-  const inFlight=batchIds.some(id=>{const s=state(id);return ['running','submitted','sent','depositing','prepared'].includes(s.state)&&!s.stalled})
+  // A robe whose chat was lost in a browser restart holds it for a moment only, the time to reopen that chat.
+  const orphanSeen=useRef(new Map()),takenBack=useRef(0)
+  const inFlight=[...new Set([...batchIds,...Object.keys(others)])].some(id=>{
+    const s=state(id)
+    if(!['running','submitted','sent','depositing','prepared'].includes(s.state)||s.stalled)return false
+    if(!s.needsDepositRecovery)return true
+    if(!orphanSeen.current.has(id))orphanSeen.current.set(id,Date.now())
+    return Date.now()-Math.max(orphanSeen.current.get(id),takenBack.current)<orphanWait
+  })
   const quietUntil=useRef(0),seenCount=useRef(allCount)
   useEffect(()=>{
     // New robes to prepare: no need to wait for the end of the pause.
@@ -434,19 +483,19 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     try {
       await request({action:'reset',id:row.id})
       setLocal(s=>({...s,[row.id]:{state:'ready',text:''}}))
-      setChecked([row.id])
+      if(rows.some(r=>r.id===row.id))setChecked([row.id])
+      else{chainTried.delete(row.id);quietUntil.current=0;setOthers(({[row.id]:done,...rest})=>rest)}
     } catch(e){setError(e.message)}
   }
-  const [recovery,setRecovery]=useState({})
   const nextRecovery=useRef(new Map())
   useEffect(()=>{
     if(!extension||needsUpdate)return
-    for(const row of rows){
+    for(const row of [...rows,...away]){
       if(!status[row.id]?.needsDepositRecovery||status[row.id]?.deposited||Date.now()<(nextRecovery.current.get(row.id)||0))continue
       nextRecovery.current.set(row.id,Infinity)
       void recoverImages(row,true)
     }
-  },[extension,rows,status])
+  },[extension,rows,others,status])
   async function recoverImages(row,automatic=false){
     setRecovery(prev=>({...prev,[row.id]:{busy:true}}))
     try{
@@ -462,6 +511,7 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
         catch(e){failure=e;if(!/autre tentative/.test(e.message))break}
       }
       if(!next)throw failure
+      takenBack.current=Date.now()
       setStatus(prev=>({...prev,[row.id]:next}))
       setRecovery(prev=>({...prev,[row.id]:{}}))
     }catch(e){setRecovery(prev=>({...prev,[row.id]:automatic?{}:{error:e.message}}))}
@@ -478,11 +528,23 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
   }
   const doing=rows.filter(r=>['running','submitted','sent','depositing'].includes(state(r.id).state)).length
   const toCheck=rows.filter(r=>sorting[r.id]||['check','error'].includes(state(r.id).state)).length
+  // One robe: what happened to its photos and what can be done about it.
+  const robe=(row,s)=><>
+    {s.stalled&&!s.deposited&&<small className="sh-robot-detail">Pas de résultat depuis 30 min : la génération continue avec les autres robes. Ouvre ce chat pour voir où il en est.</small>}
+    {listing[row.id]?.state==='review'&&<small className="sh-robot-detail">À compléter dans Annonces : {listing[row.id].missing.join(', ')||'vérifie la fiche'}.</small>}
+    {listing[row.id]?.state==='error'&&<small className="sh-robot-detail">{listing[row.id].text} L’annonce reste à rédiger dans Annonces.</small>}
+    {sorting[row.id]&&<small className="sh-robot-detail">ChatGPT a livré {sorting[row.id].count} images pour {sorting[row.id].expected} demandées. Elles attendent sur la fiche : retire celles en trop avant d’enregistrer.</small>}
+    {extension&&!needsUpdate&&['depositing','check','sent','submitted'].includes(s.state)&&
+      <button type="button" className="sh-confirm-photos" disabled={recovery[row.id]?.busy} onClick={()=>recoverImages(row)}>Reprendre le dépôt</button>}
+    {recovery[row.id]?.error&&<p role="alert">{recovery[row.id].error}</p>}
+    {!s.pendingDeposit&&['check','sent','submitted'].includes(s.state)&&<button type="button" className="sh-confirm-photos" onClick={()=>confirmImages(row)}>Marquer comme générées</button>}
+    {!s.pendingDeposit&&['check','sent','prepared'].includes(s.state)&&<button type="button" className="sh-retry-photo" disabled={needsUpdate||preparing} onClick={()=>reset(row)}>Autoriser un nouvel envoi</button>}
+  </>
   // Longue liste : repliée tant que rien n’est à vérifier, pour que la fiche reste à portée. Le choix de l’utilisateur est gardé.
   const [foldChoice,setFolded]=usePersistedState('photo-robot-folded',null)
   const folded=foldChoice??(rows.length>8&&!toCheck)
   const working=preparing||doing>0||(automatic&&leader!==false&&allCount>0)
-  const statusLabel={depositing:'Dépôt des photos',running:'Préparation',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',check:'À confirmer',error:'Envoi interrompu',blocked:'Hors critères',prepared:'Brouillon prêt',cancelled:'Annulé'}
+  const statusLabel={depositing:'Dépôt des photos',running:'Préparation',submitted:'Demande transmise',sent:'Génération en cours',generated:'Images générées',check:'À confirmer',error:'Envoi interrompu',blocked:'Hors critères',elsewhere:'Sur un autre ordinateur',prepared:'Brouillon prêt',cancelled:'Annulé'}
   const journal=<PhotoExtensionJournal connected={Boolean(extension&&!needsUpdate)} rows={rows} batchIds={batchIds} batchStartedAt={lastBatch.startedAt}/>
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
@@ -544,7 +606,7 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
         onClick={()=>setChecked(available.slice(0,queueLimit).map(r=>r.id))}>Tout cocher ({Math.min(available.length,queueLimit)})</button>}</div>}
     <div className="sh-robot-choices" hidden={folded}>{rows.map(row=>{
       const s=state(row.id),included=picked.includes(row.id),photo=safeUrl(row.product?.photo_url)||safeUrl(row.product?.first_photo)
-      const details=['running','sent','depositing','error','blocked','check'].includes(s.state)
+      const details=['running','sent','depositing','error','blocked','check','elsewhere'].includes(s.state)
       return <div key={row.id} className={'sh-robot-card'+(included?' is-picked':'')} data-photo-state={s.state||'ready'}>
         <label><input type="checkbox" checked={included} disabled={needsUpdate||preparing||!ready||!available.includes(row)||(!included&&picked.length>=queueLimit)} onChange={()=>toggle(row.id)}/>
           {photo&&<img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}
@@ -553,17 +615,21 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
         <div className="sh-robot-card-foot"><span className="sh-photo-state">{sorting[row.id]?'À trier sur la fiche':listing[row.id]?listingLabel[listing[row.id].state]:s.deposited?'Photos déposées':statusLabel[s.state]||'À lancer'}</span>
           {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}</div>
         {details&&s.text&&<small className="sh-robot-detail">{s.text}</small>}
-        {s.stalled&&!s.deposited&&<small className="sh-robot-detail">Pas de résultat depuis 30 min : la génération continue avec les autres robes. Ouvre ce chat pour voir où il en est.</small>}
-        {listing[row.id]?.state==='review'&&<small className="sh-robot-detail">À compléter dans Annonces : {listing[row.id].missing.join(', ')||'vérifie la fiche'}.</small>}
-        {listing[row.id]?.state==='error'&&<small className="sh-robot-detail">{listing[row.id].text} L’annonce reste à rédiger dans Annonces.</small>}
-        {sorting[row.id]&&<small className="sh-robot-detail">ChatGPT a livré {sorting[row.id].count} images pour {sorting[row.id].expected} demandées. Elles attendent sur la fiche : retire celles en trop avant d’enregistrer.</small>}
-        {extension&&!needsUpdate&&['depositing','check','sent','submitted'].includes(s.state)&&
-          <button type="button" className="sh-confirm-photos" disabled={recovery[row.id]?.busy} onClick={()=>recoverImages(row)}>Reprendre le dépôt</button>}
-        {recovery[row.id]?.error&&<p role="alert">{recovery[row.id].error}</p>}
-        {!s.pendingDeposit&&['check','sent','submitted'].includes(s.state)&&<button type="button" className="sh-confirm-photos" onClick={()=>confirmImages(row)}>Marquer comme générées</button>}
-        {!s.pendingDeposit&&['check','sent','prepared'].includes(s.state)&&<button type="button" className="sh-retry-photo" disabled={needsUpdate||preparing} onClick={()=>reset(row)}>Autoriser un nouvel envoi</button>}
+        {robe(row,s)}
       </div>
     })}</div>
+    {awayToCheck.length>0&&<div className="sh-robot-away"><h3>À vérifier sur les autres comptes · {awayToCheck.length}</h3>
+      <div className="sh-robot-choices">{awayToCheck.map(row=>{
+        const s=state(row.id)
+        return <div key={row.id} className="sh-robot-card" data-photo-state={s.state}>
+          <strong title={row.product?.title}>{row.product?.title||row.sku}</strong><small>{[accountName(row.account),row.sku,'Taille '+row.size_label].filter(Boolean).join(' · ')}</small>
+          <div className="sh-robot-card-foot"><span className="sh-photo-state">{statusLabel[s.state]||'À vérifier'}</span>
+            {s.url&&<a href={s.url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}
+            <button type="button" className="sh-confirm-photos" onClick={()=>setOthers(({[row.id]:hidden,...rest})=>rest)}>Masquer</button></div>
+          {s.text&&<small className="sh-robot-detail">{s.text}</small>}
+          {robe(row,s)}
+        </div>
+      })}</div></div>}
     {error&&<p role="alert">{error}</p>}
     {journal}
   </section>

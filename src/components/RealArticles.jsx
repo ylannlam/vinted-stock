@@ -168,6 +168,13 @@ export default function RealArticles({article=''}){
     setBusy(a.id);setNotice('');setError('')
     try{await act('real-return',{id:a.id});await load();setNotice('« '+a.fields.title+' » est revenu dans la réserve.')}catch(e){setError(e.message)}finally{setBusy('')}
   }
+  async function check(a){
+    setBusy(a.id);setNotice('');setError('')
+    try{
+      const {found}=await act('real-check',{id:a.id});await load()
+      setNotice('« '+a.fields.title+(found?' » est bien chez Scalency : son suivi reprend.':' » n’était jamais arrivé chez Scalency : il est revenu dans la réserve.'))
+    }catch(e){setError(e.message)}finally{setBusy('')}
+  }
   const key=open&&open.kind+open.id
   useEffect(()=>{if(key)panel.current?.scrollIntoView({block:'start',behavior:'smooth'})},[key])
   async function start(account,mode,goal){
@@ -222,6 +229,6 @@ export default function RealArticles({article=''}){
         {r.photo?<img className="sc-thumb" src={r.photo} alt="" loading="lazy"/>:<span className="sc-thumb blank" aria-hidden="true">?</span>}
         <div className="ra-name"><b>{r.fields.title}</b><small>{r.login} · {formatMoney(r.fields.price)} · {r.fields.real.condition}</small></div>
         <div className={'ra-state '+r.state}><span>{stateText[r.state]||r.state}</span><small>{r.state==='published'?formatDate(r.published_at):r.state==='scheduled'?formatDate(r.scheduled_at):r.message}</small></div>
-        {r.returnable?<button type="button" disabled={busy===r.id} onClick={()=>giveBack(r)}>Remettre en réserve</button>:r.state==='scheduled'&&r.movable?<button type="button" aria-label={'Reprogrammer '+r.fields.title} onClick={()=>setOpen({kind:'move',id:r.fields.account_id})}>Reprogrammer</button>:r.state==='attention'?<a href="#publication">Voir le suivi</a>:<span/>}</li>)}</ul></section>}
+        {r.checkable?<button type="button" disabled={busy===r.id} onClick={()=>check(r)}>{busy===r.id?'Vérification…':'Vérifier chez Scalency'}</button>:r.returnable?<button type="button" disabled={busy===r.id} onClick={()=>giveBack(r)}>Remettre en réserve</button>:r.state==='scheduled'&&r.movable?<button type="button" aria-label={'Reprogrammer '+r.fields.title} onClick={()=>setOpen({kind:'move',id:r.fields.account_id})}>Reprogrammer</button>:r.state==='attention'?<a href="#publication">Voir le suivi</a>:<span/>}</li>)}</ul></section>}
     </>}</main>
 }

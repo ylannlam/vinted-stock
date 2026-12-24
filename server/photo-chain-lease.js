@@ -103,3 +103,30 @@ export async function chainStatus(db,now=Date.now()){
     
     last_deposit:last.data?.submitted_at||null,waiting:pending.count??null}
 }
+
+// Which computer is generating which robe. The extension and its chats belong to one browser: a robe sent from there must
+// not leave a second time from another computer, even after its page was closed. A claim ends with the deposit
+// (the robe is no longer to prepare), when it is given back, or after an hour.
+const claimsKey='photo-claims',claimFor=3600000
+export async function claimPhotos(db,{station,ids=[],release=[]}={},now=Date.now()){
+  if(!isId(station))throw new AppError('Poste de génération invalide.')
+  for(const list of [ids,release])if(!Array.isArray(list)||list.length>100||!list.every(isId))throw new AppError('Sélection de robes incorrecte.')
+  // Two computers writing in the same instant: the revision tells the second one to read again.
+  for(let turn=0;turn<5;turn++){
+    const {data,error}=await db.from('scalency_settings').select('value').eq('id',claimsKey).maybeSingle()
+    if(error)throw error
+    const before=data?.value,robes={},taken=[]
+    for(const [id,c] of Object.entries(before?.robes||{}))if(now-Date.parse(c.at)<claimFor)robes[id]=c
+    for(const id of release)if(robes[id]?.station===station)delete robes[id]
+    for(const id of ids){
+      if(robes[id]&&robes[id].station!==station)taken.push(id)
+      else robes[id]={station,at:new Date(now).toISOString()}
+    }
+    const value={rev:(before?.rev||0)+1,robes}
+    const saved=before?await db.from('scalency_settings').update({value}).eq('id',claimsKey).eq('value->>rev',String(before.rev)).select('id').maybeSingle()
+      :await db.from('scalency_settings').insert({id:claimsKey,value}).select('id').maybeSingle()
+    if(saved.error&&saved.error.code!=='23505')throw saved.error
+    if(saved.data)return {taken}
+  }
+  throw new AppError('Deux ordinateurs lancent des photos en même temps. Réessaie.',409)
+}

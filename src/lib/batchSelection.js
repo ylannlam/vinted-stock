@@ -4,7 +4,7 @@ export const pageReadyLabel=n=>n===1?'Sélectionner la prête de cette page':'S�
 export function accountReadySummary({total=0,count=0,remaining=null}={}){
   if(!total)return 'Aucun brouillon prêt sur ce compte.'
   const head=(total===1?'1 brouillon prêt':total+' brouillons prêts')+' sur ce compte.'
-  const cap=total>count?' Un lot est plafonné à '+LOT_LIMIT+' annonces : les '+count+' plus récentes seront sélectionnées.':' Plafond d’un lot : '+LOT_LIMIT+' annonces.'
+  const cap=total>count?' Un lot est plafonné à '+LOT_LIMIT+' annonces : les '+count+' plus anciennes seront sélectionnées.':' Plafond d’un lot : '+LOT_LIMIT+' annonces.'
   const day=Number.isInteger(remaining)?' '+remaining+' place(s) disponible(s) aujourd’hui sur ce compte.':''
   return head+cap+day
 }

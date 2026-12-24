@@ -104,7 +104,8 @@ function rootChoices(catalogs,roots){
 const plain=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
 export function garmentCategory(title,{isDress=false,ball=false,catalogId=null}={}){
  const text=plain(title).trim().replace(/^(?:(?:un|une|le|la|les|des|joli[e]?|elegant[e]?|magnifique|longue|petite)\s+)+/,'')
- if(/\b(?:bebes?|enfants?|filles?|garcons?|hommes?)\b/.test(text)||/^(?:lot|ensemble|maillot)\b/.test(text))return catalogId
+ // « jeune fille » décrit un style de robe de femme, sauf quand un âge suit.
+ if(/\b(?:bebes?|enfants?|(?<!\bjeunes? )filles?|garcons?|hommes?|\d+ ?ans)\b/.test(text)||/^(?:lot|ensemble|maillot)\b/.test(text))return catalogId
  if(/^(?:bodys?|bodies|bodysuits?)\b/.test(text))return 1835
  const dressTitle=/^robes?\b/.test(text)
  if(!dressTitle&&(!isDress||/^(?:jupes?|pantalons?|hauts?|tops?|vestes?|combinaisons?|chemises?|bustiers?|corsets?)\b/.test(text)))return catalogId

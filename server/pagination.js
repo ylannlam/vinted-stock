@@ -8,3 +8,5 @@ export async function readPage(makeQuery, offset, size = 250) {
   if (offset >= counted.count) return { data: [], count: counted.count }
   throw error
 }
+// La page demandée n'existe plus (des lignes sont parties entre-temps) : une page vide, l'écran revient à la précédente.
+export const beyond = result => result.error?.code === 'PGRST103' ? { ...result, data: [], count: result.count ?? 0, error: null } : result

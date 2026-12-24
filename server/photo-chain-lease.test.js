@@ -110,3 +110,24 @@ test('arrêt : plus aucune page ne prend la main, sur aucun poste, jusqu’à la
   assert.equal(await claimChainOpen(db,t0+240000),true)
   await assert.rejects(requestChainStop(db,{ack:'x'}),/inconnu/)
 })
+
+test('une robe en génération sur un ordinateur n’est pas prise par un autre pendant une heure, sauf si elle est rendue',async()=>{
+  const {claimPhotos}=await import('./photo-chain-lease.js')
+  let row=null
+  const db={from:()=>{
+    const f={},q={select:()=>q,eq:(k,v)=>{f[k]=v;return q},maybeSingle:async()=>{
+      if(q.insert_)return row?{data:null,error:{code:'23505'}}:(row=q.insert_,{data:{id:row.id}})
+      if(q.update_){if(String(row?.value.rev)!==f['value->>rev'])return {data:null};row={...row,...q.update_};return {data:{id:row.id}}}
+      return {data:row,error:null}},
+      insert:v=>{q.insert_=v;return q},update:v=>{q.update_=v;return q}}
+    return q}}
+  const r=n=>'10000000-0000-4000-8000-00000000000'+n,now=Date.parse('2026-12-24T10:00:00Z')
+  assert.deepEqual(await claimPhotos(db,{station:a,ids:[r(1),r(2)]},now),{taken:[]})
+  assert.deepEqual(await claimPhotos(db,{station:b,ids:[r(2),r(3)]},now+60000),{taken:[r(2)]})
+  assert.deepEqual(await claimPhotos(db,{station:a,ids:[r(1)]},now+60000),{taken:[]},'le même ordinateur peut relancer')
+  await claimPhotos(db,{station:a,release:[r(2)]},now+70000)
+  assert.deepEqual(await claimPhotos(db,{station:b,ids:[r(2)]},now+80000),{taken:[]})
+  assert.deepEqual(await claimPhotos(db,{station:b,ids:[r(1)]},now+3700000),{taken:[]},'au bout d’une heure la robe est libre')
+  await assert.rejects(claimPhotos(db,{station:'x',ids:[]}),/Poste/)
+  await assert.rejects(claimPhotos(db,{station:a,ids:['x']}),/Sélection/)
+})

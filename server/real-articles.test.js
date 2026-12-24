@@ -257,3 +257,19 @@ test('un compte devenu normal ou choisi sans être neuf ne reçoit pas d’artic
   try{await assert.rejects(sendReal(db,user,{id:uuid(3),version:1,account:'neuf'},{photosFor:async()=>[],queueListing:async()=>assert.fail('envoyé')}),/plus un compte neuf/)}
   finally{globalThis.fetch=before;if(key===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=key}
 })
+
+// Réponse de Scalency perdue : l'article restait « À vérifier », bloqué pour toujours.
+test('article réel jamais confirmé : retrouvé il reprend son suivi, jamais reçu il revient dans la réserve',async()=>{
+  const {checkReal}=await import('./real-articles.js')
+  const lost=()=>({...draft(4,'attention'),updated_at:new Date(Date.now()-3600000).toISOString()}),sku=lost().fields.sku||'REEL-4'
+  const db=rows=>memory({listing_drafts:rows.map(r=>({...r,fields:{...r.fields,sku}})),scalency_settings:[],scalency_commands:[{id:'x',request_id:'publish-'+uuid(4),owner_id:'u'}]})
+  const deps=data=>({saveRecords:async()=>{},sentKey:id=>'publish-'+id,request:async()=>({data,has_more:false})})
+  const here=db([lost()])
+  assert.deepEqual(await checkReal(here,user,{id:uuid(4)},deps([job('queued',{refs:{sku}})])),{found:true})
+  assert.deepEqual([here.tables.listing_drafts[0].state,here.tables.listing_drafts[0].payload.scalency_job_id],['scheduled','77'])
+  const away=db([lost()])
+  assert.deepEqual(await checkReal(away,user,{id:uuid(4)},deps([])),{found:false})
+  assert.deepEqual([away.tables.listing_drafts[0].state,away.tables.listing_drafts[0].fields.account_id,away.tables.scalency_commands.length],['draft','',0])
+  await assert.rejects(checkReal(db([{...lost(),updated_at:new Date().toISOString()}]),user,{id:uuid(4)},deps([])),/trop récent/)
+  await assert.rejects(checkReal(db([waiting('attention')]),user,{id:uuid(4)},deps([])),{status:409})
+})

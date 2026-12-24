@@ -13,7 +13,7 @@ const receiptText = {
 }
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 const idle = {state: 'ready', text: ''}
-let jobs, tabLimit, pausedUntil=0
+let jobs, tabLimit, pausedUntil=0, orphans={}
 const validTabLimit=n=>Number.isInteger(n)&&n>=1&&n<=10
 const probeRetries=new Map()
 // 16/12/2026 : one slow page held the whole queue for 5 minutes. The tab is brought forward at 20 s, reloaded at 60 s,
@@ -31,6 +31,9 @@ const waitingText={
 const stallAfter=1800000
 // A watched chat that still has not delivered after 45 minutes frees its tab for good (13/12/2026: 8 robes held all 4 tabs for 5 hours).
 const resultTimeout=2700000
+// After a browser restart only the receipt of a sent robe remains. Its chat is reopened by Stock Vinted; if nothing could
+// take it back within an hour of use, the robe is free again instead of waiting for ever.
+const orphanTimeout=3600000,orphanKey='photoOrphans'
 const stalled=job=>!!(job?.watching&&job.watchSince&&Date.now()-job.watchSince>stallAfter)
 let pending = Promise.resolve(), nextProbe = 0
 
@@ -38,8 +41,9 @@ let pending = Promise.resolve(), nextProbe = 0
 function transaction(fn) {
   const result = pending.then(async () => {
     if(!jobs){
-      const stored=await chrome.storage.session.get([sessionKey,'photoTabLimit','photoPausedUntil'])
+      const stored=await chrome.storage.session.get([sessionKey,'photoTabLimit','photoPausedUntil',orphanKey])
       jobs=stored[sessionKey]||{}
+      orphans=stored[orphanKey]||{}
       tabLimit=validTabLimit(stored.photoTabLimit)?stored.photoTabLimit:4
       pausedUntil=Number(stored.photoPausedUntil)||0
     }
@@ -87,7 +91,7 @@ async function trace(job, step, outcome, details, state) {
 
 // Only the state and time of a potential send persist across browser restarts.
 const readReceipt = async id => (await chrome.storage.local.get(receiptKey(id)))[receiptKey(id)]
-const writeReceipt = (id, state, path, attemptId,deposited,candidatePath=jobs?.[id]?.candidatePath) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now(), ...(deposited?{deposited}:{}), ...(!path && candidatePath?{candidatePath}:{}), ...(path ? {path} : {}), ...(attemptId ? {attemptId} : {})}})
+const writeReceipt = (id, state, path, attemptId,deposited,candidatePath=jobs?.[id]?.candidatePath,reference=jobs?.[id]?.deposit?.reference) => chrome.storage.local.set({[receiptKey(id)]: {state, at: Date.now(), ...(reference?{reference}:{}), ...(deposited?{deposited}:{}), ...(!path && candidatePath?{candidatePath}:{}), ...(path ? {path} : {}), ...(attemptId ? {attemptId} : {})}})
 
 async function finish(id, job, state, text, reason, advance = true, extra = {}) {
   if (state === 'check' || state === 'sent') {
@@ -140,7 +144,22 @@ async function reconcile(id, receipt) {
   if (job?.state === state) return job
   if (job?.state === 'running') return finish(id, job, state, receiptText[state])
   // A deposited robe is finished: nothing to resume.
-  return {state, detached:!!receipt.attemptId&&state!=='generated'&&!receipt.deposited, text: receiptText[state], path: receipt.path,candidatePath:receipt.candidatePath, attemptId:receipt.attemptId,deposited:receipt.deposited}
+  const detached=state==='sent'&&!receipt.deposited||!!receipt.attemptId&&state!=='generated'&&!receipt.deposited
+  if(detached){
+    if(!orphans[id]){orphans={...orphans,[id]:Date.now()};await chrome.storage.session.set({[orphanKey]:orphans})}
+    else if(state==='sent'&&Date.now()-orphans[id]>orphanTimeout){
+      const {[id]:seen,...rest}=orphans
+      orphans=rest
+      await chrome.storage.session.set({[orphanKey]:orphans})
+      await forgetReceipt(id)
+      const lost={state:'error',text:'Le navigateur a redémarré pendant cette génération et ses photos n’ont pas été retrouvées. Relance la robe.',
+        ...(receipt.attemptId?{attemptId:receipt.attemptId}:{}),...(receipt.path?{path:receipt.path}:{}),timedOut:true}
+      await trace(lost,'generation','timeout',{reason:'result_timeout'},'error')
+      await save(id,lost)
+      return lost
+    }
+  }
+  return {state, detached, text: receiptText[state], path: receipt.path,candidatePath:receipt.candidatePath, attemptId:receipt.attemptId,deposited:receipt.deposited}
 }
 
 // The tab the user was on before this chat took the foreground; a chat of the queue hands over its own origin.
@@ -252,6 +271,8 @@ async function recoverDeposit(req,sender){
   if(!uuid(receipt?.attemptId)||!['sent','submitted','check'].includes(receipt.state))throw Error('Aucun chat enregistré à reprendre pour cette annonce.')
   if(!uuid(req.reference)||!uuid(req.token)||typeof req.sku!=='string'||!req.sku||!Number.isInteger(req.minimum)||req.minimum<0||req.minimum>20)
     throw Error('Autorisation de dépôt incomplète.')
+  // The chat ends with the marker of its own launch: a later grant of the same robe would never recognise it.
+  if(receipt.reference&&receipt.reference!==req.reference)throw Error('Cette autorisation correspond à une autre tentative.')
   const prior=jobs[req.id]
   if(prior?.deposit&&(prior.deposit.reference!==req.reference||prior.deposit.token!==req.token))throw Error('Cette autorisation correspond à une autre tentative.')
   if(prior?.state==='running'||prior?.deposit?.committed)throw Error('Cette annonce est déjà en cours de traitement.')

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {consumeLotTicket,lotEntryActions,needsCorrection,publicationLots,resumeFailedEntry,reviewDuplicates} from './scalency-lots.js'
+import {accountRefusal,consumeLotTicket,lotEntryActions,needsCorrection,publicationLots,resumeFailedEntry,reviewDuplicates,settleLotEntry} from './scalency-lots.js'
 import {checkBatchSubmission} from './scalency-batch.js'
 import {ScalencyError} from './scalency-api.js'
 
@@ -222,4 +222,66 @@ test('« Actualiser les lots » signale une lecture Scalency en échec avec l’
   assert.equal('syncedAt' in up,false)
   assert.equal(up.lots[0].entries[0].job.status,'done')
   assert.deepEqual(saved,[['jobs',['done']]])
+})
+
+// Réponse de Scalency perdue pendant l'envoi : l'annonce restait « À vérifier » sans aucun bouton pour en sortir.
+function lostAnswer(jobs,{at=Date.now()-3600000}={}){
+  const f=failedJobFixture(),entry=f.tables.scalency_lot_entries[0],draft=f.tables.listing_drafts[0]
+  Object.assign(entry,{status:'uncertain',job_id:null,next_attempt:new Date(at).toISOString()})
+  delete draft.payload.scalency_job_id
+  const calls=[],request=async(path,{query})=>{calls.push(query);return {data:jobs.filter(j=>(j.status==='done')===(query.scope==='closed')),has_more:false}}
+  return {...f,entry,draft,calls,request,id:entry.id}
+}
+const job=(extra={})=>({id:'91',account_id:'compte-a',type:'publish',status:'queued',title:'Robe noire M',refs:{sku:'sz42'},created_at:new Date(Date.now()-3700000).toISOString(),...extra})
+
+test('envoi non confirmé, retrouvé chez Scalency : le suivi reprend avec son vrai numéro, sans nouvel envoi',async()=>{
+  const f=lostAnswer([job()]),saved=[]
+  assert.equal((await publicationLots(f.db,f.user,{},async()=>{})).lots[0].entries[0].checkable,true)
+  assert.deepEqual(await settleLotEntry(f.db,f.user,{id:f.id},async(db,kind,rows)=>saved.push([kind,rows.map(r=>r.id)]),f.request),{found:true,job:'91'})
+  assert.deepEqual([f.entry.status,f.entry.job_id,f.draft.state,f.draft.payload.scalency_job_id],['queued','91','scheduled','91'])
+  assert.deepEqual(saved,[['jobs',['91']]])
+  await assert.rejects(settleLotEntry(f.db,f.user,{id:f.id},assert.fail,f.request),/plus à vérifier/)
+})
+test('envoi non confirmé, jamais reçu par Scalency : la fiche redevient prête et relançable',async()=>{
+  // Une autre taille du même SKU, déjà suivie ailleurs, et un ancien envoi ne sont pas pris pour elle.
+  const f=lostAnswer([job({id:'90'}),job({id:'12',status:'done',created_at:'2026-01-02T10:00:00Z'}),job({id:'13',refs:{sku:'AUTRE'}})])
+  f.tables.listing_drafts.push({id:randomUUID(),owner_id:f.user.id,version:3,state:'scheduled',fields:f.fields,payload:{scalency_job_id:'90'}})
+  assert.deepEqual(await settleLotEntry(f.db,f.user,{id:f.id},assert.fail,f.request),{found:false})
+  assert.deepEqual([f.entry.status,f.draft.state,f.draft.payload.batch.status],['failed','draft','ready'])
+  assert.equal(lotEntryActions(f.entry,f.draft,2).retryable,true)
+})
+test('on ne conclut jamais trop tôt ni sur une liste incomplète',async()=>{
+  const early=lostAnswer([],{at:Date.now()-60000})
+  await assert.rejects(settleLotEntry(early.db,early.user,{id:early.id},assert.fail,early.request),/trop récent/)
+  const partial=lostAnswer([])
+  await assert.rejects(settleLotEntry(partial.db,partial.user,{id:partial.id},assert.fail,async()=>({data:[],has_more:true})),/incomplète/)
+  assert.deepEqual([partial.entry.status,partial.draft.state],['uncertain','attention'])
+})
+test('une demande annulée ou ignorée par Scalency se reprend aussi en brouillon',async()=>{
+  for(const [status,label] of [['cancelled','Annulée dans Scalency'],['skipped','Ignorée par Scalency']]){
+    const f=failedJobFixture({id:'77',account_id:'compte-a',type:'publish',status})
+    const made=await resumeFailedEntry(f.db,f.user,{id:f.entry})
+    assert.equal(made.state,'draft');assert.match(f.tables.listing_drafts[1].message,new RegExp('^'+label))
+  }
+})
+test('robe vendue ou annonce retirée : elle peut repartir sur le même compte ; encore en ligne, elle reste signalée',async()=>{
+  for(const [payload,blocked] of [[{sold:true,status:'active'},false],[{sold:false,status:'deleted'},false],[{sold:false,status:'active'},true]]){
+    const f=failedJobFixture(),again=randomUUID()
+    Object.assign(f.tables.listing_drafts[0],{state:'published',vinted_id:'555'})
+    f.tables.listing_drafts.push({id:again,owner_id:f.user.id,version:1,state:'draft',fields:f.fields,photos:[],payload:{batch:{status:'ready'}}})
+    f.tables.scalency_inventory.push({account:f.account,remote_id:'555',size:'M',payload})
+    f.tables.scalency_settings=[]
+    const found=await reviewDuplicates(f.db,f.user,{account:f.account,ids:[again]})
+    assert.equal(!!found[again],blocked,JSON.stringify(payload))
+  }
+})
+test('un refus de Scalency qui parle du compte laisse la fiche prête',async t=>{
+  const previous=process.env.SCALENCY_API_KEY
+  process.env.SCALENCY_API_KEY='test-only'
+  t.after(()=>{if(previous===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=previous})
+  t.mock.method(globalThis,'fetch',async()=>Response.json({error:{message:'Ce compte est en pause dans Scalency Agent.'}},{status:422}))
+  const f=ticketFixture()
+  await consumeLotTicket(f.db,{id:f.id,ticket:f.ticket},async()=>({payload:{title:'Robe'}}),assert.fail)
+  assert.equal(f.entry.status,'failed');assert.equal(f.draft.payload.batch.status,'ready')
+  assert.equal(accountRefusal(new Error('Description refusée : mot interdit.')),false)
 })

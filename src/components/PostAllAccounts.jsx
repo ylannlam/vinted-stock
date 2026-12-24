@@ -73,7 +73,7 @@ export default function PostAllAccounts({profiles,health,cadence,disabled,lotBas
     try{
       // Places du jour relues juste avant l'envoi : si elles ont changé, on montre le nouveau total à confirmer.
       setProgress('Vérification des places du jour…')
-      const fresh=planAllAccounts({...inputs.current,cadence:await query('cadence'),blockOf})
+      const fresh=planAllAccounts({...inputs.current,cadence:await query('cadence').catch(e=>{throw Error('Places du jour illisibles : rien n’est parti. '+(e.message||''))}),blockOf})
       const changed=fresh.some((p,i)=>p.send.length!==plan[i].send.length)
       if(changed){setPlan(fresh);setNote('Les places du jour ont changé depuis la préparation. Vérifie le nouveau total puis confirme.');return}
       const todo=fresh.filter(x=>x.send.length),done=[]
@@ -93,8 +93,12 @@ export default function PostAllAccounts({profiles,health,cadence,disabled,lotBas
   }
   function close(){setPlan(null);setResults(null);setNote('')}
   const unavailable=!health.report||!!health.error||cadence.loading||!!cadence.error||!profiles.length
+  // Un bouton grisé dit toujours pourquoi.
+  const why=health.error?'État des comptes illisible : '+(health.error.message||health.error):cadence.error?'Places du jour illisibles : '+(cadence.error.message||cadence.error)
+    :!health.report||cadence.loading?'Lecture des comptes et des places du jour…':!profiles.length?'Aucun compte relié ne peut publier.':''
   return <div className="bs-all">
     <button type="button" className={buttonClass} title="Met en file les fiches prêtes de chaque compte, dans la limite des places du jour." disabled={disabled||unavailable||loading||busy} onClick={prepare}>{loading?'Recherche des fiches prêtes…':'Poster tous les comptes'}</button>
+    {why&&!loading&&<small className="bs-meta" role="status">{why}</small>}
     {error&&<p className="sc-error" role="alert">{error}</p>}
     {plan&&<Dialog plan={plan} busy={busy} progress={progress} note={note} results={results} lotBase={lotBase} buttonClass={buttonClass} onClose={close} onSend={send}/>}
   </div>

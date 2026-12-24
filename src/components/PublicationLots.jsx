@@ -8,7 +8,7 @@ import './PublicationLots.css'
 
 const groups={waiting:'en préparation',queue:'en file ou en cours',live:'publiée',problem:'à corriger',check:'à vérifier',stopped:'arrêtée(s)'}
 
-function Lot({lot,open,onRetry,onResume,onCopy,busy,focused}){
+function Lot({lot,open,onRetry,onResume,onCopy,onCheck,busy,focused}){
   const [expanded,setExpanded]=useState(open),[filter,setFilter]=useState('')
   const entries=lot.entries.map(e=>({...e,progress:lotProgress(e)}))
   const counts=entries.reduce((acc,e)=>{const k=e.progress.group;acc[k]=(acc[k]||0)+1;return acc},{})
@@ -25,6 +25,7 @@ function Lot({lot,open,onRetry,onResume,onCopy,busy,focused}){
       <b>{e.progress.label}</b>{e.progress.detail&&<p>{e.progress.detail}</p>}
       {e.scheduled_for&&<p>Mise en ligne prévue · {publicationDate(e.job?.not_before||e.scheduled_for)} (Paris)</p>}
       <div className="lot-links">{e.editable&&<a href={(focused?'#alicia/annonces':'#annonces')+'?draft='+e.draft_id}>Corriger la fiche</a>}
+        {e.checkable&&<button disabled={busy} title="Regarde dans la liste de Scalency si l’annonce y est. Rien n’est envoyé." onClick={()=>onCheck(e.id)}>Vérifier chez Scalency</button>}
         {e.retryable&&<button disabled={busy} onClick={()=>onRetry(e.id)}>Relancer cette annonce</button>}
         {e.reschedulable&&<a href={(focused?'#alicia/annonces?':'#annonces?')+new URLSearchParams({account:lot.account,reprogrammer:e.draft_id})}>Reprogrammer cette annonce</a>}
         {/* Échec déclaré par Scalency après réception : copie en brouillon, sans aucun nouvel envoi. */}
@@ -61,6 +62,14 @@ export default function PublicationLots({account,lotId,focused=false}){
     try{const lot=await act('retry-lot-entry',{id});window.location.hash=(focused?'alicia/suivi':'publication')+'?lot='+lot.id}
     catch(e){setError(e.message)}finally{setBusy(false)}
   }
+  async function check(id){
+    setBusy(true);setError('');setTransfer('Recherche de cette annonce chez Scalency…')
+    try{
+      const {found}=await act('settle-lot-entry',{id})
+      setTransfer(found?'Annonce retrouvée chez Scalency : son suivi reprend.':'Scalency n’a jamais reçu cette annonce : elle est revenue en brouillon, tu peux la relancer.')
+    }catch(e){setTransfer('');setError(e.message)}
+    finally{setBusy(false);setRevision(r=>r+1)}
+  }
   async function copy(id){
     setBusy(true);setError('')
     try{
@@ -83,7 +92,7 @@ export default function PublicationLots({account,lotId,focused=false}){
     {data?.syncDelayed&&<p role="status" className="sc-error">Dernier statut connu · Scalency indisponible{data.syncedAt?' · dernière lecture réussie le '+publicationDate(data.syncedAt)+' (Paris)':''}. Une annonce affichée « en file » a pu avancer depuis : actualise dans un instant.</p>}
     {!data&&!error&&<p>Chargement des lots…</p>}
     {data&&!data.lots.length&&<p className="sc-muted">{lotId?'Lot introuvable.':'Les prochains lots validés dans l’atelier apparaîtront ici.'}</p>}
-    {data?.lots.map(l=><Lot focused={focused} key={l.id} lot={l} open={!!lotId} onRetry={retry} onResume={resume} onCopy={copy} busy={busy}/>)}
+    {data?.lots.map(l=><Lot focused={focused} key={l.id} lot={l} open={!!lotId} onRetry={retry} onResume={resume} onCopy={copy} onCheck={check} busy={busy}/>)}
     {lotId&&<a href={focused?'#alicia/suivi':'#publication?tab=lots'}>Voir tous les lots</a>}
     {data&&data.total>data.pageSize&&<div className="sc-tools"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Précédent</button><button disabled={(page+1)*data.pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>}
   </section>

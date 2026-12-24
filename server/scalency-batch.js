@@ -47,7 +47,8 @@ export async function batchDrafts(db,user,q){
   if(readyOnly)read=read.eq('payload->batch->>status','ready').is('payload->>scalency_job_id',null).is('published_at',null)
     .is('vinted_id',null).is('publication_task_id',null).is('inflight',null).is('dotb_item_id',null)
   const [result,counts]=await Promise.all([
-    read.order('updated_at',{ascending:false}).order('id').range(page*pageSize,(page+1)*pageSize-1),
+    // « Tout sélectionner » et « Poster tous les comptes » : les fiches qui attendent depuis le plus longtemps partent en premier.
+    read.order('updated_at',{ascending:summary}).order('id').range(page*pageSize,(page+1)*pageSize-1),
     q.withCounts==='1'?db.rpc('scalency_draft_counts',{p_owner:user.id}):null
   ])
   const drafts=checked(result)

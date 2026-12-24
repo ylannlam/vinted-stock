@@ -126,6 +126,9 @@ export async function priorWork(db,account){
     // Sold on this account: the same dress goes back on it, first in the next distribution.
     pages(()=>db.from('scalency_catalog_inventory').select('product_id,sku:resolved_sku').eq('account',account).eq('payload->>sold','true').order('remote_id'))
       .then(rows=>rows.map(r=>({...r,resold:true}))),
+    // Removed from Vinted without a sale: its finished history no longer blocks the dress. Another listing of it still does.
+    pages(()=>db.from('scalency_catalog_inventory').select('product_id,sku:resolved_sku').eq('account',account).eq('payload->>status','deleted').eq('payload->>sold','false').order('remote_id'))
+      .then(rows=>rows.map(r=>({...r,gone:true}))),
   ])
   return results.flat()
 }
@@ -184,14 +187,19 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   // live (listing online, publication or preparation in progress) or a refusal does.
   // A sale linked to a catalog article frees that article only, never another one sharing its SKU; a sale known
   // only by its SKU frees the articles carrying that SKU.
-  const resold=new Set(),resoldSkus=new Set(),soldSkus=new Set()
+  const resold=new Set(),resoldSkus=new Set(),soldSkus=new Set(),gone=new Set(),goneSkus=new Set(),anyGone=new Set()
+  // Same rule for a removed listing as for a sold one, without the priority.
+  for(const p of previous)if(p.gone){
+    if(normalize(p.sku))anyGone.add(normalize(p.sku))
+    if(p.product_id)gone.add(p.product_id);else if(normalize(p.sku))goneSkus.add(normalize(p.sku))
+  }
   for(const p of previous)if(p.resold){
     if(normalize(p.sku))soldSkus.add(normalize(p.sku))
     if(p.product_id)resold.add(p.product_id);else if(normalize(p.sku))resoldSkus.add(normalize(p.sku))
   }
   const isResold=product=>resold.has(product.id)||resoldSkus.has(normalize(product.supplier_sku))
-  const freed=p=>{const id=p.product_id||p.catalog_product_id;return id?resold.has(id)||resoldSkus.has(normalize(p.sku)):soldSkus.has(normalize(p.sku))}
-  const blocking=previous.filter(p=>!p.resold&&!(p.history&&freed(p)))
+  const freed=p=>{const id=p.product_id||p.catalog_product_id;const sku=normalize(p.sku);return id?gone.has(id)||goneSkus.has(sku)||resold.has(id)||resoldSkus.has(sku):soldSkus.has(sku)||anyGone.has(sku)}
+  const blocking=previous.filter(p=>!p.resold&&!p.gone&&!(p.history&&freed(p)))
   const usedProducts=new Set(blocking.map(p=>p.product_id||p.catalog_product_id).filter(Boolean))
   const usedSkus=new Set(blocking.map(p=>normalize(p.sku)).filter(Boolean))
   // The scope decides what is examined (and explained); the plan only narrows what is finally given.
@@ -227,7 +235,7 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
     usedProducts.add(p.id);usedSkus.add(sku)
   }
   // The old deposited preparation of a resold dress holds its place (one per account and article): it is replaced.
-  for(const item of pool)if(isResold(item.product)){
+  for(const item of pool)if(isResold(item.product)||gone.has(item.product.id)||goneSkus.has(normalize(item.product.supplier_sku))){
     const sku=normalize(item.product.supplier_sku)
     const stale=previous.filter(p=>p.history&&p.submitted_at&&p.id&&(p.product_id===item.product.id||normalize(p.sku)===sku)).map(p=>p.id)
     if(stale.length)item.stale=stale
@@ -551,6 +559,7 @@ export function judgePicked(products,work,size,now=Date.now()){
     const variant=variantForSize({sizes:usableSizes(product)},size)
     if(waiting){keep.push({product,id:waiting.id});notes.set(product.id,'déjà en préparation');continue}
     if(own.some(r=>r.online))notes.set(product.id,'déjà en ligne')
+    else if(own.some(r=>r.state==='draft'))notes.set(product.id,'un brouillon attend déjà')
     else if(product.sizes?.length&&!variant)notes.set(product.id,'pas de taille '+size)
     else if(variant?.availability==='unavailable')notes.set(product.id,'taille '+size+' épuisée')
     add.push({product,size:givenSize(variant,size),old:own.filter(r=>r.task).map(r=>r.id)})

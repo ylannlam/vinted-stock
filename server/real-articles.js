@@ -1,5 +1,6 @@
 import {remote,remoteId,ScalencyError,draftPayload} from './scalency-api.js'
 import {isId} from './dotb.js'
+import {findRequest} from './scalency-unconfirmed.js'
 import {readAccountHealth,readStoredHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {defaultTarget} from './account-start.js'
 import {otherPosts,readPosts} from './account-steps.js'
@@ -48,6 +49,7 @@ const view=(row,photo,urls)=>({id:row.id,version:row.version,state:row.state,fie
   published_at:row.published_at,scheduled_at:row.scheduled_at,updated_at:row.updated_at,vinted_id:row.vinted_id||null,
   // Ancien message, écrit avant le petit colis automatique : c'est la catégorie qui est à revoir.
   missing:row.payload?.missing?.map(m=>m==='Taille du colis'?'Catégorie Vinted à revoir':m)||null,category:row.payload?.category||null,ready:row.state==='draft'&&row.payload?.missing?.length===0,...(urls?{urls}:{})})
+const unconfirmed=(row,at=Date.now())=>!row.payload?.scalency_job_id&&(row.state==='attention'||row.state==='preparing'&&at-Date.parse(row.updated_at)>600000)
 // Ce que la liste affiche sans relire Scalency ; l'envoi refait toujours le contrôle complet.
 const noted=(fields,options,count)=>({missing:realIssues(fields,options,count),category:options?.catalog?.title||options?.catalog?.name||null})
 async function ownReal(db,user,id){
@@ -80,7 +82,9 @@ export async function realArticles(db,user){
       // En attente chez Scalency sur un compte perdu : la page le ramène dans la réserve.
       lost:d.state==='scheduled'&&!!d.payload?.scalency_job_id&&lostAccount(byId.get(d.fields.account_id)?.block?.kind),
       movable:d.state==='scheduled'&&!!d.payload?.scalency_job_id,
-      returnable:d.state==='attention'&&!!d.payload?.scalency_job_id}))}
+      returnable:d.state==='attention'&&!!d.payload?.scalency_job_id,
+      // La réponse de Scalency s'est perdue : l'article attend une vérification, sinon il reste bloqué.
+      checkable:unconfirmed(d)}))}
 }
 // Résumé pour l'accueil : la copie locale suffit, Scalency n'est jamais interrogé.
 export async function starterSummary(db,user,at=Date.now(),read=readStoredHealth){
@@ -193,6 +197,24 @@ export async function moveReal(db,user,b,{saveRecords,request=remote}){
   // L'heure est déjà changée chez Scalency : une copie en retard ne doit pas faire croire à un échec.
   await saveRecords(db,'jobs',[{...job,...reply.job}]).catch(()=>{})
   return {id:row.id,at:scheduled_at,note:reply.note||reply.job.note||null}
+}
+
+// Envoi jamais confirmé : Scalency l'a, l'article reprend son suivi ; Scalency ne l'a pas, il revient dans la réserve.
+export async function checkReal(db,user,b,{saveRecords,sentKey,request=remote}){
+  const row=await ownReal(db,user,b.id),account=row.fields.account_id
+  if(!unconfirmed(row)||!account)fail('Cet article n’est plus à vérifier. Actualise la page.',409)
+  const job=await findRequest(db,{draft:row.id,account,sku:row.fields.sku,title:row.fields.title,since:row.updated_at},request)
+  const change=patch=>db.from('listing_drafts').update({...patch,updated_at:now()}).eq('id',row.id).eq('owner_id',user.id).eq('state',row.state).eq('version',row.version).select(columns).maybeSingle().then(checked)
+  if(job){
+    if(!await change({state:'scheduled',message:'En file Scalency',payload:{...row.payload,scalency_job_id:String(job.id)}}))fail('L’article vient de changer. Actualise la page.',409)
+    await saveRecords(db,'jobs',[job])
+    return {found:true}
+  }
+  checked(await db.from('scalency_commands').delete().eq('request_id',sentKey(row.id)).eq('owner_id',user.id))
+  const fields={...row.fields,account_id:''},options=await optionsOf(db,fields.catalog_id)
+  if(!await change({state:'draft',fields,scheduled_at:null,version:row.version+1,message:'Revenu dans la réserve : Scalency ne l’avait pas reçu',
+    payload:{scalency_source:'stock-vinted',...noted(fields,options,row.photos.length)}}))fail('L’article vient de changer. Actualise la page.',409)
+  return {found:false}
 }
 
 // Retour dans la réserve, seulement si Scalency confirme que l'annonce n'est pas partie.

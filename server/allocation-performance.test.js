@@ -101,6 +101,17 @@ test('une robe vendue sur un compte y revient en premier ; ce qui est encore en 
   assert.deepEqual(refused.pool.map(p=>p.product.supplier_sku),['SV1'])
 })
 
+test('annonce retirée de Vinted sans vente : la robe redevient disponible, sans passer devant les autres',()=>{
+  const make=n=>({id:'20000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:'SG'+n,color:'Noir',category:'Robes',title:'Robe '+n,
+    sizes:[{size:'L',availability:'available'}],created_at:'2026-01-0'+n})
+  const [a,b]=[make(1),make(2)],done={id:'t2',product_id:b.id,sku:'SG2',submitted_at:'2026-12-01',history:true},posted={catalog_product_id:b.id,sku:'SG2',state:'published',history:true}
+  const given=previous=>allocationPool([a,b],previous,'L',noPriceFilters,{}).pool
+  assert.deepEqual(given([done,posted]).map(p=>p.product.supplier_sku),['SG1'],'encore en ligne ou inconnue : bloquée')
+  const free=given([done,posted,{product_id:b.id,sku:'SG2',gone:true}])
+  assert.deepEqual(free.map(p=>p.product.supplier_sku),['SG1','SG2']);assert.deepEqual(free[1].stale,['t2'])
+  assert.deepEqual(given([done,posted,{product_id:b.id,sku:'SG2',gone:true},{product_id:b.id,sku:'SG2'}]).map(p=>p.product.supplier_sku),['SG1'],'une autre annonce de la même robe est en ligne')
+})
+
 test('robe revendue : ancienne préparation déposée remplacée, SKU partagé sans confusion, brouillon privé bloquant',()=>{
   const make=(n,sku)=>({id:'30000000-0000-4000-8000-'+String(n).padStart(12,'0'),supplier_id:String(n),supplier_sku:sku,color:'Noir',category:'Robes',title:'Robe '+n,
     sizes:[{size:'L',availability:'available'}],created_at:'2026-01-0'+n})

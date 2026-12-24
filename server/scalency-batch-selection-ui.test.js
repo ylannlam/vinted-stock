@@ -51,7 +51,7 @@ test('l’atelier sélectionne la page ou tout le compte, et reprogramme une ann
   assert.ok(button('Sélectionner les 3 prêtes de cette page'))
   await click(button('Toutes les prêtes du compte'))
   assert.deepEqual(reads.at(-1),{account:'alice',ready:'1',page:0})
-  assert.match(document.body.textContent,/140 brouillons prêts sur ce compte\. Un lot est plafonné à 100 annonces : les 100 plus récentes seront sélectionnées\. 7 place\(s\)/)
+  assert.match(document.body.textContent,/140 brouillons prêts sur ce compte\. Un lot est plafonné à 100 annonces : les 100 plus anciennes seront sélectionnées\. 7 place\(s\)/)
   assert.equal(checked(),0,'rien n’est sélectionné avant confirmation')
   await click(button('Sélectionner ces 100 prêtes'))
   assert.equal(checked(),3)

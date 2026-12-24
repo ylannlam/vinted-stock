@@ -23,7 +23,7 @@ import {reschedulePublications} from './scalency-reschedule.js'
 import {activePublicationCounts,publicationTracking} from './scalency-publications.js'
 import {guardSupplierSend} from './shein-publication-guard.js'
 import {batchImages,batchDrafts,checkBatchSubmission,reviewEditedDraft,reviewMetadata} from './scalency-batch.js'
-import {acceptPublicationLot,publicationLots,resumeFailedEntry,retryLotEntry,reviewDuplicates,transmitPublicationLot} from './scalency-lots.js'
+import {acceptPublicationLot,publicationLots,resumeFailedEntry,settleLotEntry,retryLotEntry,reviewDuplicates,transmitPublicationLot} from './scalency-lots.js'
 import {catalogProduct,connectedRecords,draftSource} from './scalency-relations.js'
 import {skuFeed,skuReferences,linkSku} from './scalency-sku.js'
 import {parisDay,validDay} from '../src/lib/publications.js'
@@ -431,10 +431,11 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='cadence-save')return res.json(await setCadence(db,b))
   if(action==='account-start'){const {saveStart}=await import('./account-start.js');return res.json(await saveStart(db,b))}
   if(action==='account-steps'){const {followSteps}=await import('./account-steps.js');return res.json(await followSteps(db))}
-  if(['real-photo','real-create','real-save','real-send','real-move','real-return','real-delete'].includes(action)){
+  if(['real-photo','real-create','real-save','real-send','real-move','real-check','real-return','real-delete'].includes(action)){
     const real=await import('./real-articles.js')
     if(action==='real-photo')return res.json(await real.checkPhoto(db,user,b))
     if(action==='real-return')return res.json(await real.returnReal(db,user,b,{saveRecords,sentKey:id=>requestId('publish',id)}))
+    if(action==='real-check')return res.json(await real.checkReal(db,user,b,{saveRecords,sentKey:id=>requestId('publish',id)}))
     if(action==='real-move')return res.json(await real.moveReal(db,user,b,{saveRecords}))
     if(action==='real-create')return res.json(await real.createReal(db,user,b))
     if(action==='real-save')return res.json(await real.saveReal(db,user,b))
@@ -447,6 +448,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='accept-lot')return res.json(await acceptPublicationLot(db,user,b))
   if(action==='transmit-lot')return res.json(await transmitPublicationLot(db,user,b.lot,prepareScalencyPublication,saveRecords))
   if(action==='retry-lot-entry')return res.json(await retryLotEntry(db,user,b))
+  if(action==='settle-lot-entry')return res.json(await settleLotEntry(db,user,b,saveRecords))
   if(action==='resume-lot-entry')return res.json(await resumeFailedEntry(db,user,b))
   if(action==='lot-duplicates')return res.json(await reviewDuplicates(db,user,b))
   if(action==='lot-review-edit'){

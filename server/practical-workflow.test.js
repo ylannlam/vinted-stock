@@ -32,7 +32,7 @@ test('l’atelier distingue la page chargée et toutes les prêtes du compte, pl
   assert.equal(pageReadyLabel(36),'Sélectionner les 36 prêtes de cette page')
   assert.equal(pageReadyLabel(1),'Sélectionner la prête de cette page')
   assert.equal(LOT_LIMIT,100)
-  assert.match(accountReadySummary({total:140,count:100,remaining:12}),/^140 brouillons prêts.*plafonné à 100.*les 100 plus récentes.*12 place\(s\)/)
+  assert.match(accountReadySummary({total:140,count:100,remaining:12}),/^140 brouillons prêts.*plafonné à 100.*les 100 plus anciennes.*12 place\(s\)/)
   assert.match(accountReadySummary({total:40,count:40}),/^40 brouillons prêts.*Plafond d’un lot : 100/)
   assert.doesNotMatch(accountReadySummary({total:40,count:40}),/place/)
   assert.equal(accountReadySummary({total:0}),'Aucun brouillon prêt sur ce compte.')

@@ -113,7 +113,7 @@ function TaskActions({row,actions,disabled,hasPhotos=false}){
   function confirm(kind,fn){setAsk('');return run(kind,fn)}
   return <div className="sh-task-actions" style={{display:'flex',flexWrap:'wrap',gap:'.4rem .8rem',alignItems:'center',fontSize:'.82rem',margin:'.4rem 0 .6rem'}}>
     <button type="button" className="sh-secondary" disabled={disabled||!!running} aria-expanded={ask==='remove'} onClick={()=>setAsk(ask==='remove'?'':'remove')}>{running==='remove'?'Retrait…':'Supprimer la robe'}</button>
-    {row.problem==='staged'&&!row.blocked&&<button type="button" className="sh-secondary" disabled={disabled||!!running} aria-expanded={ask==='redo'} onClick={()=>setAsk(ask==='redo'?'':'redo')}>{running==='redo'?'Remise en file…':'Supprimer les photos et refaire'}</button>}
+    {(row.problem==='staged'||row.images_generated&&!hasPhotos)&&!row.blocked&&<button type="button" className="sh-secondary" disabled={disabled||!!running} aria-expanded={ask==='redo'} onClick={()=>setAsk(ask==='redo'?'':'redo')}>{running==='redo'?'Remise en file…':row.problem==='staged'?'Supprimer les photos et refaire':'Refaire la génération'}</button>}
     {actions.canAllocate&&<button type="button" className="sh-secondary" disabled={disabled||!!running||hasPhotos} title={hasPhotos?'Cette fiche a déjà des photos : retire-les avant de la remplacer.':undefined} onClick={()=>run('replace',()=>actions.replace(row))}>{running==='replace'?'Remplacement…':'Remplacer par un autre article'}</button>}
     {actions.canAllocate&&others.length>0&&<details><summary style={{cursor:'pointer'}}>Déplacer vers un autre compte</summary>
       <div style={{display:'flex',flexWrap:'wrap',gap:'.4rem',alignItems:'end',marginTop:'.35rem'}}>
@@ -123,7 +123,7 @@ function TaskActions({row,actions,disabled,hasPhotos=false}){
       <small>{hasPhotos?'Cette fiche a déjà des photos : retire-les d’abord, ou retire l’article de la file puis répartis-le sur l’autre compte.':'Seul un article sans photo peut être déplacé. Sans taille saisie, la taille enregistrée du compte est utilisée.'}</small></details>}
     {/* Asked on the page: the browser can silence its own confirm windows, and the click would then do nothing. */}
     {ask&&!running&&<div className="sh-notice" role="group" aria-label="Confirmation" style={{flexBasis:'100%',display:'flex',flexWrap:'wrap',gap:'.5rem .8rem',alignItems:'center'}}>
-      <span>{ask==='redo'?'Les photos actuelles sont perdues et la robe repasse dans « À préparer ».':'La robe quitte la file de ce compte'+(hasPhotos?' avec ses photos':'')+'.'}</span>
+      <span>{ask==='redo'?(row.problem==='staged'?'Les photos actuelles sont perdues et la robe':'La robe n’est plus marquée comme générée et')+' repasse dans « À préparer ».':'La robe quitte la file de ce compte'+(hasPhotos?' avec ses photos':'')+'.'}</span>
       {ask==='redo'?<button type="button" className="sh-secondary" disabled={disabled} onClick={()=>confirm('redo',()=>actions.redo(row))}>Oui, refaire</button>:<>
         <button type="button" className="sh-secondary" disabled={disabled} onClick={()=>confirm('remove',()=>actions.remove(row,false))}>Oui, supprimer</button>
         <button type="button" className="sh-secondary" disabled={disabled} onClick={()=>confirm('remove',()=>actions.remove(row))}>Supprimer et ne plus la proposer à ce compte</button></>}
@@ -377,7 +377,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     redo:async r=>{
       await post('redo-generation',{account:active,id:r.id})
       const missed=await releaseRobes([r.id])
-      afterChange(r,r.sku+' repasse dans « À préparer » sur '+login+'. Ses photos sont supprimées.'+(missed?' '+releaseNote:''))
+      afterChange(r,r.sku+' repasse dans « À préparer » sur '+login+'.'+(r.problem==='staged'?' Ses photos sont supprimées.':'')+(missed?' '+releaseNote:''))
     },
     replace:async r=>{
       const {replacement}=await post('replace-preparation',{account:active,id:r.id,lot:order||null})
@@ -471,7 +471,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       </Shortage>)}
     </section>}
     {stage==='pending'&&loaded&&!list.stale&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} getViews={getTaskViews}
-      loadAllRows={allRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
+      accountName={id=>list.groups?.find(a=>a.remote_id===id)?.login||''} loadAllRows={allRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='fix'&&rows.some(r=>r.problem==='staged'&&!r.blocked)&&<p className="sh-notice" style={{display:'flex',flexWrap:'wrap',gap:'.5rem 1rem',alignItems:'center'}}>
       <span>Photos mises de côté : si ChatGPT a livré moins d’images que demandé, relance ces robes.</span>

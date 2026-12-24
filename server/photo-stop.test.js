@@ -16,7 +16,7 @@ async function load(entry){
       b.onResolve({filter:/^\.\/PhotoExtensionJournal$/},()=>({path:'journal',namespace:'fixture'}))
       b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:path==='journal'?'export default ()=>null'
         :path==='api'?'export const catalogRequest=(...a)=>globalThis.siteRequest(...a);export const authenticatedFetch=()=>{throw Error("image")};export const uploadListingPhoto=async()=>({})'
-        :'export const requestPhotoExtension=r=>globalThis.extensionRequest(r);export const watchPhotoExtension=n=>{n("1.7.1");return ()=>{}};export const registerExtensionPhotos=()=>({started(){},release(){}});export const watchPhotoDiagnostics=()=>()=>{}'}))
+        :'export const requestPhotoExtension=r=>globalThis.extensionRequest(r);export const watchPhotoExtension=n=>{n("1.7.2");return ()=>{}};export const registerExtensionPhotos=()=>({started(){},release(){}});export const watchPhotoDiagnostics=()=>()=>{}'}))
     }}]})
   const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
   return mod.exports
@@ -74,7 +74,7 @@ test('seul un arrêt postérieur à la première lecture compte',async()=>{
   knownStop('2026-12-20T12:00:00Z');assert.equal(newStop('2026-12-20T12:00:00Z'),false)
 })
 
-async function screen(t,{states={},chain=true,rows=[1,2,3],site}={}){
+async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site}={}){
   const {window}=parseHTML('<html><body><main id="root"></main></body></html>'),store=new Map([['photo-chain',JSON.stringify(chain)]])
   window.location={hash:'#alicia/preparations',reload(){throw Error('rechargement')}}
   const keep={setInterval:globalThis.setInterval,setTimeout:globalThis.setTimeout}
@@ -82,6 +82,8 @@ async function screen(t,{states={},chain=true,rows=[1,2,3],site}={}){
     localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},sessionStorage:{getItem:()=>null,setItem(){}}})
   const ext=fakeExtension(states),posts=[],ticks=[]
   globalThis.setInterval=(run,ms)=>{ticks.push({run,ms});return ticks.length}
+  // Les longues attentes de la page ne retiennent pas la fin des tests.
+  globalThis.setTimeout=(run,ms,...a)=>{const id=keep.setTimeout(run,ms,...a);if(ms>=30000)id.unref();return id}
   const server={stop_at:null}
   globalThis.siteRequest=async(method,body,query)=>{
     if(method==='POST')posts.push(body)
@@ -99,15 +101,18 @@ async function screen(t,{states={},chain=true,rows=[1,2,3],site}={}){
   }
   const {act,createElement}=require('react'),{createRoot}=require('react-dom/client'),root=createRoot(document.getElementById('root'))
   const robot=await load('../src/components/PhotoRobot.jsx')
-  const list=rows.map(n=>({id:uid(n),sku:'SKU-'+n,size_label:'L',account:'a',product:{title:'Robe '+n}})),read=[]
+  const make=n=>({id:uid(n),sku:'SKU-'+n,size_label:'L',account:rows.includes(n)?'a':'b',product:{title:'Robe '+n}}),list=rows.map(make),every=all.map(make),read=[]
   const settle=async(ms=30)=>{await act(async()=>{await new Promise(r=>keep.setTimeout(r,ms))})}
-  await act(async()=>root.render(createElement(robot.default,{rows:list,allCount:rows.length,getTask:async id=>{read.push(id);return {sku:list.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:'https://img.test/a.jpg',photos:[]}}},
-    getResources:async()=>({background:'/fond.png',front:'Génère 2 photos'}),loadAllRows:async()=>list})))
+  const show=()=>act(async()=>root.render(createElement(robot.default,{rows:[...list],allCount:every.length,accountName:id=>id==='b'?'compte autre':'',getTask:async id=>{read.push(id);return {sku:every.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:'https://img.test/a.jpg',photos:[]}}},
+    getResources:async()=>({background:'/fond.png',front:'Génère 2 photos'}),loadAllRows:async()=>every})))
+  // Une robe de plus dans la file : la page se redessine avec le nouveau total.
+  const add=async n=>{every.push(make(n));list.push(make(n));await show()}
+  await show()
   await settle()
   t.after(async()=>{await act(async()=>root.unmount());Object.assign(globalThis,keep)
     for(const k of ['window','document','CustomEvent','IS_REACT_ACT_ENVIRONMENT','localStorage','sessionStorage','siteRequest','extensionRequest'])delete globalThis[k]})
   const button=name=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(name))
-  return {act,settle,ext,posts,ticks,read,store,server,states,button,text:()=>document.body.textContent,click:async name=>{await act(async()=>button(name).click());await settle()}}
+  return {act,settle,ext,posts,ticks,read,add,store,server,states,button,text:()=>document.body.textContent,click:async name=>{await act(async()=>button(name).click());await settle()}}
 }
 
 test('bouton « Arrêter la génération » : la file s’arrête, l’automatique se coupe partout, puis on peut reprendre',async t=>{
@@ -167,4 +172,32 @@ test('une robe à vérifier garde la longue liste ouverte et comptée',async t=>
   const ten=Array.from({length:10},(_,i)=>i+1),ui=await screen(t,{chain:false,rows:ten,states:{[uid(4)]:{state:'check',text:'À vérifier'}}})
   assert.equal(document.querySelector('.sh-robot-choices').hasAttribute('hidden'),false)
   assert.match(document.querySelector('.sh-robot-list').textContent,/1 à vérifier/)
+})
+
+// 24/12/2026 : après un redémarrage de Chrome, une robe envoyée avant bloquait toutes les suivantes.
+test('robe envoyée avant un redémarrage : elle est reprise, jamais renvoyée, et la file continue sans elle',async t=>{
+  const lost={state:'sent',needsDepositRecovery:true,text:'Génération en cours dans ChatGPT.'}
+  const ui=await screen(t,{states:{[uid(1)]:{...lost}}})
+  const real=Date.now
+  t.after(()=>{Date.now=real})
+  await ui.settle(4300)
+  assert.deepEqual([...new Set(ui.read)].sort(),[uid(2),uid(3)],'les autres partent, sans deuxième génération de la première')
+  // Des robes arrivent ensuite : sans conversation retrouvée au bout de deux minutes, la file repart quand même.
+  Date.now=()=>real()+130000
+  await ui.add(4)
+  await ui.settle(5300)
+  assert.deepEqual([...new Set(ui.read)].sort(),[uid(2),uid(3),uid(4)])
+})
+test('échec sur un autre compte : la robe reste signalée avec son compte',async t=>{
+  const ui=await screen(t,{rows:[1],all:[1,9],site:(m,b)=>b?.action==='photo-claims'?{taken:[]}:null})
+  await ui.settle(4300)
+  assert.match(ui.text(),/À vérifier sur les autres comptes · 1/);assert.match(ui.text(),/compte autre/);assert.match(ui.text(),/Robe 9compte autre · SKU-9 · Taille LEnvoi interrompu/)
+  await ui.click('Masquer')
+  assert.doesNotMatch(ui.text(),/À vérifier sur les autres comptes/)
+})
+test('robe déjà en cours sur un autre ordinateur : elle n’est pas générée ici',async t=>{
+  const ui=await screen(t,{site:(m,b)=>b?.action==='photo-claims'&&b.ids?{taken:[uid(2)]}:null})
+  await ui.settle(4300)
+  assert.deepEqual([...new Set(ui.read)].sort(),[uid(1),uid(3)])
+  assert.match(ui.text(),/Déjà en cours sur un autre ordinateur/)
 })
