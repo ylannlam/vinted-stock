@@ -86,13 +86,13 @@ export function CadenceOverview({health}){
   const {rows,error,refresh,loading}=useCadence()
   const accounts=health.report?.accounts.filter(isPublicationProfile)||[]
   const byId=new Map(rows.map(r=>[r.account,r]))
-  return <section className="cadence-overview"><h2>Publications du jour</h2>
+  return <section className="cadence-overview"><h2>Comptes reliés, aujourd’hui</h2><p className="cadence-help">Ouvre un compte pour régler son rythme, son plafond et sa marque.</p>
     {health.error?<p>Comptes de publication indisponibles.</p>:error?<p role="alert">{error} <button onClick={refresh}>Réessayer</button></p>:loading||!health.report?<p role="status">Chargement des comptes…</p>:!accounts.length?<p>Aucun compte de publication relié.</p>:<div className="cadence-scroll"><table>
-      <thead><tr>{['Compte','Rythme','Publiées','En file','Places restantes'].map(label=><th key={label}>{label}</th>)}</tr></thead>
+      <thead><tr>{['Compte','Places restantes','Publiées','En file','Rythme','Annonces'].map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody>{accounts.map(a=>{
         const r=byId.get(a.id)
-        return <tr key={a.id}><th scope="row">{a.block?a.login:<a href={'#annonces?account='+encodeURIComponent(a.id)}>{a.login}</a>}</th>
-          <td>{r?rhythm(r):'—'}</td><td>{r?.posted??'—'}</td><td>{r?.queued??'Indisponible'}</td><td>{a.block?.label||(r?<strong>{r.remaining} / {r.day_limit}</strong>:'—')}</td></tr>
+        return <tr key={a.id}><th scope="row"><a href={'#comptes/scalency?id='+encodeURIComponent(a.id)}>{a.login}</a></th>
+          <td>{a.block?.label||(r?<strong>{r.remaining} / {r.day_limit}</strong>:'—')}</td><td>{r?.posted??'—'}</td><td>{r?.queued??'Indisponible'}</td><td>{r?rhythm(r):'—'}</td><td>{a.block?'—':<a href={'#annonces?account='+encodeURIComponent(a.id)}>Ouvrir</a>}</td></tr>
       })}</tbody></table></div>}
   </section>
 }

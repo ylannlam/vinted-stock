@@ -25,10 +25,11 @@ export default function CommandeCard({ commande, items, onSelect, onReception, o
                 onClick={() => { setConfirmDelete(false); onDelete(commande.id) }}
                 className="text-xs font-bold bg-red-500 text-white px-2 py-1 rounded-full"
               >
-                Suppr.
+                Supprimer
               </button>
               <button
                 onClick={() => setConfirmDelete(false)}
+                aria-label="Annuler"
                 className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded-full"
               >
                 ✕
@@ -37,7 +38,8 @@ export default function CommandeCard({ commande, items, onSelect, onReception, o
           ) : (
             <button
               onClick={() => setConfirmDelete(true)}
-              className="w-7 h-7 flex items-center justify-center rounded-full text-gray-500 hover:text-red-400 hover:bg-red-50 transition-colors"
+              aria-label={'Supprimer la commande '+commande.tracking_number} title="Supprimer la commande"
+              className="w-10 h-10 flex items-center justify-center rounded-full text-gray-500 hover:text-red-600 hover:bg-red-50 transition-colors"
             >
               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}

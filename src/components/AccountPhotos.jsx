@@ -133,7 +133,7 @@ export default function AccountPhotos({account,base='#comptes/fonds'}){
       <label className="ap-check"><input type="checkbox" checked={incomplete} onChange={e=>setIncomplete(e.target.checked)}/>À compléter uniquement</label></div>
     {error&&<p role="alert" className="ap-error">{error} <button onClick={()=>setRevision(r=>r+1)}>Réessayer</button></p>}
     {loading&&!rows.length?<p>Chargement des comptes…</p>:<div className="ap-grid">{shown.map(r=><a key={r.id} className={'ap-card'+(selected?.id===r.id?' ap-current':'')} href={photosLink(r.id)} onClick={()=>window.scrollTo(0,0)}>
-      {r.image?<img src={r.image} alt="" loading="lazy" decoding="async"/>:<div className="ap-empty">Aucun fond</div>}<div className="ap-card-info"><strong>{r.login}</strong><span>{r.name||'Fond à choisir'}</span>{!ready(r)&&<small>À compléter</small>}</div></a>)}</div>}
+      {r.image?<img src={r.image} alt="" loading="lazy" decoding="async"/>:<div className="ap-empty">Aucun fond</div>}<div className="ap-card-info"><strong>{r.login}</strong><span>{/^[0-9a-f]{8}-[0-9a-f-]{20,}/i.test(r.name||'')?'Fond enregistré':r.name||'Fond à choisir'}</span>{!ready(r)&&<small>À compléter</small>}</div></a>)}</div>}
     {!loading&&!error&&!shown.length&&<p>Aucun compte ne correspond à cette recherche.</p>}
   </main>
 }

@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState} from 'react'
 import Logo from './Logo'
 import MenuIcon from './MenuIcon'
+import PageSteps from './PageSteps'
 import {
   TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED, TAB_AGENT, TAB_HISTORY,
-  TAB_CATALOG, TAB_BUDGET, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS, TAB_ALICIA,
+  TAB_CATALOG, TAB_BUDGET, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS, TAB_ALICIA, TAB_ADSPOWER,
 } from '../constants'
 
 const stockTabs=[TAB_TOUT,TAB_A_RECEVOIR,TAB_A_ENVOYER,TAB_A_ENVOYER_LOT,TAB_ENVOYES]
@@ -13,7 +14,7 @@ const groups=[
   ['',[[TAB_HOME,'Accueil','home']]],
   ['Expédier',[[TAB_SALES,'Ventes','bag'],[TAB_PARCELS,'Colis et retours','box'],[TAB_AGENT,'Messages','message','admin']]],
   ['Mettre en ligne',[[TAB_ALICIA,'Préparation',1],[TAB_LISTINGS,'Annonces',2,'admin'],[TAB_PUBLICATION,'Publication',3,'admin']]],
-  ['Articles',[[TAB_TOUT,'Stock','shelf'],[TAB_CATALOG,'Catalogue','book']]],
+  ['Articles',[[TAB_TOUT,'Stock','shelf'],[TAB_CATALOG,'Catalogue','book'],[TAB_ADSPOWER,'Dressing','tag']]],
   ['Gestion',[[TAB_COMPTES_VINTED,'Comptes','user','admin'],[TAB_BUDGET,'Budget','euro','admin'],[TAB_HISTORY,'Historique','history']]],
 ]
 const allowed=role=>groups.map(([title,links])=>[title,links.filter(([,,,only])=>!only||only===role)]).filter(([,links])=>links.length)
@@ -80,12 +81,12 @@ export function StockSteps({active,onChange,items=[],commandes=[]}){
     [TAB_A_ENVOYER_LOT,'Lots',Object.values(lots).filter(count=>count>1).length],
     [TAB_ENVOYES,'Envoyés',items.filter(item=>item.status==='envoye').length],
   ]
-  return <nav aria-label="Étapes du stock physique" className="page-steps wide">{steps.map(([id,label,count])=>
-    <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}>{label}<span>{count}</span></button>)}</nav>
+  return <PageSteps label="Étapes du stock physique">{steps.map(([id,label,count])=>
+    <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}>{label}<span>{count}</span></button>)}</PageSteps>
 }
 // Sur téléphone, « Publier » ouvre la Préparation : les deux étapes suivantes restent à portée.
 export function PublishSteps({active,onChange,userRole}){
   if(userRole!=='admin'||!publishTabs.includes(active))return null
-  return <nav aria-label="Étapes de mise en ligne" className="page-steps phone-only">{groups[2][1].map(([id,label])=>
-    <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}>{label}</button>)}</nav>
+  return <PageSteps label="Étapes de mise en ligne" className="phone-only">{groups[2][1].map(([id,label])=>
+    <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}>{label}</button>)}</PageSteps>
 }

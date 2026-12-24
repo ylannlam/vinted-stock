@@ -47,7 +47,7 @@ const fileWord=n=>n+' photo'+(n>1?'s':'')
 function DraftCopy({draft,onRetry,onNext,busy,row}){
   return <section className="sh-copy" aria-label="Brouillon enregistré">
     <div className="sh-section-head"><h3>{draftStatus[draft.status]||'Photos enregistrées'}</h3>
-      {row.can_open_draft&&<a href={'#alicia/annonces?'+new URLSearchParams({account:row.account,draft:row.id})}>Modifier le brouillon ↗</a>}</div>
+      {row.can_open_draft&&<a href={'#annonces?'+new URLSearchParams({account:row.account,draft:row.id})}>Modifier le brouillon ↗</a>}</div>
     {!!draft.previews?.length&&<div><h4>{fileWord(draft.previews.length)} déposée{draft.previews.length>1?'s':''}</h4>
       <ol className="sh-film">{draft.previews.filter(item=>item.url).map(({photo,url},i)=><li key={photo.path}>
         <a href={url} target="_blank" rel="noreferrer"><img src={url} loading="lazy" alt={'Photo '+(i+1)+' de '+row.sku}/></a>
@@ -444,7 +444,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     }catch(error){setError(error.message)}
   }
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
-  return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Le robot fait les photos, tu vérifies le résultat.</p></div>
+  return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Le robot fait les photos, tu vérifies le résultat. <a className="underline" href="#comptes/fonds">Fonds et prompts</a></p></div>
     <div className="sh-heading-buttons">{list?.can_allocate&&active&&!group?.unavailable&&<a className="sh-secondary" href={'#catalogue?'+new URLSearchParams({pour:active})}>Choisir les robes de {login}</a>}{list?.can_allocate&&<a className="sh-secondary" href="#catalogue?repartition=1">Répartir les robes du jour</a>}<button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
       {stage==='pending'&&!group?.unavailable&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
     {(error||clearError)&&<p role="alert">{error||clearError}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}

@@ -7,7 +7,7 @@ import {build} from 'esbuild'
 
 test('le stock privilégie sa photo puis le fournisseur exact et récupère une photo remplacée',async t=>{
   const rootPath=fileURLToPath(new URL('..',import.meta.url))
-  const bundle=await build({entryPoints:[rootPath+'/src/components/Gallery.jsx'],bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',
+  const bundle=await build({entryPoints:[rootPath+'/src/components/Gallery.jsx'],bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',loader:{'.css':'empty'},
     plugins:[{name:'stock-db',setup(builder){
       builder.onResolve({filter:/^\.\.\/lib\/supabase$/},()=>({path:'db',namespace:'fixture'}))
       builder.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const supabase=globalThis.stockPhotoDb'}))
@@ -62,4 +62,34 @@ test('le stock privilégie sa photo puis le fournisseur exact et récupère une 
     await fail()
     assert.equal(image(),null,'les autres produits et anciens liens de stockage ne servent jamais de secours')
   }
+})
+
+test('stock : chaque bouton porte son nom et un geste qui change l’article demande une confirmation',async t=>{
+  const rootPath=fileURLToPath(new URL('..',import.meta.url))
+  const bundle=await build({entryPoints:[rootPath+'/src/components/ItemCard.jsx'],bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',external:['../lib/bordereaux']})
+  const {window}=parseHTML('<html><body><div id="root"></div></body></html>')
+  Object.assign(globalThis,{window,document:window.document,IS_REACT_ACT_ENVIRONMENT:true})
+  const require=createRequire(import.meta.url),React=require('react'),{createRoot}=require('react-dom/client')
+  const mod=new Module(fileURLToPath(import.meta.url));mod.paths=Module._nodeModulePaths(rootPath)
+  mod._compile(bundle.outputFiles[0].text,mod.id)
+  const root=createRoot(document.getElementById('root')),calls=[]
+  t.after(async()=>{await React.act(async()=>root.unmount());delete globalThis.window;delete globalThis.document;delete globalThis.IS_REACT_ACT_ENVIRONMENT})
+  const on=name=>value=>calls.push([name,value?.id??value])
+  const show=item=>React.act(async()=>root.render(React.createElement(mod.exports.default,{key:item.status,item:{id:'a',size:'S',emplacement:'A1',...item},onEdit:on('modifier'),onMarkSold:on('vendu'),onMarkSent:on('envoyé'),
+    onMarkUnsent:on('à envoyer'),onRemettreEnStock:on('en stock'),onRemettreEnVente:on('refusé'),onDelete:on('corbeille'),onMarkReceived:on('reçu'),onToggleLot:on('lot')})))
+  const press=async text=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent===text);assert.ok(b,'bouton « '+text+' »');await React.act(async()=>b.click())}
+  await show({status:'en_stock'})
+  assert.equal([...document.querySelectorAll('button')].some(b=>!b.textContent.trim()),false,'aucun bouton sans texte')
+  await press('Marquer vendu');await press('Modifier')
+  await press('Supprimer');assert.deepEqual(calls,[['vendu','a'],['modifier','a']],'rien avant la confirmation')
+  await press('Annuler');assert.equal(document.querySelector('[role=alertdialog]'),null)
+  await press('Supprimer');await press('Corbeille');assert.deepEqual(calls.pop(),['corbeille','a'])
+  await show({status:'vendu',bordereau_url:'x.pdf'})
+  await press('Marquer envoyé');await press('Oui, envoyé');assert.deepEqual(calls.pop(),['envoyé','a'])
+  await press('Remettre en stock');assert.equal(calls.length,2);await React.act(async()=>document.querySelector('[role=alertdialog] .st-main').click());assert.deepEqual(calls.pop(),['en stock','a'])
+  await show({status:'envoye'})
+  await press('Remettre à envoyer');assert.deepEqual(calls.pop(),['à envoyer','a'])
+  await press('Colis refusé');await press('Remettre en stock');assert.deepEqual(calls.pop(),['refusé','a'])
+  await show({status:'a_recevoir'})
+  await press('Marquer reçu');await press('Oui, reçu');assert.deepEqual(calls.pop(),['reçu','a'])
 })

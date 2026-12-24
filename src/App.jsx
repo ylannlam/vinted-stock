@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, lazy, Suspense } from 'react'
-const AliciaSpace=lazy(()=>import('./components/AliciaSpace'))
+const SheinPreparations=lazy(()=>import('./components/SheinPreparations'))
 const ParcelLogistics=lazy(()=>import('./components/ParcelLogistics'))
 import {TAB_PARCELS,TAB_ALICIA} from './constants'
 const AccountPhotos=lazy(()=>import('./components/AccountPhotos'))
@@ -29,6 +29,8 @@ import { recordLogin } from './lib/loginLog'
 import { usePersistedState } from './lib/usePersistedState'
 import Header from './components/Header'
 import CategoryTabs, {PublishSteps,StockSteps} from './components/CategoryTabs'
+import PageSteps from './components/PageSteps'
+import './components/Stock.css'
 import useSalesCount from './lib/useSalesCount'
 const Gallery = lazy(() => import('./components/Gallery'))
 import FilterBar from './components/FilterBar'
@@ -59,9 +61,9 @@ export default function App() {
   const [items, setItems] = useState([])
   const [itemsLoading, setItemsLoading] = useState(false)
   // Filtres / recherche / tri : persistés entre les rechargements
-  const [filterSizes, setFilterSizes] = usePersistedState('filterSizes', [])
-  const [filterSearch, setFilterSearch] = usePersistedState('filterSearch', '')
-  const [filterShein, setFilterShein] = usePersistedState('filterShein', '') // '' | 'with' | 'without'
+  const [filterSizes, setFilterSizes] = useState([])
+  const [filterSearch, setFilterSearch] = useState('')
+  const [filterShein, setFilterShein] = useState('') // '' | 'with' | 'without'
   const [sortByEmplacement, setSortByEmplacement] = usePersistedState('sortByEmplacement', false)
   const [commandes, setCommandes] = useState([])
   const [commandeSearch, setCommandeSearch] = usePersistedState('commandeSearch', '')
@@ -69,7 +71,7 @@ export default function App() {
   const [selectedCommandeId, setSelectedCommandeId] = usePersistedState('selectedCommandeId', null)
   const [showAddCommandeModal, setShowAddCommandeModal] = useState(false)
   const [receptionCommande, setReceptionCommande] = useState(null)
-  const [showEmplacements, setShowEmplacements] = usePersistedState('showEmplacements', false)
+  const [showEmplacements, setShowEmplacements] = useState(false)
   const [lotSelected, setLotSelected] = useState(new Set())
   const [showLotPdfModal, setShowLotPdfModal] = useState(false)
   const [showAddModal, setShowAddModal] = useState(false)
@@ -337,13 +339,6 @@ export default function App() {
     }
   }
 
-  async function handleToggleReception(itemId, value) {
-    const { data, error } = await supabase
-      .from('items').update({ reception_needed: value }).eq('id', itemId).select().single()
-    if(error){setStockError('La modification n’a pas été enregistrée. Réessaie.');return}
-    if(data)setItems(prev=>prev.map(i=>i.id===data.id?data:i))
-  }
-
   async function handlePhotoDrop(itemId, file) {
     try {
       const ext = file.name.split('.').pop().toLowerCase()
@@ -427,7 +422,7 @@ export default function App() {
   }
 
   const userRole = profile?.role ?? null
-  const accountSection = ['registre','creation','fonds','articles','ajout'].includes(navigationFilters.section) ? navigationFilters.section : 'scalency'
+  const accountSection = ['registre','creation','fonds','articles','ajout','scalency'].includes(navigationFilters.section) ? navigationFilters.section : navigationFilters.id||navigationFilters.filter ? 'scalency' : 'registre'
   const isAdmin = userRole === 'admin'
   const isEmploye = userRole === 'employe'
   const header = <Header profile={profile} onLogout={handleLogout} />
@@ -509,15 +504,15 @@ export default function App() {
       {stockNotice&&<div role="status" className="max-w-screen-2xl mx-auto p-3 bg-teal-50 text-sm text-teal-800 flex justify-between gap-3">{stockNotice}<button onClick={()=>setStockNotice('')}>Fermer</button></div>}
       <Suspense fallback={<p role="status" className="p-8 text-center text-gray-500">Chargement de l’écran…</p>}><PageBoundary key={activeTab}>
       {activeTab===TAB_PARCELS && <ParcelLogistics canSync={isAdmin}/>}
-      {activeTab===TAB_ALICIA && (isAdmin||userRole==='stock') && <AliciaSpace owner={user.id} params={navigationFilters} logisticsOnly={!isAdmin}/>}
+      {activeTab===TAB_ALICIA && (isAdmin||userRole==='stock') && <SheinPreparations key={user.id} owner={user.id} initialAccount={navigationFilters.account||''} initialOrder={navigationFilters.lot||''}/>}
       {activeTab===TAB_COMPTES_VINTED && isAdmin && <>
-        <nav aria-label="Gestion des comptes" className="page-steps">
-          {[['registre','Fiches des comptes'],['creation','Suivi de création'],['scalency','Comptes Scalency'],['articles','Articles réels'],['fonds','Fonds et prompts']].map(([id,label])=>
-            <a key={id} href={'#comptes/'+id} aria-current={accountSection===id||id==='articles'&&accountSection==='ajout'?'page':undefined}>{label}</a>)}
-        </nav>
+        <PageSteps label="Gestion des comptes">
+          {[['registre','Comptes'],['articles','Articles réels'],['fonds','Fonds et prompts'],['scalency','Scalency']].map(([id,label])=>
+            <a key={id} href={'#comptes/'+id} aria-current={accountSection===id||id==='articles'&&accountSection==='ajout'||id==='registre'&&accountSection==='creation'?'page':undefined}>{label}</a>)}
+        </PageSteps>
         {accountSection==='ajout' ? <RealQuickAdd/> : accountSection==='articles' ? <RealArticles article={navigationFilters.article||''}/> : accountSection==='fonds' ? <AccountPhotos account={navigationFilters.account||''}/> : accountSection==='scalency'
           ? <ScalencyWorkspace key={JSON.stringify(navigationFilters)} kind="accounts" admin={isAdmin} params={navigationFilters}/>
-          : <VintedAccountsTab key={accountSection} initialView={accountSection==='creation'?'isolation':'ready'} onDirections={()=>setActiveTab(TAB_COMPTES_VINTED,{section:'fonds'})}/>}
+          : <VintedAccountsTab key={accountSection} initialView={accountSection==='creation'?'isolation':'ready'}/>}
       </>}
       {({[TAB_HOME]:"home",[TAB_SALES]:"orders",[TAB_LISTINGS]:"drafts",[TAB_PUBLICATION]:"jobs",[TAB_AGENT]:"conversations",[TAB_ADSPOWER]:"items"})[activeTab] && <ScalencyWorkspace key={activeTab+JSON.stringify(navigationFilters)} kind={({[TAB_HOME]:"home",[TAB_SALES]:"orders",[TAB_LISTINGS]:"drafts",[TAB_PUBLICATION]:"jobs",[TAB_AGENT]:"conversations",[TAB_ADSPOWER]:"items"})[activeTab]} admin={isAdmin} params={navigationFilters}/>}
       {activeTab===TAB_HISTORY&&<HistoryTab isAdmin={isAdmin} onRestored={()=>{fetchItems();fetchCommandes()}}/>}
@@ -528,8 +523,11 @@ export default function App() {
 
       {stockTab&&<Suspense fallback={<p role="status" className="p-6">Chargement du stock…</p>}><PageBoundary key={activeTab}>
       {activeTab===TAB_TOUT&&navigationFilters.piece&&<section className="sc-work"><a href="#stock">← Tout le stock</a><ScalencyRelations entity="stock" id={navigationFilters.piece}/></section>}
+      {!navigationFilters.piece&&<header className="st-head"><h1>Stock</h1>{activeTab===TAB_TOUT&&<button type="button" onClick={()=>setShowAddModal(true)}>Ajouter un article</button>}
+        {activeTab===TAB_A_RECEVOIR&&!commandes.some(c=>c.id===selectedCommandeId)&&<button type="button" onClick={()=>setShowAddCommandeModal(true)}>Nouvelle commande</button>}</header>}
       {activeTab === TAB_TOUT && !navigationFilters.piece && (
         <FilterBar
+          items={items.filter(i=>i.status==='en_stock')}
           sizes={filterSizes}
           onSizesChange={setFilterSizes}
           searchQuery={filterSearch}
@@ -567,42 +565,12 @@ export default function App() {
           ? commandes.filter(c => c.tracking_number.toLowerCase().includes(commandeSearch.toLowerCase()))
           : commandes
         return (
-          <div>
-            <div className="bg-white border-b border-gray-100 px-3 py-2.5">
-              <div className="relative">
-                <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-4.35-4.35M17 11A6 6 0 105 11a6 6 0 0012 0z" />
-                </svg>
-                <input
-                  type="text"
-                  value={commandeSearch}
-                  onChange={e => setCommandeSearch(e.target.value)}
-                  placeholder="Rechercher par n° de suivi…"
-                  className="w-full pl-7 pr-7 py-1.5 text-xs border border-gray-200 rounded-full focus:outline-none focus:border-purple-400 bg-gray-50"
-                />
-                {commandeSearch && (
-                  <button onClick={() => setCommandeSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
-                    <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
-                )}
-              </div>
-            </div>
+          <div className="st-wrap">
+            {commandes.length>3&&<div className="st-filters !p-0 mb-4"><label className="st-search"><span>Rechercher</span><input type="search" value={commandeSearch} onChange={e=>setCommandeSearch(e.target.value)} placeholder="N° de suivi"/></label></div>}
             {filteredCommandes.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-24 text-center px-4">
-                <div className="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center mb-4">
-                  <svg className="w-8 h-8 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                  </svg>
-                </div>
-                <p className="text-gray-500 font-medium">
-                  {commandeSearch ? 'Aucune commande trouvée' : 'Aucune commande en attente'}
-                </p>
-                {!commandeSearch && <p className="text-gray-400 text-sm mt-1">Appuyez sur + pour créer une commande</p>}
-              </div>
+              <p className="st-empty">{commandeSearch?'Aucune commande trouvée.':'Aucune commande en attente.'}</p>
             ) : (
-              <div className="p-3 pb-28 space-y-3">
+              <div className="space-y-3">
                 {filteredCommandes.map(cmd => (
                   <CommandeCard
                     key={cmd.id}
@@ -637,33 +605,16 @@ export default function App() {
           onPhotoDrop={handlePhotoDrop}
           onEdit={setEditItem}
           onPreparePhoto={isAdmin?setPhotoArticle:undefined}
-          onToggleReception={handleToggleReception}
+          empty={activeTab===TAB_TOUT?(filterSizes.length||filterSearch||filterShein?'Aucun article ne correspond à ces filtres.':'Aucun article en stock. « Ajouter un article » pour commencer.'):activeTab===TAB_ENVOYES?'Aucun article envoyé.':'Rien à envoyer.'}
           onLotMarkSent={handleLotMarkSent}
           onDeleteLot={handleDeleteLot}
           isLotTab={activeTab === TAB_A_ENVOYER_LOT}
         />
       )}
 
-      {(activeTab === TAB_TOUT || activeTab === TAB_A_RECEVOIR) && (
-        <button
-          onClick={() => activeTab === TAB_A_RECEVOIR ? setShowAddCommandeModal(true) : setShowAddModal(true)}
-          className={`fixed bottom-6 right-5 w-14 h-14 text-white rounded-full shadow-lg flex items-center justify-center transition-all hover:scale-105 z-40 ${
-            activeTab === TAB_A_RECEVOIR
-              ? 'bg-purple-500 hover:bg-purple-600 active:bg-purple-700'
-              : 'bg-teal-500 hover:bg-teal-600 active:bg-teal-700'
-          }`}
-          aria-label={activeTab === TAB_A_RECEVOIR ? 'Nouvelle commande' : 'Ajouter un article'}
-        >
-          <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
-          </svg>
-        </button>
-      )}
-
-
       {/* Barre flottante sélection lot */}
       {activeTab === TAB_TOUT && lotSelected.size > 0 && (
-        <div className="fixed bottom-6 left-4 right-4 z-40">
+        <div className="st-lotbar">
           <div className="bg-teal-600 rounded-2xl px-4 py-3 flex items-center justify-between shadow-xl">
             <span className="text-white text-sm font-semibold">
               {lotSelected.size} article{lotSelected.size > 1 ? 's' : ''} sélectionné{lotSelected.size > 1 ? 's' : ''}

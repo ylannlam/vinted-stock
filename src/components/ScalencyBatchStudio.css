@@ -1,4 +1,3 @@
-.bs-work{max-width:1440px;padding:clamp(18px,3.2vw,48px)}
 .bs-work .sc-head{margin-bottom:20px}.bs-work .sc-head>a{font-size:.95rem;font-weight:600;text-underline-offset:4px}
 .bs-work .bs-account,.bs-entry fieldset{padding:0;margin:0;border:0;min-width:0}
 .bs-daily{margin:0 0 1rem}
@@ -68,7 +67,7 @@
 .bs-notice,.bs-receipts{background:var(--tone);border-radius:8px;padding:10px 14px;margin:10px 0;color:var(--ink)}
 .bs-review-item{border-top:1px solid var(--line);padding:14px 0}.bs-review-head{flex-wrap:nowrap}.bs-review-item summary{cursor:pointer;color:var(--act)}.bs-bio{white-space:pre-wrap;overflow-wrap:anywhere}.bs-review-item .bs-link{margin-top:5px}
 @media(max-width:850px){.bs-layout{grid-template-columns:1fr}.bs-work .sc-head{gap:10px}.bs-work .bs-row{gap:8px}.bs-cover{width:43px;height:56px}}
-@media(max-width:450px){.bs-actions button{flex:1}.bs-row{flex-wrap:wrap}.bs-row-tools{margin-left:auto;display:flex;gap:10px}.bs-work{padding:14px}.bs-panel{padding:14px}}
+@media(max-width:450px){.bs-actions button{flex:1}.bs-row{flex-wrap:wrap}.bs-row-tools{margin-left:auto;display:flex;gap:10px}.bs-panel{padding:14px}}
 @media(max-width:600px){
   .bs-work .bs-draft-row{display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:start;gap:8px}
   .bs-draft-row>input{align-self:center}

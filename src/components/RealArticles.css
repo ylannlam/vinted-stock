@@ -1,4 +1,4 @@
-.ra{display:grid;gap:18px;max-width:1120px}
+.ra{display:grid;gap:18px}
 .ra header p{margin:6px 0 0;color:var(--soft);max-width:65ch}
 .ra small,.ra .ra-note{color:var(--soft);font-size:14px}
 .ra .ra-note{margin:6px 0}
@@ -35,7 +35,7 @@
 .ra .ra-launch li{grid-template-columns:48px minmax(0,1fr) 240px}
 .ra-launch select,.ra-launch input{width:100%}
 .ra-sent{color:var(--ok);font-weight:600}
-.ra-quick{max-width:640px}
+.ra-quick>*{width:100%;max-width:640px}
 .ra-quick input:not([type=file]),.ra-quick textarea{width:100%;font-size:16px;min-height:46px}
 .ra-shoot{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
 .ra-shoot label{position:relative;display:grid;place-items:center;min-height:64px;padding:8px 12px;border-radius:10px;font-weight:600;text-align:center;cursor:pointer;background:var(--tone)}

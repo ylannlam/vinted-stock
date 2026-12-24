@@ -32,14 +32,14 @@ function ArticleThumb({ item, onDelete, onReceive }) {
           <button
             onClick={() => onReceive()}
             className="absolute top-1 left-1 w-5 h-5 bg-white/80 backdrop-blur-sm rounded-full flex items-center justify-center text-gray-400 hover:text-teal-500 hover:bg-white transition-colors shadow-sm"
-            title="Réceptionner cet article"
+            title="Réceptionner cet article" aria-label="Réceptionner cet article"
           >
             <svg className="w-2.5 h-2.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
             </svg>
           </button>
           <button
-            onClick={() => setConfirm(true)}
+            onClick={() => setConfirm(true)} aria-label="Retirer cet article"
             className="absolute top-1 right-1 w-5 h-5 bg-white/80 backdrop-blur-sm rounded-full flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-white transition-colors shadow-sm"
           >
             <svg className="w-2.5 h-2.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -129,7 +129,7 @@ function AddArticleModal({ commandeId, onClose, onAdded }) {
         )}
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
           <h2 className="font-semibold text-gray-900 text-base">Ajouter un article</h2>
-          <button onClick={onClose} className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors">
+          <button onClick={onClose} aria-label="Fermer" className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
@@ -238,7 +238,7 @@ function ReceiveArticleModal({ item, stockItems, onClose, onConfirm }) {
               <p className="text-xs text-gray-400">Taille {item.size}</p>
             </div>
           </div>
-          <button onClick={onClose} className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors">
+          <button onClick={onClose} aria-label="Fermer" className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
@@ -296,7 +296,7 @@ export default function CommandeDetailView({ commande, items, stockItems, onBack
       {/* Header */}
       <div className="flex items-center gap-3 mb-5">
         <button
-          onClick={onBack}
+          onClick={onBack} aria-label="Retour aux commandes"
           className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-800 transition-colors flex-shrink-0"
         >
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -362,7 +362,7 @@ export default function CommandeDetailView({ commande, items, stockItems, onBack
           </div>
         ) : (
           <button
-            onClick={() => setConfirmDelete(true)}
+            onClick={() => setConfirmDelete(true)} aria-label="Supprimer la commande"
             className="w-full py-2 text-sm text-gray-400 hover:text-red-400 transition-colors"
           >
             Supprimer la commande

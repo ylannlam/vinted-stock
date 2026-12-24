@@ -7,7 +7,6 @@ const screens=[
   [()=>import('../components/Wardrobe')],
   [()=>import('../components/ScalencyBatchStudio'),'admin'],
   [()=>import('../components/PublicationTracker'),'admin'],
-  [()=>import('../components/AliciaSpace')],
   [()=>import('../components/SheinPreparations')],
   [()=>import('../components/CatalogueTab')],
   [()=>import('../components/BudgetTab'),'admin'],

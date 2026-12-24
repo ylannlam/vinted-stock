@@ -3,6 +3,7 @@
 .cadence-card form{width:100%;justify-content:flex-start;align-items:end}
 .cadence-card label{display:grid;gap:.35rem;font-size:.9rem}
 .cadence-card input{max-width:10rem}.cadence-card p{margin:.25rem 0}
-.cadence-scroll{overflow-x:auto}.cadence-overview table{width:100%;border-collapse:collapse}
+.cadence-help{margin:.25rem 0 .75rem;font-size:14px;color:var(--soft)}.cadence-scroll{overflow-x:auto}.cadence-overview table{width:100%;border-collapse:collapse}
 .cadence-overview td,.cadence-overview th{padding:.65rem;text-align:left;border-bottom:1px solid var(--line)}
 .cadence-overview thead th{font-size:.85rem;color:var(--soft)}
+@media(max-width:640px){.cadence-overview{padding:14px 10px}.cadence-overview :is(td,th){padding:.65rem .4rem}}

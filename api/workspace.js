@@ -48,6 +48,7 @@ export function workspaceHandler(authorizer=authorize) {
    if(view==='activity'){
     const result=await readPage(head=>{
      let q=db.from('workspace_events').select('id,entity,entity_id,label,action,actor_name,changes,created_at',{count:'exact',head})
+     if(req.query?.who==='people')q=q.neq('actor_name','Synchronisation')
      if(role!=='admin')q=q.in('entity',['items','commandes','sales_lines'])
      return q.order('id',{ascending:false})
     },page*50,50)

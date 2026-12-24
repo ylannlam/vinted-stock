@@ -6,6 +6,7 @@ const paths={
   message:'M4 5h16v11H11l-5 4v-4H4z',
   shelf:'M4 4v16M20 4v16M4 9h16M4 16h16M8 9V5h4v4M13 16v-4h4v4',
   book:'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11',
+  tag:'M4 4h8l8 8-8 8-8-8zM8.5 8.5h.01',
   user:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 20c1-4 4-5 8-5s7 1 8 5',
   euro:'M18 6a7 7 0 1 0 0 12M4 10h9M4 14h9',
   history:'M4 12a8 8 0 1 0 3-6.2M4 4v4h4M12 8v4l3 2',

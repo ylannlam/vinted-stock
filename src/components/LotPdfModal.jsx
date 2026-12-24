@@ -58,7 +58,7 @@ export default function LotPdfModal({ count, onClose, onConfirm }) {
             <h2 className="font-semibold text-gray-900 text-base">Créer le lot</h2>
             <p className="text-xs text-gray-400 mt-0.5">{count} article{count > 1 ? 's' : ''} sélectionné{count > 1 ? 's' : ''}</p>
           </div>
-          <button onClick={onClose} className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors">
+          <button onClick={onClose} aria-label="Fermer" className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>

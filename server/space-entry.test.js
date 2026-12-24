@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url'
 import {build} from 'esbuild'
 import {parseHTML} from 'linkedom'
 
-test('un seul espace : chaque lien ouvre directement son onglet, les anciens liens Alicia ouvrent Préparation',async()=>{
+test('un seul espace : chaque lien ouvre directement son onglet, les anciennes rubriques de Préparation ouvrent la vraie page',async()=>{
   const rootDir=fileURLToPath(new URL('..',import.meta.url))
   const bundle=await build({stdin:{contents:`
     import {useNavigation} from './src/lib/navigation'
@@ -20,7 +20,7 @@ test('un seul espace : chaque lien ouvre directement son onglet, les anciens lie
   const require=createRequire(import.meta.url),React=require('react'),{createRoot}=require('react-dom/client')
   const mod=new Module(fileURLToPath(import.meta.url));mod.paths=Module._nodeModulePaths(rootDir)
   mod._compile(bundle.outputFiles[0].text,fileURLToPath(import.meta.url))
-  const {TAB_HOME,TAB_ALICIA,TAB_LISTINGS,TAB_CATALOG}=await import('../src/constants.js')
+  const {TAB_HOME,TAB_ALICIA,TAB_LISTINGS,TAB_CATALOG,TAB_PUBLICATION,TAB_COMPTES_VINTED,TAB_PARCELS}=await import('../src/constants.js')
   async function open(hash,expected,filters={},{imported=false,role='admin'}={}){
     window.location={hash}
     const root=createRoot(document.getElementById('root'))
@@ -39,7 +39,13 @@ test('un seul espace : chaque lien ouvre directement son onglet, les anciens lie
   assert.ok((await open('',TAB_HOME,{},{role:'stock'})).includes('Préparation'))
   await open('#espaces',TAB_HOME)
   await open('#annonces?account=exemple',TAB_LISTINGS,{account:'exemple'})
-  await open('#alicia/suivi?lot=exemple',TAB_ALICIA,{lot:'exemple',section:'suivi'})
+  await open('#alicia/suivi?lot=exemple',TAB_PUBLICATION,{lot:'exemple'})
+  await open('#alicia/suivi',TAB_PUBLICATION,{tab:'lots'})
+  await open('#alicia/annonces?draft=x',TAB_LISTINGS,{draft:'x'})
+  await open('#alicia/fonds?account=x',TAB_COMPTES_VINTED,{account:'x',section:'fonds'})
+  await open('#alicia/colis',TAB_PARCELS)
+  await open('#alicia?account=x',TAB_ALICIA,{account:'x'})
+  assert.ok(tabs.includes('Dressing'),'les annonces en ligne sont dans le menu')
   await open('#alicia/preparations',TAB_ALICIA,{section:'preparations'})
   await open('',TAB_CATALOG,{},{imported:true})
 })

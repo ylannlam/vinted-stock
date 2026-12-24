@@ -339,14 +339,14 @@ test('the central navigation exposes each permitted section directly',async()=>{
   const buttons=()=>[...document.querySelectorAll('nav[aria-label="Navigation principale"] button')]
   try{
     await render(TAB_COMPTES_VINTED)
-    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Ventes','Colis et retours','Messages','Préparation','Annonces','Publication','Stock','Catalogue','Comptes','Budget','Historique'])
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Ventes','Colis et retours','Messages','Préparation','Annonces','Publication','Stock','Catalogue','Dressing','Comptes','Budget','Historique'])
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Comptes')
     await act(async()=>buttons().find(b=>b.textContent==='Budget').click())
     assert.deepEqual(changes,[TAB_BUDGET])
     await render(TAB_BUDGET)
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Budget')
     await render(TAB_PARCELS,'stock')
-    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Ventes','Colis et retours','Préparation','Stock','Catalogue','Historique'])
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Ventes','Colis et retours','Préparation','Stock','Catalogue','Dressing','Historique'])
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Colis et retours')
     // Sur téléphone, « Plus » ouvre le même menu, avec les mêmes droits.
     const more=[...document.querySelectorAll('.menu-bottom button')]
