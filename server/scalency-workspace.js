@@ -1,4 +1,5 @@
 import {privateGeminiAvailable,refreshPrivateGeminiTitle,writePrivateGemini} from './listing-gemini-free.js'
+import {readRecentFailures} from './publication-failures.js'
 import {saveOrderPage} from './scalency-order-store.js'
 import {orderClosure,closedLine} from '../src/lib/scalencyOrderStatus.js'
 import {sizeFromLabel,sizeFromTitle} from '../src/lib/soldSize.js'
@@ -120,6 +121,10 @@ export async function syncPage(db,kind,{older=false,force=false}={}){
 }
 async function collectionPage(db,kind,q,size=pageSize){
   const page=Math.max(0,Math.min(100000,parseInt(q.page,10)||0))
+  if(kind==='jobs'&&q.filter==='failed'&&!q.focus&&!q.account){
+    const term=value(q,'search').toLowerCase(),rows=(await readRecentFailures(db)).filter(r=>!term||String(r.payload.title||'').toLowerCase().includes(term))
+    return {rows:rows.slice(page*size,(page+1)*size),total:rows.length,page,pageSize:size}
+  }
   let read=db.from(kind==='items'?'scalency_catalog_inventory':table).select('*',{count:'exact'}).eq('kind',kind)
   if(kind==='orders')read=read.gte('sort_at',salesStart)
   const term=value(q,'search').replace(/[%_\\]/g,' ')
@@ -135,7 +140,6 @@ async function collectionPage(db,kind,q,size=pageSize){
   if(kind==='items'&&q.filter==='unlinked')read=read.is('item_id',null)
   if(kind==='items'&&q.filter==='withdraw')read=read.eq('linked_sale',true).eq('payload->>status','active').eq('payload->>sold','false')
   if(kind==='accounts')read=read.order('payload->>linked',{ascending:false}).order('payload->>login')
-  if(kind==='jobs'&&q.filter==='failed')read=read.in('payload->>status',['failed','error','attention','needs_review'])
   if(kind==='conversations'&&q.filter==='unread')read=read.eq('payload->>unread','true')
   if(kind==='orders'&&q.filter==='prepare')read=read.or('payload->>normalized_status.is.null,payload->>normalized_status.not.in.(cancelled,refunded,returning,returned,expired,suspended,completed,shipped,delivered,ready_for_pickup)').is('payload->>packed_at',null).in('payload->>state',['ready','to_pack','to_order','waiting','to_prepare','preparing','partial','to_ship'])
   const r=await read.order('sort_at',{ascending:false,nullsFirst:false}).order('remote_id').order('account').range(page*size,(page+1)*size-1)
@@ -288,7 +292,7 @@ async function drafts(db,user,q){
 }
 export async function scalencyHandler(req,res,{db,user,role}){
   const q=req.query, b=req.body||{}, action=req.method==='GET'?q.view:b.action
-  if(role!=='admin'&&!['shop-board','shop-refresh','home','orders','items','order','label','pack','unpack','stock','link','relations','product'].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
+  if(role!=='admin'&&!['shop-board','shop-refresh','home','day','orders','items','order','label','pack','unpack','stock','link','relations','product'].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
   if(req.method==='GET'){
     if(action==='shop-board')return res.json(await readShopBoard(db,user,role==='admin'))
     if(action==='server-status')return res.json(await readServerMemory(db))
@@ -371,6 +375,10 @@ export async function scalencyHandler(req,res,{db,user,role}){
       return res.json({page,pageSize,total:result.count,rows:result.data.map(x=>({remote_id:x.id,account:x.account_login,payload:{archive:true,id:x.id,title:x.source?.title,account:x.account_login,status_fr:x.order_status,photo_url:x.listing_photo_url,actual_cost:x.actual_cost,notes:x.notes,location:x.location,date:x.sale_date}}))})
     }
     if(collections.includes(action))return res.json(await list(db,action,q))
+    if(action==='day'){
+      res.setHeader('Cache-Control','private, no-store')
+      return res.json(await (await import('./day-board.js')).readDay(db,user,role))
+    }
     if(action==='home'){
       const groups=role==='admin'?['orders','items','jobs','accounts','conversations']:['orders','items']
       const [pages,sync,toSend]=await Promise.all([

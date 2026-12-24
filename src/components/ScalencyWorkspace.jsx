@@ -8,17 +8,18 @@ import {parisDay} from '../lib/publications'
 import {dayTitle} from '../lib/publicationPlan'
 const Wardrobe = lazy(() => import('./Wardrobe'))
 const SalesDesk = lazy(() => import('./SalesDesk'))
-import DailyPublicationCount from './DailyPublicationCount'
+const TodayHome = lazy(() => import('./TodayHome'))
 import ScalencyQuickAccount from './ScalencyQuickAccount'
 const ScalencyDraft = lazy(() => import('./ScalencyDraft'))
 const PublicationTracker = lazy(() => import('./PublicationTracker'))
 const ScalencyBatchStudio = lazy(() => import('./ScalencyBatchStudio'))
 import ScalencyRelations from './ScalencyRelations'
-import {deadlineInfo,markPacked,packFailure} from '../lib/packing'
+import {markPacked,packFailure} from '../lib/packing'
 const PackingLabels = lazy(() => import('./PackingLabels'))
 import '../scalency.css'
 
 const titles={home:'Aujourd’hui',orders:'Ventes & expédition',items:'Annonces du stock',accounts:'Comptes Vinted',jobs:'File de publication',conversations:'Messages',drafts:'Annonces & brouillons'}
+const syncNames={orders:'les ventes',conversations:'les messages',accounts:'les comptes',items:'les annonces',jobs:'les publications'}
 const destination={orders:'ventes',items:'dressing',jobs:'publication',accounts:'comptes',conversations:'messages',drafts:'annonces',home:'accueil'}
 const go=(kind,params={})=>{window.location.hash=destination[kind]+'?'+new URLSearchParams(params)}
 const filters={items:[['unlinked','À associer'],['withdraw','À retirer']],jobs:[['failed','À vérifier']],orders:[['prepare','À préparer'],['archive','Historique des ventes']],conversations:[['unread','Non lus']]}
@@ -27,33 +28,6 @@ import {CadenceOverview} from './PublicationCadence'
 
 function Picture({url}){return url?<img className="sc-thumb" loading="lazy" src={url} alt=""/>:<span className="sc-thumb blank" aria-hidden="true">◇</span>}
 function Notice({text}){return text?<p className="sc-error" role="alert">{text}</p>:null}
-const plural=(n,one,many)=>n>1?many:one
-// Une ligne par chose à faire, la plus pressée en haut. Un nombre inconnu affiche « — » au lieu de disparaître.
-function Home({data,admin,health}){
- const {orders,items,jobs,conversations}=data.groups,late=orders?.late||0,names=rows=>[...new Set((rows||[]).map(row=>(row.payload||row).title||(row.payload||row).type_label).filter(Boolean))].slice(0,2).join(', ')
- const profiles=health.error?null:health.report?.accounts.filter(isPublicationProfile),check=profiles?.filter(a=>a.block?.observed)||[]
- const urgent=[
-  [late,'late',plural(late,'colis en retard','colis en retard'),'La date d’envoi est dépassée','Emballer',()=>go('orders',{filter:'prepare'})],
-  [conversations?.total,'warn',plural(conversations?.total,'message non lu','messages non lus'),[...new Set((conversations?.rows||[]).map(row=>row.payload?.login).filter(Boolean))].slice(0,3).join(', ')||'Des acheteurs attendent une réponse','Répondre',()=>go('conversations',{filter:'unread'})],
-  [items?.total,'warn',plural(items?.total,'annonce à retirer','annonces à retirer'),'Robes déjà vendues, encore en ligne sur un autre compte','Retirer',()=>go('items',{filter:'withdraw'})],
-  ...(admin?[[jobs?.total,'warn',plural(jobs?.total,'publication à vérifier','publications à vérifier'),names(jobs?.rows)||'Scalency demande une vérification','Vérifier',()=>go('jobs',{filter:'failed'})]]:[]),
-  [check.length,'warn',plural(check.length,'compte à vérifier','comptes à vérifier'),check.map(a=>a.login).slice(0,4).join(', '),'Vérifier',()=>{window.location.hash='comptes/scalency'}]
- ].filter(([n])=>n>0)
- const total=orders?.pack??orders?.total,rest=total==null?null:Math.max(0,total-late)
- const day=rest===0?[]:[[rest??'—','','colis à emballer',late?'En plus des colis en retard':'Imprime le bordereau, puis ferme le colis','Emballer',()=>go('orders',{filter:'prepare'})]]
- if(orders?.waiting>0)day.push([orders.waiting,'',plural(orders.waiting,'vente sans bordereau','ventes sans bordereau'),'Le bordereau n’est pas encore prêt chez Scalency','Voir',()=>go('orders',{filter:'prepare'})])
- const line=([n,tone,title,text,label,open],i,first)=><button type="button" key={title} className={'sc-todo '+tone} onClick={open}><strong>{n}</strong><span><b>{title}</b><small>{text}</small></span><span className={'sc-go'+(first&&!i?' main':'')}>{label}</span></button>
- // Ancienne réponse encore en mémoire : les fiches brutes remplacent les prochains envois.
- const next=orders?.next||(orders?.rows||[]).map(row=>({id:row.remote_id,account:row.account,title:row.payload?.title,deadline:row.payload?.deadline,photo:row.payload?.items?.[0]?.thumbnail}))
- return <div className="sc-home"><section className="sc-panel sc-todos" aria-label="À faire">
-  {urgent.length>0&&<><h2 className="sc-group">À traiter en premier</h2>{urgent.map((row,i)=>line(row,i,true))}</>}
-  {day.length>0&&<><h2 className="sc-group">Le reste de la journée</h2>{day.map((row,i)=>line(row,i,!urgent.length))}</>}
-  {!urgent.length&&!day.length&&<p className="sc-muted">Tout est fait pour aujourd’hui.</p>}</section>
- <div className="sc-side">{next.length>0&&<section className="sc-panel"><div className="sc-side-head"><h2>À emballer</h2><button type="button" className="sc-text" onClick={()=>go('orders',{filter:'prepare'})}>Tout voir</button></div>
-  <div className="sc-hang">{next.slice(0,4).map(row=>{const info=deadlineInfo(row.deadline),when=info.tone==='late'?'En retard':info.days===0?'Aujourd’hui':info.days===1?'Demain':info.days==null?'Sans date':'Dans '+info.days+' jours';return <button type="button" key={row.account+row.id} title={row.title} aria-label={(row.title||'Vente')+', '+info.label} onClick={()=>go('orders',{filter:'prepare'})}><Picture url={row.photo}/><small className={info.tone}>{when}</small></button>})}</div></section>}
- {admin&&<DailyPublicationCount/>}
- {admin&&<div className="sc-stats"><button type="button" onClick={()=>{window.location.hash='comptes/scalency'}}><span>Comptes de l’atelier</span><strong>{health.error?'Indisponible':profiles?.length??'…'}</strong></button><a href="#dressing/sku">Suivi par SKU</a></div>}</div></div>
-}
 function StockPicker({row,done,suggestions=[]}){
  const [rows,setRows]=useState([]),[search,setSearch]=useState(''),[page,setPage]=useState(0),[total,setTotal]=useState(0),[error,setError]=useState(''),[selected,setSelected]=useState(''),[busy,setBusy]=useState(false)
  useEffect(()=>{let live=true;const t=setTimeout(()=>query('stock',{search,page}).then(r=>{if(live){setRows(r.rows);setTotal(r.total)}}).catch(e=>live&&setError(e.message)),180);return()=>{live=false;clearTimeout(t)}},[search,page])
@@ -137,7 +111,7 @@ function WorkspaceList({kind,admin,params}){
  useEffect(()=>{let live=true;const timer=setTimeout(()=>{query(kind,{search,filter,page,...(params.account?{account:params.account}:{}),...(params.id&&kind!=='home'?{focus:params.id}:{})}).then(r=>{if(!live)return;setData(r);if(params.id&&!opened.current){let found=r.rows?.find(x=>x.remote_id===params.id);if(found){setSelected(found);opened.current=true}}}).catch(e=>live&&setErr(e.message))},search?200:0);return()=>{live=false;clearTimeout(timer)}},[kind,filter,page,search,rev,params.id,params.account])
  async function sync(older=false,force=true){
    if(syncing.current)return
-   const kinds=kind==='home'?['accounts','orders','items','jobs']:kind==='drafts'?['accounts']:[kind]
+   const kinds=kind==='home'?['orders','conversations','accounts','items','jobs']:kind==='drafts'?['accounts']:[kind]
    const pending=kinds.filter(k=>{
      if(!admin&&!['items','orders'].includes(k))return false
      const stamp=kind==='home'?latest.current?.groups?.[k]?.sync:latest.current?.sync
@@ -146,15 +120,17 @@ function WorkspaceList({kind,admin,params}){
    })
    if(!pending.length)return
    syncing.current=true;setBusy(true);setErr('')
+   // Une lecture en échec n'empêche pas les suivantes : l'écran dit seulement ce qui n'a pas pu être relu.
    try{
-     let changed=false
+     let changed=false;const missed=[]
      for(const k of pending){
-       const result=await act('sync',{kind:k,older,force})
-       if(!result?.skipped)changed=true
+       try{const result=await act('sync',{kind:k,older,force});if(!result?.skipped)changed=true}
+       catch(e){missed.push([k,e.message])}
      }
      if(changed||force)reload()
      if(force&&admin&&(currentAccounts||kind==='home'))health.refresh()
-   }catch(e){setErr(e.message)}finally{syncing.current=false;setBusy(false)}
+     if(missed.length)setErr(kind==='home'?'Pas pu être relu chez Scalency : '+missed.map(([k])=>syncNames[k]).join(', ')+'. '+missed[0][1]:missed[0][1])
+   }finally{syncing.current=false;setBusy(false)}
  }
  const hasSnapshot=!!stored
  useEffect(()=>{
@@ -178,7 +154,7 @@ function WorkspaceList({kind,admin,params}){
  {admin&&['items','orders'].includes(kind)&&<p className="sc-pages"><a href="#dressing/sku">Suivi par SKU</a></p>}
  {kind==='drafts'&&<p className="sc-pages"><a href="#publication">Suivre mes publications</a></p>}
  {kind==='jobs'&&<p className="sc-pages"><a href="#publication">Voir le suivi des publications</a></p>}
- {editor?<ScalencyDraft id={editor==='new'?null:editor} sku={params.sku} piece={params.piece} product={params.product} onClose={closeEditor} onQueued={result=>go('jobs',result?.job?.id?{job:String(result.job.id)}:{})}/>:selected&&!split?details:kind==='home'?(data?<Home data={data} admin={admin} health={health}/>:<p>Chargement du tableau de bord…</p>):<div className={split?'sc-split'+(selected?' open':''):undefined}><div className={split?'sc-list':undefined}>
+ {editor?<ScalencyDraft id={editor==='new'?null:editor} sku={params.sku} piece={params.piece} product={params.product} onClose={closeEditor} onQueued={result=>go('jobs',result?.job?.id?{job:String(result.job.id)}:{})}/>:selected&&!split?details:kind==='home'?(data?<Suspense fallback={<p role="status">Lecture de la journée…</p>}><TodayHome groups={data.groups} admin={admin} health={health} revision={rev}/></Suspense>:<p role="status">Lecture de la journée…</p>):<div className={split?'sc-split'+(selected?' open':''):undefined}><div className={split?'sc-list':undefined}>
  <div className="sc-toolbar">{kind!=='drafts'&&filter!=='archive'&&<input aria-label="Rechercher" placeholder={kind==='accounts'?'Rechercher un compte':'Rechercher un titre'} value={search} onChange={e=>{setSearch(e.target.value);setPage(0)}}/>}{split?<div className="sc-chips" role="group" aria-label="Filtrer les messages">{[['','Tous'],['unread','Non lus']].map(([k,l])=><button type="button" key={k} aria-pressed={filter===k} onClick={()=>{setFilter(k);setPage(0)}}>{l}</button>)}</div>:filters[kind]&&<select aria-label="Filtrer la liste" value={filter} onChange={e=>{setFilter(e.target.value);setPage(0)}}><option value="">Tout afficher</option>{filters[kind].map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>}{data&&<span>{data.total} résultat{data.total!==1?'s':''}</span>}</div>
  <section className="sc-panel">{!data?<p>{currentAccounts&&health.error?'Annuaire Scalency indisponible.':'Chargement…'}</p>:!data.rows.length?<p>Aucun résultat pour cette sélection.</p>:data.rows.map(row=>{const r=row.payload||row;return <button className="sc-row" aria-current={split&&selected&&selected.remote_id===row.remote_id&&selected.account===row.account?'true':undefined} key={kind==='drafts'?r.id:row.account+':'+row.remote_id} onClick={()=>kind==='drafts'?openEditor(r.id):setSelected(row)}><Picture url={row.photo||r.photo_url||r.thumb||r.items?.[0]?.thumbnail}/><span><b>{(split&&r.buyer)||r.title||r.login||r.fields?.title||r.type_label||'Brouillon sans titre'}</b><small>{[...rowLabel(r),...(kind==='items'&&row.emplacement?[row.emplacement]:[])].filter(Boolean).join(' · ')}</small></span>{split&&r.unread?<span className="sc-unread">Non lu</span>:<span className="sc-open" aria-hidden="true">↗</span>}</button>})}</section>
  {data&&<div className="sc-tools sc-pages"><button disabled={!page} onClick={()=>setPage(page-1)}>Précédent</button><span>{page+1} / {Math.max(1,Math.ceil(data.total/data.pageSize))}</span><button disabled={(page+1)*data.pageSize>=data.total} onClick={()=>setPage(page+1)}>Suivant</button>{data.sync&&!data.sync.complete&&<button disabled={busy} onClick={()=>sync(true)}>Importer les suivants</button>}{data.sync?.updated_at&&<small>Synchronisé le {formatDate(data.sync.updated_at)}</small>}</div>}</div>

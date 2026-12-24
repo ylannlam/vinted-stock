@@ -1,6 +1,6 @@
 import {remote,remoteId,ScalencyError,draftPayload} from './scalency-api.js'
 import {isId} from './dotb.js'
-import {readAccountHealth,requireWorkspaceAccount} from './scalency-account-health.js'
+import {readAccountHealth,readStoredHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {defaultTarget} from './account-start.js'
 import {otherPosts,readPosts} from './account-steps.js'
 import {cadenceReport} from './scalency-cadence.js'
@@ -81,6 +81,19 @@ export async function realArticles(db,user){
       lost:d.state==='scheduled'&&!!d.payload?.scalency_job_id&&lostAccount(byId.get(d.fields.account_id)?.block?.kind),
       movable:d.state==='scheduled'&&!!d.payload?.scalency_job_id,
       returnable:d.state==='attention'&&!!d.payload?.scalency_job_id}))}
+}
+// Résumé pour l'accueil : la copie locale suffit, Scalency n'est jamais interrogé.
+export async function starterSummary(db,user,at=Date.now(),read=readStoredHealth){
+  const starters=(await read(db)).accounts.filter(a=>a.linked&&a.start&&(!a.block||a.block.kind==='starter'))
+  if(!starters.length)return {accounts:[],ready:0,missing:0}
+  const [drafts,posts]=await Promise.all([db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>real','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
+    readPosts(db,starters.map(a=>a.id))])
+  const accounts=starters.map(a=>{
+    const own=drafts.filter(d=>d.fields.account_id===a.id),{sent,online,ready,next}=startProgress([...own,...otherPosts(posts.filter(p=>p.account===a.id),own)],a.start.target,at)
+    return {id:a.id,login:a.login||a.id,target:a.start.target,sent,online,ready,next}
+  })
+  const stock=drafts.map(d=>view(d)).filter(d=>d.ready).length,left=accounts.reduce((n,a)=>n+Math.max(0,a.target-a.sent),0)
+  return {accounts,ready:stock,missing:Math.max(0,left-stock)}
 }
 export async function realArticle(db,user,id,photosFor){
   const row=await ownReal(db,user,id),options=await optionsOf(db,row.fields.catalog_id)

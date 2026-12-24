@@ -34,6 +34,7 @@ test('accueil, annuaire et cadence suivent les comptes actuels et isolent les an
       if(view==='account-health'){if(offline)throw Error('Service indisponible');return {accounts:profiles,checkedAt:new Date().toISOString()}}
       if(view==='cadence')return cached.map(a=>({account:a.id,login:a.login,mode:'normal',day_limit:5,queued:0,posted:0,remaining:5}))
       if(view==='home')return {groups:{accounts:{total:78},orders:{total:4},items:{total:0},jobs:{total:1}}}
+      if(view==='day')return {sales:{late:1,lateReady:1,pack:2,risk:0,label:0,coming:3,buy:0,drop:0,next:[]},cart:{pay:0,sku:0,failed:0},missing:[]}
       if(view==='accounts')return {rows:stored,total:78,page:0,pageSize:36}
       if(view==='connection')return {webhook:true}
       throw Error(view)
@@ -52,10 +53,11 @@ test('accueil, annuaire et cadence suivent les comptes actuels et isolent les an
     await React.act(async()=>new Promise(resolve=>setTimeout(resolve,5)))
   }
   await show('home')
-  const card=Array.from(document.querySelectorAll('.sc-stats button')).find(b=>b.textContent.includes('Comptes de l’atelier'))
-  assert.equal(card.querySelector('strong').textContent,'3')
-  await React.act(async()=>Simulate.click(card))
-  assert.equal(window.location.hash,'comptes/scalency')
+  const line=text=>Array.from(document.querySelectorAll('.day-line')).find(a=>a.textContent.includes(text))
+  assert.match(line('colis en retard').textContent,/^1colis en retardLa robe est là/)
+  assert.equal(line('colis en retard').getAttribute('href'),'#ventes?etape=retard')
+  assert.match(line('attendent leur robe').textContent,/^3/)
+  assert.match(document.querySelector('.day-robots').textContent,/Comptes Scalency3 reliés/)
   await show('accounts')
   const names=()=>Array.from(document.querySelectorAll('.sc-panel .sc-row b'),e=>e.textContent)
   assert.deepEqual(names(),['Active','Limitée','Nouvelle'])
@@ -74,5 +76,6 @@ test('accueil, annuaire et cadence suivent les comptes actuels et isolent les an
   assert.equal(names().length,0)
   assert.match(document.body.textContent,/Annuaire Scalency indisponible/)
   await show('home')
-  assert.match(document.querySelector('.sc-stats').textContent,/Comptes de l’atelierIndisponible/)
+  assert.match(document.querySelector('.day-robots').textContent,/Comptes ScalencyÉtat illisible/)
+  assert.match(document.body.textContent,/Pas pu être lu cette fois : comptes/)
 })

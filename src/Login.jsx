@@ -6,6 +6,13 @@ function pseudoToEmail(pseudo) {
   return `${pseudo.toLowerCase().trim().replace(/[^a-z0-9_-]/g, '_')}@vinted-stock.app`
 }
 
+// Serveur éteint n'est pas « mauvais mot de passe » : le message dit quoi vérifier.
+export function loginError(error) {
+  if (error.code === 'invalid_credentials' || error.status === 400) return 'Pseudo ou mot de passe incorrect.'
+  if (error.status === 429) return 'Trop d’essais. Attends une minute, puis réessaie.'
+  return 'Le serveur ne répond pas. Vérifie que le PC du serveur est allumé, puis réessaie.'
+}
+
 export default function Login() {
   const [pseudo, setPseudo]     = useState('')
   const [password, setPassword] = useState('')
@@ -20,7 +27,7 @@ export default function Login() {
       email: pseudoToEmail(pseudo),
       password,
     })
-    if (error) setError('Pseudo ou mot de passe incorrect.')
+    if (error) setError(loginError(error))
     // L'enregistrement de la connexion (avec géoloc) est géré de façon
     // centralisée dans App.jsx via onAuthStateChange (événement SIGNED_IN).
     setLoading(false)

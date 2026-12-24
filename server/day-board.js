@@ -1,0 +1,81 @@
+import {readShopBoard} from './shop-board.js'
+import {readBoardRows} from './team-board.js'
+import {readPurchaseMatches,saleArrivals} from './shein-sales.js'
+import {readSheinReturns} from './shein-returns.js'
+import {readCartRobot} from './shein-cart.js'
+import {chainStatus} from './photo-chain-lease.js'
+import {starterSummary} from './real-articles.js'
+import {arrivalInfo,arrivalMap,deadlineInfo,packStage} from '../src/lib/packing.js'
+import {saleBucket} from '../src/lib/shopView.js'
+import {returnGroups} from '../src/lib/sheinReturns.js'
+import {parisDay} from '../src/lib/publications.js'
+
+const checked=r=>{if(r.error)throw r.error;return r.data}
+const statusKey=id=>'collector-status:'+id
+const photoOf=sale=>(sale.lines||[]).find(l=>l.photo)?.photo||sale.article?.photo||null
+
+// Où en est chaque vente à envoyer. Une seule case par vente, la plus utile pour savoir quoi faire maintenant :
+// robe là et bordereau prêt → à emballer ; robe là sans bordereau → attendre Vinted ; robe en route → rien à faire ;
+// aucun achat retrouvé → à commander ; emballée → à déposer.
+export function daySales(sales,arrivals,now=Date.now()){
+  const due=r=>Date.parse(r.deadline)||Infinity
+  const rows=sales.filter(r=>saleBucket(r)==='dispatch').map(r=>{
+    const stage=packStage(r),info=arrivalInfo(r,arrivals),limit=deadlineInfo(r.deadline,now)
+    const step=stage==='packed'?'drop':info?.state==='arrived'?(stage==='pack'?'pack':'label'):['transit','ordered'].includes(info?.state)?'coming':'buy'
+    return {id:r.id,account:r.account,title:r.lines?.[0]?.title||r.article?.title||r.title,photo:photoOf(r),deadline:r.deadline||null,step,late:limit.tone==='late',soon:limit.soon,
+      note:info?.label||null}
+  }).sort((a,b)=>due(a)-due(b))
+  const count=step=>rows.filter(r=>r.step===step).length
+  const late=rows.filter(r=>r.late&&r.step!=='drop')
+  return {total:rows.length,late:late.length,lateReady:late.filter(r=>r.step==='pack').length,
+    // Les colis en retard ont leur propre ligne : ils ne sont pas comptés deux fois.
+    pack:rows.filter(r=>r.step==='pack'&&!r.late).length,label:count('label'),coming:count('coming'),buy:count('buy'),drop:count('drop'),
+    // Échéance d'ici demain et robe pas encore là : la vente risque d'être annulée par Vinted.
+    risk:rows.filter(r=>r.soon&&!r.late&&['coming','buy'].includes(r.step)).length,
+    next:[...rows.filter(r=>r.step==='pack'),...rows.filter(r=>r.step!=='pack'&&r.step!=='drop')].slice(0,6)}
+}
+// Panier SHEIN tenu par le robot : ce qui attend le paiement, et ce qui bloque un achat.
+export function dayCart(cart){
+  const lines=Object.values(cart?.lines||{}),n=test=>lines.filter(test).reduce((sum,l)=>sum+(Number(l.quantity)||1),0)
+  return {pay:n(l=>l.status==='in_cart'),sku:n(l=>l.status==='hold'&&['sku_missing','size_missing'].includes(l.code)),failed:n(l=>l.status==='failed'),
+    extra:(cart?.extra||[]).length,paused:cart?.paused===true,problem:cart?.problem?.code||null,checked_at:cart?.checked_at||null}
+}
+// Robots : dernier contact connu. Sans contact récent, l'accueil le dit au lieu de laisser croire que tout tourne.
+export function dayRobots({devices,statuses,chain},now=Date.now()){
+  const health=new Map(statuses.map(r=>[r.id,r.value]))
+  const seen=devices.filter(d=>d.enabled!==false&&/^Robot Windows/.test(d.name||'')).map(d=>({name:d.name,at:[d.last_seen_at,health.get(statusKey(d.id))?.seen_at].filter(Boolean).sort((a,b)=>Date.parse(b)-Date.parse(a))[0]||null}))
+    .sort((a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0))
+  return {shein:{installed:seen.length>0,seen_at:seen[0]?.at||null,on:now-Date.parse(seen[0]?.at)<15*60000},
+    photos:chain?{on:chain.active,stopped:!!chain.stop_at,waiting:chain.waiting,last:chain.last_deposit}:null}
+}
+export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}={}){
+  // Une partie illisible n'efface pas le reste de l'accueil : elle est rendue vide et nommée dans « missing ».
+  const missing=[],safe=(name,run)=>Promise.resolve().then(run).catch(error=>{console.warn('day_part_failed',{part:name,code:error.code||'unknown'});missing.push(name);return null})
+  const shop=await board(db,user,false)
+  const matches=await safe('achats',()=>readPurchaseMatches(db,user,{board:async()=>shop}))
+  const admin=role==='admin'
+  const [received,cart,returns,starters,planning,devices,statuses,chain]=await Promise.all([
+    safe('réception',()=>readBoardRows(()=>db.from('shein_receipts').select('sale,sale_line,return_stage,physical:items!inner(emplacement,deleted_at)',{count:'exact'}).is('physical.deleted_at',null).not('sale','is',null).order('stock_id'))),
+    safe('panier',()=>readCartRobot(db)),
+    safe('retours',()=>readSheinReturns(db,undefined,{matches})),
+    admin?safe('comptes neufs',()=>starterSummary(db,user,now)):null,
+    admin?safe('places',async()=>checked(await db.rpc('scalency_publication_planning',{p_owner:user.id,p_day:parisDay(new Date(now)),p_filter:'planned',p_account:null,p_page:0}))):null,
+    safe('robots',async()=>checked(await db.from('catalog_collectors').select('id,name,last_seen_at,enabled').is('revoked_at',null))),
+    safe('robots',async()=>checked(await db.from('scalency_settings').select('id,value').like('id','collector-status:%'))),
+    safe('photos',()=>chainStatus(db,now))
+  ])
+  const here=(received||[]).filter(p=>!p.return_stage).map(p=>({sale:p.sale,sale_line:p.sale_line,state:'arrived',location:p.physical?.emplacement||null}))
+  const known=new Set(here.map(r=>r.sale+'|'+r.sale_line))
+  const arrivals=matches?arrivalMap([...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))]):null
+  const groups=returns&&!returns.sales_unavailable?returnGroups(returns.rows):null
+  const open=groups?[...groups.toReturn,...groups.decide]:[]
+  return {at:new Date(now).toISOString(),checkedAt:shop.salesCheckedAt||null,missing:[...new Set(missing)],
+    // Sans les achats, l'étape de chaque vente est inconnue : l'écran garde l'ancien décompte au lieu d'inventer « à commander ».
+    sales:arrivals?daySales(shop.sales,arrivals,now):null,
+    cart:cart&&dayCart(cart),
+    returns:groups&&{open:open.length,value:Math.round(open.reduce((n,r)=>n+(r.expected||0),0)*100)/100,first:open.map(r=>r.deadline).filter(Boolean).sort()[0]||null,
+      soon:open.filter(r=>r.daysLeft!=null&&r.daysLeft<=7).length,lateRefunds:groups.returning.filter(r=>r.late).length},
+    starters,
+    places:planning?.accounts?.map(a=>({account:a.account,login:a.login,posted:a.posted,ready:a.ready,remaining:a.capacity?.remaining??0,limit:a.capacity?.day_limit??0}))||null,
+    robots:devices&&statuses?dayRobots({devices,statuses,chain},now):null}
+}

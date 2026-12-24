@@ -33,8 +33,13 @@ function useArrivals(checkedAt){
   },[checkedAt])
   return state
 }
+// Lien de l'accueil (« ventes?etape=retard ») : la bonne étape et le bon filtre, sur une liste neuve.
+export function openingView(step,sales){
+  const late=stage=>sales.some(r=>saleBucket(r)==='dispatch'&&packStage(r)===stage&&deadlineInfo(r.deadline).tone==='late')
+  return {retard:{tab:late('pack')||!late('waiting')?'pack':'waiting',focus:'late'},emballer:{tab:'pack',focus:'arrived'},urgent:{tab:'pack',focus:'soon'},deposer:{tab:'packed'},bordereau:{tab:'waiting'}}[step]||null
+}
 function SalesGrid({board,params,reread}){
-  const [back]=useState(()=>params.login||params.account||Date.now()-kept.at>900000?{}:{...kept})
+  const [back]=useState(()=>openingView(params.etape,board.sales)||(params.login||params.account||Date.now()-kept.at>900000?{}:{...kept}))
   const accounts=useMemo(()=>[...new Set(board.sales.filter(r=>saleBucket(r)==='dispatch').map(r=>r.account).filter(Boolean))].sort(),[board])
   const [account,setAccount]=useState(params.login||board.sales.find(r=>r.accountId===params.account)?.account||params.account||back.account||''),[search,setSearch]=useState(back.search||'')
   const [tab,setTab]=useState(back.tab||'pack'),[focus,setFocus]=useState(back.focus||''),[sort,setSort]=useState(back.sort||'due'),[page,setPage]=useState(back.page||0)
@@ -55,7 +60,7 @@ function SalesGrid({board,params,reread}){
   const found=sales.filter(r=>(!account||account===r.account)&&textMatch(r.article?{...r,lines:shown(r)}:r,search))
   const staged=found.filter(r=>packStage(r,r.isPacked)===tab)
   const today=purchaseDay(),yesterday=shiftPurchaseDay(today,-1),soldOn=r=>Number.isFinite(Date.parse(r.date))?purchaseDay(r.date):''
-  const focuses=[['','Toutes',()=>true],['soon','Urgentes : d’ici demain',r=>deadlineInfo(r.deadline).soon],['arrived','Robe livrée',r=>arrivalInfo(r,arrivals)?.state==='arrived'],
+  const focuses=[['','Toutes',()=>true],['late','En retard',r=>deadlineInfo(r.deadline).tone==='late'],['soon','Urgentes : d’ici demain',r=>deadlineInfo(r.deadline).soon],['arrived','Robe livrée',r=>arrivalInfo(r,arrivals)?.state==='arrived'],
     ['today','Vendues aujourd’hui',r=>soldOn(r)===today],['yesterday','Vendues hier',r=>soldOn(r)===yesterday]]
   const inOrder=list=>sort==='place'?sortByRack(sortSales(list,'due'),arrivals):sortSales(list,sort)
   const rows=inOrder(staged.filter((focuses.find(f=>f[0]===focus)||focuses[0])[2])),racks=rows.some(r=>rackOf(r,arrivals))
@@ -79,7 +84,7 @@ function SalesGrid({board,params,reread}){
   // Une ligne annulée d'un lot ne va pas dans le colis : elle n'est pas imprimée.
   const printSheets=()=>setSheets(picked.flatMap(r=>parcelLines(r).map(line=>({...line,account:r.account,reference:'Commande '+r.id}))))
   const count=stage=>found.filter(r=>packStage(r,r.isPacked)===stage).length
-  const late=found.some(r=>packStage(r,r.isPacked)==='pack'&&deadlineInfo(r.deadline).tone==='late')
+  const late=stage=>found.some(r=>packStage(r,r.isPacked)===stage&&deadlineInfo(r.deadline).tone==='late')
   // Un titre coupé par le changement de page compte et coche toutes ses ventes, pas seulement celles affichées.
   const groups=packGroups(rows,sort,arrivals),first=tab==='pack'&&!picked.length?displayed.find(r=>r.hasLabel):null
   const day={today,yesterday}[focus],working=picked.some(r=>busy.has(r.id))
@@ -91,12 +96,12 @@ function SalesGrid({board,params,reread}){
   </>
   return <div className="pack-work">
     <div className="pack-tabs" role="group" aria-label="Étape du colis">{Object.entries(packStages).map(([stage,label])=>
-      <button type="button" key={stage} aria-pressed={tab===stage} onClick={()=>go(stage)}>{label}<span className={stage==='pack'&&late?'late':''}>{count(stage)}</span></button>)}</div>
+      <button type="button" key={stage} aria-pressed={tab===stage} onClick={()=>go(stage)}>{label}<span className={late(stage)?'late':''}>{count(stage)}</span></button>)}</div>
     <ShopFilters search={search} setSearch={change(setSearch)} hint="Titre, SKU, compte ou n° de commande" account={account} setAccount={change(setAccount)} accounts={account&&!accounts.includes(account)?[...accounts,account].sort():accounts}
       sort={sort} setSort={change(setSort)} options={[['due','Échéance la plus proche'],['place','Rayon'],['recent','Ventes récentes'],['amount','Montant décroissant']]}/>
     <div className="pack-focus" role="group" aria-label="Filtrer les ventes">{focuses.map(([value,label,test])=>{
       const n=staged.filter(test).length
-      return (!value||n>0||focus===value)&&<button type="button" key={value} className={value==='soon'&&n?'hot':''} aria-pressed={focus===value} onClick={()=>change(setFocus)(value)}>{label} · {n}</button>})}
+      return (!value||n>0||focus===value)&&<button type="button" key={value} className={['late','soon'].includes(value)&&n?'hot':''} aria-pressed={focus===value} onClick={()=>change(setFocus)(value)}>{label} · {n}</button>})}
       <a className="shop-link" href={'#ventes/panier'+(day?'?jour='+day+'&seul=1':'')}>Robes à commander chez SHEIN</a></div>
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {notice&&<p className="pack-notice" role="status">{notice.packed?plural(notice.rows.length,'vente marquée emballée','ventes marquées emballées'):plural(notice.rows.length,'vente remise à emballer','ventes remises à emballer')}.
@@ -124,7 +129,7 @@ export default function SalesDesk({params}){
   const cart=params.section==='panier'
   const update=force=>{if(force)arrivalsAt=0;return refresh(force)}
   return <main className="shop-work"><ShopHeader title="Ventes" busy={busy} refresh={update}><p>{salesPeriodLabel} · <a href="#dressing/sku">Meilleures ventes par SKU</a>
-      {board?.salesCheckedAt&&<> · Vérifié sur Scalency le {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</>}</p>
+      {busy?' · Actualisation…':board?.salesCheckedAt&&<> · Vérifié sur Scalency le {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</>}</p>
     <nav className="shop-views" aria-label="Ventes"><a href="#ventes" aria-current={!cart?'page':undefined}>Colis à préparer</a><a href="#ventes/panier" aria-current={cart?'page':undefined}>Panier du jour SHEIN</a></nav></ShopHeader>
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     <ScalencyLinkNotice/>

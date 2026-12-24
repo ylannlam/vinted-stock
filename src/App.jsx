@@ -448,7 +448,7 @@ export default function App() {
             </svg>
           </div>
           <h2 className="text-lg font-bold text-gray-900 mb-2">{profileError?'Connexion à réessayer':'Compte non configuré'}</h2>{profileError&&<ErrorNotice error={profileError} retry={fetchProfile}/>}
-          <p className="text-gray-500 text-sm mb-4">Votre compte n'a pas encore été configuré. Contactez votre administrateur.</p>
+          {!profileError&&<p className="text-gray-500 text-sm mb-4">Ton compte n’a pas encore été configuré. Demande à l’administrateur.</p>}
           <button onClick={handleLogout} className="text-sm text-red-500 hover:text-red-700 font-medium">Se déconnecter</button>
         </div>
       </div>

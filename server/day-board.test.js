@@ -1,0 +1,76 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {dayCart,dayRobots,daySales,readDay} from './day-board.js'
+import {recentFailures} from './publication-failures.js'
+import {arrivalMap} from '../src/lib/packing.js'
+import {accountAlerts,robotLines,todayLines} from '../src/lib/today.js'
+
+const now=Date.parse('2026-12-24T17:00:00Z')
+const sale=(id,more={})=>({id,account:'lola',state:'to_order',status:'ready',normalized_status:'ready',deadline:'2026-12-28T20:00:00Z',lines:[{id:1,title:'Robe '+id,sku:'SK'+id,state:'to_order'}],hasLabel:true,...more})
+const at=(id,state)=>({sale:id,sale_line:1,state})
+
+test('une vente n’est « à emballer » que si sa robe est là',()=>{
+  const rows=[sale('a'),sale('b'),sale('c',{hasLabel:false}),sale('d'),sale('e',{localPacked:true}),sale('f',{deadline:'2026-12-23T20:00:00Z'}),sale('g',{deadline:'2026-12-25T10:00:00Z'})]
+  const r=daySales(rows,arrivalMap([at('a','arrived'),at('b','transit'),at('c','arrived'),at('f','arrived'),at('g','ordered')]),now)
+  assert.deepEqual([r.pack,r.label,r.coming,r.buy,r.drop,r.late,r.lateReady,r.risk],[1,1,2,1,1,1,1,1])
+  // Prochains envois : les robes déjà là d'abord, jamais un colis fermé.
+  assert.deepEqual(r.next.map(x=>x.id),['f','a','g','b','c','d'])
+})
+test('le panier SHEIN compte les robes, pas les lignes',()=>{
+  const cart=dayCart({lines:{1:{status:'in_cart',quantity:2},2:{status:'hold',code:'sku_missing',quantity:1},3:{status:'hold',code:'packed',quantity:1},4:{status:'failed',quantity:1},5:{status:'gone',quantity:1}},extra:[],problem:{code:'login_required'}})
+  assert.deepEqual([cart.pay,cart.sku,cart.failed,cart.problem],[2,1,1,'login_required'])
+  assert.equal(dayCart(null).pay,0)
+})
+const job=(id,status,more={})=>({account:'a',remote_id:id,payload:{id,account_id:'a',type:'publish',status,title:'Robe rouge',created_at:'2026-12-24T08:00:00Z',updated_at:'2026-12-24T09:00:00Z',...more}})
+test('une publication ratée ne reste pas affichée pour toujours',()=>{
+  const ids=rows=>recentFailures(rows,now).map(r=>r.remote_id)
+  assert.deepEqual(ids([job('1','failed')]),['1'])
+  assert.deepEqual(ids([job('1','failed',{updated_at:'2026-12-19T09:00:00Z'})]),[],'plus de trois jours')
+  assert.deepEqual(ids([job('1','failed',{type:'sync'})]),[],'une sauvegarde interne n’est pas un travail')
+  assert.deepEqual(ids([job('1','failed'),job('2','done',{created_at:'2026-12-24T10:00:00Z'})]),[],'republiée depuis')
+  assert.deepEqual(ids([job('1','failed'),job('2','done',{created_at:'2026-12-23T10:00:00Z'})]),['1'],'réussie avant l’échec : ne prouve rien')
+  assert.deepEqual(ids([job('1','failed'),job('2','cancelled',{created_at:'2026-12-24T10:00:00Z'})]),['1'])
+  assert.deepEqual(ids([job('1','failed'),{...job('2','done',{created_at:'2026-12-24T10:00:00Z',account_id:'b'}),account:'b'}]),['1'],'autre compte')
+})
+const account=(id,block)=>({id,login:id,linked:true,block})
+const health=accounts=>({report:{accounts}})
+test('un ban se signale trois jours, un compte à vérifier tant qu’il l’est, un compte neuf jamais',()=>{
+  const r=accountAlerts(health([account('neuf',{kind:'starter'}),account('hier',{kind:'banned',observedAt:'2026-12-23T10:00:00Z'}),account('vieux',{kind:'banned',observedAt:'2026-12-01T10:00:00Z'}),account('main',{kind:'banned'}),
+    account('fin',{kind:'review'}),account('pause',{kind:'publication',until:'2026-12-27T23:59:00Z'}),account('ombre',{kind:'shadowban'}),account('ok',null)]),now)
+  assert.deepEqual([r.banned,r.check,r.paused].map(l=>l.map(a=>a.id)),[['hier'],['fin'],['pause']])
+})
+const keys=list=>list.map(l=>l.key+':'+l.n)
+test('l’accueil sépare ce qui est à faire de ce qui attend',()=>{
+  const day={sales:{late:1,lateReady:0,pack:2,risk:0,label:1,coming:4,buy:5,drop:3},cart:{pay:2,sku:1,failed:0},returns:{open:14,soon:0,value:160.4,first:'2027-01-02',lateRefunds:0},
+    starters:{accounts:[{login:'n1',target:2,sent:0,ready:false},{login:'n2',target:2,sent:2,ready:true},{login:'n3',target:2,sent:2,ready:false}],missing:1},
+    places:[{account:'ok',remaining:5,ready:0,posted:1,limit:6},{account:'pause',remaining:4,ready:2,posted:0,limit:4}]}
+  const {now:todo,later}=todayLines({day,groups:{conversations:{total:202,rows:[]},items:{total:0},jobs:{total:0}},health:health([account('ok',null),account('pause',{kind:'publication',until:'2026-12-27T23:59:00Z'})]),admin:true,at:now})
+  assert.deepEqual(keys(todo),['late:1','pack:2','pay:2','sku:1','messages:202','new-ready:1','new-todo:1','places:5'])
+  assert.deepEqual(keys(later),['paused:1','returns:14','drop:3','coming:4','buy:2','label:1'])
+  assert.match(todo.find(l=>l.key==='places').text,/Aucune annonce prête/)
+  assert.match(later.find(l=>l.key==='returns').text,/160 € au total · première date le 02\/01/)
+})
+test('sans les achats SHEIN, l’accueil garde l’ancien décompte ; un rôle stock ne voit pas les comptes',()=>{
+  const {now:todo}=todayLines({day:null,groups:{orders:{pack:8,late:2}},health:null,admin:false,at:now})
+  assert.deepEqual(keys(todo),['late:2','pack:6'])
+  assert.deepEqual(todayLines({day:{places:[{account:'ok',remaining:5}]},groups:{},health:health([account('ok',null)]),admin:false,at:now}).now,[])
+})
+test('un robot éteint est dit, avec son dernier signe',()=>{
+  const robots=dayRobots({devices:[{id:'1',name:'Robot Windows SHEIN · PC portable',last_seen_at:'2026-12-24T10:00:00Z',enabled:true},{id:'2',name:'Chrome',last_seen_at:'2026-12-24T16:59:00Z'}],statuses:[{id:'collector-status:1',value:{seen_at:'2026-12-24T12:00:00Z'}}],chain:{active:false,waiting:3}},now)
+  assert.equal(robots.shein.on,false)
+  const [shein,photos]=robotLines({day:{robots,cart:{}},now})
+  assert.match(shein.text,/Éteint, dernier signe il y a 5 h/)
+  assert.match(photos.text,/3 en attente, aucune page/)
+  assert.match(robotLines({day:{robots:{shein:{installed:true,on:true}},cart:{problem:'human_check'}},now})[0].text,/demande une vérification/)
+})
+test('une partie illisible est nommée sans effacer le reste',async()=>{
+  const failed={data:null,error:Object.assign(new Error('coupé'),{code:'57014'})}
+  const query=new Proxy(function(){},{get:(_,k)=>k==='then'?((ok,no)=>Promise.resolve(failed).then(ok,no)):()=>query})
+  const db={from:()=>query,rpc:()=>query}
+  const quiet=console.warn;console.warn=()=>{}
+  try{
+    const day=await readDay(db,{id:'u'},'admin',{now,board:async()=>({sales:[],salesCheckedAt:null})})
+    assert.equal(day.sales,null);assert.equal(day.cart,null)
+    assert.ok(day.missing.includes('achats')&&day.missing.includes('panier'))
+  }finally{console.warn=quiet}
+})
