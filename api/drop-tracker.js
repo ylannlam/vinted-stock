@@ -1,6 +1,7 @@
 import {meter} from '../server/db-meter.js'
 import { authorize } from '../server/auth.js'
 import { validateTracker } from '../server/drop-tracker.js'
+import { readTracks, refundIncome } from '../server/shein-return-track.js'
 
 async function handler(req, res) {
   if (!['GET', 'PUT'].includes(req.method)) { res.setHeader('Allow', 'GET, PUT'); return res.status(405).end() }
@@ -10,16 +11,19 @@ async function handler(req, res) {
     if (req.method === 'GET') {
       // The income is a long calculation (several seconds): the page asks for it apart, and shows the rest meanwhile.
       const part=req.query?.part,nothing={data:null,error:null}
-      const [tracker,automatic,income]=await Promise.all([
+      // Un suivi des retours illisible ne cache pas le budget.
+      const refunds=async()=>{try{return refundIncome((await readTracks(auth.db)).tracks)}catch(error){console.warn('budget_refunds_failed',{code:error.code||'unknown'});return []}}
+      const [tracker,automatic,income,refunded]=await Promise.all([
         part==='income'?nothing:auth.db.from('drop_tracker').select('payload,revision').eq('id', true).single(),
         part==='income'?nothing:auth.db.rpc('shein_budget_expenses'),
         part==='base'?nothing:auth.db.rpc('scalency_budget_income'),
+        part==='income'?[]:refunds(),
       ])
       if(tracker.error)throw tracker.error
       if(automatic.error)throw automatic.error
       if(income.error)throw income.error
       if(part==='income')return res.json({automatic_income:income.data||[]})
-      return res.json({...tracker.data,automatic_expenses:automatic.data||[],...(part==='base'?{}:{automatic_income:income.data||[]})})
+      return res.json({...tracker.data,automatic_expenses:automatic.data||[],automatic_refunds:refunded,...(part==='base'?{}:{automatic_income:income.data||[]})})
     }
     const { revision, payload } = req.body || {}
     if (!Number.isSafeInteger(revision) || revision < 0) return res.status(400).json({error: 'Version invalide.'})

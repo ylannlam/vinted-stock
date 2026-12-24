@@ -15,13 +15,15 @@ import {creationSteps} from '../lib/accountTracking'
 const secondary = 'rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50'
 const selectClass = 'border border-gray-200 bg-white rounded-lg px-3 py-2 text-xs text-gray-600 focus:outline-none focus:border-teal-400'
 
+// Le mot de passe n'est jamais chargé avec la liste : seulement à la demande, dans la fiche.
+const columns='id,pseudo,email,telephone,telephone_type,telephone_email,methode_connexion,statut,deban_at,notes,creation_stage,creation_next_at,browser,ads_power_num,created_at,is_ready,is_shadowbanned,deleted_at,blocked_at,ready_at,password_changed_at'
 export default function VintedAccountsTab({client=supabase,onDirections,initialView='ready',readSteps=()=>query('',{},{action:'account-steps'}),finish=account=>act('account-start',{account,mode:'normal'})}) {
   const [saved,setAccounts]=useCachedState(client,'accounts',[])
   const [steps,setSteps]=useState(null),stepsAt=useRef(0)
   // Comptes reliés à Scalency : leurs étapes suivent les annonces en ligne, et une annonce programmée n'est plus « à poster ».
   const accounts=useMemo(()=>{
     const byFiche=new Map((steps?.accounts||[]).map(s=>[s.fiche,s]))
-    return saved.map(a=>{const s=byFiche.get(a.id);return s&&creationSteps.includes(a.creation_stage)?{...a,followed:s.account,planned_at:a.creation_stage==='wait'?null:s.planned_at}:a})
+    return saved.map(a=>{const s=byFiche.get(a.id);return s&&creationSteps.includes(a.creation_stage)?{...a,followed:s.account,online:s.online,target:s.target,planned_at:a.creation_stage==='wait'?null:s.planned_at}:a})
   },[saved,steps])
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
   const [view,setView]=useState(initialView),[search,setSearch]=useState(''),[sort,setSort]=useState('priority'),[dueOnly,setDueOnly]=useState(false)
@@ -37,7 +39,7 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
     return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',back)}
   },[])
 
-  const readAccounts=()=>readAllRows(()=>client.from('vinted_accounts').select('*',{count:'exact'}).is('deleted_at',null).order('created_at',{ascending:false}).order('id'))
+  const readAccounts=()=>readAllRows(()=>client.from('vinted_accounts').select(columns,{count:'exact'}).is('deleted_at',null).order('created_at',{ascending:false}).order('id'))
   async function followAll(){
     stepsAt.current=Date.now()
     try{
@@ -64,7 +66,7 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
   }
   function replaceAccount(account){setAccounts(prev=>prev.map(a=>a.id===account.id?account:a))}
   async function updateAccount(id,fields){
-    const {data,error}=await client.from('vinted_accounts').update(fields).eq('id',id).select().single()
+    const {data,error}=await client.from('vinted_accounts').update(fields).eq('id',id).select(columns).single()
     if(error)throw error;replaceAccount(data)
   }
   async function handleSave(form){
@@ -74,7 +76,7 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
         .filter(([key,value])=>key!=='password' && (!id || value!==editAccount[key]))
         .map(([key,value])=>[key,value===''?null:value]))
       if(id){if(Object.keys(fields).length)await updateAccount(id,fields)}
-      else {const {data,error}=await client.from('vinted_accounts').insert(fields).select().single();if(error)throw error;setAccounts(prev=>[data,...prev])}
+      else {const {data,error}=await client.from('vinted_accounts').insert(fields).select(columns).single();if(error)throw error;setAccounts(prev=>[data,...prev])}
     },'Compte enregistré.')
     if(ok){setEditAccount(undefined);setView(accountGroup(form));setSearch('');setDueOnly(false)}
   }
@@ -89,7 +91,7 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
       return
     }
     await mutate(async()=>{
-      const {data,error}=await client.from('vinted_accounts').update(patch).eq('id',account.id).eq('creation_stage',account.creation_stage).eq('is_shadowbanned',false).select().maybeSingle()
+      const {data,error}=await client.from('vinted_accounts').update(patch).eq('id',account.id).eq('creation_stage',account.creation_stage).eq('is_shadowbanned',false).select(columns).maybeSingle()
       if(error)throw error
       if(!data)throw Error('Ce compte a changé. Actualisez la liste avant de recommencer.')
       replaceAccount(data)
@@ -102,7 +104,7 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
       let query=client.from('vinted_accounts').update(patch).eq('id',account.id).eq('is_shadowbanned',false)
       query=account.creation_stage==null?query.is('creation_stage',null):query.eq('creation_stage',account.creation_stage)
       query=account.statut==null?query.is('statut',null):query.eq('statut',account.statut)
-      const {data,error}=await query.select().maybeSingle()
+      const {data,error}=await query.select(columns).maybeSingle()
       if(error)throw error
       if(!data)throw Error('Ce compte a changé. Actualisez la liste avant de recommencer.')
       replaceAccount(data)
@@ -117,6 +119,8 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
     if(ok){setView('shadowban');setSearch('');setDueOnly(false)}
   }
   async function startReminder(account){await mutate(()=>updateAccount(account.id,{[accountGroup(account)==='blocked'?'blocked_at':'ready_at']:new Date().toISOString()}),'Compte à rebours démarré.')}
+  const stillBlocked=account=>mutate(()=>updateAccount(account.id,{creation_stage:'blocked',creation_next_at:new Date(Date.now()+5*86400000).toISOString()}),account.pseudo+' : prochain contrôle dans 5 jours.')
+  async function readPassword(id){const {data,error}=await client.from('vinted_accounts').select('password').eq('id',id).maybeSingle();if(error)throw error;return data?.password||''}
   async function passwordChanged(account){await mutate(()=>updateAccount(account.id,{password_changed_at:new Date().toISOString()}),'Changement de mot de passe confirmé.')}
   const counts=Object.fromEntries(ACCOUNT_VIEWS.map(v=>[v.key,accounts.filter(a=>accountGroup(a)===v.key).length]))
   const dueCount=accounts.filter(a=>accountGroup(a)===view&&isAccountDue(a,now)).length
@@ -140,11 +144,11 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
       </div>
       <div className="p-3 flex flex-wrap gap-2 items-center bg-gray-50/50">
         <label className="relative flex-1 min-w-52"><span className="sr-only">Rechercher un compte</span><svg className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" strokeWidth="1.6"/><path d="m15 15 5 5" strokeWidth="1.6"/></svg><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pseudo, email, téléphone, n° Scalency ou navigateur…" className="w-full border border-gray-200 rounded-lg py-2 pl-9 pr-3 text-sm bg-white focus:outline-none focus:border-teal-400"/></label>
-        <select aria-label="Trier les comptes" value={sort} onChange={e=>setSort(e.target.value)} className={selectClass}><option value="priority">Priorité / échéance</option><option value="adspower">N° Scalency</option><option value="name">Pseudo A → Z</option><option value="newest">Plus récents</option></select>
+        <select aria-label="Trier les comptes" value={sort} onChange={e=>setSort(e.target.value)} className={selectClass}><option value="priority">Le plus urgent</option><option value="adspower">N° Scalency</option><option value="name">Pseudo A → Z</option><option value="newest">Plus récents</option></select>
         {filtered&&<button onClick={reset} className="text-xs text-gray-500 px-2 py-2 hover:text-teal-600">Effacer les filtres</button>}
       </div>
       {view==='isolation'&&<div className="px-4 py-3 bg-amber-50 text-amber-900 text-xs leading-relaxed"><strong>Isolement</strong> · Jour 1 : création, puis 1re annonce après environ 2 h → Jour 2 : 2e annonce → Jour 3 : prêt à passer sur proxy. Compte relié à Scalency : les étapes se cochent toutes seules quand l’annonce est en ligne. Compte sur téléphone : confirme toi-même.{steps?.late&&<p role="status" className="mt-1 font-semibold">Scalency ne répond pas : les étapes peuvent être en retard. Clique sur Actualiser pour revérifier.</p>}</div>}
-      {view==='blocked'&&<p className="px-4 py-3 bg-amber-50 text-amber-900 text-xs">Le rappel démarre au passage dans Bloqués : 5 jours pour vérifier la réponse à ta demande. Le compte ne se débloque pas automatiquement.</p>}
+      {view==='blocked'&&<p className="px-4 py-3 bg-amber-50 text-amber-900 text-xs">5 jours après le blocage, vérifie la réponse de Vinted. « Toujours bloqué » repousse de 5 jours, « Abandonner » range le compte dans Shadowban.</p>}
       {view==='ready'&&<p className="px-4 py-3 bg-teal-50 text-teal-900 text-xs">À chaque passage dans Prêts : un rappel de 2 jours pour changer le mot de passe. Confirme ensuite « Mot de passe changé ».</p>}
       {view==='shadowban'&&<p className="px-4 py-3 bg-gray-100 text-gray-600 text-xs">Comptes abandonnés : exclus des comptes prêts et du suivi de création.</p>}
       <div className="accounts-list overflow-x-auto"><table className="w-full text-left min-w-[820px]"><thead className="text-xs text-gray-400 border-y border-gray-100"><tr>{['Compte',view==='isolation'?'Préparation':'Statut',...(view==='isolation'?['Rappel conseillé']:view==='blocked'?['Réponse au déban']:view==='ready'?['Mot de passe']:[]),'Environnement','Action'].map(h=><th className="font-semibold px-4 py-3" key={h}>{h}</th>)}</tr></thead>
@@ -154,7 +158,7 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
             <td className="px-4 py-3"><div className="flex items-center gap-3"><span className={`w-9 h-9 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0 ${group==='blocked'?'bg-gray-100 text-gray-400':'bg-teal-50 text-teal-700'}`}>{a.ads_power_num?`#${a.ads_power_num}`:a.pseudo?.slice(0,2).toUpperCase()}</span><div className="min-w-0"><button onClick={()=>{setSelectedId(a.id);setError('')}} className="font-semibold text-sm text-gray-900 hover:text-teal-600 text-left" aria-label={`Ouvrir ${a.pseudo}`}>{a.pseudo}</button><div className="text-xs text-gray-400 mt-0.5 flex gap-1.5 items-center"><span className="max-w-52 truncate" title={a.email||''}>{a.email||'Email non renseigné'}</span><CopyValue value={a.email} label={`Copier l’email de ${a.pseudo}`}/></div></div></div></td>
             <td className="px-4 py-3"><AccountPreparation account={a} busy={busy} onAdvance={advance} onMarkReady={markReady} onEdit={openEdit}/></td>
             {view==='isolation'&&<td className="px-4 py-3"><p className={`text-xs ${due?'text-orange-700 font-semibold':'text-gray-600'}`}>{group!=='isolation'?'—':deadline||'À planifier'}</p>{deadline&&<p className="text-xs text-gray-400 mt-1">{new Date(a.planned_at||a.creation_next_at).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</p>}</td>}
-            {['ready','blocked'].includes(view)&&<td className="px-4 py-3"><AccountReminder account={a} now={now} busy={busy} onStart={startReminder} onPasswordChanged={passwordChanged}/></td>}
+            {['ready','blocked'].includes(view)&&<td className="px-4 py-3"><AccountReminder account={a} now={now} busy={busy} onStart={startReminder} onPasswordChanged={passwordChanged} onStillBlocked={stillBlocked} onAbandon={archive}/></td>}
             <td className="px-4 py-3"><p className="text-xs text-gray-700">{a.browser||'Navigateur non renseigné'}</p><p className="text-xs text-gray-400 mt-1">{group==='isolation'?a.followed?'Suivi par Scalency':'Téléphone · isolement':group==='shadowban'?'Ne plus utiliser':''}</p></td>
             <td className="px-4 py-3"><div className="flex flex-col items-start gap-1.5"><div className="flex flex-wrap items-center gap-3"><button onClick={()=>{setSelectedId(a.id);setError('')}} className="text-xs text-gray-500 hover:text-gray-800">Voir la fiche</button><button disabled={busy} onClick={()=>{setDeleteId(a.id);setError('')}} aria-label={`Supprimer ${a.pseudo}`} className="text-xs text-red-600 hover:text-red-800 disabled:opacity-40">Supprimer</button></div>{deleteId===a.id&&<div role="group" aria-label={`Confirmer la suppression de ${a.pseudo}`} className="bg-red-50 border border-red-200 rounded-lg p-3 max-w-64 text-xs text-red-800"><p>Mettre « {a.pseudo} » à la corbeille ?</p><p className="mt-1 text-red-600">Tu pourras le restaurer. Le compte Vinted reste ouvert.</p><div className="flex gap-3 mt-3"><button disabled={busy} onClick={()=>remove(a.id)} className="font-semibold disabled:opacity-40">{busy?'Suppression…':'Confirmer'}</button><button disabled={busy} onClick={()=>setDeleteId(null)} className="disabled:opacity-40">Annuler</button></div></div>}</div></td>
           </tr>
@@ -164,7 +168,7 @@ export default function VintedAccountsTab({client=supabase,onDirections,initialV
     </section>
     <Pagination page={page} count={displayed.length} onChange={setPage} busy={busy||loading}/>
     {selected&&<AccountDetails key={selected.id} account={selected} busy={busy} error={error} now={now} onClose={()=>setSelectedId(null)} onEdit={openEdit} onAdvance={advance} onMarkReady={markReady} onDelete={remove}
-      onStartReminder={startReminder} onPasswordChanged={passwordChanged} onShadowban={()=>archive(selected)} />}
+      onStartReminder={startReminder} onPasswordChanged={passwordChanged} onStillBlocked={stillBlocked} readPassword={readPassword} onShadowban={()=>archive(selected)} />}
     {editAccount!==undefined&&<AccountFormModal account={editAccount} onClose={()=>setEditAccount(undefined)} onSave={handleSave} error={error}/>}
   </main>
 }

@@ -642,10 +642,13 @@ export async function scalencyHandler(req,res,{db,user,role}){
   }
   if(action==='reply'||action==='offer'){
     const id=remoteId(b.id),account=remoteId(b.account), thread=await remote('conversations/'+id,{query:{account_id:account}})
-    const itemId=thread.item?.vinted_id||thread.item?.id||thread.item_id
-    if(!itemId)fail('Disponibilité de l’article inconnue. Ouvre la conversation dans Scalency.',409)
-    const item=await remote('items/'+remoteId(itemId),{query:{account_id:account}})
-    if(item.status!=='active'||item.sold!==false)fail('Cet article est indisponible.',409)
+    // Une vente appelle souvent une réponse (« c'est parti ? ») : seule une offre demande un article encore en vente.
+    if(action==='offer'){
+      const itemId=thread.item?.vinted_id||thread.item?.id||thread.item_id
+      if(!itemId)fail('Disponibilité de l’article inconnue. Ouvre la conversation dans Scalency.',409)
+      const item=await remote('items/'+remoteId(itemId),{query:{account_id:account}})
+      if(item.status!=='active'||item.sold!==false)fail('Cet article n’est plus en vente : tu peux répondre, pas faire d’offre.',409)
+    }
     const data=action==='reply'?{text:String(b.text||'').trim()}:{price:Number(b.price)}
     if(action==='reply'&&(!data.text||data.text.length>2000)||action==='offer'&&!(data.price>0))fail('Vérifie le contenu de la réponse.')
     const result=await once(db,user,action,[account,id,remoteId(b.request)].join('/'),()=>remote('conversations/'+id+'/'+action,{method:'POST',body:{...data,account_id:account}}))

@@ -31,7 +31,7 @@ export function matchPurchases({items,sales,fixed=[],held={}}){
       if(l.id==null||closedLine(l))continue
       const quantity=Number(l.quantity??1)
       if(quantity>0)lines.set(lineKey(s.id,l.id),{...l,left:quantity,day:purchaseDay(s.date),
-        ref:{sale:String(s.id),sale_line:String(l.id),account:String(s.accountId||s.account),login:s.account,title:l.title||s.title||'',
+        ref:{sale:String(s.id),sale_line:String(l.id),units:quantity,account:String(s.accountId||s.account),login:s.account,title:l.title||s.title||'',
           size:l.size||'',date:purchaseDay(s.date),status:s.status||'',label:s.label||'',bucket:saleBucket(s)}})
     }
   }

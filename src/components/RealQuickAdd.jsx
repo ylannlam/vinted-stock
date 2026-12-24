@@ -1,12 +1,9 @@
 import {useEffect,useRef,useState} from 'react'
 import {act} from '../lib/scalency'
-import {uploadListingPhoto} from '../lib/api'
 import {MAX_LISTING_PHOTOS} from '../lib/listingStudio'
 import {listingColors} from '../lib/scalencyQuick'
 import {realConditions} from '../lib/realArticles'
-import {phonePhoto} from '../lib/phonePhoto'
-import {movePhoto} from '../lib/photoOrder'
-import PhotoOrderControls from './PhotoOrderControls'
+import {sendShot,ShotButtons,Shots} from './RealShots'
 import '../scalency.css'
 import './RealArticles.css'
 
@@ -50,11 +47,7 @@ export default function RealQuickAdd(){
       // Une par une : plusieurs photos ouvertes ensemble saturent un téléphone.
       chain.current=chain.current.then(async()=>{
         if(current.current!==owner)return
-        try{
-          const ready=await phonePhoto(file);mark(owner,key,{thumb:ready.thumb})
-          const sent=await uploadListingPhoto(ready.file),{used}=await act('real-photo',{path:sent.path,draft:owner})
-          mark(owner,key,{...sent,wait:false,error:used?'Déjà utilisée dans « '+used+' »':''})
-        }catch(e){mark(owner,key,{wait:false,error:e.message})}
+        await sendShot(file,owner,patch=>mark(owner,key,patch))
       })
     }
   }
@@ -71,15 +64,10 @@ export default function RealQuickAdd(){
     }catch(e){setError(e.message)}finally{gate.current=false;setBusy('')}
   }
   const pickColor=c=>set('colors',form.colors.includes(c)?form.colors.filter(x=>x!==c):[...form.colors,c].slice(-2))
-  const files=e=>{add([...e.target.files]);e.target.value=''}
   return <main className="sc-work ra ra-quick" ref={top}><header><h1>Nouvel article</h1><p>Il part dans ta réserve. Tu choisis le compte plus tard.</p></header>
     {added&&<p className="sc-success" role="status"><b>{added.fields.title}</b> est dans ta réserve{count>1?' ('+count+' ajoutés)':''}. {added.ready?'Il est prêt à partir.':<>Il manque : {(added.missing||[]).join(', ')}. <a href={'#comptes/articles?article='+added.id}>Compléter</a></>}</p>}
     <form className="sc-panel" onSubmit={submit}><fieldset disabled={!!busy}>
-      <div className="ra-shoot"><label className="ra-camera"><input type="file" accept="image/*" capture="environment" onChange={files}/>Prendre une photo</label>
-        <label className="ra-gallery"><input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={files}/>Choisir dans la galerie</label></div>
-      {photos.length>0&&<><div className="sc-photos">{photos.map((p,i)=><div key={p.key} className={'sc-photo'+(p.error?' ra-refused':'')}><span className="sc-photo-frame">{p.thumb?<img src={p.thumb} alt={'Photo '+(i+1)}/>:<span className="ra-wait"/>}{i===0&&<small className="sc-photo-cover">Couverture</small>}</span>
-        {p.wait&&<small role="status">Envoi…</small>}{p.error&&<small className="ra-why" role="alert">{p.error}</small>}
-        <PhotoOrderControls className="sc-photo-actions" index={i} count={photos.length} onMove={to=>setPhotos(list=>movePhoto(list,i,to))} onRemove={()=>setPhotos(list=>list.filter(x=>x.key!==p.key))}/></div>)}</div></>}
+      <ShotButtons onFiles={add}/><Shots photos={photos} onChange={setPhotos}/>
       <label className="sc-field"><span>C’est quoi ?</span><input required minLength={3} maxLength={80} value={form.what} onChange={e=>set('what',e.target.value)} placeholder="Robe longue fleurie" enterKeyHint="next"/></label>
       <label className="sc-field"><span>Prix (€)</span><input required type="number" min=".5" max="99999" step=".01" inputMode="decimal" value={form.price} onChange={e=>set('price',e.target.value)}/></label>
       <Pick label="État réel" values={named(realConditions)} value={form.condition} onPick={v=>set('condition',v)}/>

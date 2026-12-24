@@ -46,7 +46,7 @@
 .ra-pick>div{display:flex;flex-wrap:wrap;gap:8px}
 .sc-work .ra-pick button{min-height:44px;padding:0 14px}
 .sc-work .ra-pick button[aria-pressed=true]:not(.sc-row){background:var(--act);color:#fff}
-.ra-quick .sc-photos{gap:16px 12px}.ra-quick .sc-photo-actions{flex-wrap:wrap;max-width:132px}
+.ra .sc-photos{gap:16px 12px}.ra .sc-photo-actions{flex-wrap:wrap;max-width:132px}
 .sc-work .ra-pick button{transition:none}
 .ra-wait{display:block;width:116px;height:145px;border-radius:8px;background:var(--tone)}
 .ra-refused img{outline:3px solid var(--late);opacity:.6}.ra .ra-why{color:var(--late);text-align:center}

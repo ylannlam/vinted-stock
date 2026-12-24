@@ -4,6 +4,7 @@ import {ShopCover} from './ShopControls'
 import {mergeLabels} from '../lib/batchLabels'
 import {arrivalInfo,dressMissing,labelNote,parcelLines,patient,pool} from '../lib/packing'
 import {query} from '../lib/scalency'
+import {parisDay} from '../lib/publications'
 import {usePersistedState} from '../lib/usePersistedState'
 import './ShopBoard.css'
 import './Packing.css'
@@ -37,7 +38,7 @@ export default function PackingLabels({rows,arrivals,mark,onClose}){
     mergeLabels(done.map(r=>items[r.id].pdf),true,withNote?done.map((r,i)=>labelNote(r,arrivals).map((line,n)=>n||done.length<2?line:(i+1)+'/'+done.length+' · '+line)):null).then(bytes=>{
       if(stopped)return
       url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}))
-      setFile({url,name:'bordereaux-'+new Date().toISOString().slice(0,10)+'-'+done.length+'.pdf'})
+      setFile({url,name:'bordereaux-'+parisDay()+'-'+done.length+'.pdf'})
     }).catch(()=>{if(!stopped)setError('Les bordereaux n’ont pas pu être réunis en un seul PDF. Ferme cette fenêtre puis réessaie.')})
     return ()=>{stopped=true;setFile(null);if(url)URL.revokeObjectURL(url)}
   },[finished,ids,withNote])

@@ -35,7 +35,7 @@ test('new accounts start in preparation, with Google and conditional Onoff email
     assert.match(document.body.textContent, /Adresse e-mail Google/)
     assert.doesNotMatch(document.body.textContent, /Mot de passe|Statut|Banni|Suspendu|Apple/)
     assert.equal(document.querySelector('#onoff-email'), null)
-    await change('[placeholder="@pseudo_vinted"]', 'exemple')
+    await change('[placeholder="pseudo_vinted"]', 'exemple')
     await act(async () => button('Onoff').click())
     assert.ok(document.querySelector('input#onoff-email[type=email][required]'))
     await change('#onoff-email', 'exemple@example.test')

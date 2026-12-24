@@ -1,4 +1,4 @@
-import { CREATION_STAGES, localDateInput, initialCreation } from '../lib/accountTracking'
+import { CREATION_STAGES, localDateInput, initialCreation, vintedLogin } from '../lib/accountTracking'
 import { useState } from 'react'
 
 const EMPTY = {
@@ -31,10 +31,10 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
 
   async function handleSubmit(e) {
     e.preventDefault()
-    if (!form.pseudo.trim()) return
+    if (!vintedLogin(form.pseudo)) return
     setSaving(true)
     try {
-      const fields = { ...form }
+      const fields = { ...form, pseudo: vintedLogin(form.pseudo) }
       if (form.telephone_type === 'onoff') {
         fields.telephone_email = (form.telephone_email || '').trim()
       } else if (!account || form.telephone_type !== account.telephone_type) {
@@ -87,7 +87,7 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
                 autoFocus
                 value={form.pseudo}
                 onChange={e => set('pseudo', e.target.value)}
-                placeholder="@pseudo_vinted"
+                placeholder="pseudo_vinted"
                 className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-teal-400"
                 required
               />
@@ -163,12 +163,17 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
                   { value: 'banni_temp',     label: 'Banni temp.',    color: 'bg-orange-50 text-orange-700 border-orange-200', active: 'bg-orange-500 text-white border-orange-500' },
                   { value: 'banni_def',      label: 'Banni déf.',     color: 'bg-red-50 text-red-700 border-red-200',          active: 'bg-red-500 text-white border-red-500' },
                 ].map(s => (
-                  <button key={s.value} type="button" onClick={() => setForm(prev=>({...prev,statut:s.value,...(['banni_temp','banni_def'].includes(s.value)?{creation_stage:'blocked',creation_next_at:null}:s.value==='actif'?{creation_stage:'ready',creation_next_at:null}:prev.creation_stage==='blocked'||prev.creation_stage==='ready'?{creation_stage:'post1',creation_next_at:new Date(Date.now()+7200000).toISOString()}:{} )}))}
+                  <button key={s.value} type="button" onClick={() => setForm(prev=>({...prev,statut:s.value,...(s.value==='banni_temp'?{}:{deban_at:null}),...(['banni_temp','banni_def'].includes(s.value)?{creation_stage:'blocked',creation_next_at:null}:s.value==='actif'?{creation_stage:'ready',creation_next_at:null}:prev.creation_stage==='blocked'||prev.creation_stage==='ready'?{creation_stage:'post1',creation_next_at:new Date(Date.now()+7200000).toISOString()}:{} )}))}
                     className={`py-2 rounded-xl text-sm font-medium border transition-colors ${form.statut === s.value ? s.active : s.color}`}>
                     {s.label}
                   </button>
                 ))}
               </div>
+              {form.statut === 'banni_temp' && (
+                <label className="block text-xs text-gray-500 mt-2">Débanni le (si Vinted donne une date)
+                  <input aria-label="Débanni le" type="datetime-local" className="w-full mt-1 border border-gray-200 rounded-lg px-3 py-2 text-sm" value={localDateInput(form.deban_at)} onChange={e => set('deban_at', e.target.value ? new Date(e.target.value).toISOString() : null)} />
+                </label>
+              )}
               {form.statut === 'en_preparation' && (
                 <p className="text-xs text-purple-600 mt-1.5 leading-snug">
                   Compte en cours de préparation. Le suivi des annonces est renseigné ci-dessus.
@@ -188,7 +193,7 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
 
           <button
             type="submit"
-            disabled={saving || !form.pseudo.trim()}
+            disabled={saving || !vintedLogin(form.pseudo)}
             className="w-full py-3 bg-teal-500 text-white rounded-xl font-semibold text-sm hover:bg-teal-600 disabled:opacity-50 transition-colors"
           >
             {saving ? 'Enregistrement...' : account ? 'Enregistrer' : 'Ajouter le compte'}

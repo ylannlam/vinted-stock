@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { loginDue } from './loginDue'
 
 function parseUserAgent(ua) {
   if (!ua) return 'Inconnu'
@@ -57,6 +58,7 @@ async function fetchGeo() {
 }
 
 export async function recordLogin(userId) {
+  if (!loginDue(userId)) return
   try {
     const { data: profile } = await supabase
       .from('profiles')

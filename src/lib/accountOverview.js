@@ -22,10 +22,16 @@ export function accountReminder(a,now=Date.now()) {
   const group=accountGroup(a)
   if(a.deleted_at||!['ready','blocked'].includes(group))return null
   if(group==='ready'&&a.password_changed_at)return {kind:'password',done:true,label:'Mot de passe changé',date:a.password_changed_at}
-  const start=group==='blocked'?a.blocked_at:a.ready_at,days=group==='blocked'?5:2
+  const blocked=group==='blocked',clock=(dueAt,ended)=>{const diff=dueAt-now,minutes=Math.max(0,Math.ceil(diff/60000));return {dueAt,overdue:diff<=0,label:diff<=0?ended:`${Math.floor(minutes/1440)}j ${Math.floor(minutes%1440/60)}h ${minutes%60}min`}}
+  // « Toujours bloqué » repousse le contrôle (creation_next_at) ; sinon la date de fin donnée par Vinted, sinon 5 jours.
+  const later=blocked&&a.creation_stage==='blocked'?Date.parse(a.creation_next_at):NaN,end=a.statut==='banni_temp'?Date.parse(a.deban_at):NaN
+  if(Number.isFinite(later)&&!(end>later))return {kind:'appeal',days:5,...clock(later,'Compte à revérifier')}
+  // Banni définitivement depuis un mois sans nouvelle demande : le rappel s'arrête tout seul.
+  if(blocked&&a.statut==='banni_def'&&!(now-Date.parse(a.blocked_at)<30*86400000))return {kind:'appeal',done:true,label:'Définitif · plus de rappel'}
+  if(Number.isFinite(end))return {kind:'unban',days:5,...clock(end,'Ban terminé · à vérifier')}
+  const start=blocked?a.blocked_at:a.ready_at,days=blocked?5:2
   if(!start||!Number.isFinite(Date.parse(start)))return {kind:group==='blocked'?'appeal':'password',days,missing:true,label:'Début du délai non renseigné'}
-  const dueAt=Date.parse(start)+days*86400000,diff=dueAt-now,minutes=Math.max(0,Math.ceil(diff/60000))
-  return {kind:group==='blocked'?'appeal':'password',days,dueAt,overdue:diff<=0,label:diff<=0?(group==='blocked'?'Réponse à vérifier':'Mot de passe à changer'):`${Math.floor(minutes/1440)}j ${Math.floor(minutes%1440/60)}h ${minutes%60}min`}
+  return {kind:blocked?'appeal':'password',days,...clock(Date.parse(start)+days*86400000,blocked?'Réponse à vérifier':'Mot de passe à changer')}
 }
 export function selectAccounts(accounts,{view='ready',search='',sort='priority',dueOnly=false,now=Date.now()}={}) {
   const normalize=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()

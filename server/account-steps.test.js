@@ -4,6 +4,7 @@ import {followSteps,otherPosts,postDate} from './account-steps.js'
 import {matchFiches,readStarts,saveStart} from './account-start.js'
 import {stepFromPosts,accountDeadline} from '../src/lib/accountTracking.js'
 import {isAccountDue} from '../src/lib/accountOverview.js'
+import {startProgress} from '../src/lib/realArticles.js'
 
 function memory(tables){
   const at=(row,key)=>key.split(/->>?/).reduce((v,k)=>v?.[k],row)
@@ -26,7 +27,7 @@ const run=(db,data=[])=>followSteps(db,{health,save:save(db),request:async()=>({
 test('aucune annonce en ligne : rien n’est coché, même si une annonce est programmée',async()=>{
   const db=memory({vinted_accounts:[fiche('f1','Helodilmap','post1')],listing_drafts:[draft('scheduled',23,{scheduled_at:'2026-12-23T17:00:00Z'})]})
   const r=await run(db)
-  assert.deepEqual(r,{accounts:[{fiche:'f1',account:'vt-1',online:0,planned_at:'2026-12-23T17:00:00Z'}],updated:[]})
+  assert.deepEqual(r,{accounts:[{fiche:'f1',account:'vt-1',online:0,target:2,planned_at:'2026-12-23T17:00:00Z'}],updated:[]})
   assert.equal(db.tables.vinted_accounts[0].creation_stage,'post1')
 })
 test('1re puis 2e annonce en ligne : chaque étape se coche, avec le rappel 24 h après',async()=>{
@@ -35,7 +36,7 @@ test('1re puis 2e annonce en ligne : chaque étape se coche, avec le rappel 24 h
   assert.equal(db.tables.vinted_accounts[0].creation_stage,'post2');assert.equal(db.tables.vinted_accounts[0].creation_next_at,'2026-12-23T18:00:00.000Z')
   assert.deepEqual((await run(db)).updated,[])
   db.tables.listing_drafts.push(draft('published',23));await run(db)
-  assert.equal(db.tables.vinted_accounts[0].creation_stage,'wait');assert.equal(db.tables.vinted_accounts[0].creation_next_at,'2026-12-24T18:00:00.000Z')
+  assert.equal(db.tables.vinted_accounts[0].creation_stage,'wait');assert.equal(db.tables.vinted_accounts[0].creation_next_at,'2026-12-23T23:00:00.000Z','le 3e jour commence')
   // Le compte n'est jamais déclaré prêt tout seul.
   await run(db);assert.equal(db.tables.vinted_accounts[0].is_ready,false)
 })
@@ -85,4 +86,20 @@ test('« Normal » termine aussi l’isolement de la fiche, et seulement la sien
   await saveStart(db,{account:'vt-1',mode:'normal'})
   const [a,b]=db.tables.vinted_accounts
   assert.deepEqual([a.creation_stage,a.is_ready,a.statut,a.creation_next_at],['ready',true,'actif',null]);assert.equal(b.creation_stage,'wait')
+})
+test('fin d’isolement : même jour que la page Articles réels, et l’objectif de 3 annonces est respecté',async()=>{
+  const first='2026-12-20T17:30:00.000Z',second='2026-12-21T17:30:00.000Z'
+  assert.deepEqual(stepFromPosts({creation_stage:'post2'},[first,second]),{creation_stage:'wait',creation_next_at:'2026-12-21T23:00:00.000Z',is_ready:false})
+  const progress=now=>startProgress([first,second].map(published_at=>({state:'published',published_at})),2,Date.parse(now)).ready
+  assert.deepEqual([progress('2026-12-21T22:59:00Z'),progress('2026-12-21T23:01:00Z')],[false,true])
+  assert.equal(stepFromPosts({creation_stage:'post1'},[first],3).creation_next_at,'2026-12-20T23:30:00.000Z')
+  const two=stepFromPosts({creation_stage:'post2',creation_next_at:first},[first,'2026-12-20T22:30:00.000Z'],3);assert.deepEqual(two,{creation_next_at:'2026-12-21T22:30:00.000Z'})
+  assert.equal(stepFromPosts({creation_stage:'post2',...two},[first,'2026-12-20T22:30:00.000Z'],3),null)
+  assert.equal(stepFromPosts({creation_stage:'wait'},[first],3),null,'jamais en arrière')
+  const db=memory({vinted_accounts:[fiche('f1','Helodilmap','post2')],listing_drafts:[draft('published',21),draft('published',22)],scalency_records:[{kind:'accounts',remote_id:'vt-1',payload:{login:'helodilmap'}}],
+    scalency_settings:[{id:'account-start:vt-1',value:{mode:'starter',target:3}}]})
+  const r=await followSteps(db,{account:'vt-1'});assert.equal(db.tables.vinted_accounts[0].creation_stage,'post2');assert.deepEqual([r.accounts[0].online,r.accounts[0].target],[2,3])
+})
+test('un pseudo saisi avec « @ » retrouve son compte Scalency',()=>{
+  assert.deepEqual([...matchFiches([{id:'f1',pseudo:'@Lili_19'}],[{id:'7',login:'lili_19'}]).keys()],['7'])
 })

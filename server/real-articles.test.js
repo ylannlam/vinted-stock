@@ -180,6 +180,24 @@ test('l’ajout ne demande aucun compte, réserve les photos, et la suppression 
   assert.equal(claims(),1)
   await removeReal(db,me,{id:uuid(9),version:1});assert.equal(claims(),0)
 })
+test('photos d’un article préparé : ajouter, retirer et changer l’ordre ; la photo retirée redevient libre',async()=>{
+  const owner='22222222-2222-4222-8222-222222222222',p=n=>owner+'/'+String(n).repeat(8)+'-3333-4333-8333-333333333333.jpg',me={id:owner},at=new Date().toISOString()
+  const files={[p(1)]:await picture(11),[p(2)]:await picture(12),[p(3)]:await picture(13),[p(4)]:await picture(12,{size:380,quality:60})}
+  const db=withPhotos({listing_drafts:[{...draft(12,'draft',{account_id:''}),owner_id:owner,photos:[{path:p(1)},{path:p(2)}]}]},files)
+  db.tables.scalency_settings.push({id:'category-options-fr:1',value:{at,options}})
+  await claimPhotos(db,uuid(12),'Robe',[{path:p(1)},{path:p(2)}])
+  const fields=()=>structuredClone(db.tables.listing_drafts[0].fields),row=()=>db.tables.listing_drafts[0]
+  const save=photos=>saveReal(db,me,{id:uuid(12),version:row().version,fields:fields(),photos})
+  await save([{path:p(3)},{path:p(1)}])
+  assert.deepEqual(row().photos.map(x=>x.path),[p(3),p(1)]);assert.deepEqual(await photoUsed(db,{path:p(2)},uuid(5)),{used:null},'retirée : libre')
+  assert.notEqual((await photoUsed(db,{path:p(3)},uuid(5))).used,null)
+  await save([{path:p(1)},{path:p(3)}]);assert.equal(row().photos[0].path,p(1))
+  await saveReal(db,me,{id:uuid(12),version:row().version,fields:fields()});assert.equal(row().photos.length,2,'sans « photos », rien ne bouge')
+  await assert.rejects(save([]),/au moins une photo/);await assert.rejects(save([{path:p(1)},{path:p(1)}]),/différentes/)
+  await assert.rejects(save([{path:'autre/33333333-3333-4333-8333-333333333333.jpg'}]),/n’appartient pas/)
+  await claimPhotos(db,uuid(5),'Autre robe',[{path:p(2)}])
+  await assert.rejects(save([{path:p(1)},{path:p(4)}]),/déjà utilisée dans « Autre robe »/);assert.equal(row().photos.length,2)
+})
 const heavy={catalog:{id:5022,title:'boîtes à rythmes'},conditions:[{id:3,title:'Bon état'}],package_sizes:[{id:8,title:'5 kg'},{id:9,title:'10 kg'}],size_groups:[],attributes:[]}
 test('le colis est toujours petit : une catégorie devinée qui le refuse est écartée, un ancien « Moyen » est corrigé',async()=>{
   const owner='22222222-2222-4222-8222-222222222222',path=owner+'/44444444-4444-4444-8444-444444444444.jpg',at=new Date().toISOString()

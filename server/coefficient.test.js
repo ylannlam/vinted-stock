@@ -90,7 +90,7 @@ test('the monthly summary shows the weighted coefficient and how many sales it c
  const ui=await render('../src/components/SalesFinance.jsx',{request:async()=>structuredClone(data)})
  try{
   const text=document.body.textContent
-  assert.ok(text.includes('Coefficient moyen'));assert.ok(text.includes('×1,8'),'70 ÷ 40');assert.ok(text.includes('sur 2 vente(s) au prix payé connu'))
+  assert.ok(text.includes('Coefficient moyen'));assert.ok(text.includes('×1,8'),'70 ÷ 40');assert.ok(text.includes('sur 2 ventes au prix d’achat connu')&&/Marge réelle\s*30,00/.test(text)&&text.includes('2 prix d’achat connus sur 3'))
   assert.ok(text.includes('×2,5'),'product coefficient 50 ÷ 20')
  }finally{await ui.close()}
 })

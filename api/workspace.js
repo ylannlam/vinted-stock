@@ -3,6 +3,7 @@ import {authorize} from '../server/auth.js'
 import {AppError} from '../server/dotb.js'
 import {readPage} from '../server/pagination.js'
 import {workspaceErrors} from '../server/workspace.js'
+import {fillSaleCosts} from '../server/sale-costs.js'
 const check=r=>{if(r.error)throw r.error;return r.data}
 export function workspaceHandler(authorizer=authorize) {
  return async(req,res)=>{
@@ -38,6 +39,8 @@ export function workspaceHandler(authorizer=authorize) {
     if(role!=='admin')throw new AppError('Action réservée aux administrateurs.',403)
     const month=req.query?.month||'',page=Number(req.query?.page||0)
     if(!Number.isSafeInteger(page)||page<0||page>20000||typeof month!=='string'||!/^$|^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new AppError('Période invalide.')
+    // Les prix d'achat connus des commandes SHEIN sont posés avant le calcul ; une panne ici n'empêche pas de voir les marges.
+    try{await fillSaleCosts(db,user)}catch(error){console.warn('sale_costs_failed',{code:error.code||'unknown'})}
     return res.json(check(await db.rpc('scalency_finance',{p_month:month,p_page:page})))
    }
    const page=Number(req.query?.page||0)

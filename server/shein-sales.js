@@ -28,7 +28,7 @@ export async function linkedOrderLines(db,ids){
 // celle-ci part du tableau des ventes actuel, sans rien écrire, donc toujours à jour quand une vente est annulée.
 export async function readPurchaseMatches(db,user,{board=readShopBoard,old=linkedOrderLines}={}){
   const [orders,links,receipts,shop]=await Promise.all([
-    readBoardRows(()=>db.from('shein_orders').select('ref,order_date,shein_order_items(id,sku,size,color,quantity,status,status_text,present)',{count:'exact'}).order('ref')),
+    readBoardRows(()=>db.from('shein_orders').select('ref,order_date,shein_order_items(id,sku,size,color,quantity,unit_price,paid_amounts,status,status_text,present)',{count:'exact'}).order('ref')),
     readBoardRows(()=>db.from('shein_order_links').select('item_id,line_id',{count:'exact'}).order('item_id').order('line_id')),
     readBoardRows(()=>db.from('shein_receipts').select('stock_id,supplier_line,account,sale,sale_line',{count:'exact'}).order('stock_id')),
     board(db,user,false)

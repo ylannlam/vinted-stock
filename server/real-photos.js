@@ -67,6 +67,12 @@ export async function claimPhotos(db,draft,title,photos){
   const kept=new Map(checked(await db.from('scalency_settings').select('id,value').in('id',prints.map(p=>photoPrefix+p.hash))).map(r=>[r.id,r.value]))
   const lost=prints.findIndex(p=>kept.get(photoPrefix+p.hash)?.draft!==draft)
   if(lost>=0){await releasePhotos(db,draft);refuse(lost+1,kept.get(photoPrefix+prints[lost].hash)?.title)}
+  return prints.map(p=>photoPrefix+p.hash)
+}
+// Photo retirée d'un article avant son envoi : elle peut servir ailleurs.
+export async function keepPhotos(db,draft,ids){
+  const mine=checked(await db.from('scalency_settings').select('id').like('id',photoPrefix+'%').eq('value->>draft',draft)).map(r=>r.id).filter(id=>!ids.includes(id))
+  if(mine.length)checked(await db.from('scalency_settings').delete().in('id',mine).eq('value->>draft',draft))
 }
 // Un article supprimé avant tout envoi n'a jamais montré ses photos : elles redeviennent libres.
 export const releasePhotos=async(db,draft)=>{checked(await db.from('scalency_settings').delete().like('id',photoPrefix+'%').eq('value->>draft',draft))}

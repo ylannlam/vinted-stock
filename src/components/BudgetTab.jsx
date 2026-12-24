@@ -41,7 +41,7 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
     } catch(e){setError(e.message);return false}finally{setBusy(false)}
   }
   function exportBudget(){
-    const blob=new Blob([JSON.stringify({expenses:record.payload.expenses,automatic_expenses:record.automatic_expenses||[],automatic_income:record.automatic_income||[],settings:record.payload.settings},null,2)],{type:'application/json'})
+    const blob=new Blob([JSON.stringify({expenses:record.payload.expenses,automatic_expenses:record.automatic_expenses||[],automatic_income:record.automatic_income||[],automatic_refunds:record.automatic_refunds||[],settings:record.payload.settings},null,2)],{type:'application/json'})
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`budget-vinted-${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
   async function importBudget(event){
@@ -55,7 +55,10 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
     }catch(e){setError(e.message)}
   }
   const incomeKnown=Array.isArray(record?.automatic_income)
-  const combined=combinedBudgetRows(record?.payload.expenses,record?.automatic_expenses,record?.automatic_income)
+  const combined=combinedBudgetRows(record?.payload.expenses,record?.automatic_expenses,record?.automatic_income,record?.automatic_refunds)
+  // Une commande avec une robe annulée, sans remboursement retrouvé ni saisi : la dépense comptée est peut-être trop haute.
+  const back=new Set((record?.automatic_refunds||[]).map(r=>r.order_ref)),toCheck=(record?.automatic_expenses||[]).filter(r=>r.review_required&&(!month||r.date.startsWith(month))&&!back.has(r.order_ref)
+    &&!record.payload.expenses.some(m=>m.type==='in'&&(m.label||'').toUpperCase().includes(r.order_ref)))
   const periodRows=budgetPeriodRows(combined.rows,month)
   const totals=budgetTotals(periodRows)
   const rows=periodRows.filter(e=>(kind==='all'||e.type===kind)&&`${e.cat} ${e.label}`.toLowerCase().includes(search.toLowerCase())).sort((a,b)=>b.date.localeCompare(a.date))
@@ -70,10 +73,10 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
     {notice&&<p role="status" className="text-xs text-teal-700">{notice}</p>}
     {!record?<p className="text-sm text-gray-400 py-10 text-center">{busy?'Chargement du budget…':'Le budget n’a pas pu être chargé.'}</p>:<>
       <div className="flex flex-wrap gap-3 items-center"><label className="text-xs font-semibold text-gray-500">Période <input aria-label="Période" type="month" value={month} onChange={e=>setMonth(e.target.value)} className="ml-2 border border-gray-200 rounded-lg px-3 py-2 bg-white text-gray-800"/></label><button className={button} onClick={()=>setMonth('')}>Toutes les périodes</button></div>
-      <div><h2 className="font-semibold text-lg">Revenus des ventes et dépenses</h2><p className="text-xs text-slate-500 mt-1">Les ventes Vinted sont ajoutées automatiquement à leur date de vente, après les frais et remboursements renseignés. Les achats Shein incluent la livraison. Le solde est prévisionnel : il ne représente pas l’argent déjà disponible sur Vinted. Les retours en cours et ventes annulées ou suspendues sont exclus.</p></div>
+      <div><h2 className="font-semibold text-lg">Ce qui entre et ce qui sort</h2><p className="text-xs text-slate-500 mt-1">Les ventes Vinted, les achats SHEIN (livraison comprise) et les remboursements SHEIN s’ajoutent tout seuls. Une vente annulée ne compte pas. Le solde n’est pas l’argent déjà disponible sur Vinted.</p></div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[['Dépenses',totals.expenses,'text-red-600'],['Revenus',incomeKnown?totals.income:null,'text-teal-600'],['Solde prévisionnel',incomeKnown?totals.balance:null,totals.balance<0?'text-red-600':'text-teal-600'],['Budget mensuel',limit,'text-gray-900']].map(([label,value,color])=><div key={label} className="bg-white border border-gray-200 rounded-xl p-4"><p className="text-xs text-gray-500">{label}</p><p className={`text-2xl font-semibold mt-1 ${color}`}>{value===null?'…':euro(value)}</p></div>)}</div>
       {!incomeKnown&&busy&&<p role="status" className="text-xs text-slate-500">Calcul des revenus des ventes en cours. Les dépenses sont déjà à jour.</p>}
-      {record.automatic_expenses?.some(r=>r.review_required&&(!month||r.date.startsWith(month)))&&<p className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm">Une commande Shein comporte une annulation ou un remboursement à vérifier. Le paiement initial reste compté. <a href="#ventes?view=orders" className="underline">Vérifier les commandes</a> puis saisir séparément le remboursement reçu, sans recréer la dépense.</p>}
+      {toCheck.length>0&&<details className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm"><summary className="cursor-pointer">{toCheck.length} commande{toCheck.length>1?'s':''} SHEIN avec une robe annulée ou remboursée, sans remboursement retrouvé</summary><p className="mt-2">Le paiement complet reste compté en dépense. Si SHEIN t’a remboursé, ajoute un revenu avec le numéro de la commande dans le libellé. <a href="#colis-retours" className="underline">Voir les colis</a></p><ul className="mt-2 space-y-1">{toCheck.map(r=><li key={r.order_ref}>{r.order_ref} · {new Date(r.date+'T12:00:00').toLocaleDateString('fr-FR')} · {euro(r.amount)}</li>)}</ul></details>}
       {combined.duplicates.length>0&&<p className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm">{combined.duplicates.length} commande(s) portent déjà une référence présente dans tes dépenses manuelles. Seule la saisie manuelle est comptée : vérifie son montant ({combined.duplicates.map(r=>r.order_ref).join(', ')}).</p>}
       {combined.incomeDuplicates.length>0&&<p className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm">{combined.incomeDuplicates.length} vente(s) ont leur référence dans un revenu manuel. Seule la saisie manuelle est comptée : vérifie son montant.</p>}
       {draft&&<form className="bg-white border border-teal-200 rounded-xl p-4" onSubmit={async e=>{e.preventDefault();const value={...draft,cat:draft.cat.trim()||'Sans catégorie',amount:Number(draft.amount)};if(!(value.amount>0)){setError('Renseignez un montant positif.');return}const existing=record.payload.expenses.find(x=>x.id===draft.id);const expenses=existing?record.payload.expenses.map(x=>x.id===draft.id?value:x):[...record.payload.expenses,value];if(await save({...record.payload,expenses}))setDraft(null)}}>

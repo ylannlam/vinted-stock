@@ -1,3 +1,7 @@
+import {parisDate,parisToUtc,addDays} from './publicationPlan.js'
+
+// Pseudo tel que Vinted et Scalency le donnent : sans « @ » devant, sinon la fiche ne retrouve jamais son compte.
+export const vintedLogin=value=>String(value||'').trim().replace(/^@+\s*/,'')
 export const CREATION_STAGES = [
   {value:'post1', label:'Jour 1 · 1re annonce après 2 h'},
   {value:'post2', label:'Jour 2 · 2e annonce à poster'},
@@ -9,10 +13,15 @@ export const CREATION_STAGES = [
 export const creationSteps=['post1','post2','wait']
 export const finishedCreation=account=>({creation_stage:'ready',creation_next_at:null,is_ready:true,...(account.statut==='en_preparation'?{statut:'actif'}:{})})
 // Annonces réellement en ligne (dates croissantes) → l'étape où en est le compte. Rien à changer : null.
-export function stepFromPosts(account,dates){
-  const done=Math.min(dates.length,2),current=creationSteps.indexOf(account.creation_stage)
-  if(current<0||done<=current)return null
-  return {creation_stage:creationSteps[done],creation_next_at:new Date(Date.parse(dates[done-1])+86400000).toISOString(),is_ready:false}
+// target : 2 ou 3 annonces, l'objectif choisi pour ce compte. L'isolement finit le 3e jour, comme sur la page « Articles réels ».
+export function stepFromPosts(account,dates,target=2){
+  const count=dates.length,done=count>=target?2:count?1:0,current=creationSteps.indexOf(account.creation_stage)
+  if(current<0||done<current||!done)return null
+  const last=Date.parse(dates[count-1])
+  // 3 annonces : la 2e part le même jour que la 1re, la 3e le lendemain.
+  const next=new Date(done===2?parisToUtc(addDays(parisDate(Date.parse(dates[0])),2),0):last+(target===3&&count===1?6:24)*3600000).toISOString()
+  if(done===current)return done===1&&count>1&&!(Date.parse(account.creation_next_at)>=Date.parse(next))?{creation_next_at:next}:null
+  return {creation_stage:creationSteps[done],creation_next_at:next,is_ready:false}
 }
 export function accountDeadline(account, now = Date.now()) {
   if (account.is_shadowbanned || ['banni_temp','banni_def','suspendu'].includes(account.statut) || !account.creation_next_at || !['post1','post2','wait'].includes(account.creation_stage)) return null

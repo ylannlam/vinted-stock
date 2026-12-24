@@ -11,7 +11,8 @@ import {listingCovers} from './listing-covers.js'
 import {applyListingPresets} from '../src/lib/listingSettings.js'
 import {listingSizeLabel} from '../src/lib/library.js'
 import {listingColors} from '../src/lib/scalencyQuick.js'
-import {claimPhotos,photoUsed,photosClaimed,releasePhotos} from './real-photos.js'
+import {MAX_LISTING_PHOTOS} from '../src/lib/listingStudio.js'
+import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
 import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount} from '../src/lib/realArticles.js'
@@ -101,7 +102,7 @@ export async function starterSummary(db,user,at=Date.now(),read=readStoredHealth
 }
 export async function realArticle(db,user,id,photosFor){
   const row=await ownReal(db,user,id),options=await optionsOf(db,row.fields.catalog_id)
-  return {...view(row,null,await photosFor(db,row.photos,3600)),missing:realIssues(row.fields,options,row.photos.length)}
+  return {...view(row,null,await photosFor(db,row.photos,3600)),paths:row.photos.map(p=>p.path),missing:realIssues(row.fields,options,row.photos.length)}
 }
 // Pendant l'ajout : dit tout de suite si la photo a déjà servi.
 export async function checkPhoto(db,user,b){
@@ -144,9 +145,19 @@ export async function saveReal(db,user,b){
   for(const key of ['title','description'])if(fields[key]===before[key])fields[key]=after[key]
   const options=await optionsOf(db,fields.catalog_id)
   fields=complete(fields,options)
-  const saved=checked(await db.from('listing_drafts').update({fields,payload:{...row.payload,...noted(fields,options,row.photos.length)},version:row.version+1,updated_at:now(),message:null}).eq('id',row.id).eq('owner_id',user.id)
+  let photos=row.photos,claimed=null
+  if(b.photos!==undefined){
+    if(!Array.isArray(b.photos)||!b.photos.length)fail('Garde au moins une photo.')
+    if(b.photos.length>MAX_LISTING_PHOTOS||new Set(b.photos.map(p=>p?.path)).size!==b.photos.length)fail('Ajoute jusqu’à '+MAX_LISTING_PHOTOS+' photos différentes.')
+    const known=new Map(row.photos.map(p=>[p.path,p])),added=await verifiedPhotos(db,user.id,b.photos.filter(p=>!known.has(p?.path)))
+    for(const p of added)known.set(p.path,p)
+    photos=b.photos.map(p=>known.get(p.path))
+    if(added.length||photos.length!==row.photos.length)claimed=await claimPhotos(db,row.id,fields.title,photos)
+  }
+  const saved=checked(await db.from('listing_drafts').update({fields,photos,payload:{...row.payload,...noted(fields,options,photos.length)},version:row.version+1,updated_at:now(),message:null}).eq('id',row.id).eq('owner_id',user.id)
     .eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
   if(!saved)fail('Cet article a changé. Rouvre-le avant de continuer.',409)
+  if(claimed)await keepPhotos(db,row.id,claimed).catch(()=>{})
   return view(saved,null)
 }
 

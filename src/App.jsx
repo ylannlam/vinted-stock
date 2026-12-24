@@ -100,9 +100,7 @@ export default function App() {
         setActiveTab(TAB_HOME)
         setUser(null)
       } else if (session?.user) {
-        // Journalise chaque connexion : login explicite (SIGNED_IN) ET ouverture
-        // de l'app avec une session active (INITIAL_SESSION). Aucune déduplication
-        // par IP/utilisateur : chaque connexion = une nouvelle entrée.
+        // Une entrée par appareil toutes les 12 h : SIGNED_IN revient aussi à chaque retour sur l'onglet.
         if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
           // Différé (setTimeout 0) pour ne pas bloquer le verrou interne de
           // supabase-auth pendant ce callback.

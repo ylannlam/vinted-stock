@@ -1,10 +1,11 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {act,query,formatDate,formatMoney} from '../lib/scalency'
-import {listingSizes} from '../lib/listingStudio'
+import {listingSizes,MAX_LISTING_PHOTOS} from '../lib/listingStudio'
 import {listingColors} from '../lib/scalencyQuick'
 import {realConditions,soonAt,startSlots,waitingText} from '../lib/realArticles'
 import {categoryIndex} from '../lib/categoryPicker'
 import ListingCategoryPicker from './ListingCategoryPicker'
+import {sendShot,ShotButtons,Shots} from './RealShots'
 import '../scalency.css'
 import './RealArticles.css'
 
@@ -89,10 +90,22 @@ function Move({login,onDone,onClose,...opened}){
 function Review({id,onDone,onClose}){
   const [row,setRow]=useState(null),[fields,setFields]=useState(null),[options,setOptions]=useState(null),[cats,setCats]=useState(null)
   const [missing,setMissing]=useState([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('')
+  const [shots,setShots]=useState([]),[moved,setMoved]=useState(false),chain=useRef(Promise.resolve())
   const index=useMemo(()=>categoryIndex(cats||[]),[cats]),gate=useRef(false)
+  const editShots=change=>{setShots(change);setMoved(true);setDirty(true);setNotice('')}
+  function addShots(files){
+    const room=MAX_LISTING_PHOTOS-shots.length
+    setError(files.length>room?'Maximum '+MAX_LISTING_PHOTOS+' photos par article.':'')
+    for(const file of files.slice(0,room)){
+      const key=crypto.randomUUID()
+      editShots(list=>[...list,{key,wait:true}])
+      chain.current=chain.current.then(()=>sendShot(file,id,patch=>setShots(list=>list.map(p=>p.key===key?{...p,...patch}:p))))
+    }
+  }
+  const waiting=shots.some(p=>p.wait),wrong=shots.some(p=>p.error)
   useEffect(()=>{
     let live=true
-    query('real-article',{id}).then(r=>{if(live){setRow(r);setFields(r.fields);setMissing(r.missing)}}).catch(e=>{if(live)setError(e.message)})
+    query('real-article',{id}).then(r=>{if(live){setRow(r);setFields(r.fields);setMissing(r.missing);setShots((r.paths||[]).map((path,i)=>({key:path,path,thumb:r.urls?.[i]})))}}).catch(e=>{if(live)setError(e.message)})
     query('catalog-tree').then(r=>{if(live)setCats(r.data||[])}).catch(()=>{if(live)setCats([])})
     return ()=>{live=false}
   },[id])
@@ -110,8 +123,8 @@ function Review({id,onDone,onClose}){
   }
   async function save(){
     if(!dirty)return {...row,missing}
-    const saved=await act('real-save',{id,version:row.version,fields})
-    setRow(r=>({...r,...saved,urls:r.urls}));setFields(saved.fields);setMissing(saved.missing);setDirty(false)
+    const saved=await act('real-save',{id,version:row.version,fields,...(moved?{photos:shots.map(({path})=>({path}))}:{})})
+    setRow(r=>({...r,...saved,urls:r.urls}));setFields(saved.fields);setMissing(saved.missing);setDirty(false);setMoved(false)
     return saved
   }
   const store=()=>run('Enregistrement…',async()=>{const saved=await save();onDone(saved.missing?.length?'Enregistré. Il manque encore : '+saved.missing.join(', ')+'.':'« '+saved.fields.title+' » est prêt à partir.')})
@@ -119,7 +132,7 @@ function Review({id,onDone,onClose}){
   const sizes=listingSizes(options)
   return <section className="sc-panel ra-form" aria-label="Relire l’annonce"><div className="sc-title"><h2>Relire l’annonce</h2><button type="button" disabled={!!busy} onClick={()=>{if(!dirty||window.confirm('Fermer sans enregistrer tes corrections ?'))onClose()}}>Fermer</button></div>
     {!fields?<p role="status">{error||'Chargement de l’annonce…'}</p>:<fieldset disabled={!!busy}>
-      <div className="sc-photos">{row.urls?.map((url,i)=><img key={url} src={url} alt={'Photo '+(i+1)}/>)}</div>
+      <Shots photos={shots} onChange={editShots}/>{row.state==='draft'&&<ShotButtons onFiles={addShots}/>}
       <div className="ra-grid">
         <Field label="Titre" wide><input maxLength={100} value={fields.title} onChange={e=>edit({title:e.target.value})}/></Field>
         <Field label="Description" wide><textarea rows={8} maxLength={2000} value={fields.description} onChange={e=>edit({description:e.target.value})}/></Field>
@@ -136,7 +149,7 @@ function Review({id,onDone,onClose}){
       </div>
       {missing.length>0&&<p className="sc-error" role="status">À compléter : {missing.join(', ')}.{dirty&&' Enregistre pour revérifier.'}</p>}
       {error&&<p className="sc-error" role="alert">{error}</p>}{notice&&<p className="sc-success" role="status">{notice}</p>}
-      <div className="sc-tools"><button type="button" className="sc-primary" onClick={store}>{busy||'Enregistrer'}</button>
+      <div className="sc-tools"><button type="button" className="sc-primary" disabled={waiting||wrong||!shots.length} onClick={store}>{busy||(waiting?'Envoi des photos…':'Enregistrer')}</button>{wrong&&<span className="ra-note">Retire la photo refusée pour enregistrer.</span>}
         <button type="button" onClick={remove}>Supprimer</button></div>
     </fieldset>}</section>
 }

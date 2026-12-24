@@ -1,5 +1,5 @@
 import {remoteId,ScalencyError} from './scalency-api.js'
-import {creationSteps,finishedCreation} from '../src/lib/accountTracking.js'
+import {creationSteps,finishedCreation,vintedLogin} from '../src/lib/accountTracking.js'
 
 // Compte neuf : il ne reçoit que des articles réels, jamais une robe du catalogue fournisseur. L'état est rangé dans
 // scalency_settings (account-start:<compte>). « account-start:known » garde la liste des comptes déjà là à l'installation :
@@ -9,9 +9,9 @@ export const startPrefix='account-start:'
 export const knownKey=startPrefix+'known'
 export const defaultTarget=2
 const checked=r=>{if(r.error)throw r.error;return r.data}
-const targetOf=v=>[2,3].includes(v?.target)?v.target:defaultTarget
+export const targetOf=v=>[2,3].includes(v?.target)?v.target:defaultTarget
 
-const username=value=>String(value||'').trim().toLowerCase()
+const username=value=>vintedLogin(value).toLowerCase()
 // La fiche de l'onglet Comptes de chaque compte Scalency : par son identifiant, sinon par un pseudo porté par une seule fiche et un seul compte.
 export function matchFiches(fiches,accounts){
   const count=(list,key)=>{const n=new Map();for(const x of list)n.set(username(x[key]),(n.get(username(x[key]))||0)+1);return n}

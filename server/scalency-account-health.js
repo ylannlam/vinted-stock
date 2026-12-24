@@ -1,5 +1,6 @@
 import {remote,remoteId,ScalencyError} from './scalency-api.js'
 import {readStarts,rememberStarts} from './account-start.js'
+import {vintedLogin} from '../src/lib/accountTracking.js'
 
 import {readBoardRows} from './team-board.js'
 
@@ -132,7 +133,7 @@ function observedOnly(ban,restriction,now){
     detail:'La restriction annoncée est terminée : vérifie le compte dans Vinted, puis confirme qu’il fonctionne.'}
   return {...block('restricted',restriction.until||null),observedAt:restriction.checked_at,observed:true}
 }
-const username=value=>String(value||'').trim().toLowerCase()
+const username=value=>vintedLogin(value).toLowerCase()
 // The accounts as last copied from Scalency, for a display that does not wait for it (the live list can take 5 to 10 s).
 // Marked partial: the page asks for the live one at the same time, and no check before preparing or publishing reads this.
 export async function readStoredHealth(db){

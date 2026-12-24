@@ -1,10 +1,10 @@
 import {remote} from './scalency-api.js'
 import {readAccountHealth} from './scalency-account-health.js'
-import {matchFiches} from './account-start.js'
+import {matchFiches,startPrefix,targetOf} from './account-start.js'
 import {creationSteps,stepFromPosts} from '../src/lib/accountTracking.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
-const ficheColumns='id,pseudo,statut,creation_stage,is_shadowbanned'
+const ficheColumns='id,pseudo,statut,creation_stage,creation_next_at,is_shadowbanned'
 const title=value=>String(value||'').trim().toLowerCase()
 export const readFiches=async db=>checked(await db.from('vinted_accounts').select(ficheColumns).is('deleted_at',null).order('id'))
 
@@ -43,21 +43,23 @@ export async function followSteps(db,{account=null,request=remote,health=readAcc
     const found=read.flatMap((r,i)=>r.status==='fulfilled'?(r.value.data||[]).filter(x=>String(x.account_id)===ids[i]):[])
     if(found.length)await saveRecords(db,'items',found,stamp)
   }
-  const [drafts,posts]=await Promise.all([
+  const [drafts,starts,posts]=await Promise.all([
     db.from('listing_drafts').select('id,state,fields,vinted_id,published_at,scheduled_at').in('fields->>account_id',ids).in('state',['preparing','scheduled','published','attention']).then(checked),
+    db.from('scalency_settings').select('id,value').in('id',ids.map(id=>startPrefix+id)).then(checked),
     readPosts(db,ids)])
+  const goals=new Map(starts.map(r=>[r.id.slice(startPrefix.length),targetOf(r.value)]))
   const result={accounts:[],updated:[],...(late?{late}:{})}
   for(const [id,fiche] of pairs){
     const own=drafts.filter(d=>d.fields.account_id===id)
     const dates=[...own.filter(d=>d.state==='published'),...otherPosts(posts.filter(p=>p.account===id),own)].map(p=>p.published_at).filter(Boolean).sort()
-    const patch=stepFromPosts(fiche,dates)
+    const target=goals.get(id)||targetOf(),patch=stepFromPosts(fiche,dates,target)
     if(patch){
       // Une fiche changée entre-temps garde le choix de l'utilisateur.
       const saved=checked(await db.from('vinted_accounts').update(patch).eq('id',fiche.id).eq('creation_stage',fiche.creation_stage).eq('is_shadowbanned',false).is('deleted_at',null).select('id'))
       if(saved.length)result.updated.push(fiche.id)
     }
     const planned=own.filter(d=>d.state==='scheduled').map(d=>d.scheduled_at||new Date().toISOString()).sort()[0]||null
-    result.accounts.push({fiche:fiche.id,account:id,online:dates.length,planned_at:planned})
+    result.accounts.push({fiche:fiche.id,account:id,online:dates.length,target,planned_at:planned})
   }
   return result
 }

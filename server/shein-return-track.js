@@ -2,6 +2,7 @@ import {AppError} from './dotb.js'
 import {readBoardRows} from './team-board.js'
 import {markDropped,readLots} from './shein-return-lots.js'
 import {trackDropped} from '../src/lib/sheinReturns.js'
+import {purchaseDay} from '../src/lib/dailyPurchases.js'
 
 // Suivi des retours lu par le robot dans l'historique SHEIN : un enregistrement par retour, et la date de lecture de chaque commande.
 // Aucune adresse, aucun nom : seulement des dates, un montant, un numéro de suivi et les SKU.
@@ -17,6 +18,9 @@ export async function readTracks(db){
   const tracks=rows.map(r=>({...r.value,id:r.id.slice(trackPrefix.length)})).filter(t=>marks.get(t.ref)?.ids?.includes(t.id))
   return {tracks,read_at:[...marks.values()].map(m=>m.at).filter(Boolean).sort().at(-1)||null}
 }
+// Remboursements SHEIN reçus, prêts pour le budget : le montant et le jour donnés par SHEIN, rien de calculé.
+export const refundIncome=tracks=>tracks.filter(t=>t.refunded&&t.amount>0).map(t=>({id:'shein-refund-'+t.id,date:purchaseDay(t.refunded),type:'in',cat:'Remboursements SHEIN',
+  label:'Robe renvoyée · commande '+t.ref,amount:t.amount,source:'shein',order_ref:t.ref})).sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id))
 // Commandes dont l'historique est à (re)lire : retours en cours toutes les 3 h, remboursements anciens une seule fois.
 export async function refsToRead(db,now=Date.now()){
   const [items,marks,lots]=await Promise.all([

@@ -1,7 +1,8 @@
 // Once the first page is displayed, the code of the other pages is fetched quietly, one file at a time:
 // the first click on a tab no longer waits for it. Only code is read, never the database.
 const screens=[
-  [()=>import('../components/SalesTab')],
+  [()=>import('../components/TodayHome')],
+  [()=>import('../components/SalesDesk')],
   [()=>import('../components/ScalencyWorkspace'),'admin'],
   [()=>import('../components/Wardrobe')],
   [()=>import('../components/ScalencyBatchStudio'),'admin'],
@@ -13,10 +14,8 @@ const screens=[
   [()=>import('../components/VintedAccountsTab'),'admin'],
   [()=>import('../components/AccountPhotos'),'admin'],
   [()=>import('../components/ParcelLogistics')],
+  [()=>import('../components/RealArticles'),'admin'],
   [()=>import('../components/HistoryTab')],
-  [()=>import('../components/SheinOrders')],
-  [()=>import('../components/ReceptionDesk')],
-  [()=>import('../components/DailyPurchaseCart')],
 ]
 export function preloadScreens(role,list=screens,idle=globalThis.requestIdleCallback||(work=>setTimeout(work,200))){
   if(!['admin','stock'].includes(role)||navigator.connection?.saveData)return()=>{}
