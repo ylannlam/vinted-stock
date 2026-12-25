@@ -101,3 +101,6 @@
 .shop-cart-row .shop-button{text-align:center}
 @media(max-width:640px){.shop-cart-row{grid-template-columns:48px minmax(0,1fr);gap:10px}.shop-cart-row .shop-mini{width:48px}.shop-cart-row>a{grid-column:2;justify-self:start}}
 .shop-soldout{margin:6px 0 0;padding:4px 7px;border-radius:6px;background:var(--warnt,#fdf0d9);color:var(--warn,#8a5300);font-size:.8rem;font-weight:600}
+/* Annonces masquées par Vinted : bouton pleine largeur, note de Scalency sur trois lignes au plus. */
+.shop-hidden-intro{margin:0 0 12px;color:var(--muted);font-size:.9rem;line-height:1.5;max-width:110ch}.shop-hidden-intro strong{color:var(--ink)}
+.shop-unmask{width:100%;margin-top:9px}.shop-card-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}

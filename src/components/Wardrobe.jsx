@@ -5,6 +5,7 @@ import {calendar,listingRows,price,recordKey,sortListings,statusLabels,textMatch
 import {FilterTabs,PageBar,PrintArticles,SelectionBar,ShopCover,ShopFilters,ShopHeader,useShopSelection} from './ShopControls'
 import ResourceDialog from './ResourceDialog'
 import ShopRanking from './ShopRanking'
+import HiddenListings from './HiddenListings'
 import useShopBoard from './useShopBoard'
 import './ShopBoard.css'
 
@@ -115,12 +116,12 @@ export function Gallery({board,admin,params,reread,accounts,soldView}){
 }
 export default function Wardrobe({params,admin}){
   const {board,busy,error,refresh,reread}=useShopBoard()
-  const ranking=params.section==='sku',soldView=params.section==='vendues'
+  const ranking=params.section==='sku',soldView=params.section==='vendues',hiddenView=admin&&params.section==='masquees'
   const accounts=useMemo(()=>board?[...new Set([...board.groups.flatMap(g=>[...g.listings,...g.sales].map(r=>r.account)),...board.drafts.map(r=>r.account)])].filter(Boolean).sort():[],[board])
   return <main className="shop-work"><ShopHeader title="Dressing" busy={busy} refresh={refresh}>
-    <nav className="shop-views" aria-label="Dressing"><a href="#dressing" aria-current={!ranking&&!soldView?'page':undefined}>Annonces</a><a href="#dressing/vendues" aria-current={soldView?'page':undefined}>Vendues sur Scalency</a><a href="#dressing/sku" aria-current={ranking?'page':undefined}>Meilleures ventes par SKU</a></nav></ShopHeader>
+    <nav className="shop-views" aria-label="Dressing"><a href="#dressing" aria-current={!ranking&&!soldView&&!hiddenView?'page':undefined}>Annonces</a><a href="#dressing/vendues" aria-current={soldView?'page':undefined}>Vendues sur Scalency</a><a href="#dressing/sku" aria-current={ranking?'page':undefined}>Meilleures ventes par SKU</a>{admin&&<a href="#dressing/masquees" aria-current={hiddenView?'page':undefined}>Masquées par Vinted</a>}</nav></ShopHeader>
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {!board&&!error&&<p role="status" className="shop-empty">Chargement du dressing…</p>}
-    {board&&(ranking?<ShopRanking board={board} initialSku={params.sku} accounts={accounts} admin={admin} reread={reread}/>:<Gallery key={soldView?'vendues':'annonces'} soldView={soldView} board={board} params={params} accounts={accounts} admin={admin} reread={reread}/>)}
+    {board&&(hiddenView?<HiddenListings board={board}/>:ranking?<ShopRanking board={board} initialSku={params.sku} accounts={accounts} admin={admin} reread={reread}/>:<Gallery key={soldView?'vendues':'annonces'} soldView={soldView} board={board} params={params} accounts={accounts} admin={admin} reread={reread}/>)}
   </main>
 }

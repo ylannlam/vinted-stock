@@ -353,6 +353,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(req.method==='GET'){
     if(action==='shop-board')return res.json(await readShopBoard(db,user,role==='admin'))
     if(action==='server-status')return res.json(await readServerMemory(db))
+    if(action==='hidden-listings'){res.setHeader('Cache-Control','private, no-store');return res.json(await (await import('./listing-guard.js')).hiddenCases())}
     if(action==='shop-refresh')return res.json(await refreshShopPage(db,q.source,q.cursor||'',q.force==='1'))
     if(action==='daily-publications'){
       if(!validDay(q.day))fail('Choisis un jour valide.',400)
@@ -473,6 +474,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   }
   if(req.method!=='POST')fail('Méthode invalide.',405)
   if(action==='listing-sku')return res.json(await saveListingSku(db,b))
+  if(action==='listing-unmask')return res.json(await (await import('./listing-guard.js')).unmaskCase(b))
   if(action==='sku-link')return res.json(await linkSku(db,b))
   if(action==='cadence-save')return res.json(await setCadence(db,b))
   if(action==='account-start'){const {saveStart}=await import('./account-start.js');return res.json(await saveStart(db,b))}
