@@ -4,6 +4,7 @@ import {useCachedState} from '../lib/useCachedState'
 import {deadlineInfo} from '../lib/packing'
 import {robotLines,todayLines} from '../lib/today'
 import DailyPublicationCount from './DailyPublicationCount'
+import MorningPush from './MorningPush'
 import ScalencyLinkNotice from './ScalencyLinkNotice'
 import SmallPhoto from './SmallPhoto'
 import './TodayHome.css'
@@ -57,6 +58,7 @@ export default function TodayHome({groups,ready=true,admin,health,revision=0}){
         {robots.length>0&&<section className="day-card"><h2>Automatismes</h2>
           <ul className="day-robots">{robots.map(r=><li key={r.key} className={r.tone}><a href={'#'+r.href}><b>{r.name}</b><small>{r.text}</small></a></li>)}</ul></section>}
         {admin&&<DailyPublicationCount/>}
+        <MorningPush/>
       </div>
     </div>
   </div>

@@ -3,6 +3,7 @@ import {act} from '../lib/scalency'
 import {MAX_LISTING_PHOTOS} from '../lib/listingStudio'
 import {listingColors} from '../lib/scalencyQuick'
 import {realConditions} from '../lib/realArticles'
+import {ownHomeIcon} from '../lib/homeIcon'
 import {sendShot,ShotButtons,Shots} from './RealShots'
 import '../scalency.css'
 import './RealArticles.css'
@@ -14,13 +15,9 @@ function saved(){
   try{const s=JSON.parse(sessionStorage.getItem(store));if(s?.id&&Array.isArray(s.photos))return {id:s.id,form:{...blank,...s.form},photos:s.photos}}catch{/* saisie neuve */}
   return {id:crypto.randomUUID(),form:blank,photos:[]}
 }
+const homeIcon=[['link',{rel:'manifest',href:'/ajout.webmanifest'}],['link',{rel:'apple-touch-icon',href:'/ajout-192.png'}],['meta',{name:'apple-mobile-web-app-title',content:'Ajout article'}]]
 function useHomeIcon(){
-  useEffect(()=>{
-    const tags=[['link',{rel:'manifest',href:'/ajout.webmanifest'}],['link',{rel:'apple-touch-icon',href:'/ajout-192.png'}],['meta',{name:'apple-mobile-web-app-title',content:'Ajout article'}]]
-      .map(([name,attributes])=>{const tag=document.createElement(name);Object.entries(attributes).forEach(([k,v])=>tag.setAttribute(k,v));document.head.append(tag);return tag})
-    const old=document.querySelector('link[rel="apple-touch-icon"][href="/favicon.svg"]');old?.remove()
-    return ()=>{tags.forEach(tag=>tag.remove());if(old)document.head.append(old)}
-  },[])
+  useEffect(()=>ownHomeIcon(document,homeIcon),[])
 }
 function Pick({label,values,value,onPick,multiple}){
   const on=v=>multiple?value.includes(v.id):value===v.id

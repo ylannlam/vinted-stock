@@ -329,9 +329,25 @@ async function drafts(db,user,q){
   const r=await db.from('listing_drafts').select('id,version,state,fields,updated_at',{count:'exact'}).eq('owner_id',user.id).eq('state','draft').order('updated_at',{ascending:false}).range(page*pageSize,(page+1)*pageSize-1)
   checked(r);return {rows:r.data,total:r.count,page,pageSize}
 }
+const pushActions=['push','push-on','push-off','push-test']
+// Les listes courtes de l'accueil (aussi lues par le résumé du matin envoyé au téléphone).
+export async function readHome(db,role){
+  const groups=role==='admin'?['orders','items','jobs','accounts','conversations']:['orders','items']
+  const [pages,sync,toSend]=await Promise.all([
+    Promise.all(groups.map(k=>collectionPage(db,k,{filter:({orders:'prepare',items:'withdraw',jobs:'failed',conversations:'unread'})[k]},5))),
+    db.from('scalency_sync').select('*').in('kind',groups),
+    // Même nombre que l'écran Ventes ; en cas d'échec, l'ancien décompte reste affiché.
+    readSalesToSend(db).catch(()=>null)
+  ])
+  if(toSend)Object.assign(pages[0],toSend)
+  const stamps=new Map(checked(sync).map(row=>[row.kind,row]))
+  return {connected:!!process.env.SCALENCY_API_KEY,groups:Object.fromEntries(groups.map((k,i)=>[k,{total:pages[i].total,rows:pages[i].rows,...(pages[i].next?{pack:pages[i].pack,waiting:pages[i].waiting,late:pages[i].late,next:pages[i].next}:{}),sync:stamps.get(k)||null}]))}
+}
 export async function scalencyHandler(req,res,{db,user,role}){
   const q=req.query, b=req.body||{}, action=req.method==='GET'?q.view:b.action
-  if(role!=='admin'&&!['shop-board','shop-refresh','home','day','orders','items','order','label','pack','unpack','stock','link','relations','product'].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
+  if(role!=='admin'&&!['shop-board','shop-refresh','home','day','orders','items','order','label','pack','unpack','stock','link','relations','product',...pushActions].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
+  // Résumé du matin : chacun abonne ou désabonne son propre téléphone.
+  if(pushActions.includes(action))return (await import('./morning-summary.js')).pushHandler(req,res,{db,user,role})
   if(req.method==='GET'){
     if(action==='shop-board')return res.json(await readShopBoard(db,user,role==='admin'))
     if(action==='server-status')return res.json(await readServerMemory(db))
@@ -418,18 +434,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       res.setHeader('Cache-Control','private, no-store')
       return res.json(await (await import('./day-board.js')).readDay(db,user,role))
     }
-    if(action==='home'){
-      const groups=role==='admin'?['orders','items','jobs','accounts','conversations']:['orders','items']
-      const [pages,sync,toSend]=await Promise.all([
-        Promise.all(groups.map(k=>collectionPage(db,k,{filter:({orders:'prepare',items:'withdraw',jobs:'failed',conversations:'unread'})[k]},5))),
-        db.from('scalency_sync').select('*').in('kind',groups),
-        // Même nombre que l'écran Ventes ; en cas d'échec, l'ancien décompte reste affiché.
-        readSalesToSend(db).catch(()=>null)
-      ])
-      if(toSend)Object.assign(pages[0],toSend)
-      const stamps=new Map(checked(sync).map(row=>[row.kind,row]))
-      return res.json({connected:!!process.env.SCALENCY_API_KEY,groups:Object.fromEntries(groups.map((k,i)=>[k,{total:pages[i].total,rows:pages[i].rows,...(pages[i].next?{pack:pages[i].pack,waiting:pages[i].waiting,late:pages[i].late,next:pages[i].next}:{}),sync:stamps.get(k)||null}]))})
-    }
+    if(action==='home')return res.json(await readHome(db,role))
     if(action==='stock'){
       const page=Math.max(0,parseInt(q.page,10)||0)
       let read=db.from('items').select('id,category,size,photo_url,emplacement,status,shein_url',{count:'exact'}).is('deleted_at',null).eq('status','en_stock')

@@ -53,6 +53,15 @@ async function handler(req, res) {
       const consumed=await consumeLotTicket(db,req.body,prepareScalencyPublication,saveRecords)
       return res.status(consumed?204:403).end()
     }
+    if(req.query?.scope==='morning'){
+      // Appel quotidien de Vercel : le résumé du matin part vers les téléphones abonnés (aucun si personne ne l'a activé).
+      res.setHeader('Cache-Control','no-store')
+      const {cronAllowed,sendMorning}=await import('../server/morning-summary.js')
+      if(req.method!=='GET'||!cronAllowed(req))return res.status(403).end()
+      const {createClient}=await import('@supabase/supabase-js')
+      const db=createClient(process.env.VITE_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})
+      return res.json(await sendMorning(db))
+    }
     const auth = await authorize(req, res, ['admin','stock'])
     if (!auth) return
     const { db, role, user } = auth

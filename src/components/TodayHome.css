@@ -22,3 +22,7 @@
 .day-robots b{font-size:15px;font-weight:650}.day-robots small{grid-column:2;font-size:14px}
 @media(max-width:1020px){.day-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:820px){.sc-work a.day-line{grid-template-columns:38px minmax(0,1fr) auto;gap:10px;padding:11px 12px}.day-line>strong{font-size:23px}.day-line>i{padding:8px 11px}.day-next{padding:12px}}
+.day-push>p{margin:0;padding:12px 18px 0;font-size:14px;line-height:1.45;color:var(--soft)}
+.day-push>div{display:flex;flex-wrap:wrap;gap:8px;padding:12px 18px 16px}
+.day-push>p:last-child{padding-bottom:16px}
+.day-push>.day-push-note{padding-top:0;color:var(--ink,inherit)}

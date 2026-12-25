@@ -37,3 +37,28 @@ self.addEventListener('fetch',event=>{
   if(url.protocol!=='https:'||!PHOTO.test(url.pathname)||url.searchParams.has('download'))return
   event.respondWith(photo(event,url.origin+url.pathname))
 })
+
+// Résumé du matin : le serveur envoie un titre et quelques lignes, chiffrés pour cet appareil. Rien d'autre n'est
+// affiché, et un message illisible donne une notification neutre plutôt que rien (le navigateur exige d'en montrer une).
+self.addEventListener('push',event=>{
+  let data={}
+  try{data=event.data?event.data.json():{}}catch{/* message illisible */}
+  const text=(value,max)=>typeof value==='string'?value.slice(0,max):''
+  const url=text(data.url,200)
+  event.waitUntil(self.registration.showNotification(text(data.title,80)||'Stock Vinted',{
+    body:text(data.body,400),tag:text(data.tag,40)||'stock-vinted',icon:'/app-192.png',badge:'/app-badge.png',
+    data:{url:url.startsWith('/')&&!url.startsWith('//')?url:'/'}
+  }))
+})
+// Un appui ouvre le site (ou ramène son onglet devant), jamais une autre adresse.
+self.addEventListener('notificationclick',event=>{
+  event.notification.close()
+  const url=new URL(event.notification.data?.url||'/',self.location.origin)
+  if(url.origin!==self.location.origin)return
+  event.waitUntil((async()=>{
+    const open=await self.clients.matchAll({type:'window',includeUncontrolled:true})
+    const tab=open.find(client=>new URL(client.url).origin===url.origin)
+    if(tab){await tab.focus();if(tab.navigate)await tab.navigate(url.href).catch(()=>{});return}
+    await self.clients.openWindow(url.href)
+  })())
+})
