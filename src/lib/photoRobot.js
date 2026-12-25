@@ -1,12 +1,17 @@
 const types={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'}
 
-export function accountGenerationPrompt(resources={},robes=0){
+// `checked` : la face et le dos ont été repérés (par Gemini ou choisis à la main). Sans repérage, la deuxième photo de
+// SHEIN n'est le dos que « le plus souvent » : l'affirmer faisait inventer un faux dos à ChatGPT quand c'était un profil
+// ou un détail. Le texte laisse alors ChatGPT regarder la photo.
+export function accountGenerationPrompt(resources={},robes=0,{checked=true}={}){
   const front=String(resources.front||'').trim(),back=String(resources.back||'').trim()
   if(!front&&!back)return ''
   return [
     'Génère les photos demandées ci-dessous avec les images jointes.',
     'Le fichier dont le nom contient « -fond » est le fond de référence du compte. Les fichiers « -robe » montrent le vêtement à reproduire.'+
-      (robes===2?' « 02-robe » est sa vue de face, « 03-robe » sa vue de dos.':robes===1?' « 02-robe » est sa vue de face ; aucune photo de dos n’est disponible.':''),
+      (robes===2?(checked?' « 02-robe » est sa vue de face, « 03-robe » sa vue de dos.'
+        :' « 02-robe » est sa vue de face. « 03-robe » est une autre photo du même vêtement, dont la vue n’a pas été vérifiée : sers-t’en pour le dos seulement si elle montre vraiment le dos.')
+        :robes===1?' « 02-robe » est sa vue de face ; aucune photo de dos n’est disponible.':''),
     front&&'Consigne du compte — vue de face\n'+front,
     back&&'Consigne du compte — vue de dos\n'+back,
   ].filter(Boolean).join('\n\n')

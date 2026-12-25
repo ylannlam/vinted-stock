@@ -53,4 +53,8 @@ test('jamais plus de deux photos de robe, jamais deux fois la même',()=>{
   assert.equal(savedViews({front:gallery[0],back:null,by:'gemini',photos:3,version:2},gallery),null,'galerie agrandie : dos recherché à nouveau')
   assert.equal(savedViews({front:gallery[0],back:gallery[2],by:'gemini',photos:4},gallery),null,'ancienne consigne : repérage refait');assert.equal(savedViews({front:gallery[0],back:gallery[2],by:'user'},gallery).back,gallery[2])
   assert.match(accountGenerationPrompt({front:'x'},2),/« 02-robe » est sa vue de face, « 03-robe » sa vue de dos/);assert.match(accountGenerationPrompt({front:'x'},1),/aucune photo de dos/)
+  // Sans repérage, le texte n'affirme pas que la deuxième photo est le dos.
+  const unsure=accountGenerationPrompt({front:'x'},2,{checked:false})
+  assert.doesNotMatch(unsure,/« 03-robe » sa vue de dos/);assert.match(unsure,/« 02-robe » est sa vue de face\. « 03-robe » est une autre photo du même vêtement, dont la vue n’a pas été vérifiée : sers-t’en pour le dos seulement si elle montre vraiment le dos\./)
+  assert.equal(accountGenerationPrompt({front:'x'},1,{checked:false}),accountGenerationPrompt({front:'x'},1),'une seule photo : même texte')
 })

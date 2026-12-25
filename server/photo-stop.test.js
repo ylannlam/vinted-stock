@@ -74,7 +74,7 @@ test('seul un arrêt postérieur à la première lecture compte',async()=>{
   knownStop('2026-12-20T12:00:00Z');assert.equal(newStop('2026-12-20T12:00:00Z'),false)
 })
 
-async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site,loadAll,photo='https://img.test/a.jpg',resources=async()=>({background:'/fond.png',front:'Génère 2 photos'})}={}){
+async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site,loadAll,photo='https://img.test/a.jpg',photos=[],views,resources=async()=>({background:'/fond.png',front:'Génère 2 photos'})}={}){
   const {window}=parseHTML('<html><body><main id="root"></main></body></html>'),store=new Map([['photo-chain',JSON.stringify(chain)]])
   window.location={hash:'#alicia/preparations',reload(){throw Error('rechargement')}}
   const keep={setInterval:globalThis.setInterval,setTimeout:globalThis.setTimeout}
@@ -103,8 +103,8 @@ async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site,loadAll
   const robot=await load('../src/components/PhotoRobot.jsx')
   const make=n=>({id:uid(n),sku:'SKU-'+n,size_label:'L',account:rows.includes(n)?'a':'b',product:{title:'Robe '+n}}),list=rows.map(make),every=all.map(make),read=[]
   const settle=async(ms=30)=>{await act(async()=>{await new Promise(r=>keep.setTimeout(r,ms))})}
-  const show=()=>act(async()=>root.render(createElement(robot.default,{rows:[...list],allCount:every.length,accountName:id=>id==='b'?'compte autre':'',getTask:async id=>{read.push(id);return {sku:every.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:photo,photos:[]}}},
-    getResources:id=>resources(id),loadAllRows:async accept=>loadAll?loadAll(every,accept):every})))
+  const show=()=>act(async()=>root.render(createElement(robot.default,{rows:[...list],allCount:every.length,accountName:id=>id==='b'?'compte autre':'',getTask:async id=>{read.push(id);return {sku:every.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:photo,photos}}},
+    getResources:id=>resources(id),...(views&&{getViews:id=>views(id)}),loadAllRows:async accept=>loadAll?loadAll(every,accept):every})))
   // Une robe de plus dans la file : la page se redessine avec le nouveau total.
   const add=async n=>{every.push(make(n));list.push(make(n));await show()}
   await show()
@@ -265,4 +265,34 @@ test('fond vraiment inaccessible : une seule nouvelle demande, puis l’erreur d
   // Une photo de robe en panne ne redemande jamais le fond.
   await assert.rejects(ui.readers.get(uid(1)).read(1),/image/)
   assert.equal(calls,2)
+})
+
+// 25/12/2026 : repérage face/dos en panne (Gemini absent, quota) → la deuxième photo de SHEIN était annoncée à ChatGPT
+// comme « la vue de dos », même quand c'était un profil ou un détail.
+const second='https://img.ltwebstatic.com/images3_pi/2026/12/01/robe-2.webp',third='https://img.ltwebstatic.com/images3_pi/2026/12/01/robe-3.webp'
+const sentPrompts=ui=>ui.ext.calls.filter(c=>c.action==='run').map(c=>c.prompt)
+test('repérage face/dos réussi : le texte dit laquelle est le dos, et c’est la photo repérée qui part',async t=>{
+  const ui=await screen(t,{photo:gallery,photos:[second,third],rows:[1],views:async()=>({front:gallery,back:third,by:'gemini'})})
+  await ui.settle(4500)
+  const [prompt]=sentPrompts(ui)
+  assert.match(prompt,/« 02-robe » est sa vue de face, « 03-robe » sa vue de dos\./)
+  const reader=[...ui.readers.values()][0]
+  assert.equal(ui.ext.calls.find(c=>c.action==='run').count,3,'fond, face, dos')
+  assert.ok(reader,'photos remises à l’extension')
+})
+for(const [name,views] of [['en panne (ordre habituel de SHEIN)',async()=>({front:gallery,back:second,by:'usual'})],['injoignable',async()=>{throw Error('coupure')}],['sans réponse',async()=>null]]){
+  test('repérage face/dos '+name+' : le texte n’affirme pas que la deuxième photo est le dos',async t=>{
+    const ui=await screen(t,{photo:gallery,photos:[second,third],rows:[1],views})
+    await ui.settle(4500)
+    const [prompt]=sentPrompts(ui)
+    assert.ok(prompt,'la robe part quand même : la file ne se bloque pas')
+    assert.doesNotMatch(prompt,/« 03-robe » sa vue de dos/)
+    assert.match(prompt,/« 03-robe » est une autre photo du même vêtement, dont la vue n’a pas été vérifiée/)
+    assert.equal(ui.ext.calls.find(c=>c.action==='run').count,3)
+  })
+}
+test('choix fait à la main : le texte l’affirme comme un repérage réussi',async t=>{
+  const ui=await screen(t,{photo:gallery,photos:[second,third],rows:[1],views:async()=>({front:third,back:gallery,by:'user'})})
+  await ui.settle(4500)
+  assert.match(sentPrompts(ui)[0],/« 03-robe » sa vue de dos\./)
 })

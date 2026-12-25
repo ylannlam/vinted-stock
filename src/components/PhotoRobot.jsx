@@ -64,8 +64,8 @@ function sameTask(row,detail) {
 }
 // The extension imports exactly this many views. Extra or missing views are kept aside for sorting.
 export const MAX_QUEUE=50
-function trackingPrompt(row,resources,count,robes){
-  const prompt=accountGenerationPrompt(resources||{},robes)
+function trackingPrompt(row,resources,count,robes,checked){
+  const prompt=accountGenerationPrompt(resources||{},robes,{checked})
   if(!prompt)throw Error('Renseigne le prompt de ce compte.')
   return prompt+(count?'\n\nLivre exactement '+count+' image'+(count>1?'s':'')+' finale'+(count>1?'s':'')+', ni plus ni moins.':'')+
     '\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'
@@ -96,7 +96,8 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   const depositing=!!extension&&!!row.account&&!!detail.product?.id
   const minimum=requestedPhotoCount(resources)
   if(depositing&&!minimum)throw Error('Écris dans le prompt du compte combien de photos générer, par exemple « Génère 3 photos ». L’extension dépose exactement ce nombre.')
-  let prompt=trackingPrompt(row,resources,depositing?minimum:0,photos.length)
+  // Repérage en panne ou jamais fait : le texte n'affirme pas que la deuxième photo est le dos.
+  let prompt=trackingPrompt(row,resources,depositing?minimum:0,photos.length,!!views?.front&&views.by!=='usual')
   if(!resources?.background) throw Error('Renseigne le fond de ce compte.')
   if(!photos.length) throw Error('Aucune photo fournisseur disponible.')
   const urls=[resources.background,...photos]
