@@ -127,7 +127,16 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
   async function read(index){
     if(!Number.isInteger(index)||index<0||index>=urls.length) throw Error('Photo inconnue.')
     if(extension&&index===0)await confirm()
-    const {blob,ext}=await photoFile(await readImage(row.id,urls[index],index))
+    let image
+    try{image=await readImage(row.id,urls[index],index)}
+    catch(error){
+      // The account background is a link signed for an hour, and a long queue lasts longer: one fresh link before giving up.
+      const fresh=index===0?(await api.getResources(row.id).catch(()=>null))?.background:null
+      if(!fresh||fresh===urls[0])throw error
+      urls[0]=fresh
+      image=await readImage(row.id,fresh,0)
+    }
+    const {blob,ext}=await photoFile(image)
     if(blob.size>20*1024*1024) throw Error('Une photo dépasse 20 Mo.')
     return {ext,base64:await base64(blob)}
   }
@@ -182,8 +191,12 @@ const laterRequest=(...args)=>Promise.resolve().then(()=>catalogRequest(...args)
 // One id per open tab (kept across account changes) and the robes already sent during this visit.
 const chainHolder=crypto.randomUUID()
 const chainTried=new Set()
+// Robes the extension already holds (sent, « à vérifier »…): left out of the next readings for a while. Otherwise fifty
+// of them fill every reading of the queue, and the robes further down never start.
+const chainFollowed=new Set()
+const notFollowed=r=>!chainFollowed.has(r.id)
 // Robes sent back to « À préparer » (series relaunched): the chain may take them again in this tab.
-export function forgetChainTried(ids){for(const id of ids)chainTried.delete(id)}
+export function forgetChainTried(ids){for(const id of ids){chainTried.delete(id);chainFollowed.delete(id)}}
 const idleWait=180000
 const againWait=600000
 const chainAgain=new Set(),chainRetries=new Map()
@@ -332,12 +345,17 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     let batch
     if(source){
       try{
-        batch=(await source())
-        // The extension already knows some of them (browser restarted, page reloaded): they are followed, never sent twice.
-        const known=extension&&batch.length?await request({action:'status',ids:batch.slice(0,100).map(r=>r.id)}).catch(()=>({})):{}
-        const back=batch.filter(r=>busyStates.includes(known[r.id]?.state))
-        if(live.current&&back.length){setStatus(prev=>({...prev,...known}));follow(back)}
-        batch=batch.filter(r=>!back.includes(r))
+        // A reading that only met robes already followed looks further down at once, a few times at most.
+        for(let turn=0;;turn++){
+          batch=(await source())
+          // The extension already knows some of them (browser restarted, page reloaded): they are followed, never sent twice.
+          const known=extension&&batch.length?await request({action:'status',ids:batch.slice(0,100).map(r=>r.id)}).catch(()=>({})):{}
+          const back=batch.filter(r=>busyStates.includes(known[r.id]?.state))
+          if(live.current&&back.length){setStatus(prev=>({...prev,...known}));follow(back)}
+          for(const r of back){chainFollowed.add(r.id);const id=r.id;setTimeout(()=>chainFollowed.delete(id),againWait)}
+          batch=batch.filter(r=>!back.includes(r))
+          if(batch.length||!back.length||turn>=3||signal.aborted)break
+        }
         // Stopped while the list was being read: nothing is launched.
         if(signal.aborted)batch=[]
         batch=batch.filter(r=>!r.submitted_at&&!r.images_generated&&!busyStates.includes(state(r.id).state)).slice(0,MAX_QUEUE)
@@ -470,7 +488,7 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     if(allCount>seenCount.current)quietUntil.current=0
     seenCount.current=allCount
     if(!automatic||!leader||busy||inFlight)return
-    const timer=setTimeout(()=>{void launch(()=>loadAllRows(r=>!chainTried.has(r.id)&&!r.submitted_at&&!r.images_generated))},Math.max(4000,quietUntil.current-Date.now()))
+    const timer=setTimeout(()=>{void launch(()=>loadAllRows(r=>!chainTried.has(r.id)&&notFollowed(r)&&!r.submitted_at&&!r.images_generated))},Math.max(4000,quietUntil.current-Date.now()))
     return ()=>clearTimeout(timer)
   },[automatic,leader,busy,inFlight,allCount])
   // A robe that certainly sent nothing (or that ChatGPT refused to draw) goes back to the chain after a pause, twice per visit.
@@ -495,7 +513,7 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       await request({action:'reset',id:row.id})
       setLocal(s=>({...s,[row.id]:{state:'ready',text:''}}))
       if(rows.some(r=>r.id===row.id))setChecked([row.id])
-      else{chainTried.delete(row.id);quietUntil.current=0;setOthers(({[row.id]:done,...rest})=>rest)}
+      else{chainTried.delete(row.id);chainFollowed.delete(row.id);quietUntil.current=0;setOthers(({[row.id]:done,...rest})=>rest)}
     } catch(e){setError(e.message)}
   }
   // A long queue lasts more than the hour a claim lives (50 robes, 4 chats): the robes still here are claimed again
@@ -589,7 +607,7 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       <div className="sh-robot-main">
         {extension&&!needsUpdate&&(stopping||waitingToSend||automatic)&&<button type="button" className="sh-stop" disabled={stopping} onClick={()=>stop()}>
           {stopping?'Arrêt en cours…':'Arrêter la génération'}</button>}
-        {extension&&loadAllRows&&allCount>0&&<button type="button" disabled={needsUpdate||stopping||preparing||!ready} onClick={()=>launch(loadAllRows)}
+        {extension&&loadAllRows&&allCount>0&&<button type="button" disabled={needsUpdate||stopping||preparing||!ready} onClick={()=>launch(()=>loadAllRows(notFollowed))}
           title="Toutes les robes à préparer, compte après compte (50 au maximum par lancement)">Tous les comptes ({Math.min(allCount,MAX_QUEUE)})</button>}
         <button className="sh-primary" type="button" disabled={needsUpdate||stopping||preparing||!ready||!picked.length} onClick={()=>launch()}>
           {preparing?'Envoi en cours…':'Lancer '+picked.length+(extension?' génération':' chat')+(picked.length>1?'s':'')}</button></div></div>

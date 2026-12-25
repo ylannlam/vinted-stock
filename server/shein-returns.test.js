@@ -171,3 +171,39 @@ test('25/12/2026 : les retours lisent leurs listes sans attendre le rapprochemen
   assert.equal(seen[0],'lecture');assert.equal(seen.at(-1),'achats','les lectures sont parties avant la fin des achats')
   assert.equal(out.sales_unavailable,true,'achats illisibles : l’écran le dit toujours');assert.equal(out.rows.length,1)
 })
+
+// 25/12/2026 : dans un colis de plusieurs robes, SHEIN fusionne la cellule de statut. Avec un code de statut inconnu,
+// la deuxième robe recevait le texte d'une autre colonne, ou « Statut Shein N » : achat non compté, robe absente des retours.
+function readWithTable(rows,change){
+  const old={document:globalThis.document,location:globalThis.location,DOMParser:globalThis.DOMParser}
+  const cell=(label,value)=>`<td${label?` aria-label="${label}"`:''}>${value}</td>`
+  const table='<table class="new-order-table"><tbody>'+rows.map(r=>'<tr>'+cell('',`<a class="ga-order-goods">Robe</a><span class="size-info">${r.variant}</span>`)+cell('Quantité1','1')+cell('SKU'+r.sku,'SKU: '+r.sku)+cell('','9,00€')+
+    (r.status===undefined?'':`<td rowspan="${r.span||1}">${r.status}</td>`)+cell('',r.action||'')+'</tr>').join('')+'</tbody></table>'
+  const html=readFileSync(new URL('../tests/fixtures/shein-order-json.html',import.meta.url),'utf8').replace(/var gbRawData = (\{[^\n]+\});/,(_all,json)=>{
+    const data=JSON.parse(json);change(data.orderInfo);return 'var gbRawData = '+JSON.stringify(data)+';'}).replace('</body>',table+'</body>')
+  globalThis.document=parseHTML(html).document;globalThis.location={href:'https://fr.shein.com/user/orders/detail/GTESTJSON0001'}
+  globalThis.DOMParser=class{parseFromString(s){return parseHTML(`<html><body>${s}</body></html>`).document}}
+  try{const r=readSheinOrders();assert.ok(!r.error,r.error);return r}finally{Object.assign(globalThis,old)}
+}
+test('colis de plusieurs robes, code de statut inconnu : la deuxième robe hérite du statut fusionné',()=>{
+  const unknown=info=>{info.orderGoodsList[0].status='999';info.orderGoodsList[1].status='999'}
+  const a={sku:'sz25092721773738883',variant:'Bleu ciel / 36(S)'},b={sku:'sz2410092319181622',variant:'Noir / 38(M)'}
+  const merged=readWithTable([{...a,status:'Livré',span:2},{...b,action:'Retourner l’article'}],unknown)
+  assert.equal(merged.items[0].status_text,'Livré')
+  assert.equal(merged.items[1].status_text,'Livré','statut du colis, pas le texte de la colonne suivante')
+  // Deux colis dans le même tableau : chaque robe garde le statut de sa propre ligne.
+  const apart=readWithTable([{...a,status:'Livré'},{...b,status:'En transit'}],unknown)
+  assert.deepEqual(apart.items.slice(0,2).map(i=>i.status_text),['Livré','En transit'])
+  // Un code connu garde son sens officiel, quel que soit le tableau.
+  const known=readWithTable([{...a,status:'Texte du tableau',span:2},{...b}],info=>{info.orderGoodsList[0].status='18';info.orderGoodsList[1].status='220'})
+  assert.deepEqual(known.items.slice(0,2).map(i=>i.status_text),['Expédiés','Annulé'])
+  // Même robe en deux exemplaires dans un colis fusionné : le statut reste lu (il n'est plus effacé par la ligne suivante).
+  const twice=readWithTable([{...a,status:'Livré',span:2},{...a}],info=>{info.orderGoodsList[0].status='999'})
+  assert.equal(twice.items[0].status_text,'Livré')
+  // Deux statuts différents pour la même robe (deux colis) : aucun n'est choisi à sa place.
+  const clash=readWithTable([{...a,status:'Livré'},{...a,status:'En transit'}],info=>{info.orderGoodsList[0].status='999'})
+  assert.equal(clash.items[0].status_text,'Statut Shein 999')
+  // Sans aucune cellule de statut lisible, rien n'est inventé.
+  const none=readWithTable([{...a,status:undefined},{...b,status:undefined}],unknown)
+  assert.deepEqual(none.items.slice(0,2).map(i=>i.status_text),['Statut Shein 999','Statut Shein 999'])
+})

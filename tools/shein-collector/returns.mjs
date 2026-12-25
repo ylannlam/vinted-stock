@@ -128,7 +128,8 @@ export function sameSize(a,b){
 }
 // Avec « aside », un article introuvable est mis de côté au lieu d'arrêter tout le lot : les autres robes partent quand même.
 export function pickRows(rows,items,aside=null){
-  const taken=new Set(),picks=[]
+  // The form of one order is open: a robe of another order is not on it, which is not « non retournable ».
+  const taken=new Set(),picks=[],onPage=new Set(rows.map(r=>r.ref))
   const refuse=(item,message)=>{if(!aside)throw new Stop(message);aside.push({id:item.id,message});for(const p of picks.filter(p=>p.id===item.id))taken.delete(p.goods);picks.splice(0,picks.length,...picks.filter(p=>p.id!==item.id))}
   for(const item of items){
     let left=item.units,tooMany=false
@@ -144,7 +145,8 @@ export function pickRows(rows,items,aside=null){
       taken.add(row.goods);left-=count;picks.push({...item,goods:row.goods,taken:count,...(row.max&&{adjust:true})})
     }
     if(left>0&&tooMany){refuse(item,'SHEIN regroupe plusieurs exemplaires sur une seule ligne : fais ce retour partiel à la main ('+(item.title||item.sku).slice(0,80)+').');continue}
-    if(left>0)refuse(item,'Article introuvable ou non retournable sur la page SHEIN : '+(item.title||item.sku).slice(0,80)+' ('+[item.color,item.size].filter(Boolean).join(' · ')+', commande '+item.ref+').')
+    if(left>0)refuse(item,onPage.has(item.ref)?'Article introuvable ou non retournable sur la page SHEIN : '+(item.title||item.sku).slice(0,80)+' ('+[item.color,item.size].filter(Boolean).join(' · ')+', commande '+item.ref+').'
+      :'Robe d’une autre commande que cette page de retour SHEIN : refais un retour à part pour elle ('+(item.title||item.sku).slice(0,80)+', commande '+item.ref+').')
   }
   return picks
 }

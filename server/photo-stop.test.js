@@ -16,7 +16,7 @@ async function load(entry){
       b.onResolve({filter:/^\.\/PhotoExtensionJournal$/},()=>({path:'journal',namespace:'fixture'}))
       b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({contents:path==='journal'?'export default ()=>null'
         :path==='api'?'export const catalogRequest=(...a)=>globalThis.siteRequest(...a);export const authenticatedFetch=()=>{throw Error("image")};export const uploadListingPhoto=async()=>({})'
-        :'export const requestPhotoExtension=r=>globalThis.extensionRequest(r);export const watchPhotoExtension=n=>{n("1.7.2");return ()=>{}};export const registerExtensionPhotos=()=>({started(){},release(){}});export const watchPhotoDiagnostics=()=>()=>{}'}))
+        :'export const requestPhotoExtension=r=>globalThis.extensionRequest(r);export const watchPhotoExtension=n=>{n("1.7.2");return ()=>{}};export const registerExtensionPhotos=(token,id,read,confirm)=>{globalThis.photoReaders?.set(id,{read,confirm});return {started(){},release(){}}};export const watchPhotoDiagnostics=()=>()=>{}'}))
     }}]})
   const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
   return mod.exports
@@ -74,13 +74,13 @@ test('seul un arrêt postérieur à la première lecture compte',async()=>{
   knownStop('2026-12-20T12:00:00Z');assert.equal(newStop('2026-12-20T12:00:00Z'),false)
 })
 
-async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site}={}){
+async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site,loadAll,photo='https://img.test/a.jpg',resources=async()=>({background:'/fond.png',front:'Génère 2 photos'})}={}){
   const {window}=parseHTML('<html><body><main id="root"></main></body></html>'),store=new Map([['photo-chain',JSON.stringify(chain)]])
   window.location={hash:'#alicia/preparations',reload(){throw Error('rechargement')}}
   const keep={setInterval:globalThis.setInterval,setTimeout:globalThis.setTimeout}
   Object.assign(globalThis,{window,document:window.document,CustomEvent:window.CustomEvent,IS_REACT_ACT_ENVIRONMENT:true,
     localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},sessionStorage:{getItem:()=>null,setItem(){}}})
-  const ext=fakeExtension(states),posts=[],ticks=[]
+  const ext=fakeExtension(states),posts=[],ticks=[],readers=new Map()
   globalThis.setInterval=(run,ms)=>{ticks.push({run,ms});return ticks.length}
   // Les longues attentes de la page ne retiennent pas la fin des tests.
   globalThis.setTimeout=(run,ms,...a)=>{const id=keep.setTimeout(run,ms,...a);if(ms>=30000)id.unref();return id}
@@ -103,16 +103,17 @@ async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site}={}){
   const robot=await load('../src/components/PhotoRobot.jsx')
   const make=n=>({id:uid(n),sku:'SKU-'+n,size_label:'L',account:rows.includes(n)?'a':'b',product:{title:'Robe '+n}}),list=rows.map(make),every=all.map(make),read=[]
   const settle=async(ms=30)=>{await act(async()=>{await new Promise(r=>keep.setTimeout(r,ms))})}
-  const show=()=>act(async()=>root.render(createElement(robot.default,{rows:[...list],allCount:every.length,accountName:id=>id==='b'?'compte autre':'',getTask:async id=>{read.push(id);return {sku:every.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:'https://img.test/a.jpg',photos:[]}}},
-    getResources:async()=>({background:'/fond.png',front:'Génère 2 photos'}),loadAllRows:async()=>every})))
+  const show=()=>act(async()=>root.render(createElement(robot.default,{rows:[...list],allCount:every.length,accountName:id=>id==='b'?'compte autre':'',getTask:async id=>{read.push(id);return {sku:every.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:photo,photos:[]}}},
+    getResources:id=>resources(id),loadAllRows:async accept=>loadAll?loadAll(every,accept):every})))
   // Une robe de plus dans la file : la page se redessine avec le nouveau total.
   const add=async n=>{every.push(make(n));list.push(make(n));await show()}
   await show()
   await settle()
   t.after(async()=>{await act(async()=>root.unmount());Object.assign(globalThis,keep)
-    for(const k of ['window','document','CustomEvent','IS_REACT_ACT_ENVIRONMENT','localStorage','sessionStorage','siteRequest','extensionRequest'])delete globalThis[k]})
+    for(const k of ['window','document','CustomEvent','IS_REACT_ACT_ENVIRONMENT','localStorage','sessionStorage','siteRequest','extensionRequest','photoReaders'])delete globalThis[k]})
   const button=name=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(name))
-  return {act,settle,ext,posts,ticks,read,add,store,server,states,button,text:()=>document.body.textContent,click:async name=>{await act(async()=>button(name).click());await settle()}}
+  globalThis.photoReaders=readers
+  return {act,settle,ext,posts,ticks,read,add,store,server,states,button,readers,text:()=>document.body.textContent,click:async name=>{await act(async()=>button(name).click());await settle()}}
 }
 
 test('bouton « Arrêter la génération » : la file s’arrête, l’automatique se coupe partout, puis on peut reprendre',async t=>{
@@ -200,4 +201,68 @@ test('robe déjà en cours sur un autre ordinateur : elle n’est pas générée
   await ui.settle(4300)
   assert.deepEqual([...new Set(ui.read)].sort(),[uid(1),uid(3)])
   assert.match(ui.text(),/Déjà en cours sur un autre ordinateur/)
+})
+
+// 25/12/2026 : cinquante robes déjà connues de l'extension (« à vérifier », envoyées) remplissaient chaque lecture de la
+// file : les robes suivantes ne partaient plus jamais, sans aucun message.
+const firstFifty=(every,accept=()=>true)=>every.filter(accept).slice(0,50)
+// Une vraie photo de galerie : la robe va jusqu'à l'extension (avec l'adresse d'essai habituelle, elle s'arrête avant).
+const gallery='https://img.ltwebstatic.com/images3_pi/2026/12/01/robe.webp'
+const numbers=(from,to)=>Array.from({length:to-from+1},(_,i)=>from+i)
+test('55 robes à vérifier en tête de file : la génération automatique lance quand même les suivantes',async t=>{
+  const states=Object.fromEntries(numbers(1,55).map(n=>[uid(n),{state:'check',text:'À vérifier'}]))
+  const reads=[],ui=await screen(t,{states,photo:gallery,rows:[56,57,58],all:numbers(1,58),loadAll:(every,accept)=>{const list=firstFifty(every,accept);reads.push(list.length);return list}})
+  await ui.settle(4500)
+  assert.deepEqual([...new Set(ui.read)].sort(),[uid(56),uid(57),uid(58)],'les robes après les 55 partent')
+  assert.deepEqual(ui.ext.calls.filter(c=>c.action==='run').map(c=>c.id).sort(),[uid(56),uid(57),uid(58)],'aucune robe à vérifier n’est renvoyée')
+  assert.deepEqual(reads,[50,8],'deux lectures : la seconde va plus loin')
+})
+test('file entièrement faite de robes déjà suivies : quelques lectures, puis la page attend',async t=>{
+  const states=Object.fromEntries(numbers(1,260).map(n=>[uid(n),{state:'check',text:'À vérifier'}]))
+  const reads=[],ui=await screen(t,{states,rows:[1],all:numbers(1,260),loadAll:(every,accept)=>{const list=firstFifty(every,accept);reads.push(list.length);return list}})
+  await ui.settle(4500)
+  assert.deepEqual(reads,[50,50,50,50],'quatre lectures au plus par passage')
+  assert.equal(ui.ext.calls.some(c=>c.action==='run'),false);assert.deepEqual(ui.read,[])
+})
+test('bouton « Tous les comptes », automatique coupé : les robes après les 55 à vérifier partent aussi',async t=>{
+  const states=Object.fromEntries(numbers(1,55).map(n=>[uid(n),{state:'check',text:'À vérifier'}]))
+  const ui=await screen(t,{chain:false,states,photo:gallery,rows:[56,57,58],all:numbers(1,58),loadAll:firstFifty})
+  assert.deepEqual(ui.read,[])
+  await ui.click('Tous les comptes')
+  await ui.settle(300)
+  assert.deepEqual(ui.ext.calls.filter(c=>c.action==='run').map(c=>c.id).sort(),[uid(56),uid(57),uid(58)])
+})
+
+// 25/12/2026 : le fond du compte est un lien valable une heure ; sur une longue file, les dernières robes échouaient.
+function fakeFiles(t,answers){
+  const keep={fetch:globalThis.fetch,FileReader:globalThis.FileReader},asked=[]
+  globalThis.fetch=async url=>{asked.push(String(url));const a=answers(String(url));return a?new Response(new Blob(['image'],{type:'image/png'}),{status:200,headers:{'content-type':'image/png'}}):new Response('',{status:400})}
+  globalThis.FileReader=class{readAsDataURL(blob){blob.arrayBuffer().then(b=>{this.result='data:image/png;base64,'+Buffer.from(b).toString('base64');this.onload()})}}
+  t.after(()=>Object.assign(globalThis,keep))
+  return asked
+}
+test('lien du fond expiré au tour de la robe : un lien neuf est demandé, la robe part',async t=>{
+  const asked=fakeFiles(t,url=>url==='/fond-neuf.png')
+  let calls=0
+  const ui=await screen(t,{photo:gallery,rows:[1],resources:async()=>({background:++calls===1?'/fond.png':'/fond-neuf.png',front:'Génère 2 photos'})})
+  await ui.settle(4500)
+  const reader=ui.readers.get(uid(1))
+  assert.ok(reader,'la robe est remise à l’extension')
+  const file=await reader.read(0)
+  assert.equal(file.ext,'png');assert.equal(Buffer.from(file.base64,'base64').toString(),'image')
+  assert.deepEqual(asked,['/fond.png','/fond-neuf.png']);assert.equal(calls,2)
+  // Le lien neuf est gardé pour les lectures suivantes de cette robe.
+  await reader.read(0)
+  assert.deepEqual(asked.slice(2),['/fond-neuf.png']);assert.equal(calls,2)
+})
+test('fond vraiment inaccessible : une seule nouvelle demande, puis l’erreur d’origine',async t=>{
+  const asked=fakeFiles(t,()=>false)
+  let calls=0
+  const ui=await screen(t,{photo:gallery,rows:[1],resources:async()=>{calls++;return {background:'/fond.png',front:'Génère 2 photos'}}})
+  await ui.settle(4500)
+  await assert.rejects(ui.readers.get(uid(1)).read(0),/Le fond du compte est inaccessible/)
+  assert.deepEqual(asked,['/fond.png'],'même lien : pas de deuxième téléchargement');assert.equal(calls,2)
+  // Une photo de robe en panne ne redemande jamais le fond.
+  await assert.rejects(ui.readers.get(uid(1)).read(1),/image/)
+  assert.equal(calls,2)
 })

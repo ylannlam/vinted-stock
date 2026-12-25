@@ -82,7 +82,11 @@ test('« 38(M) » correspond à « M », « 40/42(L) » à « L » ; une autre t
   assert.ok(sameSize('38(M)','M')&&sameSize('40/42(L)','L')&&sameSize('M','38(M)')&&!sameSize('38(M)','L'))
   const rows=goods.map(g=>({...g,goods:g.id,quantity:1,checked:false,disabled:false}))
   assert.deepEqual(pickRows(rows,items).map(p=>p.goods),['g1','g3'])
-  for(const bad of [{size:'L'},{color:'Noir'},{ref:'GAUTRE00000'},{units:2},{size:''}])assert.throws(()=>pickRows(rows,[{...items[0],...bad}]),/introuvable/)
+  for(const bad of [{size:'L'},{color:'Noir'},{units:2},{size:''}])assert.throws(()=>pickRows(rows,[{...items[0],...bad}]),/introuvable ou non retournable/)
+  // Robe d'une autre commande, absente de la page ouverte : le message le dit, et les robes de la bonne commande partent.
+  assert.throws(()=>pickRows(rows,[{...items[0],ref:'GAUTRE00000'}]),/autre commande que cette page de retour SHEIN : refais un retour à part.*commande GAUTRE00000/)
+  const aside=[];assert.deepEqual(pickRows(rows,[items[0],{...items[1],id:'autre',ref:'GAUTRE00000'}],aside).map(p=>p.goods),['g1'])
+  assert.equal(aside.length,1);assert.equal(aside[0].id,'autre');assert.match(aside[0].message,/autre commande/)
   assert.throws(()=>pickRows([{...rows[0],quantity:2}],[items[0]]),/plusieurs exemplaires/)
   assert.throws(()=>pickRows([{...rows[0],disabled:true}],[items[0]]),/introuvable/)
 })

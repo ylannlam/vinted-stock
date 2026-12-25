@@ -153,17 +153,20 @@ export function readSheinOrders(action='read') {
   if(ref&&info&&info.billno===ref&&Array.isArray(info.orderGoodsList)&&info.orderGoodsList.length){
     const links=new Map([...document.querySelectorAll('a[href*="-p-"]')].map(a=>{const href=safeProduct(a.getAttribute('href'));return [href?.match(/-p-(\d+)\.html$/)?.[1],href]}).filter(([id,href])=>id&&href))
     const domStatus=new Map(),termsByVariant=new Map()
-    for(const row of document.querySelectorAll('table.new-order-table tbody > tr')){
-      const cells=[...row.children].filter(n=>n.tagName==='TD'),skuCell=cells.find(n=>/^SKU/i.test(n.getAttribute('aria-label')||''))
-      if(skuCell&&visible(row)){
+    for(const table of document.querySelectorAll('table.new-order-table')){
+      const rows=[...table.querySelectorAll('tbody > tr')].map(row=>{const cells=[...row.children].filter(n=>n.tagName==='TD');return {row,cells,skuCell:cells.find(n=>/^SKU/i.test(n.getAttribute('aria-label')||''))}}).filter(r=>r.skuCell&&visible(r.row))
+      // SHEIN merges the status cell of a parcel (rowspan): the next rows have one cell less and inherit its status,
+      // as the reading without JSON does. Their own fifth cell is another column.
+      const full=Math.max(0,...rows.map(r=>r.cells.length))
+      let inherited=''
+      for(const {row,cells,skuCell} of rows){
         const key=norm(text(skuCell).replace(/^SKU\s*:?\s*/i,'')+'|'+text(row.querySelector('.size-info'))).replace(/\s/g,'')
-        const terms=returnTerms(row),prior=termsByVariant.get(key)
-        termsByVariant.set(key,prior===undefined||JSON.stringify(prior)===JSON.stringify(terms)?terms:null)
-      }
-      if(skuCell&&visible(row)&&cells[4]){
-        const key=norm(text(skuCell).replace(/^SKU\s*:?\s*/i,'')+'|'+text(row.querySelector('.size-info'))).replace(/\s/g,'')
-        const prior=domStatus.get(key),value=text(cells[4])
-        domStatus.set(key,prior===undefined||prior===value?value:'')
+        const terms=returnTerms(row),known=termsByVariant.get(key)
+        termsByVariant.set(key,known===undefined||JSON.stringify(known)===JSON.stringify(terms)?terms:null)
+        if(cells.length===full&&cells[4])inherited=text(cells[4])
+        if(!cells[4]&&!inherited)continue
+        const prior=domStatus.get(key)
+        domStatus.set(key,prior===undefined||prior===inherited?inherited:'')
       }
     }
     const packages=new Map((info.order_package_info_list||[]).map(p=>[p.packageNo,p]))

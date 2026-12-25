@@ -53,7 +53,7 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
   add(now,'soldout',out?.n,x(out?.n,'annonce en ligne que SHEIN n’a plus','annonces en ligne que SHEIN n’a plus'),'Taille épuisée : si elle se vend, tu ne pourras pas l’acheter'+(out?.accounts?.length?' · '+few(out.accounts):''),'Voir','dressing?stock=epuise','warn')
   if(admin){
     const {banned,check,paused}=accountAlerts(health,at)
-    add(now,'banned',banned.length,x(banned.length,'compte vient d’être banni','comptes viennent d’être bannis'),few(banned.map(a=>a.login))+' : plus rien n’y sera publié · ouvre le plan de secours (ventes à envoyer, robes à remettre ailleurs)','Plan de secours','comptes/scalency','late')
+    add(now,'banned',banned.length,x(banned.length,'compte vient d’être banni','comptes viennent d’être bannis'),few(banned.map(a=>a.login))+' : plus rien n’y sera publié. Ventes à envoyer, robes à remettre ailleurs.','Plan de secours','comptes/scalency','late')
     add(now,'check',check.length,x(check.length,'compte à vérifier','comptes à vérifier'),few(check.map(a=>a.login)),'Vérifier','comptes/scalency','warn')
     add(later,'paused',paused.length,x(paused.length,'compte en pause','comptes en pause'),few(paused.map(a=>a.login+(a.block.until?' jusqu’au '+shortDay(a.block.until):''))),'Voir','comptes/scalency')
     add(now,'failed',jobs?.total,x(jobs?.total,'publication ratée','publications ratées'),some((jobs?.rows||[]).map(r=>r.payload?.title),jobs?.total,2)||'Ces trois derniers jours','Voir','publication?filter=failed','warn')
