@@ -106,3 +106,25 @@ test('un lot dont la ligne à commander est couverte et l’autre annulée compt
   const s=cartDaySummary([lot],remaining,day)
   assert.deepEqual([s.sold,s.order,s.covered,s.ready],[1,0,1,0])
 })
+
+// 25/12/2026 : une souris payée 22 jours plus tôt, sans bordereau, était comptée parmi les « robes que le robot ne peut pas acheter ».
+test('vente payée depuis plus d’une semaine sans bordereau ni date limite : hors du panier, signalée à part',()=>{
+  const old={date:'2026-11-04T10:00:00Z'},mouse=sale('souris',[{id:'m',title:'Souris sans fil',quantity:1}],old)
+  const cart=scalencyPurchaseCart([sale('today'),mouse],day)
+  assert.deepEqual(cart.groups.flatMap(g=>g.entries.map(e=>e.sale.id)),['today']);assert.equal(cart.units,1);assert.equal(cart.orders,1);assert.equal(cart.late,0)
+  assert.deepEqual(cart.stalled.map(s=>s.id),['souris']);assert.deepEqual(cart.incomplete,[])
+  // Avec un bordereau ou une date limite, c'est une vente en retard ordinaire : elle reste au panier.
+  for(const more of [{hasLabel:true},{deadline:'2026-11-09T09:00:00Z'}]){
+    const kept=scalencyPurchaseCart([sale('robe',[line],{...old,...more})],day)
+    assert.equal(kept.units,1);assert.deepEqual(kept.stalled,[])
+  }
+  // Sept jours : encore au panier.
+  assert.equal(scalencyPurchaseCart([sale('robe',[line],{date:'2026-11-19T10:00:00Z'})],day).units,1)
+  assert.equal(scalencyPurchaseCart([sale('robe',[line],{date:'2026-11-18T10:00:00Z'})],day).units,0)
+  // Jour choisi dans le passé : l'ancienneté se compte jusqu'à aujourd'hui, pas jusqu'au jour choisi.
+  const past=scalencyPurchaseCart([mouse],'2026-11-05',{today:day})
+  assert.equal(past.units,0);assert.deepEqual(past.stalled.map(s=>s.id),['souris'])
+  assert.equal(scalencyPurchaseCart([mouse],'2026-11-05').units,1,'sans le vrai jour, la vente du jour choisi reste au panier')
+  // Colis marqués emballés : une vente emballée a son bordereau, elle n'est jamais dite bloquée.
+  assert.deepEqual(scalencyPurchaseCart([sale('emb',[line],{...old,packed:true,hasLabel:true})],day,{packed:true}).stalled,[])
+})

@@ -80,10 +80,10 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
   // Avant la première lecture du stock, les quantités à acheter sont encore fausses : pas de copie.
   const checking=stock===null&&!stockError
   const day=chosen||today
-  const cart=useMemo(()=>scalencyPurchaseCart(outstanding,day,{only}),[outstanding,day,only])
+  const cart=useMemo(()=>scalencyPurchaseCart(outstanding,day,{only,today}),[outstanding,day,only,today])
   const summary=useMemo(()=>cartDaySummary(sales,outstanding,day),[sales,outstanding,day])
   const yesterday=shiftPurchaseDay(today,-1),pick=value=>setChosen(value===today?'':value)
-  const coming=useMemo(()=>outstanding===received?0:scalencyPurchaseCart(received,day,{only}).units-cart.units,[outstanding,received,cart,day,only])
+  const coming=useMemo(()=>outstanding===received?0:scalencyPurchaseCart(received,day,{only,today}).units-cart.units,[outstanding,received,cart,day,only,today])
   // Colis marqués emballés sans achat retrouvé : à part, pour ne pas laisser une robe jamais commandée passer inaperçue.
   const closed=useMemo(()=>scalencyPurchaseCart(outstanding,today,{packed:true}).groups.map(g=>({...g,key:'packed '+g.key})),[outstanding,today])
   const plan=useMemo(()=>cartStock([...cart.groups,...closed],available),[cart,closed,available]),doubtful=checking?[]:closed.filter(g=>plan.get(g.key).buy>0)
@@ -153,5 +153,6 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
           {robot&&!robot.paused&&g.sku&&g.size&&<RobotLines group={g} robot={robot} busy={robotBusy} packed onLine={(ids,action)=>command(ids.map(id=>({op:'cart_line',id,do:action})))}/>}</div>
         <a className="shop-link" href={saleLink(g.entries[0].sale,g.entries[0].line,back())}>Voir la vente</a></article>)}</section>}
     {cart.incomplete.map(s=><p key={[s.accountId,s.id].join('/')} className="shop-alert">Articles ou quantité à vérifier · <a href={saleLink(s,null,back())}>{s.title||s.id} · {s.account}</a></p>)}
+    {cart.stalled.map(s=><p key={'attente/'+[s.accountId,s.id].join('/')} className="shop-alert">Pas au panier : payée depuis plus d’une semaine, toujours sans bordereau ni date limite. À vérifier sur Vinted · <a href={saleLink(s,null,back())}>{s.lines?.[0]?.title||s.title||s.id} · {s.account}</a></p>)}
   </section>
 }

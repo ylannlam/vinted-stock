@@ -63,6 +63,13 @@ const order=(a,b)=>(a.daysLeft??-1)-(b.daysLeft??-1)||a.order_date.localeCompare
 // et s'arrête avant l'envoi (mode « check ») : rien ne part sans un oui. Il n'envoie seul (« submit ») que si ce choix a été
 // fait à part ET qu'un premier retour du robot a déjà abouti. « blocked » : un doute existe, rien n'est même préparé.
 export const autoLead=3,autoNotice=2
+// Ventes sans SKU qui ont pu prendre une des robes à renvoyer. Une vente déjà partie (« until » = son dernier jour d'envoi
+// possible) n'a pu prendre qu'une robe arrivée avant ce jour. Sans date, ou si l'arrivée d'une robe est inconnue : elle compte.
+export function namelessDoubt(nameless,rows){
+  if(!Array.isArray(nameless))return nameless||0
+  const first=rows.map(r=>r.delivered||'').sort()[0]
+  return nameless.filter(s=>!s.until||!first||s.until>=first).length
+}
 export function autoPlan(rows,settings,today=purchaseDay(),{proven=false,nameless=0,busy=false,unavailable=false}={}){
   if(!settings?.enabled)return {state:'off'}
   const mode=settings.send&&proven?'submit':'check',waits=!!settings.send&&!proven
@@ -74,7 +81,8 @@ export function autoPlan(rows,settings,today=purchaseDay(),{proven=false,nameles
   if(!next)return {state:'none',mode,waits}
   const day=shiftPurchaseDay(next.deadline,-autoLead),on=day>today?day:today,plan={mode,waits,on,ids:next.ids.slice(0,40),units:next.units,value:next.value,deadline:next.deadline}
   if(unavailable)return {state:'blocked',why:'sales',...plan}
-  if(nameless>0)return {state:'blocked',why:'nameless',nameless,...plan}
+  const doubt=namelessDoubt(nameless,sure.filter(r=>next.ids.includes(r.id)))
+  if(doubt>0)return {state:'blocked',why:'nameless',nameless:doubt,...plan}
   if(busy)return {state:'blocked',why:'busy',...plan}
   return {state:on<=today?'due':'planned',...plan}
 }

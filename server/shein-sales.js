@@ -3,6 +3,24 @@ import {readShopBoard} from './shop-board.js'
 import {matchPurchases} from '../src/lib/purchaseMatches.js'
 import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 import {returnStage} from '../src/lib/sheinReturns.js'
+import {saleBucket} from '../src/lib/shopView.js'
+import {stalledSale} from '../src/lib/packing.js'
+import {closedLine} from '../src/lib/scalencyOrderStatus.js'
+import {purchaseDay,shiftPurchaseDay} from '../src/lib/dailyPurchases.js'
+
+// Vente sans SKU : le site ne sait pas quelle robe elle a prise, donc une robe « livrée sans vente » est peut-être la sienne.
+// Constat du 25/12/2026 : toutes les ventes sans SKU étaient comptées, annulées comprises (47 au lieu de 9) : le retour
+// automatique serait resté bloqué pour toujours. Une vente annulée n'a pris aucune robe ; une vente payée depuis plus
+// d'une semaine sans bordereau non plus. « until » : pour une vente déjà partie, dernier jour où elle a pu prendre une robe
+// (sa date limite d'envoi, plus une semaine de prolongation possible). null : encore à envoyer, ou date inconnue.
+export function namelessSales(sales,today=purchaseDay()){
+  return sales.filter(s=>(s.lines||[]).some(l=>!l.sku&&!closedLine(l))).flatMap(s=>{
+    const bucket=saleBucket(s)
+    if(bucket==='closed'||bucket==='dispatch'&&stalledSale(s,today))return []
+    const limit=Date.parse(s.deadline)
+    return [{id:String(s.id),until:['transit','complete'].includes(bucket)&&Number.isFinite(limit)?shiftPurchaseDay(purchaseDay(limit),7):null}]
+  })
+}
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const parts=(list,size)=>Array.from({length:Math.ceil(list.length/size)},(_,k)=>list.slice(k*size,k*size+size))
@@ -55,7 +73,7 @@ export async function readPurchaseMatches(db,user,{board=readShopBoard,old=linke
   }
   const received={};for(const r of receipts)received[r.supplier_line]=(received[r.supplier_line]||0)+1
   return {...matchPurchases({items,sales:shop.sales,fixed,held}),held,items:new Map(items.map(i=>[i.id,i])),received,
-    nameless:shop.sales.filter(s=>(s.lines||[]).some(l=>!l.sku)).length}
+    nameless:namelessSales(shop.sales)}
 }
 export const salesCount=(m,id)=>(m.matches.get(id)?.length||0)+(m.held[id]||0)
 // Exemplaires payés et pas encore reçus, achetés après leur vente : le panier n’a pas à les racheter.

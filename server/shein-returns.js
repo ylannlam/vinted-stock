@@ -48,8 +48,9 @@ export async function readSheinReturns(db,today=purchaseDay(),{matches:given}={}
   const recent=lots.filter(l=>!['cancelled','deposited'].includes(l.state)||l.state==='deposited'&&Date.now()-Date.parse(l.updated_at)<30*86400000
     ||l.state==='cancelled'&&l.gone_at&&Date.now()-Date.parse(l.gone_at)<7*86400000).map(publicLot)
   const seen_at=devices.filter(d=>d.enabled&&d.last_seen_at&&/^Robot Windows/.test(d.name||'')).map(d=>d.last_seen_at).sort().at(-1)||null
-  const nameless=matches?.nameless||0
-  return {rows,today,lots:recent,parcels:returnParcels(tracks,rows,today),nameless,auto:{...autoPlan(rows,auto,today,{...lotFacts(lots),nameless,unavailable:!matches}),skipped:(auto.skip||[]).length},...(matches===null&&{sales_unavailable:true}),sync:{read_at,tracked_at,seen_at,blocked:runs?.[0]?.state==='blocked'}}
+  // Liste des ventes sans SKU qui ont pu prendre une robe ; les écrans n'en reçoivent que le nombre.
+  const doubtful=matches?.nameless||[],nameless=doubtful.length
+  return {rows,today,lots:recent,parcels:returnParcels(tracks,rows,today),nameless,auto:{...autoPlan(rows,auto,today,{...lotFacts(lots),nameless:doubtful,unavailable:!matches}),skipped:(auto.skip||[]).length},...(matches===null&&{sales_unavailable:true}),sync:{read_at,tracked_at,seen_at,blocked:runs?.[0]?.state==='blocked'}}
 }
 export async function saveReturnChoice(db,body,user){
   const id=String(body.item||''),choice=body.choice??null

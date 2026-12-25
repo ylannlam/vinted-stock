@@ -82,6 +82,7 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
     add(later,'coming',sales.coming,x(sales.coming,'vente attend sa robe','ventes attendent leur robe'),'Commandée chez SHEIN ou en route : rien à faire','Voir','ventes')
     add(later,'buy',Math.max(0,sales.buy-(cart?cart.pay+cart.sku+cart.failed+(cart.lost||0)+(cart.decide||0):0)),x(sales.buy,'vente sans achat retrouvé','ventes sans achat retrouvé'),'Le robot les ajoutera au panier, ou la commande n’est pas encore lue','Voir','ventes/panier')
     add(later,'label',sales.label,x(sales.label,'colis sans bordereau','colis sans bordereau'),'L’article est là, Vinted n’a pas encore donné le bordereau','Voir','ventes?etape=bordereau')
+    add(later,'sale-check',sales.check,x(sales.check,'vente payée sans bordereau depuis plus d’une semaine','ventes payées sans bordereau depuis plus d’une semaine'),'Vinted ne l’a pas fait avancer : vérifie-la sur Vinted. Rien n’est acheté pour elle','Voir','ventes?etape=bordereau')
   }
   return {now,later}
 }

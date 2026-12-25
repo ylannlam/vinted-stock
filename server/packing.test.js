@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {PDFDocument} from 'pdf-lib'
-import {nextParcel,arrivalInfo,arrivalMap,deadlineInfo,dressMissing,labelNote,markPacked,packFailure,packGroups,packStage,sortByRack} from '../src/lib/packing.js'
+import {nextParcel,arrivalInfo,arrivalMap,deadlineInfo,dressMissing,labelNote,markPacked,packFailure,packGroups,packStage,sortByRack,stalledSale} from '../src/lib/packing.js'
 import {mergeLabels} from '../src/lib/batchLabels.js'
 import {saleArrivals} from './shein-sales.js'
 
@@ -116,4 +116,38 @@ test('ventes : le bouton principal va au colis dont la robe est là, jamais à u
   assert.equal(nextParcel(rows.slice(0,2),arrivals).id,'sans-sku')
   assert.equal(nextParcel(rows.slice(1,2),arrivals),null,'aucune robe là : aucun bouton mis en avant')
   assert.equal(nextParcel(rows,null).id,'sans-sku','arrivées pas lues : comme avant, la plus urgente')
+})
+
+// 25/12/2026, vrai cas : vente payée le 02/12, toujours « paiement reçu » sans bordereau ni date limite le 25/12.
+test('vente payée depuis plus d’une semaine sans bordereau ni date limite : à vérifier sur Vinted',()=>{
+  const paid={id:'s',status:'payment_received',state:'to_order',date:'2026-12-02T18:30:00Z',hasLabel:false,deadline:null,lines:[]}
+  assert.deepEqual(stalledSale(paid,'2026-12-25'),{days:23})
+  assert.equal(stalledSale(paid,'2026-12-09'),null,'sept jours : Vinted peut encore donner le bordereau')
+  assert.deepEqual(stalledSale(paid,'2026-12-10'),{days:8})
+  assert.equal(stalledSale({...paid,hasLabel:true},'2026-12-25'),null,'bordereau prêt : vente normale')
+  assert.equal(stalledSale({...paid,deadline:'2026-12-08T09:00:00Z'},'2026-12-25'),null,'date limite connue : c’est un retard, pas une vente bloquée')
+  assert.equal(stalledSale({...paid,packed:'2026-12-03T10:00:00Z'},'2026-12-25'),null);assert.equal(stalledSale({...paid,localPacked:true},'2026-12-25'),null)
+  assert.equal(stalledSale({...paid,date:null},'2026-12-25'),null,'date de vente inconnue : rien n’est affirmé')
+  // 23 h 30 à Paris le 2 décembre : le jour compté est celui de Paris.
+  assert.deepEqual(stalledSale({...paid,date:'2026-12-02T22:30:00Z'},'2026-12-10'),{days:8})
+  assert.equal(stalledSale({...paid,date:'2026-12-02T23:30:00Z'},'2026-12-10'),null,'déjà le 3 décembre à Paris')
+})
+
+test('écran Ventes : une vente bloquée sans bordereau est dite « à vérifier sur Vinted », une vente récente non',async()=>{
+  const {createRequire,Module}=await import('node:module'),{fileURLToPath}=await import('node:url'),{build}=await import('esbuild')
+  const require=createRequire(import.meta.url),React=require('react'),{renderToStaticMarkup}=require('react-dom/server')
+  const source=fileURLToPath(new URL('../src/components/PackingRow.jsx',import.meta.url))
+  const compiled=await build({entryPoints:[source],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'}})
+  const mod=new Module(source);mod.require=require;mod._compile(compiled.outputFiles[0].text,source)
+  const ago=days=>new Date(Date.now()-days*86400000).toISOString()
+  const row=more=>({id:'v1',account:'lola',accountId:'7',title:'Souris sans fil',status:'payment_received',state:'to_order',label:'Paiement reçu',hasLabel:false,deadline:null,date:ago(22),lines:[],amount:12,currency:'EUR',...more})
+  const html=r=>renderToStaticMarkup(React.createElement(mod.exports.default,{row:r,lines:[{id:'l',title:r.title}],arrivals:null,checked:false,busy:false,main:false,racks:false,onToggle(){},onPhoto(){},onPrint(){},onMark(){}}))
+  const stalled=html(row())
+  assert.match(stalled,/À vérifier sur Vinted/);assert.match(stalled,/Payée il y a 2[123] jours, toujours sans bordereau ni date limite/)
+  assert.doesNotMatch(stalled,/Date limite inconnue|bordereau pas encore disponible/)
+  const fresh=html(row({date:ago(2)}))
+  assert.match(fresh,/Date limite inconnue/);assert.match(fresh,/Paiement reçu · bordereau pas encore disponible/);assert.doesNotMatch(fresh,/À vérifier sur Vinted/)
+  // Bordereau prêt : la vente garde son affichage habituel, même ancienne.
+  const ready=html(row({hasLabel:true,deadline:ago(-2)}))
+  assert.doesNotMatch(ready,/À vérifier sur Vinted/);assert.match(ready,/>Imprimer</)
 })

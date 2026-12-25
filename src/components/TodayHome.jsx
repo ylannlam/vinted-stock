@@ -11,7 +11,7 @@ import './TodayHome.css'
 
 const every=300000
 const when=deadline=>{const {tone,days}=deadlineInfo(deadline);return [tone==='late'?'En retard':days===0?'Aujourd’hui':days===1?'Demain':days==null?'Sans date':'Dans '+days+' jours',tone]}
-const stepText={pack:'Robe là',label:'Sans bordereau',coming:'Robe en route',buy:'Robe à commander'}
+const stepText={pack:'Robe là',label:'Sans bordereau',coming:'Robe en route',buy:'Robe à commander',check:'À vérifier sur Vinted'}
 
 // Un chiffre qui change sous les yeux est remonté (clé) avec la classe « bump » et se fait remarquer un instant.
 // Le premier affichage d'une ligne, lui, ne s'anime pas : la classe n'est posée que sur un chiffre qui a remplacé un autre.

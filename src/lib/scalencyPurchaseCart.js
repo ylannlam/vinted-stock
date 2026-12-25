@@ -4,6 +4,7 @@ import {saleBucket} from './shopView.js'
 import {stockMatch} from './parcelLogistics.js'
 import {isRealSku} from './realArticles.js'
 import {closedLine} from './scalencyOrderStatus.js'
+import {stalledSale} from './packing.js'
 
 // « unknown_product » : Scalency ne reconnaît pas l’article vendu, mais la robe reste à acheter. Elle va au panier, signalée.
 const pending=state=>state==='to_order'||state==='unknown_product'
@@ -13,14 +14,17 @@ const saleId=sale=>JSON.stringify([sale.accountId||sale.account,sale.id])
 
 // Par défaut : tout ce qui reste à commander jusqu’au jour choisi inclus ; « only » limite au seul jour.
 // « packed » : à l'inverse, seulement les colis déjà marqués emballés. Leur robe n'a peut-être jamais été achetée.
-export function scalencyPurchaseCart(sales,day,{only=false,packed=false}={}){
-  const groups=new Map(),incomplete=[]
+// « today » : le vrai jour, quand « day » est un jour choisi dans le passé.
+export function scalencyPurchaseCart(sales,day,{only=false,packed=false,today=day}={}){
+  const groups=new Map(),incomplete=[],stalled=[]
   let units=0,orders=0,late=0
   for(const sale of sales){
     if(!dated(sale))continue
     const sold=purchaseDay(sale.date)
     if(only?sold!==day:sold>day)continue
     if(isPacked(sale)!==packed||saleBucket(sale)!=='dispatch')continue
+    // Payée depuis plus d'une semaine sans bordereau ni date limite : rien à acheter tant que Vinted ne l'a pas fait avancer.
+    if(stalledSale(sale,today)){stalled.push(sale);continue}
     // Un article réel est déjà chez l'utilisateur : jamais au panier SHEIN.
     if(sale.lines.length&&sale.lines.every(line=>isRealSku(line.sku)))continue
     const lines=sale.lines.filter(line=>(packed?!closedLine(line):pending(line.state||sale.state))&&!isRealSku(line.sku))
@@ -56,7 +60,7 @@ export function scalencyPurchaseCart(sales,day,{only=false,packed=false}={}){
   // Les ventes du jour choisi d’abord, puis les retards du plus ancien au plus récent.
   const list=[...groups.values()].map(g=>({...g,late:g.since<day,fresh:g.entries.some(e=>e.day===day)}))
     .sort((a,b)=>Number(b.fresh)-Number(a.fresh)||a.since.localeCompare(b.since))
-  return {groups:list,units,orders,late,incomplete}
+  return {groups:list,units,orders,late,incomplete,stalled}
 }
 
 // Ce que sont devenues les ventes d’un jour : le panier explique une vente absente au lieu de rester vide.

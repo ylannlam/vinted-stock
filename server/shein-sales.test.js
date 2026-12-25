@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {matchPurchases,sameArticle} from '../src/lib/purchaseMatches.js'
 import {purchaseSize} from '../src/lib/dailyPurchases.js'
-import {attachSales,linkedOrderLines,matchedTransit,readPurchaseMatches,salesCount,saleArrivals} from './shein-sales.js'
+import {attachSales,linkedOrderLines,matchedTransit,namelessSales,readPurchaseMatches,salesCount,saleArrivals} from './shein-sales.js'
 import {importSheinOrder,keepKnownItems,splitVariant,validateSheinOrder} from './shein-orders.js'
 
 const item=(id,patch={})=>({id,sku:'sz1',size:'40/42(L)',color:'Vert',quantity:1,status:'delivered',order_date:'2026-12-03',...patch})
@@ -100,4 +100,25 @@ test('les liens déjà lus ne sont pas redemandés, et les deux lectures d’un 
   assert.deepEqual(out,{b:[{sale:'1',line:'2',account:'7',login:'a',status:'label_sent'}]})
   asked.length=0;await linkedOrderLines(fake,['b'])
   assert.deepEqual(asked,['shein_order_links'],'sans liens fournis, ils sont lus')
+})
+
+// 25/12/2026 : 47 ventes « sans SKU » retenaient le retour automatique, dont 35 annulées. Seules comptent celles qui ont pu prendre une robe.
+test('ventes sans SKU qui retiennent le retour automatique : ni les annulées, ni une vente bloquée sans bordereau',()=>{
+  const bare=(id,patch={})=>sale(id,{hasLabel:true,deadline:'2026-12-10T09:00:00Z',...patch},{sku:''})
+  const list=namelessSales([
+    sale('avec-sku'),
+    bare('a-envoyer'),
+    bare('annulee',{status:'cancelled'}),
+    bare('expiree',{status:'expired'}),
+    bare('partie',{status:'shipped'}),
+    bare('terminee',{status:'completed',deadline:'2026-11-20T09:00:00Z'}),
+    bare('terminee-sans-date',{status:'completed',deadline:null}),
+    bare('bloquee',{status:'payment_received',hasLabel:false,deadline:null,date:'2026-12-02T10:00:00Z'}),
+    bare('payee-hier',{status:'payment_received',hasLabel:false,deadline:null,date:'2026-12-24T10:00:00Z'}),
+  ],'2026-12-25')
+  assert.deepEqual(list,[{id:'a-envoyer',until:null},{id:'partie',until:'2026-12-17'},{id:'terminee',until:'2026-11-27'},{id:'terminee-sans-date',until:null},{id:'payee-hier',until:null}])
+  // Lot dont la seule ligne sans SKU est annulée : rien à identifier.
+  const lot={...sale('lot',{hasLabel:true,deadline:'2026-12-10T09:00:00Z'}),lines:[{id:'1',sku:'SZ1',size:'L',quantity:1},{id:'2',sku:'',size:'L',quantity:1,state:'cancelled'}]}
+  assert.deepEqual(namelessSales([lot],'2026-12-25'),[])
+  assert.deepEqual(namelessSales([{...lot,lines:[lot.lines[0],{...lot.lines[1],state:'ready'}]}],'2026-12-25'),[{id:'lot',until:null}],'même lot, ligne sans SKU encore à envoyer')
 })

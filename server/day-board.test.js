@@ -110,3 +110,16 @@ test('25/12/2026 : noms tirés d’une page incomplète → pas de « et N autre
   assert.equal(line(['camille','sofia'].map(row),2).text,'camille, sofia')
   assert.equal(line([],3).text,'Des acheteurs attendent une réponse')
 })
+
+test('25/12/2026 : vente payée depuis plus d’une semaine sans bordereau → « à vérifier sur Vinted », plus « robe à commander »',()=>{
+  const ghost=sale('souris',{hasLabel:false,deadline:null,date:'2026-12-02T18:00:00Z',lines:[{id:1,title:'Souris sans fil',state:'to_order'}]})
+  const recent=sale('neuve',{hasLabel:false,deadline:null,date:'2026-12-22T18:00:00Z'})
+  const r=daySales([sale('a'),ghost,recent],arrivalMap([at('a','arrived')]),now)
+  assert.deepEqual([r.total,r.pack,r.buy,r.check,r.late,r.risk],[3,1,1,1,0,0])
+  assert.deepEqual(r.next.map(x=>[x.id,x.step]),[['a','pack'],['neuve','buy'],['souris','check']],'la vente à vérifier vient en dernier')
+  const lines=todayLines({day:{sales:r,cart:{pay:0,sku:0,failed:0}},health:null,role:'admin',now})
+  const line=lines.later.find(l=>l.key==='sale-check')
+  assert.equal(line.n,1);assert.equal(line.title,'vente payée sans bordereau depuis plus d’une semaine');assert.match(line.text,/vérifie-la sur Vinted/);assert.equal(line.href,'ventes?etape=bordereau')
+  assert.equal(lines.later.find(l=>l.key==='buy').n,1,'elle n’est plus comptée parmi les ventes sans achat')
+  assert.equal(todayLines({day:{sales:daySales([sale('a')],arrivalMap([at('a','arrived')]),now)},health:null,role:'admin',now}).later.some(l=>l.key==='sale-check'),false)
+})

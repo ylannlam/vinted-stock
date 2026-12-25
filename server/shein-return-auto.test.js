@@ -145,3 +145,19 @@ test('carte du retour automatique : éteinte elle explique, allumée elle dit qu
   assert.doesNotMatch(html({state:'off'},false),/<button/,'un compte sans droit ne voit aucun bouton')
   assert.equal(html(null),'')
 })
+
+test('25/12/2026 : une vente sans SKU déjà partie avant l’arrivée des robes ne retient pas leur retour',()=>{
+  const robe=(n,delivered)=>row(n,{delivered})
+  const plan=nameless=>autoPlan([robe(1,'2026-12-01'),robe(2,'2026-12-03')],on,today,{...ok,nameless})
+  assert.equal(plan([]).state,'due')
+  assert.equal(plan([{id:'vieille',until:'2026-11-27'}]).state,'due','partie avant que la première robe arrive')
+  assert.deepEqual([plan([{id:'x',until:'2026-12-01'}]).state,plan([{id:'x',until:'2026-12-01'}]).nameless],['blocked',1],'partie le jour où une robe est arrivée : elle a pu la prendre')
+  assert.deepEqual([plan([{id:'x',until:null}]).why,plan([{id:'x',until:null}]).nameless],['nameless',1],'encore à envoyer : elle compte toujours')
+  assert.equal(plan([{id:'a',until:'2026-11-20'},{id:'b',until:null},{id:'c',until:'2026-12-20'}]).nameless,2,'seules celles qui ont pu prendre une robe sont comptées')
+  // Arrivée d'une robe inconnue : le doute reste entier.
+  const unknown=autoPlan([robe(1,''),robe(2,'2026-12-03')],on,today,{...ok,nameless:[{id:'vieille',until:'2026-11-27'}]})
+  assert.deepEqual([unknown.state,unknown.nameless],['blocked',1])
+  // Une robe hors du colis prévu (date limite trop lointaine) ne sert pas de repère.
+  const far=autoPlan([robe(1,'2026-12-05'),row(2,{delivered:'2026-11-01',deadline:'2027-01-25',daysLeft:28})],on,today,{...ok,nameless:[{id:'v',until:'2026-11-20'}]})
+  assert.equal(far.state,'due')
+})

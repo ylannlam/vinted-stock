@@ -5,7 +5,8 @@ import {readSheinReturns} from './shein-returns.js'
 import {readCartRobot} from './shein-cart.js'
 import {chainStatus} from './photo-chain-lease.js'
 import {starterSummary} from './real-articles.js'
-import {arrivalInfo,arrivalMap,deadlineInfo,dressMissing,packStage} from '../src/lib/packing.js'
+import {arrivalInfo,arrivalMap,deadlineInfo,dressMissing,packStage,stalledSale} from '../src/lib/packing.js'
+import {purchaseDay} from '../src/lib/dailyPurchases.js'
 import {saleBucket} from '../src/lib/shopView.js'
 import {returnGroups} from '../src/lib/sheinReturns.js'
 import {parisDay} from '../src/lib/publications.js'
@@ -18,10 +19,11 @@ const photoOf=sale=>(sale.lines||[]).find(l=>l.photo)?.photo||sale.article?.phot
 // robe là et bordereau prêt → à emballer ; robe là sans bordereau → attendre Vinted ; robe en route → rien à faire ;
 // aucun achat retrouvé → à commander ; emballée → à déposer.
 export function daySales(sales,arrivals,now=Date.now()){
-  const due=r=>Date.parse(r.deadline)||Infinity
+  const due=r=>Date.parse(r.deadline)||Infinity,today=purchaseDay(now)
   const rows=sales.filter(r=>saleBucket(r)==='dispatch').map(r=>{
     const stage=packStage(r),info=arrivalInfo(r,arrivals),limit=deadlineInfo(r.deadline,now)
-    const step=stage==='packed'?'drop':info?.state==='arrived'?(stage==='pack'?'pack':'label'):['transit','ordered'].includes(info?.state)?'coming':'buy'
+    // « check » : payée depuis plus d'une semaine sans bordereau ni date limite. Ni à acheter ni à emballer : à vérifier sur Vinted.
+    const step=stalledSale(r,today)?'check':stage==='packed'?'drop':info?.state==='arrived'?(stage==='pack'?'pack':'label'):['transit','ordered'].includes(info?.state)?'coming':'buy'
     return {id:r.id,account:r.account,title:r.lines?.[0]?.title||r.article?.title||r.title,photo:photoOf(r),deadline:r.deadline||null,step,late:limit.tone==='late',soon:limit.soon,
       // Colis fermé dont la robe n'est pas là : bordereau imprimé d'avance, ou emballage noté par erreur.
       empty:stage==='packed'&&dressMissing(r,arrivals)}
@@ -30,10 +32,10 @@ export function daySales(sales,arrivals,now=Date.now()){
   const late=rows.filter(r=>r.late&&r.step!=='drop')
   return {total:rows.length,late:late.length,lateReady:late.filter(r=>r.step==='pack').length,
     // Les colis en retard ont leur propre ligne : ils ne sont pas comptés deux fois.
-    pack:rows.filter(r=>r.step==='pack'&&!r.late).length,label:count('label'),coming:count('coming'),buy:count('buy'),drop:rows.filter(r=>r.step==='drop'&&!r.empty).length,empty:rows.filter(r=>r.empty).length,
+    pack:rows.filter(r=>r.step==='pack'&&!r.late).length,label:count('label'),coming:count('coming'),buy:count('buy'),check:count('check'),drop:rows.filter(r=>r.step==='drop'&&!r.empty).length,empty:rows.filter(r=>r.empty).length,
     // Échéance d'ici demain et robe pas encore là : la vente risque d'être annulée par Vinted.
     risk:rows.filter(r=>r.soon&&!r.late&&['coming','buy'].includes(r.step)).length,
-    next:[...rows.filter(r=>r.step==='pack'),...rows.filter(r=>r.step!=='pack'&&r.step!=='drop')].slice(0,6)}
+    next:[...rows.filter(r=>r.step==='pack'),...rows.filter(r=>!['pack','drop','check'].includes(r.step)),...rows.filter(r=>r.step==='check')].slice(0,6)}
 }
 // Panier SHEIN tenu par le robot : ce qui attend le paiement, et ce qui bloque un achat.
 export function dayCart(cart,now=Date.now()){

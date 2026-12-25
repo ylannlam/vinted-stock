@@ -6,6 +6,15 @@ import {isRealSku} from './realArticles.js'
 export const packStages={pack:'À emballer',packed:'Emballées',waiting:'Sans bordereau'}
 export const packStage=(row,packed=row.packed||row.localPacked)=>packed?'packed':row.hasLabel?'pack':'waiting'
 const gap=(from,to)=>Math.round((Date.parse(to+'T12:00:00Z')-Date.parse(from+'T12:00:00Z'))/86400000)
+// Vente payée que Vinted n'a pas fait avancer : ni bordereau ni date limite plus d'une semaine après le paiement.
+// Vrai cas du 25/12/2026 : payée le 02/12, toujours « paiement reçu », et comptée parmi les robes à acheter. Il n'y a rien
+// à acheter ni à emballer pour elle : elle reste dans les ventes, signalée « à vérifier sur Vinted ».
+export const stalledAfter=7
+export function stalledSale(row,today=purchaseDay()){
+  if(row.hasLabel||row.packed||row.localPacked||Number.isFinite(Date.parse(row.deadline))||!Number.isFinite(Date.parse(row.date)))return null
+  const days=gap(purchaseDay(row.date),today)
+  return days>stalledAfter?{days}:null
+}
 const short=new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short',timeZone:'Europe/Paris'})
 const hour=new Intl.DateTimeFormat('fr-FR',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Paris'})
 // Échéance d'envoi en jours de Paris. `soon` : en retard, aujourd'hui ou demain.

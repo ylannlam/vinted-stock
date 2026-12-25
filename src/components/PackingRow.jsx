@@ -1,7 +1,7 @@
 import CopySkuButton from './CopySkuButton'
 import {ShopCover} from './ShopControls'
 import {closedLine} from '../lib/scalencyOrderStatus'
-import {arrivalInfo,deadlineInfo,dressMissing,packStage,placeOf} from '../lib/packing'
+import {arrivalInfo,deadlineInfo,dressMissing,packStage,placeOf,stalledSale} from '../lib/packing'
 import {calendar,price} from '../lib/shopView'
 import {saleDateLabel} from '../lib/salesOrder'
 
@@ -14,6 +14,8 @@ function saleDate({date,estimated}){
 export default function PackingRow({row:r,lines,arrivals,checked,busy,main,racks,onToggle,onPhoto,onPrint,onMark}){
   const unread=r.unread>0?'Lot incomplet : '+r.unread+' article'+(r.unread>1?'s':'')+' pas encore lu'+(r.unread>1?'s':'')+' par Scalency. Vérifie la vente sur Vinted avant de fermer le colis.':''
   const stage=packStage(r,r.isPacked),deadline=deadlineInfo(r.deadline),arrival=arrivalInfo(r,arrivals)
+  // Payée depuis plus d'une semaine, ni bordereau ni date limite : Vinted ne l'a pas fait avancer.
+  const stalled=stage==='waiting'?stalledSale(r):null
   return <li className={'pack-row'+(checked?' picked':'')}>
     <label className="pack-tick"><input type="checkbox" checked={checked} aria-label={'Sélectionner la commande '+r.id} onChange={onToggle}/></label>
     <div className="pack-lines">{lines.map((line,i)=>{
@@ -26,9 +28,9 @@ export default function PackingRow({row:r,lines,arrivals,checked,busy,main,racks
             {line.size?<b>Taille {line.size}</b>:<span>Taille inconnue</span>}{line.quantity>1&&<b>× {line.quantity}</b>}{line.quantity===null&&<span>Quantité à vérifier</span>}</p>}
           <small>{line.sku?'SKU '+line.sku:'SKU à identifier'} <CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>})}{unread&&<p className="pack-bad">{unread}</p>}</div>
     <div className="pack-sale"><b>{r.account}</b><small>{saleDate(r)}</small><small>{[r.carrier,price(r.amount,r.currency)].filter(Boolean).join(' · ')}</small></div>
-    <div className="pack-state"><span className={'pack-due '+deadline.tone}>{deadline.label}</span>
+    <div className="pack-state"><span className={'pack-due '+(stalled?'today':deadline.tone)}>{stalled?'À vérifier sur Vinted':deadline.label}</span>
       {arrival&&(stage!=='packed'||dressMissing(r,arrivals))&&<span className={'pack-badge '+arrival.state}>{arrival.label}</span>}
-      <small>{stage==='waiting'?(r.label||'Vente en cours')+' · bordereau pas encore disponible':r.printed?'Bordereau déjà imprimé':''}</small></div>
+      <small>{stalled?'Payée il y a '+stalled.days+' jours, toujours sans bordereau ni date limite':stage==='waiting'?(r.label||'Vente en cours')+' · bordereau pas encore disponible':r.printed?'Bordereau déjà imprimé':''}</small></div>
     <div className="pack-actions">
       {stage!=='waiting'&&r.hasLabel&&<button className={main?'shop-primary':'shop-button'} disabled={busy} onClick={onPrint}>{stage==='packed'||r.printed?'Réimprimer':'Imprimer'}</button>}
       {stage==='pack'&&<button className="pack-quiet" disabled={busy} onClick={()=>onMark(true)}>{busy?'Enregistrement…':'Marquer emballée'}</button>}
