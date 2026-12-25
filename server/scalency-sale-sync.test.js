@@ -75,3 +75,35 @@ test('à date égale, une version plus détaillée ne remet pas une vente expéd
   assert.equal(preferOrder(v('label_sent',0),v('label_sent',2)),false)
   assert.equal(preferOrder(v('cancelled',0),v('label_sent',2)),true)
 })
+
+// 25/12/2026 : une vente « expirée » restait figée même quand Scalency la renvoyait ouverte avec un nouveau délai.
+test('vente expirée puis délai accepté : elle se rouvre ; sans nouvelle date à venir, elle reste expirée',async()=>{
+  const at='2026-12-04T22:40:00Z',now=Date.parse('2026-12-12T08:00:00Z')
+  const expired={...base,state:'expired',normalized_status:'expired',status_fr:'Expirée',status_updated_at:at,deadline:'2026-12-10T09:00:00Z'}
+  const open={...base,state:'to_order',status_updated_at:at,deadline:'2026-12-20T09:00:00Z'}
+  const save=async(prior,next,at=now)=>{
+    const db=database([{account:'alice',remote_id:base.id,payload:prior}])
+    const summary=await saveOrderPage(db,[next],undefined,{now:at})
+    return {stored:db.writes[0].payload,summary}
+  }
+  const reopened=await save(expired,open)
+  assert.equal(reopened.stored.normalized_status,'label_sent');assert.equal(reopened.stored.state,'to_order')
+  assert.equal(reopened.stored.deadline,'2026-12-20T09:00:00Z');assert.equal(reopened.summary.statusChanged,1)
+  assert.equal(shippable(reopened.stored),true);assert.notEqual(saleBucket(reopened.stored),'closed')
+  // Même date limite qu'avant (réponse plus ancienne de Scalency) : rien ne se rouvre.
+  assert.equal((await save(expired,{...open,deadline:expired.deadline})).stored.normalized_status,'expired')
+  // Expirée alors que sa date limite était encore à venir (autre raison côté Scalency) : la même date ne rouvre rien.
+  const early={...expired,deadline:'2026-12-15T09:00:00Z'}
+  assert.equal((await save(early,{...open,deadline:early.deadline})).stored.normalized_status,'expired')
+  // Nouvelle date limite déjà dépassée au moment de la lecture : toujours expirée.
+  assert.equal((await save(expired,open,Date.parse('2026-12-21T08:00:00Z'))).stored.normalized_status,'expired')
+  // Statut plus ancien que celui déjà enregistré : toujours expirée.
+  assert.equal((await save(expired,{...open,status_updated_at:'2026-12-04T10:00:00Z'})).stored.normalized_status,'expired')
+  // Sans date limite du tout : toujours expirée.
+  assert.equal((await save(expired,{...open,deadline:null})).stored.normalized_status,'expired')
+  // Une vente annulée ne se rouvre jamais, même avec une date à venir.
+  const cancelled={...expired,state:'cancelled',normalized_status:'cancelled',status_fr:'Annulée'}
+  assert.equal((await save(cancelled,open)).stored.normalized_status,'cancelled')
+  // Et une vente expirée que Scalency confirme expirée le reste.
+  assert.equal((await save(expired,{...open,state:'expired'})).stored.normalized_status,'expired')
+})

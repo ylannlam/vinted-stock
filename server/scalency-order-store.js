@@ -60,7 +60,7 @@ export async function retireOrderTwins(db,fullAt,start,now=new Date().toISOStrin
   }))
   return retired
 }
-export async function saveOrderPage(db,orders,seenAt=new Date().toISOString(),{cancelled=false}={}){
+export async function saveOrderPage(db,orders,seenAt=new Date().toISOString(),{cancelled=false,now=Date.now()}={}){
   const rows=orders.map(order=>snapshot('orders',order,seenAt))
   const totals={read:rows.length,added:0,statusChanged:0,changed:0}
   for(let n=0;n<rows.length;n+=40){
@@ -76,7 +76,12 @@ export async function saveOrderPage(db,orders,seenAt=new Date().toISOString(),{c
         const before=Date.parse(prior.status_updated_at)||0,after=Date.parse(next.status_updated_at)||0
         const closed=orderClosure(prior)
         const final=['cancelled','returned','refunded','expired'].includes(closed)
-        if(!cancelled&&(before>after||final&&!orderClosure(next)&&before>=after)){
+        // « Expirée » veut seulement dire « date limite dépassée ». Si l'acheteuse accepte ensuite un délai, Scalency
+        // renvoie la vente ouverte avec une date limite plus tardive, encore à venir, sans toucher à la date de son
+        // statut : elle se rouvre, sinon elle manquerait dans « À expédier » jusqu'à son annulation.
+        const due=Date.parse(next.deadline)
+        const extended=closed==='expired'&&!orderClosure(next)&&after>=before&&due>now&&due>(Date.parse(prior.deadline)||0)
+        if(!cancelled&&!extended&&(before>after||final&&!orderClosure(next)&&before>=after)){
           for(const key of ['state','normalized_status','status_fr','status_updated_at','has_label','packed_at']){
             if(prior[key]!=null)next[key]=prior[key]
           }
