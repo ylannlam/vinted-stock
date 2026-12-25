@@ -28,18 +28,19 @@ const autoWhy={sales:'les ventes sont illisibles pour l’instant.',busy:'un aut
 // Retour automatique : ce qu'il fera, quand, et pourquoi il attend. Rien ne part si un doute existe.
 export function AutoReturn({auto,rows,busy,admin,onSet}){
   if(!auto)return null
-  const on=auto.state!=='off',n=auto.units,what=n?many(n,'robe')+', '+euro(auto.value):''
+  const on=auto.state!=='off',n=auto.units,what=n?many(n,'robe')+', '+euro(auto.value):'',sends=auto.mode==='submit'
   const mine=on&&auto.ids?rows.filter(r=>auto.ids.includes(r.id)):[]
   return <section className={'sr-group sr-auto'+(auto.state==='blocked'?' alert':'')}><h2>Retour automatique · {on?'allumé':'éteint'}</h2>
-    {auto.state==='off'&&<p className="sr-facts">Allumé, le robot renvoie seul les robes sans vente, 3 jours avant leur date limite. Jamais une robe vendue ou peut-être vendue, jamais de frais acceptés, un seul colis par jour. Tu es prévenu sur l’accueil 2 jours avant.</p>}
-    {auto.state==='unproven'&&<p className="sr-facts">Il attend ton premier retour réussi avec le robot : fais-en un toi-même plus bas, il prendra le relais ensuite.</p>}
+    {auto.state==='off'&&<p className="sr-facts">Allumé, le robot prépare seul le retour des robes sans vente, 3 jours avant leur date limite, puis s’arrête : rien ne part sans ton oui. Jamais une robe vendue ou peut-être vendue, jamais de frais acceptés, un seul colis par jour. Tu es prévenu sur l’accueil 2 jours avant.</p>}
+    {on&&<p className="sr-facts">{sends?'Il envoie sans te demander.':auto.waits?'Il enverra sans te demander après ton premier retour réussi avec le robot. D’ici là, il prépare et attend ton oui.':'Il prépare, s’arrête avant l’envoi et attend ton oui.'}</p>}
     {auto.state==='none'&&<p className="sr-facts">Aucune robe à renvoyer pour l’instant.</p>}
-    {auto.state==='planned'&&<p><strong>Prochain envoi le {shortDay(auto.on)} : {what}.</strong> <span className="sr-facts">Date limite le {shortDay(auto.deadline)}. Clique « Garder » sur une robe pour la retirer de ce colis.</span></p>}
-    {auto.state==='due'&&<p><strong>Envoi aujourd’hui : {what}.</strong> <span className="sr-facts">Le robot s’en occupe à son prochain passage.</span></p>}
-    {auto.state==='blocked'&&<p className="sr-warn">En attente ({what}, à envoyer le {shortDay(auto.on)}) : {auto.why==='nameless'?<>{many(auto.nameless,'vente')} sans SKU, une de ces robes est peut-être vendue. <a href="#ventes/panier">Compléter les SKU</a></>:autoWhy[auto.why]}</p>}
+    {auto.state==='planned'&&<p><strong>{sends?'Prochain envoi':'Prochain retour préparé'} le {shortDay(auto.on)} : {what}.</strong> <span className="sr-facts">Date limite le {shortDay(auto.deadline)}. Clique « Garder » sur une robe pour la retirer de ce colis.</span></p>}
+    {auto.state==='due'&&<p><strong>{sends?'Envoi':'Préparation'} aujourd’hui : {what}.</strong> <span className="sr-facts">Le robot s’en occupe à son prochain passage{sends?'':', puis te demande ton oui'}.</span></p>}
+    {auto.state==='blocked'&&<p className="sr-warn">En attente ({what}, prévu le {shortDay(auto.on)}) : {auto.why==='nameless'?<>{many(auto.nameless,'vente')} sans SKU, une de ces robes est peut-être vendue. <a href="#ventes/panier">Compléter les SKU</a></>:autoWhy[auto.why]}</p>}
     {mine.length>0&&<ul className="sr-mini">{mine.map(r=><li key={r.id}>{r.photo&&<SmallPhoto src={r.photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>}<span>{[r.color,r.size].filter(Boolean).join(' · ')}<br/>{euro(r.expected)}</span></li>)}</ul>}
     {admin&&<div className="sr-actions">
       <button type="button" className={on?undefined:'sr-main'} disabled={busy} onClick={()=>onSet({enabled:!on})}>{on?'Éteindre':'Allumer le retour automatique'}</button>
+      {on&&<button type="button" disabled={busy} onClick={()=>onSet({send:!(sends||auto.waits)})}>{sends||auto.waits?'Me demander avant chaque envoi':'Envoyer sans me demander'}</button>}
       {on&&mine.length>0&&<button type="button" disabled={busy} onClick={()=>onSet({skip:auto.ids})}>Pas ce colis</button>}
       {on&&auto.skipped>0&&<button type="button" disabled={busy} onClick={()=>onSet({skip:[]})}>Reprendre {many(auto.skipped,'robe écartée','robes écartées')}</button>}
     </div>}

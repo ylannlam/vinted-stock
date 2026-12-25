@@ -25,6 +25,7 @@ const go=(kind,params={})=>{window.location.hash=destination[kind]+'?'+new URLSe
 const filters={items:[['unlinked','À associer'],['withdraw','À retirer']],jobs:[['failed','À vérifier']],orders:[['prepare','À préparer'],['archive','Historique des ventes']],conversations:[['unread','Non lus']]}
 import {AccountHealthNotice,isPublicationProfile,useAccountHealth} from './ScalencyAccountHealth'
 import {CadenceOverview} from './PublicationCadence'
+import BanPlans from './BanPlans'
 
 function Picture({url}){return url?<img className="sc-thumb" loading="lazy" src={url} alt=""/>:<span className="sc-thumb blank" aria-hidden="true">◇</span>}
 function Notice({text}){return text?<p className="sc-error" role="alert">{text}</p>:null}
@@ -148,6 +149,7 @@ function WorkspaceList({kind,admin,params}){
  return <main className={'sc-work'+(split&&selected?' sc-chat-open':'')}><header className="sc-head"><div><h1>{titles[kind]}</h1>{subtitle&&<p>{subtitle}</p>}{params.login&&<p>Compte · {params.login} <a href={'#'+destination[kind]}>Tous les comptes</a></p>}</div><div className="sc-tools">{kind==='drafts'?<button className="sc-primary" onClick={()=>openEditor('new')}>＋ Nouvelle annonce</button>:<button disabled={busy} onClick={()=>sync()}>{busy?'Synchronisation…':'Actualiser'}</button>}</div></header>
  {kind==='accounts'&&admin&&<nav className="sc-tools sc-pages" aria-label="Annuaire Scalency"><a href="#comptes/scalency" aria-current={archived?undefined:'page'}>Comptes reliés</a><a href="#comptes/scalency?filter=history" aria-current={archived?'page':undefined}>Anciens profils</a></nav>}
  {currentAccounts&&admin&&<AccountHealthNotice health={{...health,report:health.report&&{...health.report,accounts:eligible}}} id={selected?.remote_id} overview showOtherBans={false}/>}
+  {currentAccounts&&admin&&!selected&&<BanPlans health={health}/>}
   {currentAccounts&&admin&&!selected&&<CadenceOverview health={health}/>}
  <Notice text={err}/>{currentAccounts&&admin&&<ScalencyLinkNotice/>}
  {currentAccounts&&params.id&&health.report&&!health.error&&!eligible.some(a=>a.id===params.id)&&<p>Ce compte ne figure plus dans l’atelier. <a href={'#comptes/scalency?filter=history&id='+encodeURIComponent(params.id)}>Consulter sa fiche historique</a></p>}

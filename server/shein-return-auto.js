@@ -4,16 +4,17 @@ import {createLot} from './shein-return-lots.js'
 import {readPurchaseMatches} from './shein-sales.js'
 import {defaultReason} from '../src/lib/returnLots.js'
 
-// Retour automatique. Garde-fous, dans l'ordre : réglage allumé par l'utilisateur ; un premier retour du robot a déjà abouti ;
-// les ventes sont lisibles et toutes ont un SKU ; aucune vente, même incertaine, ne correspond à la robe ; un seul envoi par jour ;
-// aucun lot en cours ; frais refusés (le robot s'arrête et demande). Voir autoPlan pour le choix des robes.
+// Retour automatique. Garde-fous, dans l'ordre : réglage allumé par l'utilisateur ; les ventes sont lisibles et toutes ont un SKU ;
+// aucune vente, même incertaine, ne correspond à la robe ; un seul lot par jour ; aucun lot en cours. Par défaut le robot prépare
+// et s'arrête avant l'envoi : il n'envoie seul que si ce choix a été fait à part et qu'un premier retour a déjà abouti, et même
+// alors sans jamais accepter de frais (il s'arrête et demande). Voir autoPlan pour le choix des robes.
 const check=r=>{if(r.error)throw r.error;return r.data}
 const itemId=/^G[A-Z0-9]{7,39}:[a-f0-9]{64}$/
 const dayKey=day=>autoKey+'-day:'+day
 async function save(db,value){check(await db.from('scalency_settings').upsert({id:autoKey,value},{onConflict:'id'}));return value}
 export async function setAuto(db,body,user,now=Date.now()){
   const old=await readAuto(db),next={...old,at:new Date(now).toISOString(),by:user?.id||null}
-  if(body.enabled!=null){if(typeof body.enabled!=='boolean')throw new AppError('Réglage invalide.');next.enabled=body.enabled}
+  for(const name of ['enabled','send'])if(body[name]!=null){if(typeof body[name]!=='boolean')throw new AppError('Réglage invalide.');next[name]=body[name]}
   if(body.skip!=null){
     if(!Array.isArray(body.skip)||body.skip.length>200||!body.skip.every(id=>itemId.test(id)))throw new AppError('Liste de robes invalide.')
     // « Pas ce colis » ajoute ; une liste vide remet tout dans le retour automatique.
@@ -32,9 +33,9 @@ export async function runAutoReturn(db,user,{now=Date.now(),matches=readPurchase
   const mark=await db.from('scalency_settings').insert({id:dayKey(data.today),value:{at:new Date(now).toISOString()}})
   if(mark.error){if(mark.error.code==='23505')return {...plan,state:'planned'};throw mark.error}
   try{
-    const lot=await createLot(db,{mode:'submit',items:plan.ids.map(id=>({id,...defaultReason}))},null,{readRows:async()=>data,now,auto:true})
+    const lot=await createLot(db,{mode:plan.mode==='submit'?'submit':'check',items:plan.ids.map(id=>({id,...defaultReason}))},null,{readRows:async()=>data,now,auto:true})
     await save(db,{...settings,last_day:data.today,last_lot:lot.id}).catch(()=>{})
-    return {state:'sent',lot:lot.id,units:plan.units,value:plan.value}
+    return {state:'sent',mode:lot.mode,lot:lot.id,units:plan.units,value:plan.value}
   }catch(error){
     // Rien n'est parti : la marque du jour est retirée pour un nouvel essai au prochain passage.
     await db.from('scalency_settings').delete().eq('id',dayKey(data.today)).then(()=>{},()=>{})

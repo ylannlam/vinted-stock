@@ -84,9 +84,11 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
     cart:cart&&dayCart(cart,now),
     returns:groups&&{open:open.length,value:Math.round(open.reduce((n,r)=>n+(r.expected||0),0)*100)/100,first:open.map(r=>r.deadline).filter(Boolean).sort()[0]||null,
       soon:open.filter(r=>r.daysLeft!=null&&r.daysLeft<=7&&!handled.has(r.id)).length,today:returns.today,
-      auto:auto&&auto.state!=='off'?{state:auto.state,on:auto.on||null,units:auto.units||0,value:auto.value||0,why:auto.why||null,nameless:auto.nameless||0}:null,lateRefunds:groups.returning.filter(r=>r.late).length+(returns.parcels||[]).filter(p=>['move','pay'].includes(p.late)).length,
+      auto:auto&&auto.state!=='off'?{state:auto.state,sends:auto.mode==='submit',on:auto.on||null,units:auto.units||0,value:auto.value||0,why:auto.why||null,nameless:auto.nameless||0}:null,lateRefunds:groups.returning.filter(r=>r.late).length+(returns.parcels||[]).filter(p=>['move','pay'].includes(p.late)).length,
       // Un retour arrêté ou un colis demandé et jamais déposé : la robe n'est pas remboursée tant que personne n'agit.
       stopped:(returns.lots||[]).filter(l=>['review','uncertain'].includes(l.state)).length,
+      // Retour vérifié par le robot, arrêté avant l'envoi : il n'attend plus qu'un oui.
+      checked:(returns.lots||[]).filter(l=>l.state==='checked').length,
       drop:(returns.lots||[]).filter(l=>l.state==='ready').length+(returns.parcels||[]).filter(p=>p.late==='drop'&&!(returns.lots||[]).some(l=>l.state==='ready'&&l.returns?.some(r=>p.ids.includes(r.return_order_id)))).length},
     // Annonces en ligne dont SHEIN n'a plus la taille : vendues, elles ne pourraient pas être achetées.
     soldOut:(()=>{const ads=(shop.groups||[]).flatMap(g=>g.listings).filter(l=>l.soldOut);return {n:ads.length,accounts:[...new Set(ads.map(l=>l.account))].slice(0,6)}})(),

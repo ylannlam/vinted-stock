@@ -11,10 +11,15 @@ const row=(n,more={})=>({id:id(n),ref:'GTEST0000'+n,order_date:'2026-12-01',sku:
   deadline:'2026-12-31',daysLeft:3,certainty:'shein',refused:false,expired:false,...more})
 const on={enabled:true},ok={proven:true}
 
-test('retour automatique : éteint, sans preuve ou dans le doute, rien ne part',()=>{
+test('retour automatique : éteint ou dans le doute, rien n’est préparé ; sans preuve, rien ne part seul',()=>{
   assert.equal(autoPlan([row(1)],{enabled:false},today,ok).state,'off')
   assert.equal(autoPlan([row(1)],undefined,today,ok).state,'off')
-  assert.equal(autoPlan([row(1)],on,today,{proven:false}).state,'unproven','aucun retour du robot n’a encore abouti')
+  // Par défaut le robot prépare et s'arrête avant l'envoi. L'envoi seul demande le réglage à part ET un premier retour réussi.
+  const mode=(settings,proven)=>{const p=autoPlan([row(1)],settings,today,{proven});return [p.state,p.mode,p.waits]}
+  assert.deepEqual(mode(on,false),['due','check',false])
+  assert.deepEqual(mode(on,true),['due','check',false],'un retour réussi ne suffit pas : il faut l’avoir demandé')
+  assert.deepEqual(mode({enabled:true,send:true},false),['due','check',true],'demandé, mais aucun retour du robot n’a encore abouti')
+  assert.deepEqual(mode({enabled:true,send:true},true),['due','submit',false])
   assert.deepEqual([autoPlan([row(1)],on,today,{...ok,nameless:2}).state,autoPlan([row(1)],on,today,{...ok,nameless:2}).why],['blocked','nameless'])
   assert.equal(autoPlan([row(1)],on,today,{...ok,unavailable:true}).why,'sales')
   assert.equal(autoPlan([row(1)],on,today,{...ok,busy:true}).why,'busy')
@@ -25,7 +30,7 @@ test('retour automatique : jamais une robe vendue, peut-être vendue, gardée, �
   assert.equal(autoPlan(never,on,today,ok).state,'none')
   assert.equal(autoPlan([row(1)],{enabled:true,skip:[id(1)]},today,ok).state,'none','« Pas ce colis »')
   const plan=autoPlan([...never,row(0)],on,today,ok)
-  assert.deepEqual([plan.state,plan.ids,plan.units,plan.value],['due',[id(0)],1,12.5])
+  assert.deepEqual([plan.state,plan.mode,plan.ids,plan.units,plan.value],['due','check',[id(0)],1,12.5])
 })
 test('retour automatique : trois jours avant la date limite, annoncé avant, marge d’une semaine si le délai est supposé',()=>{
   const later=autoPlan([row(1,{deadline:'2027-01-05',daysLeft:8})],on,today,ok)
@@ -59,18 +64,23 @@ function fake(start={}){
 }
 const lots=db=>[...db.rows].filter(([k])=>k.startsWith(lotPrefix)).map(([,v])=>v)
 const reads=(plan,list=[row(1)])=>async()=>({rows:list,today,auto:plan})
-const due={state:'due',on:today,ids:[id(1)],units:1,value:12.5,deadline:'2026-12-31'}
-test('envoi automatique : un seul lot par jour, avec le motif habituel, et seulement quand le jour est venu',async()=>{
+const due={state:'due',mode:'check',on:today,ids:[id(1)],units:1,value:12.5,deadline:'2026-12-31'}
+test('lot automatique : un seul par jour, arrêté avant l’envoi par défaut, avec le motif habituel, et seulement le jour venu',async()=>{
   const db=fake({[autoKey]:{enabled:true}}),matches=async()=>({})
   const sent=await runAutoReturn(db,{id:'u'},{matches,read:reads(due),now:Date.parse('2026-12-28T09:00:00Z')})
   assert.equal(sent.state,'sent')
   const [lot]=lots(db)
-  assert.deepEqual([lot.state,lot.mode,lot.auto,lot.by,lot.items.map(i=>[i.id,i.units,i.reason,i.detail,i.comment])],['queued','submit',true,null,[[id(1),1,'L’article est trop petit','Poitrine','trop petit']]])
+  assert.deepEqual([lot.state,lot.mode,lot.auto,lot.by,lot.items.map(i=>[i.id,i.units,i.reason,i.detail,i.comment])],['queued','check',true,null,[[id(1),1,'L’article est trop petit','Poitrine','trop petit']]])
+  // Envoi seul : uniquement quand le plan le dit (réglage à part + premier retour réussi).
+  const alone=fake({[autoKey]:{enabled:true,send:true}})
+  await runAutoReturn(alone,{id:'u'},{matches,read:reads({...due,mode:'submit'})})
+  assert.equal(lots(alone)[0].mode,'submit')
+  for(const odd of [undefined,'autre'])assert.equal((await runAutoReturn(fake({[autoKey]:{enabled:true}}),{id:'u'},{matches,read:reads({...due,mode:odd})})).mode,'check')
   assert.equal(lot.max_fee,undefined,'aucun frais accepté d’avance : le robot s’arrête et demande')
   // Deuxième passage le même jour : rien de plus.
   assert.equal((await runAutoReturn(db,{id:'u'},{matches,read:reads(due,[row(2)])})).state,'planned')
   assert.equal(lots(db).length,1)
-  for(const plan of [{state:'planned'},{state:'blocked',why:'nameless'},{state:'unproven'},{state:'none'}]){
+  for(const plan of [{state:'planned'},{state:'blocked',why:'nameless'},{state:'none'}]){
     const quiet=fake({[autoKey]:{enabled:true}})
     assert.equal((await runAutoReturn(quiet,{id:'u'},{matches,read:reads(plan)})).state,plan.state)
     assert.equal(lots(quiet).length,0)
@@ -90,6 +100,9 @@ test('envoi automatique : éteint, il ne lit même pas les ventes ; une lecture 
 test('réglage : allumer, écarter un colis, tout reprendre ; valeurs invalides refusées',async()=>{
   const db=fake()
   assert.equal((await setAuto(db,{enabled:true},{id:'u'})).enabled,true)
+  assert.equal((await setAuto(db,{send:true},{id:'u'})).send,true)
+  assert.deepEqual((({enabled,send})=>[enabled,send])(await setAuto(db,{send:false},{id:'u'})),[true,false])
+  await assert.rejects(setAuto(db,{send:1},{}),/invalide/)
   assert.deepEqual((await setAuto(db,{skip:[id(1)]},{id:'u'})).skip,[id(1)])
   assert.deepEqual((await setAuto(db,{skip:[id(2),id(1)]},{id:'u'})).skip,[id(1),id(2)])
   const all=await setAuto(db,{skip:[]},{id:'u'})
@@ -98,17 +111,21 @@ test('réglage : allumer, écarter un colis, tout reprendre ; valeurs invalides 
   await assert.rejects(setAuto(db,{skip:['x']},{}),/invalide/)
 })
 test('accueil : le retour automatique est annoncé deux jours avant, et signalé quand un SKU manquant le retient',()=>{
-  const base={open:3,soon:0,value:37.5,first:'2026-12-31',lateRefunds:0,stopped:0,drop:0,today}
+  const base={open:3,soon:0,value:37.5,first:'2026-12-31',lateRefunds:0,stopped:0,drop:0,checked:0,today}
   const lines=auto=>todayLines({day:{returns:{...base,auto}},groups:{},health:null,admin:false,at:Date.parse('2026-12-28T09:00:00Z')}).now
   assert.deepEqual(lines({state:'planned',on:'2026-12-31',units:3,value:37.5}),[],'plus de deux jours : pas encore')
   const soon=lines({state:'planned',on:'2026-12-30',units:3,value:37.5})
-  assert.deepEqual([soon[0].key,soon[0].n,soon[0].title],['returns-auto',3,'robes repartent seules chez SHEIN'])
+  assert.deepEqual([soon[0].key,soon[0].n,soon[0].title],['returns-auto',3,'robes : retour bientôt préparé'])
+  assert.equal(lines({state:'planned',sends:true,on:'2026-12-30',units:3,value:37.5})[0].title,'robes repartent seules chez SHEIN')
+  // Le robot a préparé le retour et s'est arrêté : l'accueil réclame le oui.
+  const ready=todayLines({day:{returns:{...base,checked:1,auto:null}},groups:{},health:null,admin:false,at:Date.parse('2026-12-28T09:00:00Z')}).now.find(l=>l.key==='returns-ok')
+  assert.deepEqual([ready.n,ready.title,ready.label],[1,'retour SHEIN prêt, il attend ton oui','Envoyer'])
   assert.match(soon[0].text,/^Le 30\/12 · 38 € · clique « Garder »/)
   assert.match(lines({state:'due',on:today,units:1,value:12.5})[0].text,/^Aujourd’hui/)
   const held=lines({state:'blocked',why:'nameless',nameless:4,on:today,units:3,value:37.5})
   assert.deepEqual([held[0].key,held[0].tone],['returns-auto-stop','warn'])
   assert.match(held[0].text,/4 ventes sans SKU/)
-  assert.deepEqual(lines({state:'unproven'}),[])
+  assert.deepEqual(lines({state:'none'}),[])
 })
 test('carte du retour automatique : éteinte elle explique, allumée elle dit quoi, quand, et pourquoi elle attend',async()=>{
   const {createRequire,Module}=await import('node:module'),{fileURLToPath}=await import('node:url'),{build}=await import('esbuild')
@@ -117,10 +134,13 @@ test('carte du retour automatique : éteinte elle explique, allumée elle dit qu
   const compiled=await build({entryPoints:[source],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'},external:['../lib/logisticsRequest']})
   const mod=new Module(source);mod.require=name=>name==='../lib/logisticsRequest'?{}:require(name);mod._compile(compiled.outputFiles[0].text,source)
   const html=(auto,admin=true)=>renderToStaticMarkup(React.createElement(mod.exports.AutoReturn,{auto,rows:[row(1)],busy:false,admin,onSet(){}}))
-  assert.match(html({state:'off'}),/Retour automatique · éteint.*Jamais une robe vendue.*Allumer le retour automatique/s)
-  assert.match(html({state:'unproven'}),/allumé.*premier retour réussi avec le robot.*Éteindre/s)
-  const planned=html({state:'planned',on:'2026-12-30',ids:[id(1)],units:1,value:12.5,deadline:'2027-01-02',skipped:2})
-  for(const text of [/Prochain envoi le 30\/12 : 1 robe, 12,50/,/Date limite le 02\/01/,/>Pas ce colis</,/Reprendre 2 robes écartées/])assert.match(planned,text)
+  assert.match(html({state:'off'}),/Retour automatique · éteint.*rien ne part sans ton oui.*Jamais une robe vendue.*Allumer le retour automatique/s)
+  assert.doesNotMatch(html({state:'off'}),/Envoyer sans me demander/)
+  assert.match(html({state:'none',mode:'check',waits:false}),/allumé.*s’arrête avant l’envoi et attend ton oui.*Éteindre.*>Envoyer sans me demander</s)
+  assert.match(html({state:'none',mode:'check',waits:true}),/Il enverra sans te demander après ton premier retour réussi.*>Me demander avant chaque envoi</s)
+  assert.match(html({state:'due',mode:'submit',on:today,ids:[id(1)],units:1,value:12.5}),/Il envoie sans te demander.*Envoi aujourd’hui/s)
+  const planned=html({state:'planned',mode:'check',on:'2026-12-30',ids:[id(1)],units:1,value:12.5,deadline:'2027-01-02',skipped:2})
+  for(const text of [/Prochain retour préparé le 30\/12 : 1 robe, 12,50/,/Date limite le 02\/01/,/>Pas ce colis</,/Reprendre 2 robes écartées/])assert.match(planned,text)
   assert.match(html({state:'blocked',why:'nameless',nameless:4,on:'2026-12-30',ids:[id(1)],units:1,value:12.5}),/En attente.*4 ventes sans SKU.*Compléter les SKU/s)
   assert.doesNotMatch(html({state:'off'},false),/<button/,'un compte sans droit ne voit aucun bouton')
   assert.equal(html(null),'')

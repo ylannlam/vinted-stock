@@ -27,7 +27,7 @@ export function ReturnCard({lot,parcel,busy,onAction,onLabel}){
   const links=lot?.returns?.length?lot.returns.map(r=>[r.ref,returnPage(r.ref,r.return_order_id)]):refs.map(ref=>[ref,returnPage(ref)])
   const before=lot&&['queued','running','checked','review','uncertain','submitting'].includes(lot.state)
   return <li className={'sr-card'+(lot&&['review','uncertain'].includes(lot.state)||parcel?.late?' alert':'')}><div className="sr-body">
-    <h3>{many(n,'robe')} · {lot?(lot.auto?'envoyé seul le ':'demandé le ')+when(lot.created_at):'retour fait à la main'}</h3>
+    <h3>{many(n,'robe')} · {lot?(lot.auto?'préparé seul le ':'demandé le ')+when(lot.created_at):'retour fait à la main'}</h3>
     {lot&&(before||!parcel)&&<p><span className={'sr-left '+state.tone}>{state.label}</span>{lot.mode==='check'&&['queued','running'].includes(lot.state)?' Essai : rien ne sera envoyé.':''}</p>}
     {parcel&&!before&&<Steps parcel={parcel}/>}
     {parcel&&!before&&<Money parcel={parcel}/>}

@@ -59,19 +59,20 @@ export function returnRow({order,item,linked=0,sales=[],maybe=[],choice=null,see
     parcel:tracks.at(-1)?.parcel||null,since,refundedOn:paid.length?purchaseDay(Math.max(...paid)):seen.refunded?purchaseDay(seen.refunded):'',late:stage==='returning'&&!tracks.length&&!!since&&gap(since,today)>refundLateDays}
 }
 const order=(a,b)=>(a.daysLeft??-1)-(b.daysLeft??-1)||a.order_date.localeCompare(b.order_date)||a.id.localeCompare(b.id)
-// Retour automatique : le robot ne renvoie seul que des robes sans aucune vente possible, trois jours avant la date limite.
-// « unproven » : aucun retour du robot n'a encore abouti, il ne commence pas seul. « blocked » : un doute existe, rien ne part.
+// Retour automatique : trois jours avant la date limite, le robot prépare seul le retour des robes sans aucune vente possible
+// et s'arrête avant l'envoi (mode « check ») : rien ne part sans un oui. Il n'envoie seul (« submit ») que si ce choix a été
+// fait à part ET qu'un premier retour du robot a déjà abouti. « blocked » : un doute existe, rien n'est même préparé.
 export const autoLead=3,autoNotice=2
 export function autoPlan(rows,settings,today=purchaseDay(),{proven=false,nameless=0,busy=false,unavailable=false}={}){
   if(!settings?.enabled)return {state:'off'}
-  if(!proven)return {state:'unproven'}
+  const mode=settings.send&&proven?'submit':'check',waits=!!settings.send&&!proven
   const skip=new Set(settings.skip||[])
   const sure=rows.filter(r=>['decide','toReturn'].includes(r.group)&&!r.linked&&!r.maybe?.length&&!r.refused&&!r.expired&&!skip.has(r.id)&&r.expected!=null&&r.deadline&&r.daysLeft>=0)
     // Délai non lu sur SHEIN (30 jours supposés) : une semaine de marge, sans jamais dépasser aujourd'hui.
     .map(r=>r.certainty!=='estimated'?r:{...r,deadline:r.daysLeft>7?shiftPurchaseDay(r.deadline,-7):today,daysLeft:Math.max(0,r.daysLeft-7)})
   const next=nextParcel(sure,today)
-  if(!next)return {state:'none'}
-  const day=shiftPurchaseDay(next.deadline,-autoLead),on=day>today?day:today,plan={on,ids:next.ids.slice(0,40),units:next.units,value:next.value,deadline:next.deadline}
+  if(!next)return {state:'none',mode,waits}
+  const day=shiftPurchaseDay(next.deadline,-autoLead),on=day>today?day:today,plan={mode,waits,on,ids:next.ids.slice(0,40),units:next.units,value:next.value,deadline:next.deadline}
   if(unavailable)return {state:'blocked',why:'sales',...plan}
   if(nameless>0)return {state:'blocked',why:'nameless',nameless,...plan}
   if(busy)return {state:'blocked',why:'busy',...plan}

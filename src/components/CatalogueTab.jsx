@@ -1,4 +1,5 @@
 import {useCachedState} from '../lib/useCachedState'
+import {banProducts,takeBanSelection} from '../lib/banPlan'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { availabilityLabels, isStale, missingProductFields, observationChange, sheinProduct, sheinSearchUrl, variantLabel } from '../lib/catalog'
 import { safeUrl } from '../lib/fulfillment'
@@ -107,11 +108,24 @@ export default function CatalogueTab({initialProduct,openGoals=false,pickFor,isA
   useEffect(()=>{if(picking)window.scrollTo?.(0,0)},[picking])
   const refused=picking&&choices.refused||{},notes=picking&&choices.notes||{}
   function distributeSelection(){window.location.hash='catalogue?repartition=1'}
+  // Plan de secours d'un compte banni : ses robes arrivent ici déjà sélectionnées, dès que le catalogue est lu.
+  const fromBan=useRef(undefined)
   const [data,setData]=useCachedState(request,'manual-supplier-catalog',{products:[],items:[],links:[],sales:[],posted:[],pricing:null,library_ready:false}), [tab,setTab]=useState('added')
   const [filtersOpen,setFiltersOpen]=useState(false)
   const [category,setCategory]=useState('all'),[pricingOpen,setPricingOpen]=useState(false)
   const [search,setSearch]=useState(''), [filter,setFilter]=useState('all'), [page,setPage]=useState(0)
   const [busy,setBusy]=useState(false), [error,setError]=useState(''), [notice,setNotice]=useState('')
+  useEffect(()=>{
+    if(!goalsOpen)return
+    if(fromBan.current===undefined)fromBan.current=takeBanSelection(globalThis.sessionStorage)
+    const wanted=fromBan.current
+    if(!wanted||!data.products.length)return
+    fromBan.current=null
+    const ids=banProducts(wanted.skus,data.products,data.links).slice(0,500)
+    if(ids.length)setSelection(ids)
+    setNotice(ids.length?ids.length+' robe'+(ids.length>1?'s':'')+' de '+wanted.login+' '+(ids.length>1?'sont sélectionnées':'est sélectionnée')+' : clique « Répartir pour tous », le site ne proposera qu’elles à tes autres comptes.'
+      :'Aucune robe de '+wanted.login+' n’a été retrouvée au catalogue : ajoute leurs fiches, puis répartis.')
+  },[goalsOpen,data.products,data.links])
   const [editing,setEditing]=useState(null),[linking,setLinking]=useState(null),[history,setHistory]=useState(null)
   const [historyFilter,setHistoryFilter]=useState('all')
   const [details,setDetails]=useState(null),[toolsOpen,setToolsOpen]=useState(false)
