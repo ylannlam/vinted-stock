@@ -1,7 +1,7 @@
-import {saveOrderPage,shown} from './scalency-order-store.js'
+import {retireOrderTwins,saveOrderPage,shown} from './scalency-order-store.js'
 import {remote,remoteId,snapshot,ScalencyError} from './scalency-api.js'
 import {preserveShopCovers} from './shop-covers.js'
-import {restrictOrderPage} from '../src/lib/shopPeriod.js'
+import {restrictOrderPage,salesStart} from '../src/lib/shopPeriod.js'
 
 export const shopSources={ventes:['orders',{state:'all',sort:'order_date'}],annulations:['orders',{state:'cancelled',sort:'order_date'}],articles:['items',{}],retraits:['items',{status:'deleted'}],publications:['jobs',{scope:'closed'}],references:['item-refs',{}]}
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -69,6 +69,7 @@ export async function saveListingSku(db,body,request=remote){
 // Ces deux listes vont du plus récent au plus ancien : on s'arrête à la première page déjà connue, avec un passage
 // complet de temps en temps. `open` retient où reprendre un passage interrompu.
 const fullEvery={publications:86400000,references:900000}
+const twinsKey='orders-twins-v1',twinsEvery=86400000
 const jobTypes=['publish','relist','hide','unhide']
 async function savePublications(db,jobs,at,save){
   const wanted=jobs.filter(job=>jobTypes.includes(job.type))
@@ -84,9 +85,22 @@ export async function refreshShopPage(db,source,cursor='',force=false,request=re
   const key='dressing-read-v1:'+source
   // « Actualiser » relit toutes les références ; l'historique des publications ne change pas une fois terminé.
   const short=Object.hasOwn(fullEvery,source)&&!(force&&source==='references')
-  const marker=short||!cursor&&!force?check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value:null
+  // Au début d'un passage des ventes, la même lecture rapporte aussi la date du dernier tri des copies périmées.
+  const sweep=!cursor&&!force&&source==='ventes'
+  const marks=sweep?check(await db.from('scalency_settings').select('id,value').in('id',[key,twinsKey])):null
+  const marker=marks?marks.find(m=>m.id===key)?.value??null
+    :short||!cursor&&!force?check(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle())?.value:null
   if(!cursor&&!force){
     if(Date.now()-Date.parse(marker?.at)<(['ventes','annulations'].includes(source)?60000:180000))return {next:null,skipped:true}
+  }
+  // Une fois par jour : les copies de ventes que Scalency ne renvoie plus sortent des listes. `marker.at` est la fin du
+  // dernier passage complet. Un échec ici ne doit jamais empêcher la lecture des ventes.
+  if(sweep&&marker?.at&&!(Date.now()-Date.parse(marks.find(m=>m.id===twinsKey)?.value?.at)<twinsEvery)){
+    try{
+      const retired=await retireOrderTwins(db,marker.at,salesStart)
+      check(await db.from('scalency_settings').upsert({id:twinsKey,value:{at:new Date().toISOString(),retired}}))
+      if(retired)console.log('orders-twins',JSON.stringify({retired}))
+    }catch(error){console.error('orders-twins',error?.message||String(error))}
   }
   const [kind,filters]=shopSources[source]
   const at=new Date().toISOString()
