@@ -181,7 +181,9 @@ export async function robotCart(db,device,body,context,now=Date.now()){
       const memo=lines[r.id]
       if(memo.status!=='waiting')continue
       const grown=!refused.has(r.code)&&cart.find(i=>sameSku(i.sku,memo.sku)&&i.quantity>was(i)&&content.has({sku:i.sku,size:i.size})>0)
-      if(grown&&content.take({...memo,cart_size:grown.size},false))confirm(r.id,{...memo,cart_size:grown.size})
+      // Tous les exemplaires de la vente, ou rien : avec un seul des deux au panier, la vente attend le second au lieu
+      // d'être dite « au panier » (elle passait ensuite « sortie du panier » et une robe manquait à la commande).
+      if(grown&&content.take({...memo,cart_size:grown.size}))confirm(r.id,{...memo,cart_size:grown.size})
       else lines[r.id]=failure(memo,codes.has(r.code)?r.code:'not_confirmed',now)
     }
     return {lines,checked_at:stamp(now),problem:null,holder:null,before:null}

@@ -170,7 +170,9 @@ async function main() {
   process.on('unhandledRejection',e=>{console.log('Étape abandonnée : '+(e?.message||e));if(++unhandled>=25)process.exit(75)})
   // Un plantage après dix minutes de travail redémarre le robot ; au départ, le lanceur attend avant de réessayer.
   process.on('uncaughtException',e=>{console.log('Plantage : '+(e?.stack||e));journal.flush().finally(()=>process.exit(Date.now()-startedAt>600000?75:1))})
-  for(const dir of ['echecs','retours'])purgeOld(path.join(dataDir,dir)).catch(()=>{})
+  // Captures et plans de page (ils montrent l'adresse de livraison) : effacés après un mois, au démarrage puis chaque jour.
+  const purge=()=>{for(const dir of ['echecs','retours'])purgeOld(path.join(dataDir,dir),30,Date.now(),/\.(png|json|pdf|html|txt)$/i).catch(()=>{})}
+  purge();setInterval(purge,24*3600000).unref()
   const version=await robotVersion()
   const terminal=createInterface({input:stdin,output:stdout})
   let connection=process.argv.includes('--associer')?null:await loadJSON('connection.json')

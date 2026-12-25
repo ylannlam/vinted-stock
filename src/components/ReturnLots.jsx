@@ -20,7 +20,7 @@ function Money({parcel:p}){
 }
 // Une demande SHEIN, du clic au remboursement. « parcel » : ce que SHEIN dit du colis, pour un retour fait par le robot ou à la main.
 export function ReturnCard({lot,parcel,busy,onAction,onLabel}){
-  const [asked,setAsked]=useState(false),state=lot&&(lotStates[lot.state]||{label:lot.state,tone:'neutral'})
+  const [asked,setAsked]=useState(false),[gone,setGone]=useState(false),state=lot&&(lotStates[lot.state]||{label:lot.state,tone:'neutral'})
   const act=(op,label,main,more)=><button type="button" className={main?'sr-main':undefined} disabled={busy} onClick={()=>onAction(op,lot,more)}>{label}</button>
   const items=lot?lot.items:parcel.goods,n=lot?lotUnits(lot):parcel.goods.reduce((s,g)=>s+g.quantity,0)
   const refs=parcel?parcel.refs:[...new Set(lot.items.map(i=>i.ref))]
@@ -35,7 +35,9 @@ export function ReturnCard({lot,parcel,busy,onAction,onLabel}){
     {lot?.message&&<p className={lot.state==='review'?'sr-warn':'sr-facts'}>{lot.message}</p>}
     {lot?.state==='uncertain'&&<p className="sr-warn">Le robot a cliqué sur « Soumettre » mais n’a pas retrouvé le retour. Regarde sur SHEIN : il ne recommencera jamais tout seul.</p>}
     <Goods items={items}/>
-    {lot?.left?.length>0&&<p className="sr-warn">{many(lot.left.length,'robe laissée de côté','robes laissées de côté')}, {lot.left.length>1?'elles sont revenues':'elle est revenue'} dans la liste : {lot.left.map(i=>[dress(i),i.size].filter(Boolean).join(' ')).join(', ')}. SHEIN ne l{lot.left.length>1?'es':'a'} propose pas au retour.</p>}
+    {[[lot?.left?.filter(i=>i.why!=='sold')||[],n=>' SHEIN ne l'+(n>1?'es':'a')+' propose pas au retour.'],[lot?.left?.filter(i=>i.why==='sold')||[],n=>' Vendue'+(n>1?'s':'')+' entre-temps : garde-l'+(n>1?'es':'a')+' pour '+(n>1?'leurs ventes':'sa vente')+'.']].map(([left,why],k)=>left.length>0&&
+      <p key={k} className="sr-warn">{many(left.length,'robe laissée de côté','robes laissées de côté')}, {left.length>1?'elles sont revenues':'elle est revenue'} dans la liste : {left.map(i=>[dress(i),i.size].filter(Boolean).join(' ')).join(', ')}.{why(left.length)}</p>)}
+    {lot&&['submitted','ready'].includes(lot.state)&&Object.keys(lot.missing||{}).length>0&&<p className="sr-warn">SHEIN ne montre plus ce retour. S’il a été annulé là-bas, clique « Retour annulé sur SHEIN » : les robes reviendront dans la liste.</p>}
     <div className="sr-actions">
       {lot?.has_label&&<button type="button" className={lot.state==='deposited'?undefined:'sr-main'} disabled={busy} onClick={()=>onLabel(lot)}>Imprimer le bon d’envoi</button>}
       {lot&&['ready','submitted'].includes(lot.state)&&act('return_lot_deposited','Colis déposé')}
@@ -43,6 +45,8 @@ export function ReturnCard({lot,parcel,busy,onAction,onLabel}){
         :<button type="button" className="sr-main" disabled={busy} onClick={()=>setAsked(true)}>{lot.fee?'Accepter '+euro(lot.fee)+' et envoyer':lot.state==='checked'?'Faire le retour':'Réessayer'}</button>)}
       {lot?.state==='uncertain'&&<>{act('return_lot_recheck','Relire SHEIN',true)}{act('return_lot_not_sent','Le retour n’est pas parti')}</>}
       {lot&&['queued','review','checked'].includes(lot.state)&&act('return_lot_cancel','Annuler')}
+      {lot&&['submitted','ready','deposited'].includes(lot.state)&&(gone?<><strong>Ce retour a bien été annulé sur SHEIN ? Les robes reviendront dans la liste.</strong>{act('return_lot_gone','Oui, il est annulé')}<button type="button" disabled={busy} onClick={()=>setGone(false)}>Non</button></>
+        :<button type="button" disabled={busy} onClick={()=>setGone(true)}>Retour annulé sur SHEIN</button>)}
       {(!lot||['submitted','ready','uncertain','deposited'].includes(lot.state))&&links.map(([ref,href])=><a key={ref+href} href={href} target="_blank" rel="noopener noreferrer">Voir sur SHEIN{links.length>1?' · '+ref:''}</a>)}
     </div>
   </div></li>

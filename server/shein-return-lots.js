@@ -12,6 +12,9 @@ const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const text=(v,max=300)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
 const stamp=(now,ms=0)=>new Date(now+ms).toISOString()
 const closed=new Set(['cancelled'])
+// Parti, ou peut-être parti, chez SHEIN : la robe n'est plus sur l'étagère. Avant cela elle y est encore et peut servir une vente.
+export const goneStates=new Set(['submitting','submitted','ready','deposited','uncertain'])
+const ignoreConflict=error=>{if(error.status!==409)throw error}
 export async function readLots(db){
   return (await readBoardRows(()=>db.from('scalency_settings').select('id,value',{count:'exact'}).like('id',lotPrefix+'%').order('id')))
     .map(r=>({...r.value,id:r.id.slice(lotPrefix.length)})).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)))
@@ -47,7 +50,7 @@ export async function createLot(db,body,user,{readRows,now=Date.now(),auto=false
     const details=returnReasons[w.reason]
     if(!details||(details.length?!details.includes(w.detail):!!w.detail))throw new AppError(name+' : choisis un motif et sa précision.')
     return {id:row.id,ref:row.ref,sku:row.sku,size:row.size||'',color:row.color||'',title:row.title||'',photo:row.photo||null,units,expected:row.expected,quantity:row.quantity,
-      reason:w.reason,detail:w.detail||'',comment:text(w.comment,200)}
+      reason:w.reason,detail:w.detail||'',comment:text(w.comment,200),...(units>row.quantity-row.linked&&{sold_ok:true})}
   })
   const id=randomUUID(),value={rev:1,state:'queued',mode:body.mode==='check'?'check':'submit',items,attempts:0,message:'',returns:[],created_at:stamp(now),updated_at:stamp(now),by:user?.id||null,...(auto&&{auto:true})}
   check(await db.from('scalency_settings').insert({id:lotPrefix+id,value}))
@@ -63,6 +66,8 @@ const actions={
     return {state:'queued',mode:'submit',attempts:0,next_at:null,message:'',fee:null,max_fee:body.accept_fee!=null?lot.fee:0}
   }},
   return_lot_deposited:{from:['ready','submitted'],patch:now=>({state:'deposited',deposited_at:stamp(now),message:''})},
+  // Le retour a été annulé chez SHEIN (par SHEIN ou à la main) : le lot se ferme et ses robes reviennent dans la liste.
+  return_lot_gone:{from:['submitted','ready','deposited'],patch:now=>({state:'cancelled',gone_at:stamp(now),message:'Retour annulé sur SHEIN : les robes sont revenues dans la liste.',next_at:null,lease:null,lease_until:null})},
   // Envoi incertain : soit le robot relit l'historique SHEIN, soit l'utilisateur confirme que rien n'est parti.
   return_lot_recheck:{from:['uncertain'],wake:true,patch:()=>({state:'submitting',attempts:0,next_at:null,lease_until:null,message:''})},
   return_lot_not_sent:{from:['uncertain'],patch:()=>({state:'review',message:'Tu as confirmé que ce retour n’est pas parti.'})},
@@ -82,14 +87,34 @@ export async function lotLabel(db,id){
 }
 
 // ——— Robot ———
-export async function claimLot(db,device,now=Date.now()){
+// Avant de remplir la demande : une robe vendue depuis la création du lot reste pour sa vente, le lot part sans elle.
+// Ventes illisibles : le lot attend. Rend le lot à remplir, ou null s'il ne doit pas partir maintenant.
+export async function dropSold(db,lot,readRows,now=Date.now()){
+  let data
+  try{data=await readRows()}catch(error){console.warn('shein_return_recheck_failed',{code:error.code||error.status||'unknown'});data={sales_unavailable:true}}
+  if(data.sales_unavailable||!Array.isArray(data.rows)){
+    await writeLot(db,lot,{state:'queued',next_at:stamp(now,5*60000),message:'Les ventes sont illisibles pour l’instant : le retour attend, pour ne pas renvoyer une robe vendue.',lease:null,lease_until:null},now).catch(ignoreConflict)
+    return null
+  }
+  const rows=new Map(data.rows.map(r=>[r.id,r]))
+  const sold=lot.items.filter(i=>{const row=rows.get(i.id);return row&&!i.sold_ok&&(i.units>row.quantity-row.linked||lot.auto&&row.maybe?.length>0)})
+  if(!sold.length)return lot
+  const left=[...(lot.left||[]),...sold.map(({id,title,size,color})=>({id,title,size,color,why:'sold',message:'Vendue entre-temps : elle reste pour sa vente.'}))].slice(-40)
+  const items=lot.items.filter(i=>!sold.includes(i))
+  try{
+    if(!items.length){await writeLot(db,lot,{state:'cancelled',gone_at:stamp(now),left,message:'Toutes les robes de ce retour ont été vendues entre-temps : il est annulé, garde-les pour leurs ventes.',lease:null,lease_until:null},now);return null}
+    return await writeLot(db,lot,{items,left},now)
+  }catch(error){ignoreConflict(error);return null}
+}
+export async function claimLot(db,device,now=Date.now(),{readRows}={}){
   if(!device.enabled)return {lot:null}
   const due=l=>!l.next_at||Date.parse(l.next_at)<=now,free=l=>!l.lease_until||Date.parse(l.lease_until)<=now
   const lots=(await readLots(db)).reverse().filter(l=>due(l)&&free(l))
   // Ce qui est peut-être déjà parti chez SHEIN passe avant toute nouvelle demande.
-  const lot=lots.find(l=>l.state==='submitting')||lots.find(l=>l.state==='submitted')||lots.find(l=>['queued','running'].includes(l.state))
+  let lot=lots.find(l=>l.state==='submitting')||lots.find(l=>l.state==='submitted')||lots.find(l=>['queued','running'].includes(l.state))
   if(!lot)return {lot:null}
   const phase=lot.state==='submitting'?'verify':lot.state==='submitted'?'label':'fill'
+  if(phase==='fill'&&readRows&&!(lot=await dropSold(db,lot,readRows,now)))return {lot:null}
   let taken
   try{taken=await writeLot(db,lot,{...(phase==='fill'&&{state:'running'}),lease:randomUUID(),lease_until:stamp(now,leaseMs),collector:device.id},now)}
   catch(error){if(error.status===409)return {lot:null};throw error}
@@ -141,6 +166,21 @@ export async function markDropped(db,ids,now=Date.now()){
   for(const lot of await readLots(db)){
     if(!['submitted','ready'].includes(lot.state)||!lot.returns?.some(r=>ids.has(r.return_order_id)))continue
     await writeLot(db,lot,{state:'deposited',deposited_at:stamp(now),message:'',next_at:null,...free},now).catch(error=>{if(error.status!==409)throw error})
+  }
+}
+// SHEIN ne montre plus le retour d'un lot : il a été annulé là-bas. Une seule lecture ne suffit pas (page mal chargée) :
+// il faut deux lectures de la même commande, à une heure d'écart au moins, puis le lot se ferme et ses robes reviennent dans la liste.
+export async function closeVanished(db,ref,ids,now=Date.now()){
+  for(const lot of await readLots(db)){
+    const mine=(lot.returns||[]).filter(r=>r.ref===ref)
+    if(!['submitted','ready'].includes(lot.state)||!mine.length||now-Date.parse(lot.submitted_at||0)<30*60000)continue
+    const missing={...lot.missing}
+    if(mine.some(r=>ids.has(r.return_order_id))){
+      if(!missing[ref])continue
+      delete missing[ref]
+    }else if(!missing[ref])missing[ref]=stamp(now)
+    const all=[...new Set(lot.returns.map(r=>r.ref))].every(r=>missing[r]&&now-Date.parse(missing[r])>=3600000)
+    await writeLot(db,lot,all?{state:'cancelled',gone_at:stamp(now),missing,message:'SHEIN ne montre plus ce retour : il a été annulé là-bas. Les robes sont revenues dans la liste.',next_at:null,lease:null,lease_until:null}:{missing},now).catch(ignoreConflict)
   }
 }
 // Un retour du robot a déjà abouti : la preuve que le parcours marche, avant de le laisser partir seul.

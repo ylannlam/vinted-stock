@@ -42,11 +42,21 @@ export async function runAutoReturn(db,user,{now=Date.now(),matches=readPurchase
     throw error
   }
 }
-// Au plus une vérification par demi-heure et par serveur : le robot passe toutes les cinq minutes.
+// Les retours avec les ventes en face : sans les ventes, la lecture le dit (sales_unavailable) et rien ne part.
+export const returnRowsFor=(db,user)=>async()=>readSheinReturns(db,undefined,{matches:await readPurchaseMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null})})
+// Au plus une vérification par demi-heure : le robot passe toutes les cinq minutes. L'heure du dernier calcul est gardée en base,
+// car la mémoire d'un serveur repart de zéro à chaque démarrage à froid et le calcul relit ventes, commandes et suivis.
+const tickKey=autoKey+'-tick',pause=30*60000
 let nextRun=0
-export async function autoReturnTick(db,user,now=Date.now()){
+export async function autoReturnTick(db,user,now=Date.now(),run=runAutoReturn){
   if(now<nextRun)return null
-  nextRun=now+30*60000
-  try{return await runAutoReturn(db,user,{now})}
-  catch(error){console.warn('shein_auto_return_failed',{code:error.code||error.status||'unknown'});return null}
+  nextRun=now+pause
+  try{
+    if(!(await readAuto(db)).enabled)return null
+    const last=Date.parse(check(await db.from('scalency_settings').select('value').eq('id',tickKey).maybeSingle())?.value?.at||0)
+    if(now-last<pause){nextRun=last+pause;return null}
+    check(await db.from('scalency_settings').upsert({id:tickKey,value:{at:new Date(now).toISOString()}},{onConflict:'id'}))
+    return await run(db,user,{now})
+  }catch(error){console.warn('shein_auto_return_failed',{code:error.code||error.status||'unknown'});return null}
 }
+export const resetAutoTick=()=>{nextRun=0}

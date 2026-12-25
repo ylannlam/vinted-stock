@@ -37,9 +37,22 @@ function afterExit(state,{code,ran,updated}){
   const crashes=ran>30*60000?1:state.crashes+1
   return {state:{crashes,quick},minutes:pauses[Math.min(crashes,pauses.length)-1]}
 }
+// Une version dont l'installation vient d'échouer (réseau coupé, archive incomplète) n'est pas retentée avant six heures :
+// sans cela le robot fermait son navigateur et redémarrait toutes les trente minutes pour échouer de nouveau.
+const retryAfter=6*3600000
+const recentlyFailed=(failed,version,now=Date.now())=>!!failed&&failed.version===version&&now-failed.at<retryAfter
+// Seules la version en service et la précédente (pour le retour en arrière) restent sur le disque : chaque version pèse ~16 Mo.
+async function pruneVersions(root,keep){
+  const updates=path.join(root,'.updates');let removed=0
+  for(const entry of await fs.readdir(updates,{withFileTypes:true}).catch(()=>[])){
+    if(!entry.isDirectory()||!versionPattern.test(entry.name)||keep.includes(entry.name))continue
+    await fs.rm(path.join(updates,entry.name),{recursive:true,force:true}).then(()=>removed++,()=>{})
+  }
+  return removed
+}
 // Le robot figé garderait son navigateur ouvert : les deux sont fermés ensemble.
 const killTree=child=>spawn('taskkill',['/pid',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true}).once('error',()=>child.kill())
-function runWorker(dir,root,args,version){
+function runWorker(dir,root,args,version,failed=()=>null){
   return new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,[path.join(dir,'collector.mjs'),...args],{
       cwd:dir,stdio:['inherit','inherit','inherit','ipc'],
@@ -55,7 +68,7 @@ function runWorker(dir,root,args,version){
       checking=true
       try{
         const m=await release()
-        if(compare(m.version,version)>0&&m.version!==await refused(root)&&child.connected)child.send({type:'update-ready'},()=>{})
+        if(compare(m.version,version)>0&&m.version!==await refused(root)&&!recentlyFailed(failed(),m.version)&&child.connected)child.send({type:'update-ready'},()=>{})
       }catch{}finally{checking=false}
     },30*60*1000)
     child.once('error',e=>{clearInterval(timer);clearInterval(watch);reject(e)})
@@ -148,7 +161,7 @@ async function syncLauncher(from,root){
 async function main(){
   const root=__dirname,base=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8')).version
   const args=process.argv.slice(2)
-  let restarted=false,state={crashes:0,quick:0}
+  let restarted=false,state={crashes:0,quick:0},failed=null
   for(;;){
     let version=base,dir=root
     const active=await readMark(root,'active')
@@ -158,13 +171,17 @@ async function main(){
     }
     try{
       const m=await release()
-      if(compare(m.version,version)>0&&m.version!==await refused(root)){dir=await stage(root,m,version);version=m.version;console.log('Robot mis à jour en version '+m.version+'.')}
+      if(compare(m.version,version)>0&&m.version!==await refused(root)&&!recentlyFailed(failed,m.version)){
+        try{dir=await stage(root,m,version)}catch(e){failed={version:m.version,at:Date.now()};throw e}
+        version=m.version;failed=null;console.log('Robot mis à jour en version '+m.version+'.')
+      }
     }catch(e){console.log('Mise à jour différée. '+e.message)}
+    await pruneVersions(root,[version,await readMark(root,'active'),await readMark(root,'previous')].filter(Boolean)).catch(()=>{})
     const started=Date.now()
     let code=1
     try{
       await installDependencies(dir)
-      code=await runWorker(dir,root,restarted?args.filter(x=>x!=='--associer'):args,version)
+      code=await runWorker(dir,root,restarted?args.filter(x=>x!=='--associer'):args,version,()=>failed)
     }catch(e){console.log(e.message)}
     const next=afterExit(state,{code,ran:Date.now()-started,updated:version!==base&&!await refused(root)})
     if(next.stop)return code
@@ -173,5 +190,5 @@ async function main(){
     if(next.minutes){console.log('Le robot s’est arrêté tout seul. Il repart dans '+next.minutes+' minute'+(next.minutes>1?'s':'')+'. Pour l’arrêter vraiment, ferme cette fenêtre.');await new Promise(done=>setTimeout(done,next.minutes*minute))}
   }
 }
-module.exports={afterExit,compare,goBack,readMark,release,stage,writeMark}
+module.exports={afterExit,compare,goBack,pruneVersions,readMark,recentlyFailed,release,stage,writeMark}
 if(require.main===module)main().then(c=>{process.exitCode=c}).catch(e=>{console.error(e.message);process.exitCode=1})

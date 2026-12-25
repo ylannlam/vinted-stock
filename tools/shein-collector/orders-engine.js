@@ -17,20 +17,28 @@ export function createOrderEngine(port) {
   const save=async patch=>{Object.assign(s,patch);await port.save(s)}
   // Suivi lu sur la page « Suivre » : numéros, étapes et événements ajoutés au relevé de la commande.
   function withTracking(detail,track){
-    const parcels=new Map((detail.parcels||[]).map(p=>[p.tracking_number,{...p}]))
-    for(const pkg of track?.packages||[]){
+    const parcels=new Map((detail.parcels||[]).map(p=>[p.tracking_number,{...p}])),packages=track?.packages||[]
+    for(const pkg of packages){
       const samePackage=[...parcels.values()].filter(p=>pkg.package_no&&p.package_no===pkg.package_no)
-      const uniqueOnTrack=pkg.package_no&&track.packages.filter(p=>p.package_no===pkg.package_no).length===1
+      const uniqueOnTrack=pkg.package_no&&packages.filter(p=>p.package_no===pkg.package_no).length===1
       const known=parcels.get(pkg.tracking_number)||(uniqueOnTrack&&samePackage.length===1?samePackage[0]:null)
-      const skus=known?.skus||[]
+      // Un colis renuméroté ou scindé en plusieurs numéros : chaque numéro porte les robes du colis d'origine.
+      const skus=known?.skus?.length?known.skus:samePackage.flatMap(p=>p.skus||[])
       if(known&&known.tracking_number!==pkg.tracking_number)parcels.delete(known.tracking_number)
       parcels.set(pkg.tracking_number,{...known,...pkg,skus:[...new Set(skus)],eta:pkg.eta||known?.eta||''})
     }
-    const list=[...parcels.values()]
+    // L'ancien numéro d'un colis que la page « Suivre » montre sous d'autres numéros n'existe plus : il ne sera jamais « livré ».
+    const tracked=new Set(packages.map(p=>p.tracking_number))
+    for(const [number,p] of parcels)if(!tracked.has(number)&&p.package_no&&packages.some(k=>k.package_no===p.package_no))parcels.delete(number)
+    const list=[...parcels.values()],units=new Map()
+    for(const i of detail.items||[])units.set(i.sku,(units.get(i.sku)||0)+Number(i.quantity||1))
+    // Un colis sans liste d'articles et pas encore livré peut porter un autre exemplaire de la même robe : dans ce cas seulement,
+    // la robe attend. Avant, un seul colis sans liste empêchait toute la commande de passer « Livré », donc d'être proposée au retour.
+    const blind=list.some(p=>!p.skus?.length&&!p.delivered)
     const items=(detail.items||[]).map(item=>{
       if(item.status_text!=='Expédiés')return item
-      const packages=list.filter(p=>p.skus?.includes(item.sku))
-      if(!packages.length||list.some(p=>!p.skus?.length)||!packages.every(p=>p.delivered))return item
+      const mine=list.filter(p=>p.skus?.includes(item.sku))
+      if(!mine.length||!mine.every(p=>p.delivered)||blind&&units.get(item.sku)>1)return item
       return {...item,status_text:'Livré'}
     })
     return {...detail,items,parcels:list,tracked:!!track?.packages?.length}
@@ -76,7 +84,9 @@ export function createOrderEngine(port) {
       // Une commande jamais lue les bloque encore : c'est peut-être celle qui vient d'être payée.
       const clean=s.listComplete&&s.errors.every(e=>e.ref&&(s.knownRefs||[]).includes(e.ref))
       const r=await port.api({action:'orders_finish',count:s.done,run_id:s.runId,discovered:s.total,errors:s.errors,complete,mode:s.mode})
-      await save({phase:complete?'done':'partial',lastCompletedAt:port.now(),lastCleanAt:clean?port.now():s.lastCleanAt||0,lastFullAt:complete&&s.mode==='full'?port.now():s.lastFullAt,nextAt:port.now()+(port.interval||600000),
+      await save({phase:complete?'done':'partial',lastCompletedAt:port.now(),lastCleanAt:clean?port.now():s.lastCleanAt||0,// La liste a été parcourue en entier : la vérification complète du jour est faite, même si une commande reste illisible.
+        // Celle-ci est relue à chaque passage ; sans cela, une seule commande en erreur faisait tout relire chaque heure.
+        lastFullAt:s.listComplete&&s.mode==='full'?port.now():s.lastFullAt,nextAt:port.now()+(port.interval||600000),
         message:`${s.done} commande(s) lue(s), ${s.errors.length} à vérifier · ${r.linked||0} vente(s) associée(s).`,retryAt:0,failures:0,runId:null,request:null})
     } else {
       await save({message:`Lecture ${s.cursor+1} / ${s.total} · ${s.done} enregistrée(s)…`})

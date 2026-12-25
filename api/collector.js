@@ -107,9 +107,12 @@ async function handler(req,res) {
         const lots=await import('../server/shein-return-lots.js')
         const track=()=>import('../server/shein-return-track.js')
         if(body.action==='returns_claim'){
-          // Retour automatique : s'il est allumé et que le jour est venu, le lot est créé ici, puis pris comme les autres.
-          if(device.enabled)await (await import('../server/shein-return-auto.js')).autoReturnTick(db,{id:device.created_by})
-          const claimed=await lots.claimLot(db,device)
+          // Le lot d'abord : le robot n'attend pas le calcul du retour automatique. Avant de remplir une demande, les ventes
+          // sont relues : une robe vendue depuis sort du lot.
+          const auto=await import('../server/shein-return-auto.js'),owner={id:device.created_by}
+          const claimed=await lots.claimLot(db,device,Date.now(),{readRows:auto.returnRowsFor(db,owner)})
+          // Retour automatique : s'il est allumé et que le jour est venu, le lot est créé ici et pris au passage suivant.
+          if(!claimed.lot&&device.enabled)await auto.autoReturnTick(db,owner)
           // Rien à remplir : le robot en profite pour relire le suivi des retours déjà partis.
           if(!claimed.lot&&device.enabled)claimed.read=await (await track()).refsToRead(db).catch(error=>{console.warn('shein_return_refs_failed',{code:error.code||'unknown'});return []})
           return res.json(claimed)

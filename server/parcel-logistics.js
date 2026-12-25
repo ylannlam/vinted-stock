@@ -5,7 +5,7 @@ import {saleChoices,deliveryDay,transitUnits} from '../src/lib/parcelLogistics.j
 import {purchaseDay} from '../src/lib/dailyPurchases.js'
 import {readSheinReturns,saveReturnChoice} from './shein-returns.js'
 import {linkedOrderLines,matchedTransit,ownedUnits,readPurchaseMatches,saleArrivals} from './shein-sales.js'
-import {changeLot,createLot,lotActions,lotLabel,readLots} from './shein-return-lots.js'
+import {changeLot,createLot,goneStates,lotActions,lotLabel,readLots} from './shein-return-lots.js'
 import {salesStart} from '../src/lib/shopPeriod.js'
 import {saleBucket} from '../src/lib/shopView.js'
 import {cartActions,changeCart,readCartRobot} from './shein-cart.js'
@@ -74,10 +74,11 @@ function mergeTransit([linked,matched]){
   const key=t=>String(t.sale)+'|'+String(t.sale_line),left=linked.map(key)
   return [...linked,...matched.filter(t=>{const at=left.indexOf(key(t));if(at<0)return true;left.splice(at,1);return false})]
 }
-// Une pièce partie dans un lot de retour n'est plus au stock, même si SHEIN n'a pas encore confirmé.
+// Une pièce partie dans un lot de retour n'est plus au stock, même si SHEIN n'a pas encore confirmé. Tant que le lot n'est que
+// préparé (en attente, essai réussi, arrêté), la robe est encore sur l'étagère : elle sert une vente au lieu d'être rachetée.
 export function withoutLots(pieces,lots){
   const gone=new Map()
-  for(const lot of lots)if(!['cancelled','review'].includes(lot.state))for(const i of lot.items||[])gone.set(i.id,(gone.get(i.id)||0)+(Number(i.units)||1))
+  for(const lot of lots)if(goneStates.has(lot.state))for(const i of lot.items||[])gone.set(i.id,(gone.get(i.id)||0)+(Number(i.units)||1))
   return pieces.filter(p=>{const n=!p.sale&&gone.get(p.article?.id);if(!n)return true;gone.set(p.article.id,n-1);return false})
 }
 // Ce qu'il faut pour savoir quoi acheter, lu sans tolérance : une lecture qui manque arrête le panier automatique.

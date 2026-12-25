@@ -69,6 +69,7 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
     add(now,'returns-ok',returns.checked,x(returns.checked,'retour SHEIN prêt, il attend ton oui','retours SHEIN prêts, ils attendent ton oui'),'Le robot a tout vérifié et s’est arrêté avant l’envoi','Envoyer','colis-retours?view=returns','warn')
     add(now,'returns-stop',returns.stopped,x(returns.stopped,'retour SHEIN arrêté','retours SHEIN arrêtés'),'Le robot s’est arrêté avant l’envoi et attend ta décision','Voir','colis-retours?view=returns','late')
     add(now,'returns-drop',returns.drop,x(returns.drop,'colis de retour à déposer','colis de retour à déposer'),'Bon d’envoi prêt : imprime-le et dépose le colis en Mondial Relay','Imprimer','colis-retours?view=returns','warn')
+    add(now,'returns-label',returns.noLabel,x(returns.noLabel,'retour accepté sans bon d’envoi','retours acceptés sans bon d’envoi'),'Le robot n’arrive pas à le récupérer : ouvre le retour sur SHEIN et imprime le bon','Voir','colis-retours?view=returns','warn')
     add(now,'refunds',returns.lateRefunds,x(returns.lateRefunds,'remboursement en retard','remboursements en retard'),'Colis bloqué, ou reçu par SHEIN depuis plus de 10 jours','Voir','colis-retours?view=returns','warn')
     add(later,'returns',returns.open-returns.soon,x(returns.open-returns.soon,'robe livrée sans vente','robes livrées sans vente'),'À garder ou à renvoyer'+(returns.value?' · '+euro(returns.value)+' au total':'')+(returns.first?' · première date le '+shortDay(returns.first):''),'Décider','colis-retours?view=returns')
   }

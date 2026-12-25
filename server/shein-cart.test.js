@@ -127,3 +127,18 @@ test('robe déjà emballée, déjà achetée ou commande incertaine : le robot a
   await changeCart(db,'cart_line',{id:id(a),do:'force'},now)
   assert.deepEqual(await go({action:'cart_claim'}),{work:true});assert.equal((await go({action:'cart_sync',cart:[]})).add.length,1)
 })
+test('vente de deux exemplaires dont un seul entre au panier : elle attend le second, jamais dite « au panier »',async()=>{
+  const db=fakeDb(),pc={id:'pc1',enabled:true},a=sale('1',{},{size:'L',quantity:2}),cart=[]
+  const go=(body,when=now)=>robotCart(db,pc,body,async()=>context([a]),when)
+  assert.ok((await go({action:'cart_claim'})).work)
+  const {add}=await go({action:'cart_sync',cart});assert.deepEqual(add.map(x=>x.quantity),[2])
+  // SHEIN n'a pris qu'un clic sur deux, et écrit la taille autrement.
+  cart.push(at('sz111','Large / 40',1))
+  await go({action:'cart_report',cart,results:[{id:add[0].id,code:'clicked'}]})
+  assert.notEqual(db.rows.get(cartKey).lines[id(a)].status,'in_cart')
+  // Les deux y sont : la vente est au panier.
+  const db2=fakeDb(),go2=body=>robotCart(db2,pc,body,async()=>context([a]),now)
+  await go2({action:'cart_claim'});const first=await go2({action:'cart_sync',cart:[]})
+  await go2({action:'cart_report',cart:[at('sz111','Large / 40',2)],results:[{id:first.add[0].id,code:'clicked'}]})
+  assert.equal(db2.rows.get(cartKey).lines[id(a)].status,'in_cart')
+})

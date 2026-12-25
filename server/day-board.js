@@ -89,6 +89,8 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
       stopped:(returns.lots||[]).filter(l=>['review','uncertain'].includes(l.state)).length,
       // Retour vérifié par le robot, arrêté avant l'envoi : il n'attend plus qu'un oui.
       checked:(returns.lots||[]).filter(l=>l.state==='checked').length,
+      // Retour accepté mais bon d'envoi introuvable après deux essais du robot : à imprimer sur SHEIN, sans attendre cinq jours.
+      noLabel:(returns.lots||[]).filter(l=>l.state==='submitted'&&l.attempts>=2).length,
       drop:(returns.lots||[]).filter(l=>l.state==='ready').length+(returns.parcels||[]).filter(p=>p.late==='drop'&&!(returns.lots||[]).some(l=>l.state==='ready'&&l.returns?.some(r=>p.ids.includes(r.return_order_id)))).length},
     // Annonces en ligne dont SHEIN n'a plus la taille : vendues, elles ne pourraient pas être achetées.
     soldOut:(()=>{const ads=(shop.groups||[]).flatMap(g=>g.listings).filter(l=>l.soldOut);return {n:ads.length,accounts:[...new Set(ads.map(l=>l.account))].slice(0,6)}})(),

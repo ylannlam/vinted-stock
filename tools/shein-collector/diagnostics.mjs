@@ -26,10 +26,10 @@ export function within(work,ms){
   return Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('Le navigateur ne répond plus.'),{code:'stuck'})),ms)})]).finally(()=>clearTimeout(timer))
 }
 // Les captures montrent l'adresse de livraison : elles sont effacées de ce PC après un mois.
-export async function purgeOld(dir,days=30,now=Date.now()){
+export async function purgeOld(dir,days=30,now=Date.now(),kinds=/\.(png|json|pdf|html)$/i){
   let removed=0
   for(const entry of await readdir(dir,{withFileTypes:true}).catch(()=>[])){
-    if(!entry.isFile()||!/\.(png|json|pdf|html)$/i.test(entry.name))continue
+    if(!entry.isFile()||!kinds.test(entry.name))continue
     const file=path.join(dir,entry.name)
     if(now-(await stat(file).catch(()=>({mtimeMs:now}))).mtimeMs>days*86400000)await unlink(file).then(()=>removed++,()=>{})
   }

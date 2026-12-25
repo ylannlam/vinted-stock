@@ -59,12 +59,16 @@ export function mergeParcels(incoming,previous){
 }
 // Même règle que le robot : un article expédié dont tous les colis sont déjà connus comme livrés reste livré,
 // même quand la page « Suivre » n'a pas été relue (relecture rapprochée, page muette).
+// Un colis sans liste d'articles et pas encore livré peut porter un autre exemplaire de la même robe : dans ce cas seulement la
+// robe attend. Un seul colis sans liste n'empêche plus toute la commande de passer « Livré » (sinon : jamais proposée au retour).
 export function keepDelivered(items,parcels){
-  if(!parcels.length||parcels.some(p=>!p.skus?.length))return items
+  if(!parcels.length)return items
+  const blind=parcels.some(p=>!p.skus?.length&&p.delivered!==true),units=new Map()
+  for(const i of items)units.set(i.sku,(units.get(i.sku)||0)+Number(i.quantity||1))
   return items.map(item=>{
     if(item.status!=='shipped'||item.status_text!=='Expédiés')return item
-    const mine=parcels.filter(p=>p.skus.includes(item.sku))
-    return mine.length&&mine.every(p=>p.delivered===true)?{...item,status:'delivered',status_text:'Livré'}:item
+    const mine=parcels.filter(p=>(p.skus||[]).includes(item.sku))
+    return mine.length&&mine.every(p=>p.delivered===true)&&!(blind&&units.get(item.sku)>1)?{...item,status:'delivered',status_text:'Livré'}:item
   })
 }
 export function validateSheinOrder(body,now=Date.now()) {

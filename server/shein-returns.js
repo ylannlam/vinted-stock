@@ -43,7 +43,9 @@ export async function readSheinReturns(db,today=purchaseDay(),{matches}={}){
   // Date du dernier relevé enregistré : une seule commande refusée ne doit pas faire croire que rien n'a été lu.
   const read_at=orders.map(o=>o.observed_at).filter(Boolean).sort((a,b)=>Date.parse(b)-Date.parse(a))[0]||null
   // Lots terminés : gardés un mois à l'écran.
-  const recent=lots.filter(l=>!['cancelled','deposited'].includes(l.state)||l.state==='deposited'&&Date.now()-Date.parse(l.updated_at)<30*86400000).map(publicLot)
+  // Un lot fermé parce que SHEIN a annulé le retour reste une semaine à l'écran, pour que ce soit dit.
+  const recent=lots.filter(l=>!['cancelled','deposited'].includes(l.state)||l.state==='deposited'&&Date.now()-Date.parse(l.updated_at)<30*86400000
+    ||l.state==='cancelled'&&l.gone_at&&Date.now()-Date.parse(l.gone_at)<7*86400000).map(publicLot)
   const seen_at=devices.filter(d=>d.enabled&&d.last_seen_at&&/^Robot Windows/.test(d.name||'')).map(d=>d.last_seen_at).sort().at(-1)||null
   const nameless=matches?.nameless||0
   return {rows,today,lots:recent,parcels:returnParcels(tracks,rows,today),nameless,auto:{...autoPlan(rows,auto,today,{...lotFacts(lots),nameless,unavailable:!matches}),skipped:(auto.skip||[]).length},...(matches===null&&{sales_unavailable:true}),sync:{read_at,tracked_at,seen_at,blocked:runs?.[0]?.state==='blocked'}}

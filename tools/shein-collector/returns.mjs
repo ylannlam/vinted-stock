@@ -114,15 +114,16 @@ async function fetchInPage(url){
 // Plan de la page pour comprendre un arrêt : noms et libellés, chiffres longs masqués. Reste sur ce PC.
 function pageOutline(){
   const walk=(n,d)=>{if(d>40||['SCRIPT','STYLE','SVG','svg','NOSCRIPT'].includes(n.tagName)||!n.getClientRects().length)return '';
-    const own=[...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.textContent.trim()).join(' ').trim().slice(0,80).replace(/\d{5,}/g,'#')
+    const own=[...n.childNodes].filter(c=>c.nodeType===3).map(c=>c.textContent.trim()).join(' ').trim().slice(0,80).replace(/\S+@\S+/g,'@').replace(/(?:\d[ .-]?){9,}/g,'#').replace(/\d{5,}/g,'#')
     return ' '.repeat(d)+n.tagName.toLowerCase()+'.'+String(n.className?.baseVal??n.className??'').trim().replace(/\s+/g,'.').slice(0,90)+(n.getAttribute('role')?'['+n.getAttribute('role')+']':'')+(own?' « '+own+' »':'')+'\n'+[...n.children].map(c=>walk(c,d+1)).join('')}
   return walk(document.body,0).slice(0,200000)
 }
 
 const plain=v=>String(v||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[’‘`]/g,"'").toLowerCase().replace(/\s+/g,' ').trim()
 // « 38(M) » s'affiche « M » sur la page de retour, « 40/42(L) » s'affiche « L ».
+const oneSize=/^(?:one-?size|tailleunique|unique|tu|os)$/
 export function sameSize(a,b){
-  const forms=v=>{const t=plain(v).replace(/\s/g,''),m=t.match(/^(.*?)\(([^)]+)\)$/);return new Set([t,...(m?[m[1],m[2]]:[])].filter(Boolean))}
+  const forms=v=>{const t=plain(v).replace(/\s/g,''),m=t.match(/^(.*?)\(([^)]+)\)$/);return new Set([t,...(m?[m[1],m[2]]:[])].filter(Boolean).map(f=>oneSize.test(f)?'unique':f))}
   const x=forms(a),y=forms(b);return [...x].some(v=>y.has(v))
 }
 // Avec « aside », un article introuvable est mis de côté au lieu d'arrêter tout le lot : les autres robes partent quand même.
@@ -135,7 +136,8 @@ export function pickRows(rows,items,aside=null){
       if(left<=0)break
       const cut=row.variant.lastIndexOf(' / ')>=0?row.variant.lastIndexOf(' / '):row.variant.search(/\s*\//),color=cut<0?'':row.variant.slice(0,cut),size=cut<0?'':row.variant.slice(cut).replace(/^\s*\/\s*/,'')
       if(taken.has(row.goods)||row.ref!==item.ref||plain(row.sku)!==plain(item.sku)||row.disabled)continue
-      if(!item.size||!size||!sameSize(item.size,size)||item.color&&color&&plain(item.color)!==plain(color))continue
+      // Taille unique : sans taille des deux côtés, la robe correspond. Une taille d'un seul côté ne suffit jamais.
+      if((item.size||size)&&(!item.size||!size||!sameSize(item.size,size))||item.color&&color&&plain(item.color)!==plain(color))continue
       // Sans maximum affiché, une ligne de plusieurs exemplaires n'est prise que si elle est rendue en entier.
       if(!row.max&&(row.quantity||1)>left){tooMany=true;continue}
       const count=row.max?Math.min(left,row.max):row.quantity||1
@@ -156,7 +158,7 @@ const hosts=/(^|\.)(?:shein\.com|ltwebstatic\.com)$/
 export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=()=>Date.now(),wait=pause,every=300000,patience=20000,labelPatience=25000,limit=8*60000,
   // Téléchargement avec la session du navigateur, quand le fichier ne se lit pas directement.
   readFile=async url=>Buffer.from(await (await context().request.get(url,{timeout:20000})).body())}){
-  let nextClaim=0,nextRead=0,page=null,waiting=false
+  let nextClaim=0,nextRead=0,page=null,waiting=false,why=null
   const open=()=>page&&!page.isClosed()
   const close=async()=>{waiting=false;const tab=page;page=null;await closeTab(tab)}
   // Connexion ou vérification demandée : l'onglet reste ouvert pour toi, et le robot n'y touche plus tant que ce n'est pas fait.
@@ -167,6 +169,7 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
   }
   async function state(){
     const s=await page.evaluate(pageState).catch(()=>'ok')
+    if(s!=='ok')why=s
     if(s!=='ok')throw new Stop(s==='login_required'?'Connecte-toi à SHEIN dans la fenêtre du robot. Le retour reprendra tout seul.':'SHEIN demande une vérification dans la fenêtre du robot. Le retour reprendra après.','waiting')
   }
   async function go(url){
@@ -235,8 +238,10 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
       if(!await until(()=>box.locator('input').isChecked(),5000))throw new Stop('La précision « '+pick.detail+' » n’a pas été retenue.')
     }
     if(pick.comment){
+      // Le champ peut s'afficher après le motif : il est attendu, et son absence est dite au lieu d'être passée sous silence.
       const area=body.locator('textarea').first()
-      if(await area.count()){await area.fill(pick.comment);if(await area.inputValue()!==pick.comment)throw new Stop('Le commentaire n’a pas été retenu.')}
+      if(await until(async()=>(await area.count())>0,5000)){await area.fill(pick.comment);if(await area.inputValue()!==pick.comment)throw new Stop('Le commentaire n’a pas été retenu.')}
+      else log('Retour SHEIN : champ commentaire absent, « '+pick.comment+' » n’a pas été saisi.')
     }
     await refusePartial()
   }
@@ -379,7 +384,12 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
       if(lot.phase==='label')await report('label_wait',{message:error instanceof Stop?error.message:'Bon d’envoi à reprendre : '+error.message})
       else if(error.code==='waiting'){waiting=true;await report('retry',{waiting:true,message:error.message})}
       else if(error instanceof Stop&&!sent)await report('review',{message:error.message,...(error.fee>0&&{fee:error.fee})})
-      else await report('retry',{message:error.message})
+      else{
+        // Après « Soumettre », une fenêtre que le robot ne connaît pas (il n'y clique jamais) : son texte est joint au lot,
+        // pour finir à la main sans avoir à chercher ce que SHEIN demandait.
+        const seen=sent&&open()?await page.evaluate(readDialogs).then(list=>list.map(d=>d.text.replace(/\d{5,}/g,'#').slice(0,110)+(d.buttons.length?' ['+d.buttons.map(b=>b.text).filter(Boolean).slice(0,4).join(' | ')+']':'')).join(' / '),()=>''):''
+        await report('retry',{message:(error.message+(seen?' Fenêtre ouverte sur SHEIN : '+seen:'')).slice(0,290)})
+      }
     }
   }
   // Suivi des retours déjà demandés, faits par le robot ou à la main : dépôt, réception, remboursement. Lecture seule.
@@ -392,10 +402,11 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
         await api({action:'returns_track',ref,returns})
       }catch(error){
         if(error.status===401||error.status===403)throw error
-        if(error.code==='waiting')waiting=true
-        nextRead=now()+30*60000
         log('Suivi des retours SHEIN : '+error.message)
-        return
+        // Connexion ou vérification demandée : tout attend. Sinon seule cette commande est illisible : elle est signalée
+        // (elle passera en fin de file) et les suivantes sont lues, au lieu de bloquer tout le suivi derrière elle.
+        if(error.code==='waiting'){waiting=true;nextRead=now()+30*60000;return}
+        await api({action:'returns_track',ref,failed:true}).catch(e=>{if(e.status===401||e.status===403)throw e})
       }
     }
   }
@@ -416,5 +427,6 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     try{await work(lot)}finally{clearTimeout(watchdog);if(!waiting)await close()}
     return true
   }
-  return {turn,close,needs:()=>waiting&&open()?'login_required':null,soon:()=>{nextClaim=0}}
+  // Le vrai motif de l'attente : « connecte-toi » et « termine la vérification » ne demandent pas le même geste.
+  return {turn,close,needs:()=>waiting&&open()?(why==='human_check'?'human_check':'login_required'):null,soon:()=>{nextClaim=0}}
 }
