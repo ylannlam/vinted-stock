@@ -1,4 +1,4 @@
-import {joinFrom} from './db-meter.js'
+import {joinFrom,noteJoin} from './db-meter.js'
 
 // Une même lecture lourde demandée par plusieurs appels arrivés en même temps (l'accueil, le compteur du menu, les colis)
 // n'est faite qu'une fois : le tableau des boutiques pèse environ 2,5 Mo par la connexion de la maison, et trois lectures
@@ -10,7 +10,7 @@ import {joinFrom} from './db-meter.js'
 const flights=new Map(),keep=10000
 export function sharedRead(name,read,{now=Date.now(),arrived=joinFrom()}={}){
   const flight=flights.get(name)
-  if(flight&&flight.started>=arrived&&now-flight.started<keep)return flight.result
+  if(flight&&flight.started>=arrived&&now-flight.started<keep){noteJoin();return flight.result}
   const entry={started:now}
   entry.result=Promise.resolve().then(read)
   flights.set(name,entry)

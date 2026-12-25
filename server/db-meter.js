@@ -28,11 +28,15 @@ export function joinFrom(){
   const state=store.getStore()
   return state&&state.reads?state.at:Infinity
 }
+// Repère de l'instance du serveur : dit dans le journal si deux appels simultanés ont tourné dans le même processus.
+const instance=Math.random().toString(36).slice(2,6)
+// Une lecture commencée par un autre appel a servi à celui-ci.
+export function noteJoin(){const state=store.getStore();if(state)state.joined=(state.joined||0)+1}
 export function meter(handler){
   return (req,res,...rest)=>{
     patch()
     const state={n:0,at:Date.now(),reads:req.method==='GET'}
-    res.once?.('finish',()=>{if(state.n)console.log('db-meter',JSON.stringify({route:label(req),db:state.n,ms:Date.now()-state.at}))})
+    res.once?.('finish',()=>{if(state.n)console.log('db-meter',JSON.stringify({route:label(req),db:state.n,ms:Date.now()-state.at,i:instance,...(state.joined?{joined:state.joined}:{})}))})
     return store.run(state,()=>handler(req,res,...rest))
   }
 }
