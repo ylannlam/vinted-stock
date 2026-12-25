@@ -123,8 +123,15 @@ async function prune(db,actor,now){
 }
 
 const imageKey=(id,sku)=>'photo-generated:'+id+':'+sku
+// « Refaire les photos » : noté sur la robe jusqu’à sa nouvelle génération. Le PC qui a fait l’ancienne série la tient
+// encore pour « Images générées » : ce repère lui dit de l’oublier, et empêche son ancien journal de la re-marquer.
+export const redoKey=id=>'photo-redo:'+id
+export async function markRedo(db,ids,at=new Date().toISOString()){
+  if(ids.length)checked(await db.from(table).upsert(ids.map(id=>({id:redoKey(id),value:{at}})),{onConflict:'id'}))
+}
 async function markGenerated(db,id,sku){
   checked(await db.from(table).upsert({id:imageKey(id,sku),value:{generated:true}},{onConflict:'id',ignoreDuplicates:true}))
+  checked(await db.from(table).delete().eq('id',redoKey(id)))
 }
 export async function confirmGeneratedPhotos(db,auth,{id,sku}){
   authorizeActor(auth)
@@ -137,9 +144,13 @@ export async function confirmGeneratedPhotos(db,auth,{id,sku}){
 export async function addGenerationStatus(db,rows){
   if(!rows.length)return rows
   const keys=rows.map(row=>imageKey(row.id,row.sku))
-  const records=checked(await db.from(table).select('id').in('id',keys))
-  const generated=new Set(records.map(row=>row.id))
-  return rows.map((row,i)=>({...row,images_generated:generated.has(keys[i])}))
+  const [records,redos]=await Promise.all([db.from(table).select('id').in('id',keys).then(checked),
+    db.from(table).select('id,value').in('id',rows.map(row=>redoKey(row.id))).then(checked)])
+  const generated=new Set(records.map(row=>row.id)),redo=new Map(redos.map(r=>[r.id,r.value?.at]))
+  return rows.map((row,i)=>{
+    const done=generated.has(keys[i]),at=done?null:redo.get(redoKey(row.id))
+    return {...row,images_generated:done,...(typeof at==='string'?{redo_at:at}:{})}
+  })
 }
 
 const emitLog=entry=>console.info('photo-extension-diagnostic '+JSON.stringify(entry))
@@ -160,10 +171,12 @@ export async function savePhotoDiagnostics(db,auth,body,{now=Date.now(),logger=e
   }
   if(!input.length)return {saved:0,discarded:[...discarded]}
   const ids=[...new Set(input.map(a=>a.taskId))]
-  const [tasks,existing]=await Promise.all([
+  const [tasks,existing,redos]=await Promise.all([
     db.from('shein_preparations').select('id,sku').in('id',ids).then(checked),
     db.from(table).select('id,value').in('id',input.map(a=>prefix+a.attemptId)).then(checked),
+    db.from(table).select('id,value').in('id',ids.map(redoKey)).then(checked),
   ])
+  const redone=new Map(redos.map(r=>[r.id,Date.parse(r.value?.at)]))
   const byTask=new Map(tasks.map(t=>[t.id,t]))
   const byId=new Map(existing.map(r=>[r.id,r.value]))
   const changes=await Promise.all(input.map(async a=>{
@@ -173,7 +186,9 @@ export async function savePhotoDiagnostics(db,auth,body,{now=Date.now(),logger=e
     const sku=typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value)?value:null
     try{
       const changed=await saveOne(db,actor,a,sku,record,now,logger)
-      if(task && a.state==='generated' && a.events.some(e=>e.step==='generation' && e.outcome==='ok') && (!record || record.attempt.sku===sku)) await markGenerated(db,a.taskId,sku)
+      // Une série faite avant « Refaire les photos » ne re-marque pas la robe : seule une nouvelle génération compte.
+      const made=Math.max(0,...a.events.filter(e=>e.step==='generation' && e.outcome==='ok').map(e=>e.at))
+      if(task && a.state==='generated' && made && (!record || record.attempt.sku===sku) && !(redone.get(redoKey(a.taskId))>=made)) await markGenerated(db,a.taskId,sku)
       return changed
     }catch(error){
       if(!(error instanceof AppError)||error.status!==409)throw error

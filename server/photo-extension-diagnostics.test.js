@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {addGenerationStatus,confirmGeneratedPhotos,readPhotoDiagnostics,savePhotoDiagnostics,sanitizeAttempt} from './photo-extension-diagnostics.js'
+import {addGenerationStatus,confirmGeneratedPhotos,markRedo,readPhotoDiagnostics,redoKey,savePhotoDiagnostics,sanitizeAttempt} from './photo-extension-diagnostics.js'
 
 const id=n=>'11111111-2222-4333-8444-'+String(n).padStart(12,'0')
 const stock={role:'stock',user:{id:id(1)}},other={role:'stock',user:{id:id(2)}},admin={role:'admin',user:{id:id(3)}}
@@ -36,7 +36,10 @@ function fixture(){
     }
     assert.equal(path,'scalency_settings')
     if(init.method==='POST'){
-      if(records.has(input.id)&&new Headers(init.headers).get('prefer')?.includes('resolution=ignore-duplicates'))return new Response(null,{status:201})
+      const prefer=new Headers(init.headers).get('prefer')||''
+      // Écriture « remplace si existe » (repère « à refaire »), une ou plusieurs lignes.
+      if(prefer.includes('resolution=merge-duplicates')){for(const one of [].concat(input)){records.set(one.id,one);writes.push(one.id)}return new Response(null,{status:201})}
+      if(records.has(input.id)&&prefer.includes('resolution=ignore-duplicates'))return new Response(null,{status:201})
       if(records.has(input.id))return Response.json({code:'23505'},{status:409})
       records.set(input.id,input);writes.push(input.id)
       return new Response(null,{status:201})
@@ -153,4 +156,43 @@ test('les images générées sont partagées par tâche et SKU après détection
   assert.deepEqual(await confirmGeneratedPhotos(db,admin,row),{generated:true})
   await assert.rejects(confirmGeneratedPhotos(db,admin,alternate),e=>e.status===409)
   await assert.rejects(confirmGeneratedPhotos(db,{role:'employe'},row),e=>e.status===403)
+})
+
+test('« refaire les photos » : l’ancienne série ne re-marque pas la robe, la nouvelle si, et le repère s’efface',async()=>{
+  const {db,save,records}=fixture(),row={id:taskId,sku:'SZ123'}
+  const status=async()=>(await addGenerationStatus(db,[row]))[0]
+  const base=sample()
+  const old={...base,state:'generated',updatedAt:now+3,events:[event(1,'send','clicked'),event(2,'ack','ok'),event(3,'generation','ok')]}
+  await save(stock,old)
+  assert.deepEqual(await status(),{...row,images_generated:true},'pas de repère : rien de plus sur la ligne')
+  // Demande « refaire » (téléphone) : le serveur efface la marque et note la demande, après l’ancienne génération.
+  const asked=new Date(now+100).toISOString()
+  records.delete('photo-generated:'+taskId+':SZ123')
+  await markRedo(db,[taskId],asked)
+  assert.deepEqual(await status(),{...row,images_generated:false,redo_at:asked})
+  // Marque et repère présents ensemble (demande pendant une génération) : la ligne ne dit pas « à refaire ».
+  records.set('photo-generated:'+taskId+':SZ123',{id:'photo-generated:'+taskId+':SZ123',value:{generated:true}})
+  assert.deepEqual(await status(),{...row,images_generated:true})
+  records.delete('photo-generated:'+taskId+':SZ123')
+  // Le PC qui avait généré renvoie son ancien journal (même tentative, puis un dépôt arrivé après la demande).
+  await save(stock,old)
+  await save(stock,{...old,updatedAt:now+150,events:[...old.events,{...event(4,'deposit','ok'),at:now+150}]})
+  assert.equal((await status()).images_generated,false,'une série d’avant la demande ne compte plus')
+  assert.equal((await status()).redo_at,asked)
+  // Nouvelle génération, après la demande : la robe est marquée et le repère disparaît.
+  const fresh={...sample(31),state:'generated',updatedAt:now+300,events:[event(1,'send','clicked'),{...event(2,'generation','ok'),at:now+300}]}
+  await save(stock,fresh)
+  assert.deepEqual(await status(),{...row,images_generated:true})
+  assert.equal(records.has(redoKey(taskId)),false)
+  // Une deuxième demande, puis une confirmation à la main (« j’ai vérifié le chat ») : marquée, repère effacé.
+  records.delete('photo-generated:'+taskId+':SZ123')
+  await markRedo(db,[taskId],new Date(now+400).toISOString())
+  await markRedo(db,[taskId],new Date(now+500).toISOString())
+  assert.equal((await status()).redo_at,new Date(now+500).toISOString(),'la dernière demande remplace la précédente')
+  await save(stock,fresh)
+  assert.equal((await status()).images_generated,false)
+  assert.deepEqual(await confirmGeneratedPhotos(db,admin,row),{generated:true})
+  assert.deepEqual(await status(),{...row,images_generated:true})
+  assert.equal(records.has(redoKey(taskId)),false)
+  await markRedo(db,[])
 })

@@ -114,15 +114,18 @@ test('une liste qui a raccourci ramène à la dernière page qui existe au lieu 
   mod.require=id=>id==='../lib/scalency'?api:external.includes(id)?()=>null:require(id)
   mod._compile(result.outputFiles[0].text,source)
   const settle=()=>React.act(async()=>new Promise(resolve=>setTimeout(resolve,15)))
+  // On attend l’état voulu plutôt qu’un délai fixe : la machine peut être chargée par les autres tests.
+  const until=async ok=>{for(let i=0;i<200&&!ok();i++)await settle()}
   await React.act(async()=>root.render(React.createElement(mod.exports.default,{kind:'conversations',admin:true,params:{}})))
-  await settle()
+  await until(()=>document.querySelectorAll('.sc-panel .sc-row').length===36)
   const pages=()=>document.querySelector('.sc-pages span').textContent
   const rows=()=>document.querySelectorAll('.sc-panel .sc-row').length
   assert.equal(pages(),'1 / 2');assert.equal(rows(),36)
   total=3
   const next=Array.from(document.querySelectorAll('.sc-pages button')).find(b=>b.textContent==='Suivant')
   await React.act(async()=>Simulate.click(next))
-  await settle();await settle()
+  await until(()=>asked.length>=3&&document.querySelectorAll('.sc-panel .sc-row').length===3)
+  await settle()
   assert.deepEqual(asked,[0,1,0],'la page vide n’est demandée qu’une fois, puis on revient à la première')
   assert.equal(pages(),'1 / 1');assert.equal(rows(),3)
   assert.doesNotMatch(document.body.textContent,/Aucun résultat pour cette sélection/)

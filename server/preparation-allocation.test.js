@@ -234,6 +234,11 @@ test('répartir deux articles ajoute deux tâches consultables même avec un bro
  assert.deepEqual(await redoGeneration(db,{account,id:fresh}),{retried:1,ids:[fresh]})
  assert.ok(!settings.has('preparation-photos:'+fresh)&&!settings.has('photo-generated:'+fresh+':'+freshTask.sku))
  assert.ok(settings.has('preparation-photos:'+other),'les autres robes gardent leurs photos')
+ // La demande est notée sur la robe : le PC qui génère oubliera l’ancienne série, et la liste le lui dit.
+ const noted=settings.get('photo-redo:'+fresh)?.value?.at
+ assert.ok(Number.isFinite(Date.parse(noted))&&Math.abs(Date.parse(noted)-Date.now())<60000)
+ assert.ok(!settings.has('photo-redo:'+other),'aucun repère pour une robe refusée')
+ assert.equal((await preparationList(db,account)).rows.find(r=>r.id===fresh).redo_at,noted)
  assert.ok(!settings.has('allocation-rejected:'+account+':'+freshTask.product_id))
  assert.deepEqual((await preparationList(db,account)).pendingIds,[fresh])
  // Suppression simple : la robe part avec ses photos, même bloquée, et pourra être proposée à nouveau.

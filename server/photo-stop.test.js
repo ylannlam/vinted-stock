@@ -28,7 +28,8 @@ function fakeExtension(states){
     if(req.action==='status'){assert.ok(req.ids.length<=100);return Object.fromEntries(req.ids.map(id=>[id,{...(states[id]||{state:'ready'})}]))}
     if(req.action==='reset'){
       if(states[req.id]?.leaving){states[req.id].leaving--;throw Error('Le message de cette robe est en train de partir.')}
-      assert.equal(states[req.id]?.state,'running','une robe déjà envoyée ne doit jamais être remise à zéro')
+      // Seule exception : une robe dont « Refaire les photos » a été demandé (marquée redo dans ces tests).
+      assert.ok(states[req.id]?.state==='running'||states[req.id]?.redo,'une robe déjà envoyée ne doit jamais être remise à zéro')
       reset.push(req.id);delete states[req.id];return {state:'ready'}
     }
     if(req.action==='run'){states[req.id]={state:'running'};return {state:'running'}}
@@ -74,7 +75,7 @@ test('seul un arrêt postérieur à la première lecture compte',async()=>{
   knownStop('2026-12-20T12:00:00Z');assert.equal(newStop('2026-12-20T12:00:00Z'),false)
 })
 
-async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site,loadAll,photo='https://img.test/a.jpg',photos=[],views,resources=async()=>({background:'/fond.png',front:'Génère 2 photos'})}={}){
+async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site,loadAll,photo='https://img.test/a.jpg',photos=[],views,rowMore=()=>({}),resources=async()=>({background:'/fond.png',front:'Génère 2 photos'})}={}){
   const {window}=parseHTML('<html><body><main id="root"></main></body></html>'),store=new Map([['photo-chain',JSON.stringify(chain)]])
   window.location={hash:'#alicia/preparations',reload(){throw Error('rechargement')}}
   const keep={setInterval:globalThis.setInterval,setTimeout:globalThis.setTimeout}
@@ -101,9 +102,11 @@ async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site,loadAll
   }
   const {act,createElement}=require('react'),{createRoot}=require('react-dom/client'),root=createRoot(document.getElementById('root'))
   const robot=await load('../src/components/PhotoRobot.jsx')
-  const make=n=>({id:uid(n),sku:'SKU-'+n,size_label:'L',account:rows.includes(n)?'a':'b',product:{title:'Robe '+n}}),list=rows.map(make),every=all.map(make),read=[]
+  const make=n=>({id:uid(n),sku:'SKU-'+n,size_label:'L',account:rows.includes(n)?'a':'b',product:{title:'Robe '+n},...rowMore(n)}),list=rows.map(make),every=all.map(make),read=[]
   const settle=async(ms=30)=>{await act(async()=>{await new Promise(r=>keep.setTimeout(r,ms))})}
-  const show=()=>act(async()=>root.render(createElement(robot.default,{rows:[...list],allCount:every.length,accountName:id=>id==='b'?'compte autre':'',getTask:async id=>{read.push(id);return {sku:every.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:photo,photos}}},
+  // Ce que le robot annonce « généré » à la page (la vraie page marque alors la robe « Images générées »).
+  const generated=[],onGenerated=ids=>{generated.push(...ids)}
+  const show=()=>act(async()=>root.render(createElement(robot.default,{rows:[...list],onGenerated,allCount:every.length,accountName:id=>id==='b'?'compte autre':'',getTask:async id=>{read.push(id);return {sku:every.find(r=>r.id===id).sku,size:'L',product:{id:'p',photo_url:photo,photos}}},
     getResources:id=>resources(id),...(views&&{getViews:id=>views(id)}),loadAllRows:async accept=>loadAll?loadAll(every,accept):every})))
   // Une robe de plus dans la file : la page se redessine avec le nouveau total.
   const add=async n=>{every.push(make(n));list.push(make(n));await show()}
@@ -113,7 +116,7 @@ async function screen(t,{states={},chain=true,rows=[1,2,3],all=rows,site,loadAll
     for(const k of ['window','document','CustomEvent','IS_REACT_ACT_ENVIRONMENT','localStorage','sessionStorage','siteRequest','extensionRequest','photoReaders'])delete globalThis[k]})
   const button=name=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith(name))
   globalThis.photoReaders=readers
-  return {act,settle,ext,posts,ticks,read,add,store,server,states,button,readers,text:()=>document.body.textContent,click:async name=>{await act(async()=>button(name).click());await settle()}}
+  return {act,settle,ext,posts,ticks,read,add,store,server,states,button,readers,generated,text:()=>document.body.textContent,click:async name=>{await act(async()=>button(name).click());await settle()}}
 }
 
 test('bouton « Arrêter la génération » : la file s’arrête, l’automatique se coupe partout, puis on peut reprendre',async t=>{
@@ -295,4 +298,60 @@ test('choix fait à la main : le texte l’affirme comme un repérage réussi',a
   const ui=await screen(t,{photo:gallery,photos:[second,third],rows:[1],views:async()=>({front:third,back:gallery,by:'user'})})
   await ui.settle(4500)
   assert.match(sentPrompts(ui)[0],/« 03-robe » sa vue de dos\./)
+})
+
+// « Refaire les photos » demandé depuis le téléphone : le PC qui a fait l’ancienne série doit la refaire tout seul.
+const askedAt='2026-12-25T08:00:00.000Z'
+const resets=ui=>ui.ext.calls.filter(c=>c.action==='reset').map(c=>c.id)
+test('« refaire » demandé ailleurs : l’extension oublie l’ancienne série une seule fois, et la robe repart avec la file',async t=>{
+  const ui=await screen(t,{states:{[uid(1)]:{state:'generated',redo:true}},rowMore:n=>n===1?{redo_at:askedAt}:{}})
+  await ui.settle(4500)
+  assert.deepEqual(resets(ui),[uid(1)])
+  assert.deepEqual([...new Set(ui.read)].sort(),[uid(1),uid(2),uid(3)],'la robe à refaire est renvoyée avec les autres')
+  assert.equal(JSON.parse(ui.store.get('stock-vinted:photo-redo'))[uid(1)],askedAt)
+  // La nouvelle série est là : même demande, plus jamais de remise à zéro (sinon la robe serait générée en boucle).
+  ui.states[uid(1)]={state:'generated'}
+  await ui.settle(2300)
+  assert.deepEqual(resets(ui),[uid(1)])
+})
+test('« refaire » : sans demande, une robe « Images générées » n’est jamais remise à zéro ni renvoyée',async t=>{
+  const ui=await screen(t,{states:{[uid(1)]:{state:'generated'}}})
+  await ui.settle(4500)
+  assert.deepEqual(resets(ui),[]);assert.deepEqual([...new Set(ui.read)].sort(),[uid(2),uid(3)])
+})
+test('« refaire » : un dépôt en cours ou un envoi en route n’est pas interrompu',async t=>{
+  const ui=await screen(t,{chain:false,states:{[uid(1)]:{state:'generated',pendingDeposit:true,redo:true},[uid(2)]:{state:'sent',redo:true}},rowMore:()=>({redo_at:askedAt})})
+  await ui.settle(1500)
+  assert.deepEqual(resets(ui),[])
+  // La robe 3, inconnue de l’extension : rien à oublier, la demande est réglée dans ce navigateur.
+  assert.deepEqual(Object.keys(JSON.parse(ui.store.get('stock-vinted:photo-redo'))),[uid(3)])
+})
+test('« refaire » avec la file automatique coupée : la robe redevient cochable sur la page',async t=>{
+  const ui=await screen(t,{chain:false,states:{[uid(1)]:{state:'generated',redo:true}},rowMore:n=>n===1?{redo_at:askedAt}:{}})
+  await ui.settle(1500)
+  assert.deepEqual(resets(ui),[uid(1)])
+  // L’ancienne série n’est pas annoncée « générée » à la page : la robe n’y resterait pas à envoyer.
+  assert.deepEqual(ui.generated,[])
+  assert.doesNotMatch(ui.text(),/Images générées/)
+  // Sa nouvelle série, elle, est bien annoncée.
+  ui.states[uid(1)]={state:'generated'}
+  await ui.settle(1300)
+  assert.deepEqual(ui.generated,[uid(1)]);assert.deepEqual(resets(ui),[uid(1)])
+})
+test('« refaire » sur un autre compte que la page : la file oublie l’ancienne série puis envoie la robe',async t=>{
+  const ui=await screen(t,{rows:[2,3],all:[1,2,3],states:{[uid(1)]:{state:'generated',redo:true}},rowMore:n=>n===1?{redo_at:askedAt}:{}})
+  await ui.settle(4500)
+  assert.deepEqual(resets(ui),[uid(1)])
+  assert.ok(ui.read.includes(uid(1)),'la robe à refaire part avec la file')
+  assert.equal(JSON.parse(ui.store.get('stock-vinted:photo-redo'))[uid(1)],askedAt)
+})
+test('« refaire » : une robe envoyée d’ici a sa demande réglée dès l’envoi, même si son état n’avait pas été lu',async t=>{
+  // 100 robes « à vérifier » remplissent la lecture d’état ; la 101e, à refaire, part sans que son état ait été demandé.
+  const states=Object.fromEntries(numbers(1,100).map(n=>[uid(n),{state:'check',text:'À vérifier'}]))
+  const ui=await screen(t,{rows:[102],all:numbers(1,101),states,rowMore:n=>n===101?{redo_at:askedAt}:{}})
+  await ui.settle(4700)
+  assert.ok(ui.read.includes(uid(101)))
+  assert.deepEqual(resets(ui),[])
+  // Sans cela, sa nouvelle série serait prise pour l’ancienne à la prochaine visite, et générée une deuxième fois.
+  assert.equal(JSON.parse(ui.store.get('stock-vinted:photo-redo')||'{}')[uid(101)],askedAt)
 })

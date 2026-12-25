@@ -368,7 +368,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     for(const id of ids)await requestPhotoExtension({action:'reset',id}).catch(()=>{missed++})
     return missed
   }
-  const releaseNote='L’extension photo n’a pas confirmé la remise à zéro : fais-le depuis le navigateur du PC qui génère les photos.'
+  const releaseNote='Le PC qui génère les photos la refera tout seul dès que sa page Préparation sera ouverte.'
   const taskActions=loaded&&{canAllocate:!!list.can_allocate,accounts:(list.groups||[]).filter(a=>!a.unavailable),
     remove:async(r,refuse=true)=>{
       await post('remove-preparation',{account:active,id:r.id,lot:order||null,refuse})
@@ -416,7 +416,7 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
       for(const key of trays.current.keys())if((ids||[]).includes(JSON.parse(key)[0]))trays.current.delete(key)
       focus.current=null;advanceFocus.current=false;setId('');setPage(0);setStage('pending')
       setNotice(!retried?'Aucune robe avec une série incomplète à relancer sur '+login+'.':(retried===1?'1 robe repasse':retried+' robes repassent')+' dans « À préparer » sur '+login+'.'
-        +(missed?' L’extension de ce navigateur n’a pas confirmé '+missed+' remise(s) à zéro : relance depuis le navigateur qui génère les photos.':''))
+        +(missed?' Le PC qui génère les photos les refera tout seul dès que sa page Préparation sera ouverte.':''))
     }catch(e){setClearError(e.message||'La relance a été interrompue.')}
     finally{setClearing(false);setList(null);setRevision(n=>n+1)}
   }

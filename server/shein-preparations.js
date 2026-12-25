@@ -1,4 +1,4 @@
-import {addGenerationStatus} from './photo-extension-diagnostics.js'
+import {addGenerationStatus,markRedo} from './photo-extension-diagnostics.js'
 import {preparationTerms,priceEligibleTasks,readLimits} from './catalog-allocation-filters.js'
 import {activePreparationRows,pages,replacementId,rememberReplacedPreparations,replaceablePreparations} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
@@ -75,8 +75,9 @@ export async function needsFixing(db,ready){
 }
 // The fiche and its "images generated" mark are read together, then joined in the order of the queue.
 function withGeneration(ids,details,generated){
-  const byId=new Map(details.map(r=>[r.id,r])),marks=new Map(generated.map(r=>[r.id,r.images_generated]))
-  return ids.filter(id=>byId.has(id)).map(id=>({...byId.get(id),images_generated:!!marks.get(id)}))
+  const byId=new Map(details.map(r=>[r.id,r])),marks=new Map(generated.map(r=>[r.id,r]))
+  // redo_at : « Refaire les photos » demandé pour cette robe, pas encore régénérée.
+  return ids.filter(id=>byId.has(id)).map(id=>{const mark=marks.get(id);return {...byId.get(id),images_generated:!!mark?.images_generated,...(mark?.redo_at?{redo_at:mark.redo_at}:{})}})
 }
 export async function preparationList(db,account,page=0,stage='pending',editorId=null,orderId=null){
   if(!Number.isSafeInteger(page)||page<0||page>10000)throw new AppError('Page invalide.')
@@ -208,6 +209,7 @@ export async function retryGeneration(db,{account,ids,lot}={}){
   for(let i=0;i<short.length;i+=75){
     const part=short.slice(i,i+75)
     check(await db.from('scalency_settings').delete().in('id',[...part.map(r=>stagingKey(r.id)),...part.map(r=>'photo-generated:'+r.id+':'+r.sku)]))
+    await markRedo(db,part.map(r=>r.id))
   }
   return {retried:short.length,ids:short.map(r=>r.id),minimum}
 }
@@ -217,6 +219,8 @@ export async function redoGeneration(db,{account,id}={}){
   const task=await pendingTask(db,account,id)
   if(!(await pendingQueue(db,account)).ready.some(r=>r.id===id))throw new AppError('Cette robe est bloquée : elle ne peut pas repartir en génération. Ses photos sont gardées.',409)
   check(await db.from('scalency_settings').delete().in('id',[stagingKey(id),'photo-generated:'+id+':'+task.sku]))
+  // Demandé depuis le téléphone ou un autre PC : le PC qui génère oublie l’ancienne série et la refait.
+  await markRedo(db,[id])
   return {retried:1,ids:[id]}
 }
 export async function clearPreparations(db,{account,lot,ids},{includeBlocked=false,leaving=false}={}){

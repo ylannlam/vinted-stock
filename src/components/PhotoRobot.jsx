@@ -7,6 +7,7 @@ import {safeUrl} from '../lib/fulfillment'
 import {authenticatedFetch,catalogRequest} from '../lib/api'
 import {watchPhotoExtension,requestPhotoExtension,registerExtensionPhotos} from '../lib/chatPhotoExtension'
 import {acceptedIds,confirmStop,forgetFinished,knownStop,newStop,noteAccepted,readOrders,screenFollows,stopQueue,trackLaunch,watchStop} from '../lib/photoStop'
+import {redoHandled,redoPending,redoPlan} from '../lib/photoRedo'
 import photoManifest from '../../extensions/chat-photo/manifest.json'
 import PhotoExtensionJournal from './PhotoExtensionJournal'
 import PhotoChainRemote from './PhotoChainRemote'
@@ -280,11 +281,27 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     refresh()
     return ()=>{current=false;clearTimeout(timer)}
   },[connected,needsUpdate,request,ids,!!allCount])
-  const reported=useRef(new Set())
+  const reported=useRef(new Set()),redone=useRef(new Set()),redoing=useRef(new Set())
   useEffect(()=>{
-    const ids=Object.keys(status).filter(id=>status[id]?.state==='generated'&&!reported.current.has(id))
+    // Une robe « à refaire » n’est pas annoncée générée : c’est l’ancienne série que l’extension tient encore.
+    const ids=Object.keys(status).filter(id=>status[id]?.state==='generated'&&!reported.current.has(id)&&!redoPending(rows.find(r=>r.id===id)))
     if(ids.length){ids.forEach(id=>reported.current.add(id));onGenerated?.(ids)}
-  },[status,onGenerated])
+  },[status,onGenerated,rows])
+  // « Refaire les photos » demandé depuis le téléphone ou un autre PC : l’extension de ce navigateur oublie l’ancienne
+  // série, une seule fois par demande. La robe redevient une robe à envoyer.
+  useEffect(()=>{
+    if(!connected||needsUpdate)return
+    const plan=redoPlan(rows,status)
+    redoHandled(plan.done)
+    for(const row of plan.reset){
+      if(redoing.current.has(row.id))continue
+      redoing.current.add(row.id)
+      Promise.resolve().then(()=>request({action:'reset',id:row.id})).then(()=>{
+        redoHandled([row]);forgetChainTried([row.id]);reported.current.delete(row.id);redone.current.add(row.id);quietUntil.current=0
+        if(live.current){setLocal(({[row.id]:gone,...rest})=>rest);setStatus(prev=>({...prev,[row.id]:{state:'ready',text:''}}))}
+      }).catch(()=>{}).finally(()=>setTimeout(()=>redoing.current.delete(row.id),30000))
+    }
+  },[rows,status,connected,needsUpdate])
   function state(id){
     const own=local[id],remote=status[id]
     if(remote?.pendingDeposit||remote?.deposited)return {...remote,cost:own?.cost}
@@ -351,6 +368,12 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
           batch=(await source())
           // The extension already knows some of them (browser restarted, page reloaded): they are followed, never sent twice.
           const known=extension&&batch.length?await request({action:'status',ids:batch.slice(0,100).map(r=>r.id)}).catch(()=>({})):{}
+          // « Refaire les photos » demandé ailleurs : l’ancienne série est oubliée ici, la robe repart avec les autres.
+          const redo=redoPlan(batch,known)
+          redoHandled(redo.done)
+          for(const r of redo.reset){
+            try{await request({action:'reset',id:r.id});redoHandled([r]);known[r.id]={state:'ready',text:''};reported.current.delete(r.id);redone.current.add(r.id)}catch{}
+          }
           const back=batch.filter(r=>busyStates.includes(known[r.id]?.state))
           if(live.current&&back.length){setStatus(prev=>({...prev,...known}));follow(back)}
           for(const r of back){chainFollowed.add(r.id);const id=r.id;setTimeout(()=>chainFollowed.delete(id),againWait)}
@@ -359,7 +382,7 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
         }
         // Stopped while the list was being read: nothing is launched.
         if(signal.aborted)batch=[]
-        batch=batch.filter(r=>!r.submitted_at&&!r.images_generated&&!busyStates.includes(state(r.id).state)).slice(0,MAX_QUEUE)
+        batch=batch.filter(r=>!r.submitted_at&&!r.images_generated&&(redone.current.has(r.id)||!busyStates.includes(state(r.id).state))).slice(0,MAX_QUEUE)
       }catch(e){setError(e.message);batch=[]}
       // Nothing new to send: the next full reading waits a few minutes (each one costs dozens of database requests).
       if(!batch.length){quietUntil.current=Date.now()+idleWait;lock.current=false;if(live.current)setBusy(false);return}
@@ -377,7 +400,8 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       }
     }
     follow(batch)
-    for(const r of batch)chainTried.add(r.id)
+    redoHandled(batch.filter(r=>r.redo_at))
+    for(const r of batch){chainTried.add(r.id);redone.current.delete(r.id)}
     setLastBatch({ids:batch.map(r=>r.id),startedAt:Date.now()})
     setLocal(old=>({...old,...Object.fromEntries(batch.map(r=>[r.id,{state:'running',text:'Lecture de la fiche…'}]))}))
     // Read the listings a few at a time. The extension then queues every robe in this order.
