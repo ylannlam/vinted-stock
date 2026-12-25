@@ -20,16 +20,17 @@ export async function noteReturnStages(db,items,at){
   try{check(await db.from('scalency_settings').upsert(rows.map(r=>({id:seenPrefix+r.id+':'+r.stage,value:{at}})),{onConflict:'id',ignoreDuplicates:true}))}
   catch(error){console.warn('shein_return_stage_failed',{code:error.code||'unknown'})}
 }
-export async function readSheinReturns(db,today=purchaseDay(),{matches}={}){
+// `matches` peut être une promesse : les lectures des retours partent alors sans attendre le rapprochement des achats.
+export async function readSheinReturns(db,today=purchaseDay(),{matches:given}={}){
   const settings=prefix=>readBoardRows(()=>db.from('scalency_settings').select('id,value',{count:'exact'}).like('id',prefix+'%').order('id'))
-  const [orders,links,choices,seen,runs,lots,{tracks,read_at:tracked_at},devices,auto]=await Promise.all([
+  const [orders,links,choices,seen,runs,lots,{tracks,read_at:tracked_at},devices,auto,matches]=await Promise.all([
     readBoardRows(()=>db.from('shein_orders').select('ref,order_date,observed_at,shipment_observations,shein_order_items(id,sku,product_url,title,size,color,photo,quantity,unit_price,paid_amounts,status,status_text,present,return_observation)',{count:'exact'}).order('order_date',{ascending:false}).order('ref')),
     readBoardRows(()=>db.from('shein_order_links').select('item_id,line_id',{count:'exact'}).order('item_id').order('line_id')),
     settings(choicePrefix),settings(seenPrefix),
     db.from('shein_sync_runs').select('state,started_at,updated_at').order('started_at',{ascending:false}).limit(1).then(check),
     readLots(db),readTracks(db),
     db.from('catalog_collectors').select('name,last_seen_at,enabled').is('revoked_at',null).then(check),
-    readAuto(db)
+    readAuto(db),given
   ])
   const linked=new Map();for(const l of links)linked.set(l.item_id,(linked.get(l.item_id)||0)+1)
   const held=heldByLot(lots),chosen=new Map(choices.map(r=>[r.id.slice(choicePrefix.length),r.value?.choice])),stages=new Map()

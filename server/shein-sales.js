@@ -5,21 +5,28 @@ import {orderClosure} from '../src/lib/scalencyOrderStatus.js'
 import {returnStage} from '../src/lib/sheinReturns.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
-export async function linkedOrderLines(db,ids){
-  const result={}
-  for(let start=0;start<ids.length;start+=40){
-    const links=checked(await db.from('shein_order_links').select('item_id,line_id').in('item_id',ids.slice(start,start+40)))
-    for(let j=0;j<links.length;j+=40){
-      const chunk=links.slice(j,j+40),lineIds=chunk.map(l=>l.line_id)
-      const entries=checked(await db.from('scalency_order_entries').select('order_id,account_id,login,line_id,archive_line,order_status').in('archive_line',lineIds))
-      const legacy=checked(await db.from('workspace_sales').select('id,order,source,stage').in('id',lineIds))
-      for(const link of chunk){
-        const bound=entries.filter(e=>e.archive_line===link.line_id)
-        const archived=legacy.find(l=>l.id===link.line_id)
-        const rows=result[link.item_id]??=[]
-        if(bound.length)rows.push(...bound.map(e=>({sale:String(e.order_id),line:String(e.line_id),account:e.account_id,login:e.login,status:e.order_status})))
-        else if(archived)rows.push({sale:archived.order?.transaction_id||archived.id,login:archived.order?.account_login,status:archived.order?.status||archived.stage})
-      }
+const parts=(list,size)=>Array.from({length:Math.ceil(list.length/size)},(_,k)=>list.slice(k*size,k*size+size))
+// Par paquets de 40, trois paquets à la fois : les deux lectures d'un paquet partent ensemble.
+// `known` : les liens déjà lus par l'appelant, pour ne pas les redemander à la base.
+export async function linkedOrderLines(db,ids,known){
+  const result={},wanted=new Set(ids),links=[]
+  if(known)links.push(...known.filter(l=>wanted.has(l.item_id)))
+  else for(const group of parts(parts(ids,40),3))
+    links.push(...(await Promise.all(group.map(async part=>checked(await db.from('shein_order_links').select('item_id,line_id').in('item_id',part))))).flat())
+  for(const group of parts(parts(links,40),3)){
+    const read=await Promise.all(group.map(async chunk=>{
+      const lineIds=chunk.map(l=>l.line_id)
+      const [entries,legacy]=await Promise.all([
+        db.from('scalency_order_entries').select('order_id,account_id,login,line_id,archive_line,order_status').in('archive_line',lineIds).then(checked),
+        db.from('workspace_sales').select('id,order,source,stage').in('id',lineIds).then(checked)])
+      return {chunk,entries,legacy}
+    }))
+    for(const {chunk,entries,legacy} of read)for(const link of chunk){
+      const bound=entries.filter(e=>e.archive_line===link.line_id)
+      const archived=legacy.find(l=>l.id===link.line_id)
+      const rows=result[link.item_id]??=[]
+      if(bound.length)rows.push(...bound.map(e=>({sale:String(e.order_id),line:String(e.line_id),account:e.account_id,login:e.login,status:e.order_status})))
+      else if(archived)rows.push({sale:archived.order?.transaction_id||archived.id,login:archived.order?.account_login,status:archived.order?.status||archived.stage})
     }
   }
   return result
@@ -27,14 +34,16 @@ export async function linkedOrderLines(db,ids){
 // Achats SHEIN ↔ ventes Scalency. L’ancienne association de la base ne connaît que les ventes d’avant Scalency :
 // celle-ci part du tableau des ventes actuel, sans rien écrire, donc toujours à jour quand une vente est annulée.
 export async function readPurchaseMatches(db,user,{board=readShopBoard,old=linkedOrderLines}={}){
-  const [orders,links,receipts,shop]=await Promise.all([
+  const linkRead=readBoardRows(()=>db.from('shein_order_links').select('item_id,line_id',{count:'exact'}).order('item_id').order('line_id'))
+  // Les anciennes associations partent dès que les liens sont lus, sans attendre le tableau des boutiques (le plus long).
+  const oldRead=linkRead.then(links=>links.length?old(db,[...new Set(links.map(l=>l.item_id))],links):{})
+  const [orders,links,receipts,shop,associated]=await Promise.all([
     readBoardRows(()=>db.from('shein_orders').select('ref,order_date,shein_order_items(id,sku,size,color,quantity,unit_price,paid_amounts,status,status_text,present)',{count:'exact'}).order('ref')),
-    readBoardRows(()=>db.from('shein_order_links').select('item_id,line_id',{count:'exact'}).order('item_id').order('line_id')),
+    linkRead,
     readBoardRows(()=>db.from('shein_receipts').select('stock_id,supplier_line,account,sale,sale_line',{count:'exact'}).order('stock_id')),
-    board(db,user,false)
+    board(db,user,false),oldRead
   ])
   const items=orders.flatMap(o=>(o.shein_order_items||[]).filter(i=>i.present!==false).map(i=>({...i,order_ref:o.ref,order_date:o.order_date})))
-  const associated=links.length?await old(db,[...new Set(links.map(l=>l.item_id))]):{}
   const fixed=receipts.filter(r=>r.sale).map(r=>({item:r.supplier_line,sale:r.sale,sale_line:r.sale_line,origin:'reception'})),held={}
   for(const id of new Set(links.map(l=>l.item_id))){
     const known=new Map((associated[id]||[]).filter(r=>r.line).map(r=>[r.sale+'|'+r.line,r]))

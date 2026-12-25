@@ -93,7 +93,7 @@ export async function readCartContext(db,user){
 export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurchaseMatches}){
   res.setHeader('Cache-Control','private, no-store')
   // Sans les ventes, l'écran le dit : « sans vente associée » serait sinon affiché à tort.
-  const returnRows=async()=>readSheinReturns(db,undefined,{matches:await readMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null})})
+  const returnRows=()=>readSheinReturns(db,undefined,{matches:readMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null})})
   if(req.method==='GET'&&req.query.view==='returns'){
     return res.json(await returnRows())
   }

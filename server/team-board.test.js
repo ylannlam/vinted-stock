@@ -4,7 +4,7 @@ import {parseHTML} from 'linkedom'
 import {build} from 'esbuild'
 import {createRequire,Module} from 'node:module'
 import {fileURLToPath} from 'node:url'
-import {vintedItemId,vintedItemUrl,readTeamBoard,markPublished,readBoardRows} from './team-board.js'
+import {vintedItemId,vintedItemUrl,readTeamBoard,markPublished,readBoardRows,forgetBoardSizes} from './team-board.js'
 import {handleListingStudio} from './listing-studio.js'
 import {boardSection,groupBoard,sinceLabel,stateLabel} from '../src/lib/teamBoard.js'
 
@@ -141,4 +141,37 @@ test('style readiness follows inherited prompts and rejects archived backgrounds
  let board=await readTeamBoard(database(t),{id:me});assert.equal(board.accounts[0].style.ready,true)
  t.creative_resources[0].archived_at='2026-11-04';board=await readTeamBoard(database(t),{id:me});assert.equal(board.accounts[0].style.ready,false)
  t.creative_resources[0].archived_at=null;t.creative_accounts[0].prompt_back='';board=await readTeamBoard(database(t),{id:me});assert.equal(board.accounts[0].style.ready,false)
+})
+// Fausse liste qui a un nom (comme une vraie demande à la base) : sa taille est retenue d'une lecture à l'autre.
+const namedList=(name,rows,log,page=(start,end)=>rows().slice(start,end+1))=>()=>({url:{href:name},range:async(start,end)=>{
+  log.calls++;log.offsets.push(start);log.flying++;log.most=Math.max(log.most,log.flying)
+  await new Promise(r=>setTimeout(r,5));log.flying--
+  // Comme la vraie base : une page demandée au-delà de la fin revient en erreur.
+  return start>rows().length?{data:null,count:null,error:{code:'PGRST103'}}:{data:page(start,end),count:rows().length,error:null}
+}})
+const fresh=log=>Object.assign(log,{calls:0,offsets:[],flying:0,most:0})
+const list=n=>Array.from({length:n},(_,id)=>({id}))
+test('25/12/2026 : à la deuxième lecture d’une liste, toutes ses pages partent d’un seul coup, sans demande en plus',async()=>{
+  forgetBoardSizes()
+  let rows=list(1242);const log=fresh({}),query=namedList('annonces',()=>rows,log)
+  assert.deepEqual(await readBoardRows(query),rows);assert.equal(log.most,2,'première fois : la page 1 seule, puis les deux autres')
+  fresh(log);assert.deepEqual(await readBoardRows(query),rows)
+  assert.equal(log.calls,3,'aucune demande en plus');assert.equal(log.most,3,'les trois pages ensemble')
+  // La liste a grandi d'une page : la quatrième est lue à la suite.
+  rows=list(1700);fresh(log);assert.deepEqual(await readBoardRows(query),rows);assert.deepEqual(log.offsets.sort((a,b)=>a-b),[0,500,1000,1500])
+  // La liste a fondu : les pages demandées en trop reviennent en erreur, sans rien casser.
+  rows=list(700);fresh(log);assert.deepEqual(await readBoardRows(query),rows);assert.equal(log.calls,4)
+  rows=list(200);fresh(log);assert.deepEqual(await readBoardRows(query),rows)
+  fresh(log);assert.deepEqual(await readBoardRows(query),rows);assert.equal(log.calls,1,'le pari suit la nouvelle taille')
+  // Une autre liste ne profite pas de la taille de celle-ci.
+  const other=fresh({}),big=list(1242);await readBoardRows(namedList('travaux',()=>big,other));assert.equal(other.most,2)
+})
+test('la taille des pages a changé depuis la dernière lecture : tout est relu à la suite, rien en double, rien de perdu',async()=>{
+  forgetBoardSizes()
+  const rows=list(1242),log=fresh({});let cap=500
+  const query=namedList('annonces',()=>rows,log,(start,end)=>rows.slice(start,Math.min(end+1,start+cap)))
+  await readBoardRows(query)
+  cap=200;fresh(log);assert.deepEqual(await readBoardRows(query),rows)
+  // Et la fois d'après, le pari tient compte de la nouvelle taille de page.
+  fresh(log);assert.deepEqual(await readBoardRows(query),rows);assert.equal(log.most,6);assert.equal(log.calls,7)
 })

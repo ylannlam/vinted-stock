@@ -93,6 +93,8 @@ test('25/12/2026 : l’accueil lance toutes ses lectures sans attendre le tablea
   const quiet=console.warn;console.warn=()=>{}
   try{await readDay(db,{id:'u'},'admin',{now,board})}finally{console.warn=quiet}
   for(const name of ['shein_orders','shein_receipts','catalog_collectors','scalency_publication_planning','shein_sync_runs'])assert.ok(before.includes(name),name+' déjà demandé quand le tableau répond')
+  // Les commandes SHEIN sont lues deux fois : par les achats et par les retours, qui n'attendent plus les achats.
+  assert.equal(before.filter(name=>name==='shein_orders').length,2,'les retours lisent leurs commandes sans attendre les achats')
 })
 test('panier : une robe sortie sans commande et une robe à confirmer sont comptées à part',()=>{
   const at=h=>new Date(now-h*3600000).toISOString()

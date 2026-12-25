@@ -43,7 +43,7 @@ export async function runAutoReturn(db,user,{now=Date.now(),matches=readPurchase
   }
 }
 // Les retours avec les ventes en face : sans les ventes, la lecture le dit (sales_unavailable) et rien ne part.
-export const returnRowsFor=(db,user)=>async()=>readSheinReturns(db,undefined,{matches:await readPurchaseMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null})})
+export const returnRowsFor=(db,user)=>()=>readSheinReturns(db,undefined,{matches:readPurchaseMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null})})
 // Au plus une vérification par demi-heure : le robot passe toutes les cinq minutes. L'heure du dernier calcul est gardée en base,
 // car la mémoire d'un serveur repart de zéro à chaque démarrage à froid et le calcul relit ventes, commandes et suivis.
 const tickKey=autoKey+'-tick',pause=30*60000

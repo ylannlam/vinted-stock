@@ -14,25 +14,38 @@ async function readInTurn(query,rows){
 // La base est derrière un tunnel (~0,1 s par demande). La première page donne le total et la taille réelle d'une page :
 // les suivantes partent ensemble, six à la fois, au lieu de s'attendre l'une l'autre (une liste de 3 000 lignes : 1 s → 0,3 s).
 const together=6
+// Taille vue la dernière fois, par lecture (le serveur reste chaud entre deux demandes) : la fois suivante, toutes ses pages
+// partent d'un seul coup au lieu d'attendre la première pour connaître le total. Ce n'est qu'un pari sur le nombre de pages :
+// chaque page reste vérifiée dans l'ordre, et aucune demande n'est ajoutée quand la liste n'a pas bougé.
+const sizes=new Map()
+const nameOf=builder=>{try{return builder?.url?.href||''}catch{return ''}}
+const remember=(name,rows,width)=>{if(name){if(sizes.size>300)sizes.clear();sizes.set(name,{total:rows.length,width})}return rows}
+export const forgetBoardSizes=()=>sizes.clear()
 export async function readBoardRows(query){
-  const first=await query().range(0,499),rows=[...(check(first)||[])],step=rows.length
-  if(!step||rows.length>=first.count)return rows
+  const head=query(),name=nameOf(head),known=name?sizes.get(name):null,width=known?.width||500
+  const ahead=known?Math.max(1,Math.min(together,Math.ceil(known.total/width))):1
+  const opening=await Promise.all(Array.from({length:ahead},(_,k)=>(k?query():head).range(k*width,k*width+width-1)))
+  const first=opening[0],rows=[...(check(first)||[])],step=rows.length
+  if(!step||rows.length>=first.count)return remember(name,rows,step||width)
   // Total inconnu : on ne sait pas combien de pages demander d'avance, lecture à la suite.
   if(!Number.isInteger(first.count))return readInTurn(query,rows)
-  for(let at=step,total=first.count;at<total;){
-    const starts=[];for(let k=0;k<together&&at+k*step<total;k++)starts.push(at+k*step)
-    const pages=await Promise.all(starts.map(start=>query().range(start,start+step-1)))
-    for(const page of pages){
+  // La taille d'une page a changé depuis la dernière fois : les pages demandées d'avance ne se raccordent pas.
+  if(ahead>1&&step!==width)return remember(name,await readInTurn(query,rows),step)
+  let total=first.count,wave=opening.slice(1),at=step*ahead
+  for(;;){
+    for(const page of wave){
       const data=check(page)||[]
       rows.push(...data)
       // Page plus courte que prévu : c'est la fin, ou la liste a bougé pendant la lecture. Dans ce cas les pages
       // suivantes ne se raccordent plus : on reprend à la suite depuis la dernière ligne sûre.
-      if(data.length<step)return rows.length>=page.count?rows:readInTurn(query,rows)
+      if(data.length<step)return remember(name,rows.length>=page.count?rows:await readInTurn(query,rows),step)
       total=page.count
     }
+    if(at>=total)return remember(name,rows,step)
+    const starts=[];for(let k=0;k<together&&at+k*step<total;k++)starts.push(at+k*step)
+    wave=await Promise.all(starts.map(start=>query().range(start,start+step-1)))
     at+=starts.length*step
   }
-  return rows
 }
 
 // Shared by the board and account health: explicit links before exact names,

@@ -181,23 +181,27 @@ export function markSoldOut(groups,soldOut){
 export async function readShopBoard(db,user,admin){
   // Durée et nombre de lignes de chaque lecture, en une ligne dans le journal du serveur.
   const took={},start=Date.now(),clock=(name,work)=>{const t=Date.now();return Promise.resolve(work).then(rows=>{took[name]=[Date.now()-t,Array.isArray(rows)?rows.length:1];return rows})}
-  const [accts,inventory,jobRows,orderRows,references,drafts,sync,posted,media,publicationAccounts,localPacks]=await Promise.all([
+  const inventoryRead=clock('annonces',all(db,'scalency_catalog_inventory','remote_id,account,payload,photo,seen_at,listed_size,size,emplacement,product_id,item_id,physical_status',q=>q,['account','remote_id']))
+  const draftRead=admin?all(db,'listing_drafts','id,fields,photo:photos->0->>path,updated_at',q=>q.eq('state','draft').eq('owner_id',user.id).not('fields->>account_id','is',null).neq('fields->>account_id','').is('vinted_id',null),['id']):Promise.resolve([])
+  // Ces deux lectures n'attendent que leur propre liste (annonces, brouillons), pas la fin de toutes les autres.
+  // Les tailles épuisées chez SHEIN sont un plus : leur lecture en panne ne doit pas vider le dressing.
+  const soldRead=clock('épuisées',inventoryRead.then(rows=>readSoldOut(db,rows)).catch(error=>{console.warn('sold_out_read_failed',{code:error.code||'unknown'});return new Map()}))
+  const coverRead=draftRead.then(rows=>listingCovers(db,user.id,rows.map(r=>r.photo))).catch(()=>new Map())
+  const [accts,inventory,jobRows,orderRows,references,drafts,sync,posted,media,publicationAccounts,localPacks,covers,soldOut]=await Promise.all([
     clock('comptes',all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id'])),
-    clock('annonces',all(db,'scalency_catalog_inventory','remote_id,account,payload,photo,seen_at,listed_size,size,emplacement,product_id,item_id,physical_status',q=>q,['account','remote_id'])),
+    inventoryRead,
     clock('travaux',all(db,'scalency_records','payload',q=>q.eq('kind','jobs').eq('payload->>status','done').in('payload->>type',['publish','relist','hide','unhide']),['account','remote_id'])),
     clock('ventes',all(db,'scalency_records','payload',q=>q.eq('kind','orders').gte('sort_at',salesStart),['account','remote_id'])),
     clock('sku',skuReferences(db,user,{includeSupplierLinks:true})),
-    admin?all(db,'listing_drafts','id,fields,photo:photos->0->>path,updated_at',q=>q.eq('state','draft').eq('owner_id',user.id).not('fields->>account_id','is',null).neq('fields->>account_id','').is('vinted_id',null),['id']):[],
+    draftRead,
     db.from('scalency_settings').select('id,value').like('id','dressing-read-v1:%'),
     clock('refs',all(db,'scalency_settings','id,value',q=>q.like('id','dressing-ref:%'),['id'])),
     clock('photos',all(db,'scalency_settings','id,value',q=>q.like('id','dressing-cover:%'),['id'])),
     all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id']),
-    all(db,'scalency_settings','id,value',q=>q.like('id',localPackPrefix+'%'),['id'])
+    all(db,'scalency_settings','id,value',q=>q.like('id',localPackPrefix+'%'),['id']),
+    coverRead,soldRead
   ])
   const read=Date.now()-start
-  // Les tailles épuisées chez SHEIN sont un plus : leur lecture en panne ne doit pas vider le dressing.
-  const [covers,soldOut]=await Promise.all([listingCovers(db,user.id,drafts.map(r=>r.photo)).catch(()=>new Map()),
-    readSoldOut(db,inventory).catch(error=>{console.warn('sold_out_read_failed',{code:error.code||'unknown'});return new Map()})])
   const dataset=shopBoard({publicationAccounts,accounts:accts.map(r=>({id:r.remote_id,login:r.login})),inventory,jobs:jobRows.map(r=>r.payload),
     orders:orderRows.map(r=>r.payload),references,listingCovers:media.map(r=>r.value),postedRefs:posted.map(r=>r.value),drafts:drafts.map(d=>({id:d.id,account:d.fields.account_id,sku:d.fields.sku,title:d.fields.title,
       size:d.fields.size_text,price:d.fields.price,photo:covers.get(d.photo)?.original,thumbnail:covers.get(d.photo)?.preview,status:'brouillon',seen:d.updated_at,isDraft:true}))})

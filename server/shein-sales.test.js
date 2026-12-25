@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {matchPurchases,sameArticle} from '../src/lib/purchaseMatches.js'
 import {purchaseSize} from '../src/lib/dailyPurchases.js'
-import {attachSales,matchedTransit,readPurchaseMatches,salesCount,saleArrivals} from './shein-sales.js'
+import {attachSales,linkedOrderLines,matchedTransit,readPurchaseMatches,salesCount,saleArrivals} from './shein-sales.js'
 import {importSheinOrder,keepKnownItems,splitVariant,validateSheinOrder} from './shein-orders.js'
 
 const item=(id,patch={})=>({id,sku:'sz1',size:'40/42(L)',color:'Vert',quantity:1,status:'delivered',order_date:'2026-12-03',...patch})
@@ -79,4 +79,25 @@ test('à l’import, la taille corrigée est enregistrée sur l’article exista
   const q={select:()=>q,eq:k=>k==='present'?Promise.resolve({data:known}):q,update:v=>({eq:async(_k,id)=>{updates.push([id,v]);return {error:null}}})}
   await importSheinOrder({from:()=>q,rpc:async(name,args)=>{sent.push([name,args]);return {error:null}}},{enabled:true,id:'d'},body({size:'',color:'',variant_text:'Vert / 40/42(L)'}))
   assert.equal(sent[0][1].p_order.items[0].id,'ancien');assert.deepEqual(updates,[['ancien',{size:'40/42(L)',color:'Vert'}]])
+})
+
+test('25/12/2026 : les anciennes associations sont lues pendant que le tableau des boutiques se charge, avec les liens déjà lus',async()=>{
+  const tables={shein_orders:[{ref:'G1',order_date:'2026-12-03',shein_order_items:[item('b',{present:true})]}],shein_order_links:[{item_id:'b',line_id:'x'}],shein_receipts:[]}
+  const order=[];let given
+  const old=async(base,list,links)=>{order.push('anciens');given={list,links};return {}}
+  const board=async()=>{await new Promise(r=>setTimeout(r,30));order.push('boutiques');return {sales:[]}}
+  await readPurchaseMatches(db(tables),{id:'u'},{old,board})
+  assert.deepEqual(order,['anciens','boutiques'],'les anciens liens n’attendent plus le tableau')
+  assert.deepEqual(given,{list:['b'],links:[{item_id:'b',line_id:'x'}]})
+})
+test('les liens déjà lus ne sont pas redemandés, et les deux lectures d’un paquet partent ensemble',async()=>{
+  const asked=[];let flying=0,most=0
+  const answer=table=>table==='scalency_order_entries'?[{order_id:1,account_id:'7',login:'a',line_id:2,archive_line:'x',order_status:'label_sent'}]:[]
+  const fake={from:table=>({select:()=>({in:()=>({then:(ok,ko)=>{asked.push(table);flying++;most=Math.max(most,flying)
+    return new Promise(r=>setTimeout(r,5)).then(()=>{flying--;return {data:answer(table),error:null}}).then(ok,ko)}})})})}
+  const out=await linkedOrderLines(fake,['b'],[{item_id:'b',line_id:'x'},{item_id:'autre',line_id:'y'}])
+  assert.deepEqual(asked.sort(),['scalency_order_entries','workspace_sales']);assert.equal(most,2)
+  assert.deepEqual(out,{b:[{sale:'1',line:'2',account:'7',login:'a',status:'label_sent'}]})
+  asked.length=0;await linkedOrderLines(fake,['b'])
+  assert.deepEqual(asked,['shein_order_links'],'sans liens fournis, ils sont lus')
 })

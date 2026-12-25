@@ -68,7 +68,7 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
     shopRead,matchRead,
     safe('réception',()=>readBoardRows(()=>db.from('shein_receipts').select('sale,sale_line,return_stage,physical:items!inner(emplacement,deleted_at)',{count:'exact'}).is('physical.deleted_at',null).not('sale','is',null).order('stock_id'))),
     safe('panier',()=>readCartRobot(db)),
-    safe('retours',async()=>readSheinReturns(db,undefined,{matches:await matchRead})),
+    safe('retours',()=>readSheinReturns(db,undefined,{matches:matchRead})),
     admin?safe('comptes neufs',()=>starterSummary(db,user,now)):null,
     admin?safe('places',async()=>checked(await db.rpc('scalency_publication_planning',{p_owner:user.id,p_day:parisDay(new Date(now)),p_filter:'planned',p_account:null,p_page:0}))):null,
     safe('robots',async()=>checked(await db.from('catalog_collectors').select('id,name,last_seen_at,enabled').is('revoked_at',null))),

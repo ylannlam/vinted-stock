@@ -162,3 +162,12 @@ test('le robot et l’extension lisent les commandes avec le même code',()=>{
   for(const name of ['orders-dom.js','orders-engine.js'])
     assert.equal(readFileSync(new URL('../tools/shein-collector/'+name,import.meta.url),'utf8'),readFileSync(new URL('../extensions/shein/'+name,import.meta.url),'utf8'),name)
 })
+
+test('25/12/2026 : les retours lisent leurs listes sans attendre le rapprochement des achats',async()=>{
+  const base=fakeDb({shein_orders:[{...order({observed_at:'2026-12-15T22:01:00Z'}),shein_order_items:[item()]}],shein_order_items:[{id}],shein_order_links:[],scalency_settings:[],shein_sync_runs:[]})
+  const seen=[],db={...base,from:name=>{seen.push('lecture');return base.from(name)}}
+  const matches=new Promise(done=>setTimeout(()=>{seen.push('achats');done(null)},30))
+  const out=await readSheinReturns(db,today,{matches})
+  assert.equal(seen[0],'lecture');assert.equal(seen.at(-1),'achats','les lectures sont parties avant la fin des achats')
+  assert.equal(out.sales_unavailable,true,'achats illisibles : l’écran le dit toujours');assert.equal(out.rows.length,1)
+})
