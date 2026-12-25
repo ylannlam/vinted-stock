@@ -31,7 +31,7 @@ async function writeLot(db,lot,patch,now){
   if(!rows?.length)throw new AppError('Ce lot vient de changer. Actualise la page.',409)
   return {...value,id}
 }
-export async function createLot(db,body,user,{readRows,now=Date.now()}){
+export async function createLot(db,body,user,{readRows,now=Date.now(),auto=false}){
   const wanted=Array.isArray(body.items)?body.items:[]
   if(!wanted.length||wanted.length>40||new Set(wanted.map(i=>i?.id)).size!==wanted.length)throw new AppError('Choisis entre 1 et 40 articles à retourner.')
   const {rows,sales_unavailable}=await readRows()
@@ -49,7 +49,7 @@ export async function createLot(db,body,user,{readRows,now=Date.now()}){
     return {id:row.id,ref:row.ref,sku:row.sku,size:row.size||'',color:row.color||'',title:row.title||'',photo:row.photo||null,units,expected:row.expected,quantity:row.quantity,
       reason:w.reason,detail:w.detail||'',comment:text(w.comment,200)}
   })
-  const id=randomUUID(),value={rev:1,state:'queued',mode:body.mode==='check'?'check':'submit',items,attempts:0,message:'',returns:[],created_at:stamp(now),updated_at:stamp(now),by:user?.id||null}
+  const id=randomUUID(),value={rev:1,state:'queued',mode:body.mode==='check'?'check':'submit',items,attempts:0,message:'',returns:[],created_at:stamp(now),updated_at:stamp(now),by:user?.id||null,...(auto&&{auto:true})}
   check(await db.from('scalency_settings').insert({id:lotPrefix+id,value}))
   await notifyCollector(db).catch(()=>{})
   return publicLot({...value,id})
@@ -143,4 +143,7 @@ export async function markDropped(db,ids,now=Date.now()){
     await writeLot(db,lot,{state:'deposited',deposited_at:stamp(now),message:'',next_at:null,...free},now).catch(error=>{if(error.status!==409)throw error})
   }
 }
+// Un retour du robot a déjà abouti : la preuve que le parcours marche, avant de le laisser partir seul.
+// Un lot en cours ou arrêté : pas de deuxième envoi automatique tant qu'il n'est pas réglé.
+export const lotFacts=lots=>({proven:lots.some(l=>['submitted','ready','deposited'].includes(l.state)),busy:lots.some(l=>['queued','running','submitting','review','uncertain','checked'].includes(l.state))})
 export const heldByLot=lots=>new Map(lots.filter(l=>!closed.has(l.state)).flatMap(l=>l.items.map(i=>[i.id,{id:l.id,state:l.state}])))

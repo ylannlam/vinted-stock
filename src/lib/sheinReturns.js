@@ -59,6 +59,24 @@ export function returnRow({order,item,linked=0,sales=[],maybe=[],choice=null,see
     parcel:tracks.at(-1)?.parcel||null,since,refundedOn:paid.length?purchaseDay(Math.max(...paid)):seen.refunded?purchaseDay(seen.refunded):'',late:stage==='returning'&&!tracks.length&&!!since&&gap(since,today)>refundLateDays}
 }
 const order=(a,b)=>(a.daysLeft??-1)-(b.daysLeft??-1)||a.order_date.localeCompare(b.order_date)||a.id.localeCompare(b.id)
+// Retour automatique : le robot ne renvoie seul que des robes sans aucune vente possible, trois jours avant la date limite.
+// « unproven » : aucun retour du robot n'a encore abouti, il ne commence pas seul. « blocked » : un doute existe, rien ne part.
+export const autoLead=3,autoNotice=2
+export function autoPlan(rows,settings,today=purchaseDay(),{proven=false,nameless=0,busy=false,unavailable=false}={}){
+  if(!settings?.enabled)return {state:'off'}
+  if(!proven)return {state:'unproven'}
+  const skip=new Set(settings.skip||[])
+  const sure=rows.filter(r=>['decide','toReturn'].includes(r.group)&&!r.linked&&!r.maybe?.length&&!r.refused&&!r.expired&&!skip.has(r.id)&&r.expected!=null&&r.deadline&&r.daysLeft>=0)
+    // Délai non lu sur SHEIN (30 jours supposés) : une semaine de marge, sans jamais dépasser aujourd'hui.
+    .map(r=>r.certainty!=='estimated'?r:{...r,deadline:r.daysLeft>7?shiftPurchaseDay(r.deadline,-7):today,daysLeft:Math.max(0,r.daysLeft-7)})
+  const next=nextParcel(sure,today)
+  if(!next)return {state:'none'}
+  const day=shiftPurchaseDay(next.deadline,-autoLead),on=day>today?day:today,plan={on,ids:next.ids.slice(0,40),units:next.units,value:next.value,deadline:next.deadline}
+  if(unavailable)return {state:'blocked',why:'sales',...plan}
+  if(nameless>0)return {state:'blocked',why:'nameless',nameless,...plan}
+  if(busy)return {state:'blocked',why:'busy',...plan}
+  return {state:on<=today?'due':'planned',...plan}
+}
 export function returnGroups(rows){
   const groups={toReturn:[],decide:[],returning:[],refunded:[],sold:[],kept:[],missed:[]}
   for(const row of rows)if(groups[row.group])groups[row.group].push(row)

@@ -76,12 +76,15 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
   const arrivals=matches?arrivalMap([...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))]):null
   const groups=returns&&!returns.sales_unavailable?returnGroups(returns.rows):null
   const open=groups?[...groups.toReturn,...groups.decide]:[]
+  // Robes que le retour automatique renverra seul : elles ne sont plus « à décider » en urgence.
+  const auto=returns?.auto,handled=new Set(['planned','due'].includes(auto?.state)?auto.ids:[])
   return {at:new Date(now).toISOString(),checkedAt:shop.salesCheckedAt||null,missing:[...new Set(missing)],
     // Sans les achats, l'étape de chaque vente est inconnue : l'écran garde l'ancien décompte au lieu d'inventer « à commander ».
     sales:arrivals?daySales(shop.sales,arrivals,now):null,
     cart:cart&&dayCart(cart,now),
     returns:groups&&{open:open.length,value:Math.round(open.reduce((n,r)=>n+(r.expected||0),0)*100)/100,first:open.map(r=>r.deadline).filter(Boolean).sort()[0]||null,
-      soon:open.filter(r=>r.daysLeft!=null&&r.daysLeft<=7).length,lateRefunds:groups.returning.filter(r=>r.late).length+(returns.parcels||[]).filter(p=>['move','pay'].includes(p.late)).length,
+      soon:open.filter(r=>r.daysLeft!=null&&r.daysLeft<=7&&!handled.has(r.id)).length,today:returns.today,
+      auto:auto&&auto.state!=='off'?{state:auto.state,on:auto.on||null,units:auto.units||0,value:auto.value||0,why:auto.why||null,nameless:auto.nameless||0}:null,lateRefunds:groups.returning.filter(r=>r.late).length+(returns.parcels||[]).filter(p=>['move','pay'].includes(p.late)).length,
       // Un retour arrêté ou un colis demandé et jamais déposé : la robe n'est pas remboursée tant que personne n'agit.
       stopped:(returns.lots||[]).filter(l=>['review','uncertain'].includes(l.state)).length,
       drop:(returns.lots||[]).filter(l=>l.state==='ready').length+(returns.parcels||[]).filter(p=>p.late==='drop'&&!(returns.lots||[]).some(l=>l.state==='ready'&&l.returns?.some(r=>p.ids.includes(r.return_order_id)))).length},

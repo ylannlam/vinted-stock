@@ -136,6 +136,12 @@ export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurc
     return res.json({robot:await changeCart(db,op,params)})
   }
   if(req.method==='POST'&&op==='return_choice')return res.json(await saveReturnChoice(db,params,user))
+  if(req.method==='POST'&&op==='return_auto_set'){
+    if(role!=='admin')throw new AppError('Seul un administrateur peut régler le retour automatique.',403)
+    const {setAuto}=await import('./shein-return-auto.js')
+    await setAuto(db,params,user)
+    return res.json({saved:true})
+  }
   if(req.method!=='POST'||!['receive','assign','send','terms','requested','deposited','refunded','cancel_return'].includes(op))throw new AppError('Action inconnue.')
   // Demande de retour cliquée par erreur : la base remet la pièce en stock seulement si elle est encore « demandée » à cette révision.
   if(op==='cancel_return'){

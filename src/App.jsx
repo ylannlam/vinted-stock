@@ -503,7 +503,7 @@ export default function App() {
       {(stockError||commandeError)&&<div className="max-w-screen-2xl mx-auto p-4 space-y-3"><ErrorNotice error={stockError} retry={fetchItems} busy={itemsLoading}/><ErrorNotice error={commandeError} retry={fetchCommandes}/></div>}
       {stockNotice&&<div role="status" className="max-w-screen-2xl mx-auto p-3 bg-teal-50 text-sm text-teal-800 flex justify-between gap-3">{stockNotice}<button onClick={()=>setStockNotice('')}>Fermer</button></div>}
       <Suspense fallback={<p role="status" className="p-8 text-center text-gray-500">Chargement de l’écran…</p>}><PageBoundary key={activeTab}>
-      {activeTab===TAB_PARCELS && <ParcelLogistics canSync={isAdmin}/>}
+      {activeTab===TAB_PARCELS && <ParcelLogistics canSync={isAdmin} stock={items}/>}
       {activeTab===TAB_ALICIA && (isAdmin||userRole==='stock') && <SheinPreparations key={user.id} owner={user.id} initialAccount={navigationFilters.account||''} initialOrder={navigationFilters.lot||''}/>}
       {activeTab===TAB_COMPTES_VINTED && isAdmin && <>
         <PageSteps label="Gestion des comptes">

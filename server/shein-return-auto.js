@@ -1,0 +1,51 @@
+import {AppError} from './dotb.js'
+import {autoKey,readAuto,readSheinReturns} from './shein-returns.js'
+import {createLot} from './shein-return-lots.js'
+import {readPurchaseMatches} from './shein-sales.js'
+import {defaultReason} from '../src/lib/returnLots.js'
+
+// Retour automatique. Garde-fous, dans l'ordre : réglage allumé par l'utilisateur ; un premier retour du robot a déjà abouti ;
+// les ventes sont lisibles et toutes ont un SKU ; aucune vente, même incertaine, ne correspond à la robe ; un seul envoi par jour ;
+// aucun lot en cours ; frais refusés (le robot s'arrête et demande). Voir autoPlan pour le choix des robes.
+const check=r=>{if(r.error)throw r.error;return r.data}
+const itemId=/^G[A-Z0-9]{7,39}:[a-f0-9]{64}$/
+const dayKey=day=>autoKey+'-day:'+day
+async function save(db,value){check(await db.from('scalency_settings').upsert({id:autoKey,value},{onConflict:'id'}));return value}
+export async function setAuto(db,body,user,now=Date.now()){
+  const old=await readAuto(db),next={...old,at:new Date(now).toISOString(),by:user?.id||null}
+  if(body.enabled!=null){if(typeof body.enabled!=='boolean')throw new AppError('Réglage invalide.');next.enabled=body.enabled}
+  if(body.skip!=null){
+    if(!Array.isArray(body.skip)||body.skip.length>200||!body.skip.every(id=>itemId.test(id)))throw new AppError('Liste de robes invalide.')
+    // « Pas ce colis » ajoute ; une liste vide remet tout dans le retour automatique.
+    next.skip=body.skip.length?[...new Set([...(old.skip||[]),...body.skip])].slice(-200):[]
+  }
+  return save(db,next)
+}
+// Appelé au passage du robot. Toute lecture qui échoue arrête l'envoi : rien ne part sur une information incomplète.
+export async function runAutoReturn(db,user,{now=Date.now(),matches=readPurchaseMatches,read=readSheinReturns}={}){
+  const settings=await readAuto(db)
+  if(!settings.enabled)return {state:'off'}
+  const data=await read(db,undefined,{matches:await matches(db,user)})
+  const plan=data.auto
+  if(plan?.state!=='due')return plan||{state:'off'}
+  // Un seul envoi par jour, même si deux passages du robot arrivent ensemble : la ligne du jour ne se crée qu'une fois.
+  const mark=await db.from('scalency_settings').insert({id:dayKey(data.today),value:{at:new Date(now).toISOString()}})
+  if(mark.error){if(mark.error.code==='23505')return {...plan,state:'planned'};throw mark.error}
+  try{
+    const lot=await createLot(db,{mode:'submit',items:plan.ids.map(id=>({id,...defaultReason}))},null,{readRows:async()=>data,now,auto:true})
+    await save(db,{...settings,last_day:data.today,last_lot:lot.id}).catch(()=>{})
+    return {state:'sent',lot:lot.id,units:plan.units,value:plan.value}
+  }catch(error){
+    // Rien n'est parti : la marque du jour est retirée pour un nouvel essai au prochain passage.
+    await db.from('scalency_settings').delete().eq('id',dayKey(data.today)).then(()=>{},()=>{})
+    throw error
+  }
+}
+// Au plus une vérification par demi-heure et par serveur : le robot passe toutes les cinq minutes.
+let nextRun=0
+export async function autoReturnTick(db,user,now=Date.now()){
+  if(now<nextRun)return null
+  nextRun=now+30*60000
+  try{return await runAutoReturn(db,user,{now})}
+  catch(error){console.warn('shein_auto_return_failed',{code:error.code||error.status||'unknown'});return null}
+}

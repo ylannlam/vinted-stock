@@ -107,6 +107,8 @@ async function handler(req,res) {
         const lots=await import('../server/shein-return-lots.js')
         const track=()=>import('../server/shein-return-track.js')
         if(body.action==='returns_claim'){
+          // Retour automatique : s'il est allumé et que le jour est venu, le lot est créé ici, puis pris comme les autres.
+          if(device.enabled)await (await import('../server/shein-return-auto.js')).autoReturnTick(db,{id:device.created_by})
           const claimed=await lots.claimLot(db,device)
           // Rien à remplir : le robot en profite pour relire le suivi des retours déjà partis.
           if(!claimed.lot&&device.enabled)claimed.read=await (await track()).refsToRead(db).catch(error=>{console.warn('shein_return_refs_failed',{code:error.code||'unknown'});return []})

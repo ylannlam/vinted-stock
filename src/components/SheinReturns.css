@@ -60,3 +60,5 @@
   .sr-bar{bottom:calc(4.2rem + env(safe-area-inset-bottom));justify-content:space-between}
   .sr-bar p{flex-basis:100%}
 }
+.sr-auto{padding:.7rem .85rem;border:1px solid var(--line);border-radius:.7rem;background:#fff}
+.sr-auto h2{margin-top:0}
