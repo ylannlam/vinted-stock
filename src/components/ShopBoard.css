@@ -100,3 +100,4 @@
 .shop-cart .shop-alert a{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 .shop-cart-row .shop-button{text-align:center}
 @media(max-width:640px){.shop-cart-row{grid-template-columns:48px minmax(0,1fr);gap:10px}.shop-cart-row .shop-mini{width:48px}.shop-cart-row>a{grid-column:2;justify-self:start}}
+.shop-soldout{margin:6px 0 0;padding:4px 7px;border-radius:6px;background:var(--warnt,#fdf0d9);color:var(--warn,#8a5300);font-size:.8rem;font-weight:600}

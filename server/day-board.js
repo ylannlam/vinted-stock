@@ -88,6 +88,8 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
       // Un retour arrêté ou un colis demandé et jamais déposé : la robe n'est pas remboursée tant que personne n'agit.
       stopped:(returns.lots||[]).filter(l=>['review','uncertain'].includes(l.state)).length,
       drop:(returns.lots||[]).filter(l=>l.state==='ready').length+(returns.parcels||[]).filter(p=>p.late==='drop'&&!(returns.lots||[]).some(l=>l.state==='ready'&&l.returns?.some(r=>p.ids.includes(r.return_order_id)))).length},
+    // Annonces en ligne dont SHEIN n'a plus la taille : vendues, elles ne pourraient pas être achetées.
+    soldOut:(()=>{const ads=(shop.groups||[]).flatMap(g=>g.listings).filter(l=>l.soldOut);return {n:ads.length,accounts:[...new Set(ads.map(l=>l.account))].slice(0,6)}})(),
     starters,
     places:planning?.accounts?.map(a=>({account:a.account,login:a.login,posted:a.posted,ready:a.ready,remaining:a.capacity?.remaining??0,limit:a.capacity?.day_limit??0}))||null,
     robots:devices&&statuses?dayRobots({devices,statuses,chain},now):null,

@@ -1,5 +1,6 @@
 import {orderClosure,orderLabel,preferOrder} from '../src/lib/scalencyOrderStatus.js'
 import {readBoardRows} from './team-board.js'
+import {readSoldOut,soldOutKey} from './sold-out.js'
 import {skuReferences,skuSourceRows} from './scalency-sku.js'
 import {buildSkuActivity} from '../src/lib/skuActivity.js'
 import {inSalesPeriod,salesStart} from '../src/lib/shopPeriod.js'
@@ -170,10 +171,17 @@ export function applyLocalPacks(sales,rows){
   }
   return stale
 }
+// Seule une annonce que le dressing voit « en ligne » est signalée : une annonce remplacée ou vendue ne risque plus rien.
+export function markSoldOut(groups,soldOut){
+  if(soldOut.size)for(const g of groups)for(const ad of g.listings){
+    const found=ad.status==='en ligne'&&soldOut.get(soldOutKey(ad.accountId,ad.id))
+    if(found)ad.soldOut=found
+  }
+}
 export async function readShopBoard(db,user,admin){
   const [accts,inventory,jobRows,orderRows,references,drafts,sync,posted,media,publicationAccounts,localPacks]=await Promise.all([
     all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id']),
-    all(db,'scalency_catalog_inventory','remote_id,account,payload,photo,seen_at,listed_size,size,emplacement',q=>q,['account','remote_id']),
+    all(db,'scalency_catalog_inventory','remote_id,account,payload,photo,seen_at,listed_size,size,emplacement,product_id,item_id,physical_status',q=>q,['account','remote_id']),
     all(db,'scalency_records','payload',q=>q.eq('kind','jobs').eq('payload->>status','done').in('payload->>type',['publish','relist','hide','unhide']),['account','remote_id']),
     all(db,'scalency_records','payload',q=>q.eq('kind','orders').gte('sort_at',salesStart),['account','remote_id']),
     skuReferences(db,user,{includeSupplierLinks:true}),
@@ -184,10 +192,13 @@ export async function readShopBoard(db,user,admin){
     all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id']),
     all(db,'scalency_settings','id,value',q=>q.like('id',localPackPrefix+'%'),['id'])
   ])
-  const covers=await listingCovers(db,user.id,drafts.map(r=>r.photo)).catch(()=>new Map())
+  // Les tailles épuisées chez SHEIN sont un plus : leur lecture en panne ne doit pas vider le dressing.
+  const [covers,soldOut]=await Promise.all([listingCovers(db,user.id,drafts.map(r=>r.photo)).catch(()=>new Map()),
+    readSoldOut(db,inventory).catch(error=>{console.warn('sold_out_read_failed',{code:error.code||'unknown'});return new Map()})])
   const dataset=shopBoard({publicationAccounts,accounts:accts.map(r=>({id:r.remote_id,login:r.login})),inventory,jobs:jobRows.map(r=>r.payload),
     orders:orderRows.map(r=>r.payload),references,listingCovers:media.map(r=>r.value),postedRefs:posted.map(r=>r.value),drafts:drafts.map(d=>({id:d.id,account:d.fields.account_id,sku:d.fields.sku,title:d.fields.title,
       size:d.fields.size_text,price:d.fields.price,photo:covers.get(d.photo)?.original,thumbnail:covers.get(d.photo)?.preview,status:'brouillon',seen:d.updated_at,isDraft:true}))})
+  markSoldOut(dataset.groups,soldOut)
   const stale=applyLocalPacks(dataset.sales,localPacks)
   if(stale.length)await db.from('scalency_settings').delete().in('id',stale.slice(0,50)).then(()=>{},()=>{})
   const stamps=check(sync).map(r=>r.value?.at).filter(Boolean).sort()

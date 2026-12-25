@@ -46,6 +46,8 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
   add(now,'robot',['login_required','human_check'].includes(needs)?1:0,'robot SHEIN bloqué',(needs==='login_required'?'Reconnecte-toi à SHEIN':'Termine la vérification SHEIN')+' dans sa fenêtre, sur le PC portable : achats et retours attendent','Voir','catalogue','late')
   add(now,'messages',conversations?.total,x(conversations?.total,'message non lu','messages non lus'),few((conversations?.rows||[]).map(r=>r.payload?.login))||'Des acheteurs attendent une réponse','Répondre','messages?filter=unread','warn')
   add(now,'withdraw',items?.total,x(items?.total,'annonce à retirer','annonces à retirer'),'Robes déjà vendues, encore en ligne sur un autre compte','Retirer','dressing?filter=withdraw','warn')
+  const out=day?.soldOut
+  add(now,'soldout',out?.n,x(out?.n,'annonce en ligne que SHEIN n’a plus','annonces en ligne que SHEIN n’a plus'),'Taille épuisée : si elle se vend, tu ne pourras pas l’acheter'+(out?.accounts?.length?' · '+few(out.accounts):''),'Voir','dressing?stock=epuise','warn')
   if(admin){
     const {banned,check,paused}=accountAlerts(health,at)
     add(now,'banned',banned.length,x(banned.length,'compte vient d’être banni','comptes viennent d’être bannis'),few(banned.map(a=>a.login))+' : plus rien n’y sera publié','Voir','comptes/registre','late')
