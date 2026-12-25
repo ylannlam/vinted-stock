@@ -3,7 +3,7 @@ import {pages,allocationSlot,replacementId,activePreparationRows} from './prepar
 import {markPicked} from './hand-picked.js'
 export {allocationSlot} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
-import {remote} from './scalency-api.js'
+import {remote,ScalencyError} from './scalency-api.js'
 import {dailyCapacities} from './scalency-cadence.js'
 import {readAccountHealth,readStoredHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {variantForSize,productCategory,CATEGORIES,letterSize} from '../src/lib/library.js'
@@ -69,6 +69,35 @@ const listingFreshness=600000,listingMarker='listings-refreshed-at'
 const listingsReading=new Map()
 // The base links the listings to the stock after each save: several accounts are saved one after the other.
 let listingsSaving=Promise.resolve()
+// Listings the local copy still counts on Vinted although this complete read did not return them: Scalency no longer
+// lists them (deleted there, or unknown since the change of base). Each one is read by its number, a few per reading:
+// its real status is saved, and a listing Scalency no longer knows is noted deleted. Otherwise it blocks its dress on
+// the account for ever. Never a guess, and a failure here never fails the reading. Only a listing no reading has
+// returned for a day is checked (one the list omits but Scalency still knows is asked again once a day, not at every
+// reading), and the whole check is short: it runs inside a click.
+const settleLimit=6,settleAfter=86400000,settleBudget=12000
+async function settleMissing(db,started,account,rows,save){
+  const accounts=account?[account]:[...new Set(rows.map(r=>String(r.account_id||'')).filter(Boolean))]
+  if(!accounts.length)return
+  const stale=new Date(Date.parse(started)-settleAfter).toISOString(),until=Date.now()+settleBudget
+  const missing=check(await db.from('scalency_records').select('account,remote_id,payload').eq('kind','items').in('account',accounts)
+    .lt('seen_at',stale).neq('payload->>status','deleted').order('seen_at').limit(settleLimit))
+  const found=[]
+  for(const row of missing){
+    if(!/^\d{1,30}$/.test(row.remote_id))continue
+    if(Date.now()>until)break
+    try{
+      const item=await remote('items/'+row.remote_id,{query:{account_id:row.account},timeoutMs:8000})
+      if(String(item?.id)===row.remote_id&&String(item.account_id)===row.account)found.push(item)
+    }catch(error){
+      // Limit reached or outage: the rest waits for the next reading.
+      if(!(error instanceof ScalencyError)||error.status!==404||error.code!=='introuvable')break
+      check(await db.from('scalency_records').update({payload:{...row.payload,status:'deleted',deleted_at:started},seen_at:new Date().toISOString()})
+        .eq('kind','items').eq('account',row.account).eq('remote_id',row.remote_id).lt('seen_at',stale))
+    }
+  }
+  if(found.length)await save(db,'items',found)
+}
 async function readListings(db,account){
   const {saveRecords}=await import('./scalency-workspace.js')
   const rows=[],started=new Date().toISOString()
@@ -87,6 +116,7 @@ async function readListings(db,account){
   await saved
   // The start time counts: a listing posted during the read is caught by the next one.
   check(await db.from('scalency_settings').upsert({id:account?listingMarker+':'+account:listingMarker,value:{at:started,count:rows.length}},{onConflict:'id'}))
+  await settleMissing(db,started,account,rows,saveRecords).catch(()=>{})
 }
 export async function refreshListings(db,account=null){
   if(!process.env.SCALENCY_API_KEY)return
