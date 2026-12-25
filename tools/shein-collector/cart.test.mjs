@@ -14,15 +14,19 @@ const product=(site,p)=>`<html><body><span class="bsc-cart-num">${site.cart.redu
  ${site.cover?`<div class="promo-popup" style="position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.4)">-20 % aujourd’hui</div>`:''}<script>
  // Comme la vraie fiche : un clic sur la taille choisie la retire. Avec « redraw », SHEIN redessine les tailles juste après le choix :
  // la taille est vue choisie une fois, puis plus du tout pendant quelques lectures, puis de nouveau.
+ // Avec « relabel », la fiche s'affiche d'abord avec les lettres seules (« M »), ne réagit pas encore aux clics, puis SHEIN
+ // réécrit les tailles au format local (« 38 (M) ») : c'est ce qui a bloqué une robe en taille M le 25/12/2026.
+ ${site.relabel?`{const radios=[...document.querySelectorAll('[role=radio]')],full=radios.map(n=>n.textContent);for(const n of radios)n.textContent=n.textContent.replace(/^.*\\(|\\)$/g,'')
+  setTimeout(()=>radios.forEach((n,i)=>{n.textContent=full[i];n.setAttribute('aria-checked','false')}),${site.relabel})}`:''}
  let flicker=${site.redraw||0},shown=false
  for(const el of document.querySelectorAll('[role=radio]')){const real=el.matches.bind(el);el.matches=sel=>{const on=real(sel);if(!on||!/aria-checked/.test(sel)||!${site.redraw||0})return on;if(!shown){shown=true;return true}if(flicker>0){flicker--;return false}return true}}
  ${site.cover==='escape'?`addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('.promo-popup')?.remove()})`:''}
  async function add(){const on=document.querySelector('[aria-checked="true"]');const r=await fetch('/ajout',{method:'POST',body:JSON.stringify({sku:'${p.sku}',size:on?on.textContent.replace(/^.*\\(|\\)$/g,''):''})});document.querySelector('.bsc-cart-num').textContent=await r.text()}</script></body></html>`
 const catalog={1:{sku:'sz111',sizes:['34 (XS)','38 (M)','40/42 (L)','44 (XL)'],out:['34 (XS)']},2:{sku:'sz222',sizes:['44 (0XL)','46/48 (1XL)']},3:{sku:'sz333',sizes:['44 (XL)']}}
 const link=id=>'https://fr.shein.com/Robe-p-'+id+'.html'
-async function run({cart=[],plan,login,lost,slow,promo,redraw,cover,between,lastRead=()=>Date.now(),turns=1}){
+async function run({cart=[],plan,login,lost,slow,promo,redraw,relabel,cover,between,lastRead=()=>Date.now(),turns=1}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
-  const site={cart:structuredClone(cart),login,slow,promo,redraw,cover,clicks:[],visits:[]},calls=[],logs=[],shots=[];let asked=0,shift=0
+  const site={cart:structuredClone(cart),login,slow,promo,redraw,relabel,cover,clicks:[],visits:[]},calls=[],logs=[],shots=[];let asked=0,shift=0
   try{
     const context=await app.newContext({locale:'fr-FR'});await context.newPage()
     await context.route('**/*',route=>{
@@ -74,6 +78,11 @@ test('fiche lente à réagir : la taille est recliquée, l’article ajouté une
 test('25/12/2026 : SHEIN redessine les tailles juste après le choix → la robe est quand même ajoutée, une seule fois',{skip:!chrome},async()=>{
   const r=await run({redraw:3,plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:1}]}})
   assert.deepEqual(r.site.clicks,[{sku:'sz111',size:'M'}],r.logs.join('\n'))
+  assert.deepEqual(r.last.results,[{id:'a',code:'clicked'}]);assert.deepEqual(r.shots,[])
+})
+test('25/12/2026 : la fiche réécrit ses tailles après l’affichage (« M » devient « 38 (M) ») → la robe est ajoutée dans la bonne taille',{skip:!chrome},async()=>{
+  const r=await run({relabel:900,slow:900,plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:1}]}})
+  assert.deepEqual(r.site.clicks,[{sku:'sz111',size:'M'}],r.logs.join('\n')+JSON.stringify(r.shots))
   assert.deepEqual(r.last.results,[{id:'a',code:'clicked'}]);assert.deepEqual(r.shots,[])
 })
 test('une promotion posée devant la fiche : Échap la ferme et la robe est ajoutée ; sinon le compte rendu dit ce qui gêne',{skip:!chrome},async()=>{

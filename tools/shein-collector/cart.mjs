@@ -118,14 +118,17 @@ export function createCartRobot({context,allowed,api,orders,failed,log=console.l
     if(product.error)return {code:product.error}
     const choice=pickSize(product.sizes||[],item.size)
     if(choice.error)return {code:choice.error}
-    let seen=''
+    // SHEIN réécrit parfois les tailles après l'affichage de la fiche : « M » devient « 38 (M) » (25/12/2026, la taille n'était
+    // plus retrouvée et rien n'était ajouté). Le libellé de la taille vendue est donc relu sur la fiche à chaque lecture.
+    let seen='',label=choice.size
     const same=async()=>{
       const v=await page.evaluate(readSheinPage,'cart'),here=v.supplier_sku===product.supplier_sku&&v.supplier_url===product.supplier_url
+      if(here&&Array.isArray(v.sizes)){const again=pickSize(v.sizes,item.size);if(again.size)label=again.size}
       seen=v.error?'fiche '+v.error:here?'taille lue « '+(v.selected_size||'aucune')+' »':'autre fiche affichée'
-      return here&&v.selected_size===choice.size
+      return here&&v.selected_size===label
     }
     const why=async(code,more='')=>{
-      const state=await page.evaluate(sizeState,choice.size).catch(()=>null)
+      const state=await page.evaluate(sizeState,label).catch(()=>null)
       const detail=[more,seen,state?.text].filter(Boolean).join(' ; ').slice(0,300)
       await failed?.(page,item,code,detail)
       return {code,detail}
@@ -137,9 +140,9 @@ export function createCartRobot({context,allowed,api,orders,failed,log=console.l
         if(await until(same,k?600:0))return true
         // Une fenêtre (promotion, bon de réduction) posée devant la taille : Échap la ferme, comme le ferait une personne.
         // Ensuite le clic part de la page elle-même. Une vérification SHEIN n'arrive jamais ici : la fiche l'aurait signalée.
-        const cover=k?(await page.evaluate(sizeState,choice.size).catch(()=>null))?.cover:''
+        const cover=k?(await page.evaluate(sizeState,label).catch(()=>null))?.cover:''
         if(cover&&cover!=='hors écran'){await page.keyboard.press('Escape').catch(()=>{});await wait(600)}
-        await clickSize(page,product,choice.size,k>=2)
+        await clickSize(page,product,label,k>=2)
         if(await until(same,2500))return true
       }
       return false
