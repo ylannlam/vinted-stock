@@ -1,4 +1,5 @@
 import {useCachedState} from '../lib/useCachedState'
+import {incomeNote,incomeToShow} from '../lib/budgetIncome'
 import { useEffect, useRef, useState } from 'react'
 import { validateTracker } from '../../server/drop-tracker'
 import { budgetTotals, euro, mergeExpenses, combinedBudgetRows, budgetPeriodRows } from '../lib/budget'
@@ -15,6 +16,9 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
   const [month,setMonth]=useState(today().slice(0,7)), [kind,setKind]=useState('all'), [search,setSearch]=useState('')
   const [draft,setDraft]=useState(null), [budget,setBudget]=useState(record?String(record.payload.settings.budget):''), [deleteId,setDeleteId]=useState(null)
   const [aiOpen,setAiOpen]=useState(false)
+  // Derniers revenus calculés, gardés d'une visite à l'autre (lecture seule) : leur calcul prend plusieurs secondes.
+  // Ils s'affichent tout de suite, datés, puis sont remplacés. Le reste du budget, modifiable, n'est jamais repris d'une visite passée.
+  const [lastIncome,setLastIncome]=useCachedState(request,'budget-income',null,'budget-income'), [incomeFresh,setIncomeFresh]=useState(false)
   const file=useRef(null)
   async function load() {
     setBusy(true);setError('')
@@ -24,9 +28,9 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
     const income=read('income');income.catch(()=>{})
     try {
       const base=await read('base')
-      setRecord(old=>({...base,automatic_income:old?.automatic_income}));setBudget(String(base.payload.settings.budget))
+      setRecord(old=>({...base,automatic_income:incomeToShow(old?.automatic_income,lastIncome)}));setBudget(String(base.payload.settings.budget))
       const {automatic_income}=await income
-      setRecord(old=>({...old,automatic_income}))
+      setRecord(old=>({...old,automatic_income}));setLastIncome({at:Date.now(),rows:automatic_income});setIncomeFresh(true)
     }
     catch(e){setError(e.message)}finally{setBusy(false)}
   }
@@ -54,7 +58,7 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
       if(await save({...record.payload,expenses,settings:incoming.settings}))setBudget(String(incoming.settings.budget))
     }catch(e){setError(e.message)}
   }
-  const incomeKnown=Array.isArray(record?.automatic_income)
+  const incomeKnown=Array.isArray(record?.automatic_income),staleIncome=incomeNote({known:incomeKnown,fresh:incomeFresh,busy,at:lastIncome?.at})
   const combined=combinedBudgetRows(record?.payload.expenses,record?.automatic_expenses,record?.automatic_income,record?.automatic_refunds)
   // Une commande avec une robe annulée, sans remboursement retrouvé ni saisi : la dépense comptée est peut-être trop haute.
   const back=new Set((record?.automatic_refunds||[]).map(r=>r.order_ref)),toCheck=(record?.automatic_expenses||[]).filter(r=>r.review_required&&(!month||r.date.startsWith(month))&&!back.has(r.order_ref)
@@ -76,6 +80,7 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
       <div><h2 className="font-semibold text-lg">Ce qui entre et ce qui sort</h2><p className="text-xs text-slate-500 mt-1">Les ventes Vinted, les achats SHEIN (livraison comprise) et les remboursements SHEIN s’ajoutent tout seuls. Une vente annulée ne compte pas. Le solde n’est pas l’argent déjà disponible sur Vinted.</p></div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[['Dépenses',totals.expenses,'text-red-600'],['Revenus',incomeKnown?totals.income:null,'text-teal-600'],['Solde prévisionnel',incomeKnown?totals.balance:null,totals.balance<0?'text-red-600':'text-teal-600'],['Budget mensuel',limit,'text-gray-900']].map(([label,value,color])=><div key={label} className="bg-white border border-gray-200 rounded-xl p-4"><p className="text-xs text-gray-500">{label}</p><p className={`text-2xl font-semibold mt-1 ${color}`}>{value===null?'…':euro(value)}</p></div>)}</div>
       {!incomeKnown&&busy&&<p role="status" className="text-xs text-slate-500">Calcul des revenus des ventes en cours. Les dépenses sont déjà à jour.</p>}
+      {staleIncome&&<p role="status" className="text-xs text-slate-500">{staleIncome}</p>}
       {toCheck.length>0&&<details className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm"><summary className="cursor-pointer">{toCheck.length} commande{toCheck.length>1?'s':''} SHEIN avec une robe annulée ou remboursée, sans remboursement retrouvé</summary><p className="mt-2">Le paiement complet reste compté en dépense. Si SHEIN t’a remboursé, ajoute un revenu avec le numéro de la commande dans le libellé. <a href="#colis-retours" className="underline">Voir les colis</a></p><ul className="mt-2 space-y-1">{toCheck.map(r=><li key={r.order_ref}>{r.order_ref} · {new Date(r.date+'T12:00:00').toLocaleDateString('fr-FR')} · {euro(r.amount)}</li>)}</ul></details>}
       {combined.duplicates.length>0&&<p className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm">{combined.duplicates.length} commande(s) portent déjà une référence présente dans tes dépenses manuelles. Seule la saisie manuelle est comptée : vérifie son montant ({combined.duplicates.map(r=>r.order_ref).join(', ')}).</p>}
       {combined.incomeDuplicates.length>0&&<p className="rounded-lg bg-amber-50 text-amber-900 p-3 text-sm">{combined.incomeDuplicates.length} vente(s) ont leur référence dans un revenu manuel. Seule la saisie manuelle est comptée : vérifie son montant.</p>}
