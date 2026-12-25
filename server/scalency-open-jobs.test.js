@@ -57,3 +57,35 @@ test('Scalency injoignable : aucune place n’est libérée au hasard',async()=>
   await settleOpenJobs(fakeDb(tables),async()=>({data:[]}))
   assert.equal(tables.scalency_records[0].payload.status,'queued')
 })
+test('25/12/2026 : une demande supprimée chez Scalency est fermée ici après deux lectures à 30 minutes d’écart',async()=>{
+  const tables={scalency_records:[job('1','queued'),job('2','queued')],
+    listing_drafts:[{id:'f1',state:'scheduled',fields:{account_id:'compte-a'},payload:{scalency_job_id:'1'}}]}
+  const now=new Date().toISOString(),record=id=>tables.scalency_records.find(r=>r.remote_id===id)
+  // Scalency ne renvoie que la demande 2 : la 1 n'existe plus là-bas.
+  const read=async()=>({data:[{id:'2',account_id:'compte-a',type:'publish',status:'queued',updated_at:now}],has_more:false})
+  await settleOpenJobs(fakeDb(tables),read)
+  assert.equal(record('1').payload.status,'queued','une seule lecture ne ferme rien')
+  assert.ok(record('1').payload.missing_at)
+  assert.equal(record('2').payload.missing_at,undefined)
+  // Relue dix minutes plus tard : toujours absente, mais trop tôt.
+  record('1').seen_at=old;record('2').seen_at=old
+  record('1').payload.missing_at=new Date(Date.now()-600000).toISOString()
+  await settleOpenJobs(fakeDb(tables),read)
+  assert.equal(record('1').payload.status,'queued')
+  // Trente minutes après la première absence : fermée, et sa fiche demande une vérification au lieu d'attendre pour toujours.
+  record('1').seen_at=old;record('2').seen_at=old
+  record('1').payload.missing_at=new Date(Date.now()-1900000).toISOString()
+  await settleOpenJobs(fakeDb(tables),read)
+  assert.equal(record('1').payload.status,'cancelled');assert.match(record('1').payload.reason,/introuvable chez Scalency/)
+  assert.equal(record('1').payload.missing_at,undefined)
+  assert.equal(tables.listing_drafts[0].state,'attention');assert.match(tables.listing_drafts[0].message,/introuvable chez Scalency/)
+  assert.equal(record('2').payload.status,'queued')
+  // Réponse incomplète (une autre page existe) : personne n'est déclaré absent.
+  const partial={scalency_records:[job('5','queued')],listing_drafts:[]}
+  await settleOpenJobs(fakeDb(partial),async()=>({data:[],has_more:true}))
+  assert.equal(partial.scalency_records[0].payload.missing_at,undefined)
+  // Revenue dans la réponse avant le délai : la marque d'absence disparaît.
+  const back={scalency_records:[{...job('8','queued'),payload:{...job('8','queued').payload,missing_at:new Date(Date.now()-1900000).toISOString()}}],listing_drafts:[]}
+  await settleOpenJobs(fakeDb(back),async()=>({data:[{id:'8',account_id:'compte-a',type:'publish',status:'queued',updated_at:now}]}))
+  assert.equal(back.scalency_records[0].payload.status,'queued');assert.equal(back.scalency_records[0].payload.missing_at,undefined)
+})

@@ -96,6 +96,9 @@
     const uploaded=new Map()
     let retryAfter=0,lastNotice='',depositSignature='',depositSince=0
     const shortSeriesWait=180000,failedWait=120000
+    // Réponse terminée faite de texte seul (refus, question en retour) : aucune image ne viendra de ce message.
+    const noImageWait=240000
+    let textOnlyKey='',textOnlySince=0
     // Work mode (13/12/2026): a series without FINI, and a « busy » state that never ends after FINI,
     // kept robes waiting for hours and blocked every tab. After FINI, 4 minutes of « busy » with no new
     // image counts as finished; without FINI, 10 idle minutes with no new image close a short series.
@@ -212,7 +215,10 @@
       const outputReady=assets.length>0 && !busy && !loading && (finished || downloadReady)
       const markedSeries=finishLine&&!busy&&job.minimum>0&&files.length===job.minimum
       const completeSet=!!(job.minimum&&files.length===job.minimum&&!loading&&(completedGallery||completeDownloads||markedSeries))
-      return {path:currentPath, matched, messageId:exact?lastMessageId:'', bound, empty, voiceReady, outputReady, files, ownReply, busy, rawBusy, finishLine,completeSet,filesReady:!loading && (completeDownloads || completedGallery || markedSeries || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
+      const said=last?text(last).trim():''
+      const textOnly=ownReply&&nextUser<0&&!rawBusy&&!files.length&&!assets.length&&!finishLine&&said.length>=40&&
+        !replies.some(root=>root.querySelector('img,canvas,iframe,video,picture'))?said.length+':'+said.slice(0,80):''
+      return {path:currentPath, matched, messageId:exact?lastMessageId:'', bound, empty, voiceReady, outputReady, files, ownReply, busy, rawBusy, finishLine,completeSet,textOnly,filesReady:!loading && (completeDownloads || completedGallery || markedSeries || (files.length>0&&!busy&&(finished||downloadReady||voiceReady||(ownReply&&control.voice)||completedMedia))),
         userSeen:!!lastUser,replyCount:replies.length,candidates:new Set(assets).size,diagnosticSource:matched?source:null,
         signature:outputReady?JSON.stringify(assets):'', accepted:matched || (bound && (sawGeneration || (verified && sameThread))),
         pin:!!currentPath && (matched || (!job.reference && bound && sawGeneration)),
@@ -266,6 +272,12 @@
           recordedGeneration=sawGeneration
           if(response?.path){path=response.path;verified=response.verified;recordedMessageId=response.messageId||recordedMessageId}
         }
+        // Quatre minutes sans changement sur une réponse sans image : la place est rendue et la robe attend l'utilisateur,
+        // au lieu de garder un onglet 45 minutes.
+        if(obs.textOnly&&accepted){
+          if(textOnlyKey!==obs.textOnly){textOnlyKey=obs.textOnly;textOnlySince=now}
+          else if(now-textOnlySince>=noImageWait){await report('failed',{path:obs.path||path,reason:'no_image'});clean();return}
+        }else{textOnlyKey='';textOnlySince=0}
         if(job.reference && now-started>12000 && now-lastSample>=4000 && !obs.pause){
           lastSample=now
           const reason=!obs.path?'route_pending':!obs.ownReply?'prompt_identity_pending':obs.files.length<(job.minimum||1)?'result_files_pending':!obs.filesReady?'result_verify_pending':''

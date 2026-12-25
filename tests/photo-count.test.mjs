@@ -19,3 +19,15 @@ test('13/12/2026 : ChatGPT reçoit la photo SHEIN originale, pas la miniature 22
   assert.equal(originalPhoto('https://exemple.com/a_thumbnail_220x293.webp'),'https://exemple.com/a_thumbnail_220x293.webp')
   assert.equal(originalPhoto('pas une adresse'),'pas une adresse')
 })
+
+test('25/12/2026 : une miniature à la place de la photo d’origine n’est pas envoyée à ChatGPT',async()=>{
+  const {sourceTooSmall,MIN_SOURCE_SIDE}=await import('../src/lib/photoRobot.js')
+  const sized=(width,height)=>async()=>({width,height,close(){}})
+  assert.equal(MIN_SOURCE_SIDE,500)
+  assert.equal(await sourceTooSmall({},sized(220,293)),true,'miniature SHEIN')
+  assert.equal(await sourceTooSmall({},sized(1340,1785)),false,'photo d’origine')
+  assert.equal(await sourceTooSmall({},sized(400,600)),false,'un grand côté suffisant passe')
+  // Image illisible ou navigateur sans mesure : on ne bloque pas, le contrôle n'est qu'un garde-fou.
+  assert.equal(await sourceTooSmall({},async()=>{throw Error('illisible')}),false)
+  assert.equal(await sourceTooSmall({},null),false)
+})

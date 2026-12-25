@@ -68,8 +68,9 @@ test('emballer puis remettre à emballer : noté sur Stock Vinted quand Scalency
   process.env.SCALENCY_API_KEY='test'
   globalThis.fetch=async(url,o={})=>{
     const path=new URL(url).pathname;calls.push((o.method||'GET')+' '+path.replace(/.*orders/,'orders'))
-    return path.endsWith('/pack')?new Response(JSON.stringify({error:{message:'Articles pas réservés en stock'}}),{status:409,headers:{'Content-Type':'application/json'}})
+    return path.endsWith('/pack')?new Response(JSON.stringify({error:refusal.body}),{status:refusal.status,headers:{'Content-Type':'application/json'}})
       :new Response(JSON.stringify(path.endsWith('/printed')?{}:order),{status:200,headers:{'Content-Type':'application/json'}})}
+  const refusal={status:409,body:{message:'Articles pas réservés en stock'}}
   const send=body=>scalencyHandler({method:'POST',query:{},body},{json:r=>r},{db,user:{id:'u'},role:'stock'})
   const marked=()=>writes.filter(w=>w[0]==='scalency_settings').map(w=>w[1]+' '+(w[2]||'')).join()
   try{
@@ -80,6 +81,13 @@ test('emballer puis remettre à emballer : noté sur Stock Vinted quand Scalency
     // La fiche de vente confirme pièce par pièce : elle était toujours refusée.
     assert.equal((await send({action:'pack',id:'ag-1',checks:{l1:'visual'}})).local,true)
     await assert.rejects(send({action:'pack',id:'ag-1'}),/Vérifie chaque pièce/)
+    // 25/12/2026 : Scalency change le texte de son refus : l'impression marque quand même la vente emballée.
+    Object.assign(refusal,{status:409,body:{code:'conflit',message:'Cette vente n’est pas prête à être emballée.'}})
+    assert.deepEqual(await send({action:'pack',id:'ag-1',label:true}),{packed:true,local:true})
+    // Accès refusé ou limite : l'erreur remonte, rien n'est noté à la place de Scalency.
+    Object.assign(refusal,{status:403,body:{code:'acces_refuse',message:'Action non permise.'}})
+    await assert.rejects(send({action:'pack',id:'ag-1',confirmed:true}),/non permise/)
+    Object.assign(refusal,{status:409,body:{message:'Articles pas réservés en stock'}})
     writes.length=0
     assert.deepEqual(await send({action:'unpack',id:'ag-1'}),{packed:false});assert.match(marked(),/delete .*eq local-packed:ag-1/)
     order.packed_at='2026-12-21T10:00:00Z';writes.length=0

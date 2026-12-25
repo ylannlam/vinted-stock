@@ -117,6 +117,19 @@ test('même SKU en deux tailles : une taille refusée ne prend pas la place de l
   await go({action:'cart_report',cart:[at('sz111','38(M)')],results:[{id:id(a),code:'size_unavailable'},{id:id(b),code:'clicked'}]})
   const {lines}=db.rows.get(cartKey);assert.deepEqual([lines[id(a)].status,lines[id(a)].code,lines[id(b)].status],['failed','size_unavailable','in_cart'])
 })
+test('25/12/2026 : le compte rendu du robot est gardé avec l’échec, court et sans retour à la ligne, puis effacé quand la robe entre au panier',async()=>{
+  const db=fakeDb(),pc={id:'pc1',enabled:true},a=sale('1',{},{size:'M'});let when=now
+  const go=body=>robotCart(db,pc,body,async()=>context([a]),when)
+  await go({action:'cart_claim'});await go({action:'cart_sync',cart:[]})
+  await go({action:'cart_report',cart:[],results:[{id:id(a),code:'size_not_selected',detail:'taille lue « aucune » ;\n tailles 36 (S) 38 (M)* '+'x'.repeat(400)}]})
+  const failed=db.rows.get(cartKey).lines[id(a)]
+  assert.equal(failed.code,'size_not_selected');assert.equal(failed.detail.length,300);assert.ok(!/\n/.test(failed.detail));assert.match(failed.detail,/^taille lue « aucune » ; tailles 36 \(S\) 38 \(M\)\*/)
+  // Un détail qui n'est pas du texte est ignoré ; l'essai suivant, réussi, ne garde rien de l'ancien échec.
+  when=now+2*3600000
+  await go({action:'cart_claim'});await go({action:'cart_sync',cart:[]})
+  await go({action:'cart_report',cart:[at('sz111','38(M)')],results:[{id:id(a),code:'clicked',detail:{x:1}}]})
+  const done=db.rows.get(cartKey).lines[id(a)];assert.equal(done.status,'in_cart');assert.equal(done.detail,undefined)
+})
 test('robe déjà emballée, déjà achetée ou commande incertaine : le robot attend, et n’achète que sur demande',async()=>{
   const wants=(patch,more={})=>cartWants({...context([sale('1',patch)]),...more},now),line=[{sale:'1',sale_line:'l1'}]
   assert.equal(wants({localPacked:'x'})[0].hold,'packed');assert.equal(wants({},{unclear:line})[0].hold,'unclear');assert.equal(wants({},{owned:line})[0].hold,'owned')

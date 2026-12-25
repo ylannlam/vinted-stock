@@ -9,14 +9,20 @@ const chrome=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:
 const cartHtml=site=>`<html><body>Panier <button onclick="location.href='/checkout'">Passer au paiement</button><script>
  window.cartVue={state:{showSkeleton:false,loginStatus:${site.login!==false},cartInfo:{effectiveProductLineSumQuantity:${site.cart.reduce((n,i)=>n+i.quantity,0)}},carts:${JSON.stringify(site.cart.map(i=>({quantity:i.quantity,product:{goods_sn:i.sku,size:i.size,sku_sale_attr:[{attr_id:'27',attr_name:'Couleur',attr_value_name:'Noir'},{attr_id:'87',attr_name:'Taille',attr_value_name:i.size}]}})))}}}</script></body></html>`
 const product=(site,p)=>`<html><body><span class="bsc-cart-num">${site.cart.reduce((n,i)=>n+i.quantity,0)}</span><h1>Robe longue</h1><div>SKU: ${p.sku}</div><div id="productMainPriceId">${site.promo?'Après coupon 18,20€':'22,74€'}</div>
- <div role="radiogroup" aria-label="Taille">${p.sizes.map(s=>`<div role="radio" class="product-intro__size-radio" tabindex="0" aria-checked="false" aria-disabled="${!!p.out?.includes(s)}" onclick="if(performance.now()<${site.slow||0})return;for(const n of this.parentElement.children)n.setAttribute('aria-checked',String(n===this))">${s}</div>`).join('')}</div>
- <button id="ProductDetailAddBtn" onclick="add()">AJOUTER AU PANIER</button><button onclick="location.href='/checkout'">Acheter maintenant</button><script>
+ <div role="radiogroup" aria-label="Taille">${p.sizes.map(s=>`<div role="radio" class="product-intro__size-radio" tabindex="0" aria-checked="false" aria-disabled="${!!p.out?.includes(s)}" onclick="if(performance.now()<${site.slow||0})return;const on=this.getAttribute('aria-checked')==='true';for(const n of this.parentElement.children)n.setAttribute('aria-checked',String(n===this&&!on))">${s}</div>`).join('')}</div>
+ <button id="ProductDetailAddBtn" onclick="add()">AJOUTER AU PANIER</button><button onclick="location.href='/checkout'">Acheter maintenant</button>
+ ${site.cover?`<div class="promo-popup" style="position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.4)">-20 % aujourd’hui</div>`:''}<script>
+ // Comme la vraie fiche : un clic sur la taille choisie la retire. Avec « redraw », SHEIN redessine les tailles juste après le choix :
+ // la taille est vue choisie une fois, puis plus du tout pendant quelques lectures, puis de nouveau.
+ let flicker=${site.redraw||0},shown=false
+ for(const el of document.querySelectorAll('[role=radio]')){const real=el.matches.bind(el);el.matches=sel=>{const on=real(sel);if(!on||!/aria-checked/.test(sel)||!${site.redraw||0})return on;if(!shown){shown=true;return true}if(flicker>0){flicker--;return false}return true}}
+ ${site.cover==='escape'?`addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('.promo-popup')?.remove()})`:''}
  async function add(){const on=document.querySelector('[aria-checked="true"]');const r=await fetch('/ajout',{method:'POST',body:JSON.stringify({sku:'${p.sku}',size:on?on.textContent.replace(/^.*\\(|\\)$/g,''):''})});document.querySelector('.bsc-cart-num').textContent=await r.text()}</script></body></html>`
 const catalog={1:{sku:'sz111',sizes:['34 (XS)','38 (M)','40/42 (L)','44 (XL)'],out:['34 (XS)']},2:{sku:'sz222',sizes:['44 (0XL)','46/48 (1XL)']},3:{sku:'sz333',sizes:['44 (XL)']}}
 const link=id=>'https://fr.shein.com/Robe-p-'+id+'.html'
-async function run({cart=[],plan,login,lost,slow,promo,between,lastRead=()=>Date.now(),turns=1}){
+async function run({cart=[],plan,login,lost,slow,promo,redraw,cover,between,lastRead=()=>Date.now(),turns=1}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
-  const site={cart:structuredClone(cart),login,slow,promo,clicks:[],visits:[]},calls=[],logs=[];let asked=0,shift=0
+  const site={cart:structuredClone(cart),login,slow,promo,redraw,cover,clicks:[],visits:[]},calls=[],logs=[],shots=[];let asked=0,shift=0
   try{
     const context=await app.newContext({locale:'fr-FR'});await context.newPage()
     await context.route('**/*',route=>{
@@ -31,11 +37,11 @@ async function run({cart=[],plan,login,lost,slow,promo,between,lastRead=()=>Date
       if(p.startsWith('/pdsearch/')){const hit=Object.entries(catalog).find(([,c])=>c.sku===decodeURIComponent(p.split('/')[2]));return page(`<html><body>${hit?`<a href="${link(hit[0])}">Robe</a>`:'<p>Aucun résultat</p>'}</body></html>`)}
       return page('<html><body>Accueil</body></html>')
     })
-    const robot=createCartRobot({context:()=>context,allowed:allowedPage,log:l=>logs.push(l),patience:2500,now:()=>Date.now()+shift,wait:ms=>new Promise(r=>setTimeout(r,Math.min(ms,60))),
+    const robot=createCartRobot({context:()=>context,allowed:allowedPage,log:l=>logs.push(l),failed:async(tab,item,code,detail)=>{shots.push([item.sku,code,detail])},patience:2500,now:()=>Date.now()+shift,wait:ms=>new Promise(r=>setTimeout(r,Math.min(ms,60))),
       orders:{soon:async()=>{asked++},lastRead:async()=>lastRead(asked)},
       api:async body=>{calls.push(structuredClone(body));return body.action==='cart_claim'?{work:true}:body.action==='cart_sync'?{add:[],gone:0,...plan}:{saved:true,added:site.cart.length}}})
     const answers=[];for(let k=0;k<turns;k++){answers.push(await robot.turn());if(k+1<turns)await between?.(robot,ms=>{shift+=ms},site,context.pages().at(-1))}
-    return {site,calls,logs,answers,asked,robot,needs:robot.needs(),advance:ms=>{shift+=ms},last:calls.at(-1),pages:context.pages().length}
+    return {site,calls,logs,shots,answers,asked,robot,needs:robot.needs(),advance:ms=>{shift+=ms},last:calls.at(-1),pages:context.pages().length}
   }finally{await app.close()}
 }
 test('les pages de commande et de paiement sont interdites, pas les fiches produit',()=>{
@@ -64,6 +70,22 @@ test('lien d’une autre robe : le SKU exact est recherché, jamais l’article 
 test('fiche lente à réagir : la taille est recliquée, l’article ajouté une seule fois',{skip:!chrome},async()=>{
   const r=await run({slow:3500,plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:1}]}})
   assert.deepEqual(r.site.clicks,[{sku:'sz111',size:'M'}],r.logs.join('\n'))
+})
+test('25/12/2026 : SHEIN redessine les tailles juste après le choix → la robe est quand même ajoutée, une seule fois',{skip:!chrome},async()=>{
+  const r=await run({redraw:3,plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:1}]}})
+  assert.deepEqual(r.site.clicks,[{sku:'sz111',size:'M'}],r.logs.join('\n'))
+  assert.deepEqual(r.last.results,[{id:'a',code:'clicked'}]);assert.deepEqual(r.shots,[])
+})
+test('une promotion posée devant la fiche : Échap la ferme et la robe est ajoutée ; sinon le compte rendu dit ce qui gêne',{skip:!chrome},async()=>{
+  const closed=await run({cover:'escape',plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:1}]}})
+  assert.deepEqual(closed.site.clicks,[{sku:'sz111',size:'M'}],closed.logs.join('\n'))
+  // Fenêtre qui ne se ferme pas : la taille est choisie par le clic de secours, mais le bouton reste couvert. Rien n'est ajouté,
+  // et le site reçoit de quoi comprendre : la taille choisie (*) et ce qui se trouve devant le bouton.
+  const stuck=await run({cover:'stuck',plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:1}]}})
+  assert.deepEqual(stuck.site.clicks,[])
+  const [result]=stuck.last.results
+  assert.equal(result.code,'button_missing');assert.match(result.detail,/clic sur le bouton impossible/);assert.match(result.detail,/38 \(M\)\*/);assert.match(result.detail,/devant le bouton : div\.promo-popup/)
+  assert.ok(result.detail.length<=300);assert.deepEqual(stuck.shots.map(s=>s.slice(0,2)),[['sz111','button_missing']])
 })
 test('prix affiché « après coupon » : la robe vendue est quand même ajoutée',{skip:!chrome},async()=>{
   const r=await run({promo:true,plan:{add:[{id:'a',sku:'sz111',size:'M',url:link(1),quantity:1}]}});assert.deepEqual(r.site.clicks,[{sku:'sz111',size:'M'}],r.logs.join('\n'))

@@ -47,6 +47,8 @@ export async function remote(path, {method='GET', body, query={}, pdf=false, fet
   if (!response.ok || !data || pdf) {
     const message = data?.error?.message || (response.status===429?'Limite Scalency atteinte. Réessaie après une minute.':'Scalency n’a pas confirmé la demande.')
     const error = new ScalencyError(message,response.ok?502:response.status)
+    // Code stable de Scalency (conflit, compte_indisponible…) : plus sûr que le texte du message, qui peut changer.
+    if (typeof data?.error?.code==='string') error.code = data.error.code
     if (response.status===429) {
       const seconds = Number(response.headers.get('Retry-After'))
       error.retryAfterSeconds = Number.isFinite(seconds) && seconds>0 ? Math.ceil(seconds) : 60

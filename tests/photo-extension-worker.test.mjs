@@ -529,15 +529,23 @@ test('un chat envoyé sans résultat depuis 30 minutes garde son suivi mais lib�
   assert.deepEqual(app.opened,[100,101],'les deux places sont prises')
   assert.equal(poll.value[uid(1)].stalled,undefined)
   assert.ok(app.state.stockVintedPhotoJobs[uid(1)].watchSince,'le suivi est daté à la première lecture')
-  // 31 minutes sans résultat sur les deux chats.
-  for(const n of [1,2])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-1860000
+  // 31 minutes sans résultat sur le premier chat.
+  app.state.stockVintedPhotoJobs[uid(1)].watchSince=Date.now()-1860000
   app.restart()
   poll=await app.send(status([1,2,3,4,5,6]))
   assert.equal(poll.value[uid(1)].stalled,true)
   assert.equal(poll.value[uid(1)].state,'submitted','le chat reste suivi')
   assert.deepEqual(app.opened,[100,101,102],'une place libérée : la robe suivante part')
   await submit(3,102)
-  await app.send(status([1,2,3,4,5,6]))
+  // Le deuxième chat bloque à son tour : deux robes de suite sans photo, le coupe-circuit arrête la file.
+  app.state.stockVintedPhotoJobs[uid(2)].watchSince=Date.now()-1860000
+  app.restart()
+  poll=await app.send(status([1,2,3,4,5,6]))
+  assert.deepEqual(app.opened,[100,101,102],'file arrêtée : aucune nouvelle robe ne part')
+  assert.equal(poll.value[uid(4)].halted,true);assert.match(poll.value[uid(4)].text,/file est arrêtée/)
+  // L'utilisateur a vérifié ChatGPT et reprend la file.
+  assert.deepEqual((await app.send({type:'stock',request:{action:'resume-queue'}})).value,{resumed:true})
+  assert.deepEqual(app.opened,[100,101,102,103])
   await submit(4,103)
   // Les deux nouveaux chats bloquent à leur tour : pas de troisième série d'onglets.
   for(const n of [3,4])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-1860000
@@ -562,9 +570,12 @@ test('13/12/2026 : un chat suivi sans photos livrées depuis 45 minutes est arr�
   for(const n of [1,2,3,4,5])await launch(n)
   await submit(1,100);await submit(2,101)
   await app.send(status([1,2,3,4,5]))
+  const resume=()=>app.send({type:'stock',request:{action:'resume-queue'}})
   for(const n of [1,2])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-1860000
   app.restart()
   await app.send(status([1,2,3,4,5]))
+  // Deux robes sans photo : la file s'est arrêtée. L'utilisateur la reprend pour la suite de ce cas.
+  await resume()
   await submit(3,102)
   await app.send(status([1,2,3,4,5]))
   await submit(4,103)
@@ -572,9 +583,10 @@ test('13/12/2026 : un chat suivi sans photos livrées depuis 45 minutes est arr�
   app.restart()
   await app.send(status([1,2,3,4,5]))
   assert.deepEqual(app.opened,[100,101,102,103],'les quatre chats bloqués tiennent toutes les places')
-  // 46 minutes sans photos sur les deux premiers : ils sont arrêtés, la robe 5 part.
+  // 46 minutes sans photos sur les deux premiers : ils sont arrêtés, la robe 5 part (file reprise par l'utilisateur).
   for(const n of [1,2])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-2760000
   app.restart()
+  await resume()
   const poll=await app.send(status([1,2,3,4,5]))
   for(const n of [1,2]){assert.equal(poll.value[uid(n)].state,'error');assert.match(poll.value[uid(n)].text,/45 minutes/)}
   assert.equal(poll.value[uid(3)].state,'submitted','un chat plus récent reste suivi')
@@ -604,4 +616,183 @@ test('arrêt depuis le site : la file rendue de la dernière à la première n�
   assert.deepEqual(app.opened,[100,101]);assert.deepEqual(app.closed,[101])
   const seen=(await app.send(status([1,2,3,4]))).value
   assert.deepEqual([1,2,3,4].map(n=>seen[uid(n)].state),['submitted','ready','ready','ready'])
+})
+
+test('25/12/2026 : coupe-circuit — deux robes de suite sans photo arrêtent la file ; une robe d’essai par heure ; un résultat la relance',async()=>{
+  const app=browser(),ids=[1,2,3,4,5,6]
+  const launch=n=>{const job=run(n);job.request.tabLimit=2;return app.send(job)}
+  async function submit(n,tab){
+    const from=dest(tab)
+    assert.equal((await app.send(chat('claim'),from)).value.id,uid(n))
+    assert.ok((await app.send(chat('before-send'),from)).ok)
+    return (await app.send(chat('photo-clicked',{generationActive:true}),from)).value.attemptId
+  }
+  for(const n of ids)await launch(n)
+  await submit(1,100);await submit(2,101)
+  await app.send(status(ids))
+  // Les deux chats envoyés n'ont rien livré en 31 minutes : ChatGPT ne produit plus rien.
+  for(const n of [1,2])app.state.stockVintedPhotoJobs[uid(n)].watchSince=Date.now()-1860000
+  app.restart()
+  let poll=await app.send(status(ids))
+  assert.deepEqual(app.opened,[100,101],'plus aucune robe ne part : pas d’images dépensées pour toute la liste')
+  assert.equal(poll.value[uid(3)].halted,true);assert.equal(poll.value[uid(3)].attention,true)
+  assert.match(poll.value[uid(3)].text,/aucune photo.*file est arrêtée/)
+  assert.equal(poll.value[uid(1)].state,'submitted','les chats envoyés restent suivis : un résultat tardif est encore déposé')
+  // L'arrêt survit au redémarrage de Chrome : les robes relancées par Stock Vinted attendent aussi.
+  app.restartBrowser()
+  for(const n of [3,4,5,6])await launch(n)
+  poll=await app.send(status(ids))
+  assert.deepEqual(app.opened,[100,101]);assert.equal(poll.value[uid(4)].halted,true)
+  // Une heure plus tard : une seule robe d'essai part.
+  app.local.photoDry.probeAt=Date.now()-1
+  app.restart()
+  await app.send(status(ids))
+  assert.deepEqual(app.opened,[100,101,102])
+  assert.ok(app.local.photoDry.probeAt>Date.now()+3500000,'la robe d’essai suivante attend une heure')
+  const third=await submit(3,102)
+  // Même l'heure passée, rien d'autre ne part tant que la robe d'essai est attendue.
+  app.local.photoDry.probeAt=Date.now()-1
+  app.restart()
+  await app.send(status(ids))
+  assert.deepEqual(app.opened,[100,101,102],'une seule robe d’essai à la fois')
+  // La robe d'essai est livrée : ChatGPT fonctionne de nouveau, la file repart seule.
+  assert.ok((await app.send(chat('photo-result',{id:uid(3),attemptId:third,stage:'generated',path:'/c/three',matched:true,reason:'image_ready'}),dest(102))).ok)
+  poll=await app.send(status(ids))
+  assert.equal(poll.value[uid(5)].halted,undefined)
+  assert.deepEqual(app.opened,[100,101,102,103])
+  assert.deepEqual(app.local.photoDry,{count:0,errors:0,limits:0,halted:false,probeAt:0})
+})
+
+test('coupe-circuit : une seule robe sans photo entre deux robes livrées n’arrête rien',async()=>{
+  const app=browser(),ids=[1,2,3,4]
+  const launch=n=>{const job=run(n);job.request.tabLimit=2;return app.send(job)}
+  async function submit(n,tab){
+    const from=dest(tab)
+    assert.equal((await app.send(chat('claim'),from)).value.id,uid(n))
+    assert.ok((await app.send(chat('before-send'),from)).ok)
+    return (await app.send(chat('photo-clicked',{generationActive:true}),from)).value.attemptId
+  }
+  for(const n of ids)await launch(n)
+  await submit(1,100);const second=await submit(2,101)
+  await app.send(status(ids))
+  app.state.stockVintedPhotoJobs[uid(1)].watchSince=Date.now()-1860000
+  app.restart()
+  await app.send(status(ids))
+  assert.equal(app.local.photoDry.count,1);assert.equal(app.local.photoDry.halted,false)
+  // Relire ne recompte pas la même robe.
+  await app.send(status(ids));await app.send(status(ids))
+  assert.equal(app.local.photoDry.count,1)
+  // La robe 2 est livrée : le compteur repart de zéro.
+  assert.ok((await app.send(chat('photo-result',{id:uid(2),attemptId:second,stage:'generated',path:'/c/two',matched:true,reason:'image_ready'}),dest(101))).ok)
+  assert.deepEqual(app.local.photoDry,{count:0,errors:0,limits:0,halted:false,probeAt:0})
+  // « Reprendre la file » sans arrêt en cours ne fait rien de spécial.
+  assert.deepEqual((await app.send({type:'stock',request:{action:'resume-queue'}})).value,{resumed:false})
+})
+
+async function failing(app,n,tab,reason){
+  const from=dest(tab)
+  assert.equal((await app.send(chat('claim'),from)).value.id,uid(n))
+  assert.ok((await app.send(chat('before-send'),from)).ok)
+  const {attemptId}=(await app.send(chat('photo-clicked',{generationActive:true}),from)).value
+  await app.send(chat('photo-result',{id:uid(n),attemptId,stage:'sent',path:'/c/r'+n,matched:true}),from)
+  await app.send(chat('photo-result',{id:uid(n),attemptId,stage:'failed',path:'/c/r'+n,reason}),from)
+}
+
+test('coupe-circuit : trois erreurs ChatGPT de suite arrêtent la file, essai au bout de 15 minutes',async()=>{
+  const app=browser(),ids=[1,2,3,4,5,6]
+  for(const n of ids){const job=run(n);job.request.tabLimit=4;await app.send(job)}
+  await failing(app,1,100,'generation_error')
+  await failing(app,2,101,'generation_error')
+  assert.equal(app.local.photoDry.halted,false,'deux erreurs : la file continue')
+  // Le chat de la robe 4 s'est ouvert dès l'envoi de la robe 3, avant son erreur : il termine, rien d'autre ne part.
+  await failing(app,3,102,'generation_error')
+  assert.equal(app.local.photoDry.halted,true,'trois erreurs de suite : file arrêtée')
+  assert.ok(app.local.photoDry.probeAt<Date.now()+901000&&app.local.photoDry.probeAt>Date.now()+800000,'essai dans 15 minutes')
+  await failing(app,4,103,'generation_error')
+  let poll=await app.send(status(ids))
+  assert.deepEqual(app.opened,[100,101,102,103],'plus aucune robe ne part')
+  assert.equal(poll.value[uid(5)].halted,true)
+  assert.equal(poll.value[uid(3)].again,true,'la robe pourra repartir')
+  app.local.photoDry.probeAt=Date.now()-1
+  app.restart()
+  await app.send(status(ids))
+  assert.deepEqual(app.opened,[100,101,102,103,104])
+  assert.ok(app.local.photoDry.probeAt<Date.now()+901000,'essai suivant 15 minutes plus tard, pas une heure')
+})
+
+test('limite d’images : la pause s’allonge (30 min, 1 h, 2 h) tant que la limite revient',async()=>{
+  const app=browser(),ids=[1,2,3,4,5]
+  for(const n of ids){const job=run(n);job.request.tabLimit=4;await app.send(job)}
+  const pause=()=>Math.round((app.state.photoPausedUntil-Date.now())/60000)
+  const again=async()=>{app.state.photoPausedUntil=Date.now()-1;app.restart();await app.send(status(ids))}
+  await failing(app,1,100,'usage_limit');assert.equal(pause(),30)
+  await again();await failing(app,2,101,'usage_limit');assert.equal(pause(),60)
+  await again();await failing(app,3,102,'usage_limit');assert.equal(pause(),120)
+  await again();await failing(app,4,103,'usage_limit');assert.equal(pause(),120,'plafond à deux heures')
+  assert.equal(app.local.photoDry.halted,false,'une limite n’est pas une panne : la file reprend seule à l’heure dite')
+})
+
+test('45 minutes sans dépôt alors que des images existent : la robe attend « à vérifier », jamais renvoyée seule',async()=>{
+  const app=browser()
+  await app.send(run(1));await app.send(run(2))
+  const from=dest(100)
+  assert.equal((await app.send(chat('claim'),from)).value.id,uid(1))
+  assert.ok((await app.send(chat('before-send'),from)).ok)
+  const {attemptId}=(await app.send(chat('photo-clicked',{generationActive:true}),from)).value
+  await app.send(chat('photo-result',{id:uid(1),attemptId,stage:'sent',path:'/c/one',matched:true}),from)
+  await app.send(status([1,2]))
+  // Le chat signale qu'une série d'images est visible (collage ou photo en trop : le dépôt n'aboutit pas).
+  const job=app.state.stockVintedPhotoJobs[uid(1)]
+  job.deposit={reference:uid(900),minimum:2,sku:'DRESS-1',token:uid(51),photos:{}}
+  app.restart()
+  assert.equal((await app.send(chat('photo-observation',{id:uid(1),attemptId,reason:'series_visible',path:'/c/one',observed:2,expected:2}),from)).value,true)
+  assert.equal(app.state.stockVintedPhotoJobs[uid(1)].seen,true)
+  app.state.stockVintedPhotoJobs[uid(1)].watchSince=Date.now()-2760000
+  app.restart()
+  let seen=(await app.send(status([1]))).value[uid(1)]
+  assert.equal(seen.state,'check');assert.match(seen.text,/a produit des images/);assert.match(seen.url,/\/c\/one$/)
+  assert.equal(app.local['photo-send:'+uid(1)].state,'check','le reçu est gardé : aucun nouvel envoi sans accord')
+  // Ni un redémarrage de Chrome ni une relance automatique ne la renvoient.
+  app.restartBrowser()
+  seen=(await app.send(status([1]))).value[uid(1)]
+  assert.equal(seen.state,'check');assert.equal(seen.needsDepositRecovery,undefined,'pas de reprise automatique sans fin')
+  const opened=app.opened.length
+  const retry=await app.send(run(1))
+  assert.notEqual(retry.value?.state,'running');assert.equal(app.opened.length,opened)
+})
+
+test('45 minutes : des photos déjà enregistrées sur Stock Vinted terminent la robe au lieu d’une erreur',async()=>{
+  const app=browser()
+  await app.send(run(1))
+  const from=dest(100)
+  await app.send(chat('claim'),from);await app.send(chat('before-send'),from)
+  const {attemptId}=(await app.send(chat('photo-clicked',{generationActive:true}),from)).value
+  await app.send(chat('photo-result',{id:uid(1),attemptId,stage:'sent',path:'/c/one',matched:true}),from)
+  await app.send(status([1]))
+  const job=app.state.stockVintedPhotoJobs[uid(1)]
+  job.deposit={reference:uid(900),minimum:2,sku:'DRESS-1',token:uid(51),photos:{},committed:2}
+  job.watchSince=Date.now()-2760000
+  app.restart()
+  const done=(await app.send(status([1]))).value[uid(1)]
+  assert.equal(done.state,'generated');assert.equal(done.deposited,2)
+  assert.equal(app.local['photo-send:'+uid(1)].state,'generated')
+})
+
+test('réponse sans image : la robe attend « à vérifier », reçu gardé ; deux de suite arrêtent la file',async()=>{
+  const app=browser(),ids=[1,2,3,4,5]
+  for(const n of ids){const job=run(n);job.request.tabLimit=4;await app.send(job)}
+  await failing(app,1,100,'no_image')
+  let poll=(await app.send(status(ids))).value
+  assert.equal(poll[uid(1)].state,'check');assert.match(poll[uid(1)].text,/répondu sans image/);assert.equal(poll[uid(1)].again,undefined)
+  assert.equal(app.local['photo-send:'+uid(1)].note,'no_image')
+  assert.ok(app.closed.includes(100),'la place est rendue')
+  assert.equal(app.local.photoDry.halted,false)
+  // Après un redémarrage de Chrome : toujours « à vérifier », sans reprise automatique.
+  app.restartBrowser()
+  for(const n of [2,3,4,5]){const job=run(n);job.request.tabLimit=4;await app.send(job)}
+  poll=(await app.send(status(ids))).value
+  assert.equal(poll[uid(1)].state,'check');assert.match(poll[uid(1)].text,/répondu sans image/);assert.equal(poll[uid(1)].needsDepositRecovery,undefined)
+  const tab=app.opened.at(-1)
+  await failing(app,2,tab,'no_image')
+  assert.equal(app.local.photoDry.halted,true,'deux réponses sans image de suite : file arrêtée')
 })

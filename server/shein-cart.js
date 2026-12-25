@@ -129,9 +129,13 @@ const codes=new Set(['size_unavailable','size_not_found','size_not_selected','sk
 const refused=new Set(['size_unavailable','size_not_found','size_not_selected','sku_not_found','sku_mismatch','button_missing'])
 const problems=new Set(['login_required','human_check','cart_unreadable','orders_unread'])
 // Taille épuisée ou SKU introuvable : inutile d'insister. Le reste est repris dans l'heure, quatre fois au plus.
-function failure(memo,code,now){
+// Compte rendu du robot quand un ajout échoue (tailles vues sur la fiche, ce qui gêne le clic) : gardé avec la vente pour
+// comprendre la panne sans aller sur le PC du robot. Texte court, sans retour à la ligne.
+const cleanDetail=v=>typeof v==='string'?v.replace(/[\u0000-\u001f\u007f]+/g,' ').replace(/ {2,}/g,' ').trim().slice(0,300):''
+function failure(memo,code,now,detail=''){
   const attempts=(memo.attempts||0)+1,slow=['size_unavailable','size_not_found','sku_not_found','sku_mismatch'].includes(code)
-  return {...memo,status:'failed',code,attempts,at:stamp(now),next_at:slow?stamp(now+6*hour):attempts<4?stamp(now+hour):null}
+  const {detail:old,...rest}=memo
+  return {...rest,status:'failed',code,attempts,at:stamp(now),next_at:slow?stamp(now+6*hour):attempts<4?stamp(now+hour):null,...(detail&&{detail})}
 }
 export async function robotCart(db,device,body,context,now=Date.now()){
   const mine=v=>!v.holder||v.holder.device===device.id||Date.parse(v.holder.until)<=now
@@ -170,7 +174,7 @@ export async function robotCart(db,device,body,context,now=Date.now()){
     added=0
     const lines={...v.lines},content=cartContent(cart)
     for(const m of Object.values(lines))if(['in_cart','extra'].includes(m.status))content.take(m,false)
-    const confirm=(id,memo)=>{lines[id]={...memo,status:'in_cart',at:stamp(now),by:'robot',attempts:0};added++}
+    const confirm=(id,{detail,...memo})=>{lines[id]={...memo,status:'in_cart',at:stamp(now),by:'robot',attempts:0};added++}
     const open=results.filter(r=>lines[r?.id]?.status==='waiting')
     // Seul le panier relu fait foi, jamais le clic.
     for(const r of open)if(content.take(lines[r.id]))confirm(r.id,lines[r.id])
@@ -184,7 +188,7 @@ export async function robotCart(db,device,body,context,now=Date.now()){
       // Tous les exemplaires de la vente, ou rien : avec un seul des deux au panier, la vente attend le second au lieu
       // d'être dite « au panier » (elle passait ensuite « sortie du panier » et une robe manquait à la commande).
       if(grown&&content.take({...memo,cart_size:grown.size}))confirm(r.id,{...memo,cart_size:grown.size})
-      else lines[r.id]=failure(memo,codes.has(r.code)?r.code:'not_confirmed',now)
+      else lines[r.id]=failure(memo,codes.has(r.code)?r.code:'not_confirmed',now,cleanDetail(r.detail))
     }
     return {lines,checked_at:stamp(now),problem:null,holder:null,before:null}
   })

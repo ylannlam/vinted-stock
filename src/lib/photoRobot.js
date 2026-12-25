@@ -23,6 +23,18 @@ export function originalPhoto(url){
   }catch{return url}
 }
 
+// Une miniature (220×293) envoyée à la place de la photo d'origine donnait des robes mal copiées : deux images dépensées
+// pour rien. En dessous de 500 px de grand côté, la robe n'est pas envoyée.
+export const MIN_SOURCE_SIDE=500
+export async function sourceTooSmall(blob,measure=globalThis.createImageBitmap){
+  if(typeof measure!=='function')return false
+  let picture
+  try{picture=await measure(blob)}catch{return false}
+  const side=Math.max(picture?.width||0,picture?.height||0)
+  picture?.close?.()
+  return side>0&&side<MIN_SOURCE_SIDE
+}
+
 export async function photoFile(blob){
   if(!blob?.size)throw Error('Image vide.')
   const type=blob.type.toLowerCase().split(';')[0]

@@ -63,6 +63,14 @@ test('une réponse perdue reste à vérifier et une validation refusée est corr
   await runLotEntry({...base,finish,prepare:async()=>{throw new ScalencyError('taille manquante',409)},publish:assert.fail})
   await runLotEntry({...base,finish,authorizeSend:async()=>false,publish:assert.fail})
   assert.deepEqual(results,['uncertain','failed'])
+  // 25/12/2026 : compte hors ligne (409 compte_indisponible) : rien n'est parti, la fiche reste prête sans correction.
+  const seen=[],note=async(...args)=>seen.push(args)
+  const refusal=(code,message)=>Object.assign(new ScalencyError(message,409),{code})
+  await runLotEntry({...base,finish:note,publish:async()=>{throw refusal('compte_indisponible','Le compte Vinted est hors ligne.')}})
+  assert.deepEqual(seen[0].slice(0,2),['failed','Le compte Vinted est hors ligne.']);assert.equal(seen[0][4],false,'aucune correction demandée sur la fiche')
+  // « déjà en file » (409 conflit) : la demande existe peut-être, elle reste à vérifier.
+  await runLotEntry({...base,finish:note,publish:async()=>{throw refusal('conflit','Déjà en file.')}})
+  assert.equal(seen[1][0],'uncertain')
   let sent=0
   await assert.rejects(runLotEntry({...base,publish:async()=>{sent++;return {job:{id:42}}},finish:async()=>{throw Error('base indisponible')}}))
   assert.equal(sent,1)

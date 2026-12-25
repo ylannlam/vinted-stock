@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
-import {accountGenerationPrompt,originalPhoto,photoFile,requestedPhotoCount} from '../lib/photoRobot'
+import {accountGenerationPrompt,originalPhoto,photoFile,requestedPhotoCount,sourceTooSmall} from '../lib/photoRobot'
 import {usualViews,viewFiles} from '../lib/dressViews'
 import {usePersistedState} from '../lib/usePersistedState'
 import {safeUrl} from '../lib/fulfillment'
@@ -22,23 +22,32 @@ const extensionDownload='/downloads/extension-photos-chatgpt.zip'
 async function readImage(id,url,index){
   let response
   // Full-size file first: a gallery thumbnail is too small for ChatGPT to copy the dress.
-  const original=originalPhoto(url)
+  const original=originalPhoto(url),small=Error('La photo de cette robe n’est disponible qu’en miniature : ChatGPT la copierait mal. Réessaie plus tard, ou remplace la photo dans le catalogue.')
   if(original!==url){
-    try{
-      response=await fetch(original,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)})
-      if(response.ok&&response.headers.get('content-type')?.startsWith('image/'))return await response.blob()
-    }catch{}
+    // Two tries: one slow answer must not send a 220×293 thumbnail instead of the real photo.
+    for(let k=0;k<2;k++){
+      try{
+        response=await fetch(original,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)})
+        if(response.ok&&response.headers.get('content-type')?.startsWith('image/'))return await response.blob()
+        if(response.status===404)break
+      }catch{}
+    }
   }
   try{
     response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)})
     if(!response.ok||!response.headers.get('content-type')?.startsWith('image/'))throw Error()
-    return await response.blob()
-  }catch{
+    const blob=await response.blob()
+    if(index&&original!==url&&await sourceTooSmall(blob))throw small
+    return blob
+  }catch(e){
+    if(e===small)throw e
     if(!index)throw Error('Le fond du compte est inaccessible. Vérifie le fond enregistré puis réessaie.')
     const params=new URLSearchParams({view:'task-image',id,image:url})
     response=await authenticatedFetch('/api/catalog?'+params,{signal:AbortSignal.timeout(35000)})
     if(!response.ok)throw Error((await response.json().catch(()=>({}))).error||'La photo est momentanément inaccessible.')
-    return response.blob()
+    const blob=await response.blob()
+    if(original!==url&&await sourceTooSmall(blob))throw small
+    return blob
   }
 }
 function base64(blob) {
@@ -477,7 +486,9 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
     }
   },[automatic,status,local])
   // The queue waits for the user (sign-in, verification) or for the end of a ChatGPT limit.
-  const attention=batchIds.map(state).find(s=>s.attention&&s.text)?.text
+  const waiting=[...new Set([...batchIds,...Object.keys(others)])].map(state).find(s=>s.attention&&s.text),attention=waiting?.text
+  // The extension stopped the queue by itself (ChatGPT delivers nothing): the user restarts it once ChatGPT is checked.
+  const resumeQueue=()=>request({action:'resume-queue'}).catch(e=>setError(e.message))
   async function reset(row) {
     if(needsUpdate||!window.confirm('As-tu vérifié le chat de '+row.sku+' ? Autoriser un nouvel envoi peut créer une deuxième génération.')) return
     try {
@@ -487,6 +498,19 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       else{chainTried.delete(row.id);quietUntil.current=0;setOthers(({[row.id]:done,...rest})=>rest)}
     } catch(e){setError(e.message)}
   }
+  // A long queue lasts more than the hour a claim lives (50 robes, 4 chats): the robes still here are claimed again
+  // every twenty minutes, so that another computer never sends them a second time. Three requests an hour, only while
+  // robes are in progress.
+  const claimed=useRef([])
+  claimed.current=[...new Set([...batchIds,...Object.keys(others)])].filter(id=>['running','submitted','sent','depositing','prepared'].includes(state(id).state))
+  useEffect(()=>{
+    if(!extension)return
+    const timer=setInterval(()=>{
+      const ids=claimed.current.slice(0,100)
+      if(ids.length)void laterRequest('POST',{action:'photo-claims',station:photoStation(),ids}).catch(()=>{})
+    },1200000)
+    return ()=>clearInterval(timer)
+  },[extension])
   const nextRecovery=useRef(new Map())
   useEffect(()=>{
     if(!extension||needsUpdate)return
@@ -585,7 +609,8 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
       {automatic&&leader===false&&<small>Un autre ordinateur génère déjà : celui-ci attend.</small>}
       <a href="https://chatgpt.com/images" target="_blank" rel="noreferrer">Ouvrir Images ↗</a></div>
     {extension&&<PriceCoefficient/>}</div>
-    {attention&&<p className="sh-warning" role="alert">{attention}</p>}
+    {attention&&<p className="sh-warning" role="alert">{attention}
+      {waiting.halted&&<> <button type="button" className="underline" onClick={resumeQueue}>J’ai vérifié ChatGPT : reprendre la file</button></>}</p>}
     {halted&&<p className={halted.problem?'sh-warning':'sh-notice'} role="status">{halted.problem||<><strong>Génération arrêtée.</strong>{halted.count>0&&' '+(halted.count>1?halted.count+' robes pas encore envoyées restent':'1 robe pas encore envoyée reste')+' à préparer.'}
       {inChat>0&&' '+(inChat>1?inChat+' robes déjà envoyées':'1 robe déjà envoyée')+' à ChatGPT se termine'+(inChat>1?'nt':'')+' : garde cette page ouverte pour enregistrer les photos.'}</>}
       {loadAllRows&&!chain&&!halted.problem&&<> <button type="button" style={{textDecoration:'underline',fontWeight:650}} onClick={resume}>Reprendre la génération automatique</button></>}</p>}

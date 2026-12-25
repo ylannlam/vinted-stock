@@ -26,6 +26,24 @@ export function readCart(){
   return {items}
 }
 function bagCount(){return (document.querySelector('.bsc-cart-num')?.textContent||'').trim()}
+// Ce que la fiche montre quand un ajout échoue : les tailles (* = choisie, x = épuisée) et ce qui se trouve devant la taille
+// voulue ou devant le bouton. Ni nom, ni adresse, ni prix : le site le garde avec la vente pour comprendre la panne à distance.
+export function sizeState(wanted){
+  const group=document.querySelector('[role="radiogroup"][aria-label="Taille"],[role="radiogroup"][aria-label="Size"],.product-intro__size-choose')
+  const label=e=>(e.getAttribute('aria-label')||e.innerText||'').trim()
+  const radios=group?[...group.querySelectorAll('[role="radio"],.product-intro__size-radio')].filter(e=>e.getClientRects().length).slice(0,12):[]
+  const mark=e=>label(e).slice(0,12)+(e.getAttribute('aria-checked')==='true'||/size-radio_active|(?:^|\s)active(?:\s|$)/.test(String(e.className))?'*':'')+(e.getAttribute('aria-disabled')==='true'?'x':'')
+  const front=e=>{
+    const r=e.getBoundingClientRect()
+    if(r.bottom<=0||r.top>=innerHeight)return 'hors écran'
+    const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+    return !top||e.contains(top)||top.contains(e)?'':(top.tagName.toLowerCase()+'.'+String(top.className||'').trim().split(/\s+/).slice(0,2).join('.')).replace(/[^a-z0-9_.-]/gi,'').slice(0,60)
+  }
+  const target=radios.find(e=>label(e)===wanted),button=document.querySelector('#ProductDetailAddBtn')
+  const cover=target?front(target):'',over=button?front(button):''
+  return {cover,over,text:(group?'tailles '+radios.map(mark).join(' '):'tailles absentes')+(target?'':' ; « '+String(wanted).slice(0,12)+' » absente')+(cover?' ; devant la taille : '+cover:'')+
+    (button?over?' ; devant le bouton : '+over:'':' ; bouton absent')}
+}
 
 const alias=v=>String(v||'').replace(/\b0XL\b/i,'XL').replace(/\b2XL\b/i,'XXL').replace(/\b3XL\b/i,'XXXL')
 // La seule taille de la fiche qui correspond à la vente. Deux possibilités ou aucune : le robot n'ajoute rien.
@@ -35,7 +53,7 @@ export function pickSize(sizes,wanted){
   return found[0].availability==='unavailable'?{error:'size_unavailable'}:{size:found[0].size}
 }
 
-export function createCartRobot({context,allowed,api,orders,log=console.log,now=()=>Date.now(),wait=pause,every=cartEvery,patience=20000,limit=6*60000}){
+export function createCartRobot({context,allowed,api,orders,failed,log=console.log,now=()=>Date.now(),wait=pause,every=cartEvery,patience=20000,limit=6*60000}){
   let next=0,page=null,waitingSince=0,lastClaim=0,waiting=null
   const open=()=>page&&!page.isClosed()
   const close=async()=>{waiting=null;const tab=page;page=null;await closeTab(tab)}
@@ -97,31 +115,50 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
   }
   async function add(item){
     const product=await openProduct(item)
-    if(product.error)return product.error
+    if(product.error)return {code:product.error}
     const choice=pickSize(product.sizes||[],item.size)
-    if(choice.error)return choice.error
+    if(choice.error)return {code:choice.error}
+    let seen=''
     const same=async()=>{
-      const v=await page.evaluate(readSheinPage,'cart')
-      return v.supplier_sku===product.supplier_sku&&v.supplier_url===product.supplier_url&&v.selected_size===choice.size
+      const v=await page.evaluate(readSheinPage,'cart'),here=v.supplier_sku===product.supplier_sku&&v.supplier_url===product.supplier_url
+      seen=v.error?'fiche '+v.error:here?'taille lue « '+(v.selected_size||'aucune')+' »':'autre fiche affichée'
+      return here&&v.selected_size===choice.size
+    }
+    const why=async(code,more='')=>{
+      const state=await page.evaluate(sizeState,choice.size).catch(()=>null)
+      const detail=[more,seen,state?.text].filter(Boolean).join(' ; ').slice(0,300)
+      await failed?.(page,item,code,detail)
+      return {code,detail}
     }
     // La fiche s'affiche avant de réagir aux clics : la taille est recliquée tant que SHEIN ne la montre pas choisie.
-    let chosen=await same().catch(()=>false)
-    for(let k=0;k<5&&!chosen;k++){
-      await clickSize(page,product,choice.size)
-      chosen=await until(same,2500)
+    // Un clic sur une taille déjà choisie la retire : la fiche est donc relue avant chaque nouveau clic.
+    const select=async()=>{
+      for(let k=0;k<5;k++){
+        if(await until(same,k?600:0))return true
+        // Une fenêtre (promotion, bon de réduction) posée devant la taille : Échap la ferme, comme le ferait une personne.
+        // Ensuite le clic part de la page elle-même. Une vérification SHEIN n'arrive jamais ici : la fiche l'aurait signalée.
+        const cover=k?(await page.evaluate(sizeState,choice.size).catch(()=>null))?.cover:''
+        if(cover&&cover!=='hors écran'){await page.keyboard.press('Escape').catch(()=>{});await wait(600)}
+        await clickSize(page,product,choice.size,k>=2)
+        if(await until(same,2500))return true
+      }
+      return false
     }
-    if(!chosen)return 'size_not_selected'
+    if(!await select())return why('size_not_selected')
     const button=page.locator('#ProductDetailAddBtn')
-    if(await button.count()!==1||!/^\s*ajouter au panier/i.test(await button.innerText().catch(()=>''))||!await button.isEnabled())return 'button_missing'
+    if(await button.count()!==1||!/^\s*ajouter au panier/i.test(await button.innerText().catch(()=>''))||!await button.isEnabled())return why('button_missing')
     for(let k=0;k<item.quantity;k++){
-      // Le SKU et la taille sont relus juste avant chaque clic. Sans réaction visible, le robot ne reclique pas : il relit le panier.
-      if(!await same())return k?'clicked':'size_not_selected'
+      // Le SKU et la taille sont relus juste avant chaque clic. SHEIN redessine les tailles juste après un choix : la fiche est
+      // attendue quelques secondes, et la taille rechoisie si elle a vraiment disparu (25/12/2026 : l'ajout était abandonné à la
+      // première lecture vide). Sans réaction visible après le clic, le robot ne reclique pas : il relit le panier.
+      if(!await until(same,3000)&&!await select())return k?{code:'clicked'}:why('size_not_selected','taille perdue avant le clic')
       const before=await page.evaluate(bagCount)
-      await button.click({timeout:5000})
+      try{await button.click({timeout:5000})}
+      catch{return k?{code:'clicked'}:why('button_missing','clic sur le bouton impossible')}
       if(!await until(async()=>await page.evaluate(bagCount)!==before,8000))break
       await wait(1200)
     }
-    return 'clicked'
+    return {code:'clicked'}
   }
   const problem=async code=>{
     next=now()+(code==='cart_unreadable'?every:blockedWait)
@@ -142,10 +179,10 @@ export function createCartRobot({context,allowed,api,orders,log=console.log,now=
     }
     const results=[]
     for(const item of plan.add){
-      let code
-      try{code=await add(item)}catch(error){if(!open())throw error;code='page_unavailable'}
-      results.push({id:item.id,code})
-      log('Panier SHEIN : '+item.sku+' taille '+item.size+' : '+(code==='clicked'?'ajout demandé, vérification…':code)+'.')
+      let code,detail
+      try{({code,detail}=await add(item))}catch(error){if(!open())throw error;code='page_unavailable'}
+      results.push({id:item.id,code,...(detail&&{detail})})
+      log('Panier SHEIN : '+item.sku+' taille '+item.size+' : '+(code==='clicked'?'ajout demandé, vérification…':code+(detail?' ('+detail+')':''))+'.')
       if(code==='human_check')break
       await wait(1500)
     }

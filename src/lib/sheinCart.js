@@ -16,7 +16,8 @@ export function cartLineState(memo){
     case 'in_cart':return {text:'Dans ton panier SHEIN',tone:'on',action:null}
     case 'gone':return {text:'Sortie du panier : payée ou retirée. Payée, elle quitte cette liste après la lecture de ta commande',tone:'wait',action:'retry',label:'Remettre au panier'}
     case 'skipped':return {text:'Non ajoutée, à ta demande',tone:'off',action:'retry',label:'Laisser le robot l’ajouter'}
-    case 'failed':return {text:(failures[memo.code]||'Ajout impossible')+(memo.next_at?'. Nouvel essai automatique':''),tone:'wait',action:'retry',label:'Réessayer'}
+    // Le compte rendu du robot (tailles vues, ce qui gêne le clic) s'affiche au survol : il sert à comprendre la panne.
+    case 'failed':return {text:(failures[memo.code]||'Ajout impossible')+(memo.next_at?'. Nouvel essai automatique':''),tone:'wait',action:'retry',label:'Réessayer',...(memo.detail&&{hint:'Vu par le robot : '+memo.detail})}
     case 'hold':return {text:(holds[memo.code]||'Le robot attend')+(memo.place?' : rayon '+memo.place:''),tone:'wait',...(buyLabel[memo.code]?{action:'force',label:buyLabel[memo.code]}:{action:null})}
     default:return {text:'Sera ajoutée par le robot',tone:'off',action:'skip',label:'Ne pas ajouter'}
   }

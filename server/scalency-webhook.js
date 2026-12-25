@@ -71,6 +71,9 @@ const quick={timeoutMs:4000,retries:0}
 async function applyEvent(db,event,request){
   const {saveRecords,syncPage}=await import('./scalency-workspace.js')
   const data=event.data||{},type=String(event.type||'')
+  // Deux secondes de marge sur les horloges : en dessous, la liste est relue.
+  const created=Date.parse(event.created_at),since=Number.isFinite(created)?created+2000:0
+  const fresh={force:true,since,request,options:{timeoutMs:6000,retries:0}}
   if(type==='sale.created'&&data.sale?.order_id){
     const started=new Date().toISOString()
     const order=await request('orders/'+remoteId(data.sale.order_id),quick)
@@ -95,8 +98,8 @@ async function applyEvent(db,event,request){
         await followSteps(db,{account:job.account_id}).catch(e=>console.warn('account_steps_deferred',{code:e.code||null}))
       }
     }
-    else await syncPage(db,'jobs',{force:true})
-  }else if(type==='message.new')await syncPage(db,'conversations',{force:true})
+    else await syncPage(db,'jobs',fresh)
+  }else if(type==='message.new')await syncPage(db,'conversations',fresh)
 }
 
 export async function receiveScalency(req,db,request=remote){

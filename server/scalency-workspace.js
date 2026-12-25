@@ -85,8 +85,11 @@ export async function saveRecords(db,kind,rows,stamp=now()){
 }
 // The regular reading only sees the latest requests. An older one that ended since then (failure after several
 // tries, cancellation) would keep its place of the day forever: the copies still open are read again by number.
+// Demandée par son numéro et absente de la réponse : Scalency ne la connaît plus (supprimée là-bas). Elle restait « en file »
+// ici pour toujours et gardait une place du jour. Deux lectures à 30 minutes d'écart la ferment ; une seule ne suffit jamais.
+const ghostAfter=1800000
 export async function settleOpenJobs(db,read=remote){
-  const open=checked(await db.from(table).select('account,remote_id').eq('kind','jobs').eq('payload->>type','publish')
+  const open=checked(await db.from(table).select('account,remote_id,payload').eq('kind','jobs').eq('payload->>type','publish')
     .not('payload->>status','in','(done,failed,skipped,cancelled)').lt('seen_at',new Date(Date.now()-60000).toISOString())
     .order('seen_at').limit(100))||[]
   if(!open.length)return 0
@@ -94,6 +97,18 @@ export async function settleOpenJobs(db,read=remote){
   const page=await read('jobs',{query:{ids:open.map(r=>r.remote_id).join(','),limit:open.length}})
   const jobs=(page.data||[]).filter(j=>j.type==='publish'&&known.has(String(j.account_id)+' '+String(j.id)))
   await saveRecords(db,'jobs',jobs)
+  if(Array.isArray(page.data)&&!page.has_more){
+    const got=new Set(page.data.map(j=>String(j.account_id)+' '+String(j.id))),at=Date.now(),gone=[]
+    for(const row of open){
+      if(got.has(row.account+' '+row.remote_id))continue
+      const since=Date.parse(row.payload?.missing_at)
+      if(!Number.isFinite(since))checked(await db.from(table).update({payload:{...row.payload,missing_at:new Date(at).toISOString()},seen_at:new Date(at).toISOString()})
+        .eq('kind','jobs').eq('account',row.account).eq('remote_id',row.remote_id))
+      else if(at-since>=ghostAfter)gone.push({...row.payload,id:row.remote_id,account_id:row.account,type:'publish',status:'cancelled',status_label:'Introuvable',
+        reason:'Demande introuvable chez Scalency : elle a été supprimée là-bas.',updated_at:new Date(at).toISOString()})
+    }
+    if(gone.length)await saveRecords(db,'jobs',gone)
+  }
   return jobs.length
 }
 // La lecture courante ne voit que les 100 conversations les plus récentes : un message lu ensuite dans Scalency restait
@@ -115,21 +130,25 @@ export async function settleUnread(db,read=remote){
   if(readSince.length)checked(await db.from(table).upsert(readSince.map(r=>({...r,payload:{...r.payload,unread:false},seen_at:stamp})),{onConflict:'kind,account,remote_id'}))
   return readSince.length
 }
-export async function syncPage(db,kind,{older=false,force=false}={}){
+// since : instant d'un événement Scalency. Si la dernière lecture a commencé après lui, elle l'a déjà rapporté : une rafale de
+// messages ne relit la liste qu'une fois. request et options : lecture courte quand Scalency attend la réponse (10 s).
+export async function syncPage(db,kind,{older=false,force=false,since=0,request=remote,options:extra={}}={}){
   if(!collections.includes(kind))fail('Collection inconnue.')
   if(older)return nextHistoryPage(db,kind)
   const state=checked(await db.from('scalency_sync').select('*').eq('kind',kind).maybeSingle())
   if(older&&state?.complete)return state
   if(!older&&!force&&state&&Date.now()-Date.parse(state.updated_at)<60000)return {...state,skipped:true}
+  if(!older&&since>0&&state&&Date.parse(state.updated_at)>since)return {...state,skipped:true}
   const stamp=now()
   const options={limit:100,cursor:older?state?.cursor_value:null}
   if(kind==='orders')Object.assign(options,{state:'all',sort:'order_date'})
-  const page=await remote(kind,{query:options})
+  const read=(path,o={})=>request(path,{...extra,...o})
+  const page=await read(kind,{query:options})
   const result=kind==='orders'?restrictOrderPage(page):page
   await saveRecords(db,kind,result.data||[],stamp)
   // A missed check is made again at the next reading; it never hides the page just received.
-  if(kind==='jobs')await settleOpenJobs(db).catch(e=>console.warn('Demandes Scalency à relire :',e.message))
-  if(kind==='conversations')await settleUnread(db).catch(e=>console.warn('Messages non lus à relire :',e.message))
+  if(kind==='jobs')await settleOpenJobs(db,read).catch(e=>console.warn('Demandes Scalency à relire :',e.message))
+  if(kind==='conversations')await settleUnread(db,read).catch(e=>console.warn('Messages non lus à relire :',e.message))
   const next={kind,updated_at:stamp,...(!state||older?{cursor_value:result.next_cursor||null,complete:!result.has_more}:{})}
   if(!state)checked(await db.from('scalency_sync').upsert(next,{onConflict:'kind',ignoreDuplicates:true}))
   else {
@@ -528,10 +547,10 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(!order.packed_at){
       try{await remote('orders/'+id+'/pack',{method:'POST',body:{checks:Object.fromEntries((order.items||[]).map(i=>[i.id,'visual']))}})}
       catch(error){
-        // Scalency refuse tant que l'article n'est pas reçu dans son stock (« pas réservés en stock »).
-        // Le colis est confirmé ici (bordereau imprimé, bouton ou pièces vérifiées) : la vente est notée emballée sur Stock Vinted.
-        const refusal=String(error.message||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
-        if(!(error instanceof ScalencyError)||error.status<400||error.status>=500||error.status===429||!/pas reserves? en stock/.test(refusal))throw error
+        // Scalency refuse tant que l'article n'est pas reçu dans son stock (« pas réservés en stock »), ou pour une autre
+        // raison métier. Le colis est confirmé ici (bordereau imprimé, bouton ou pièces vérifiées) : la vente est notée emballée
+        // sur Stock Vinted quel que soit le texte du refus. Accès refusé, vente inconnue, limite ou panne : l'erreur remonte.
+        if(!(error instanceof ScalencyError)||error.status<400||error.status>=500||[401,403,404,408,429].includes(error.status))throw error
         checked(await db.from('scalency_settings').upsert({id:localPackPrefix+id,value:{at:new Date().toISOString(),reason:String(error.message).slice(0,200)}},{onConflict:'id'}))
         local=true
         // Le bordereau est noté imprimé chez Scalency ; une limite ou une panne se réessaie, un refus métier est ignoré.

@@ -158,8 +158,11 @@ export async function runLotEntry({prepare,authorizeSend,publish,finish,attempt=
     result=await publish(payload)
   }catch(error){
     if(error.retryAfterSeconds)return finish('pending','Scalency demande une pause.',error.retryAfterSeconds)
-    if(error instanceof ScalencyError&&error.status>=400&&error.status<500&&![408,409].includes(error.status))
-      return finish('failed',error.message,60,null,needsCorrection(error)&&!accountRefusal(error))
+    // 409 « compte_indisponible » (compte hors ligne ou non relié) : Scalency n'a rien mis en file. Ce n'est pas un envoi
+    // incertain à vérifier à la main : la fiche reste prête et repartira. Les autres 409 (« déjà en file ») restent à vérifier.
+    const offline=error.code==='compte_indisponible'
+    if(error instanceof ScalencyError&&error.status>=400&&error.status<500&&(offline||![408,409].includes(error.status)))
+      return finish('failed',error.message,60,null,!offline&&needsCorrection(error)&&!accountRefusal(error))
     return finish('uncertain',waitMessage)
   }
   if(!result?.job?.id)return finish('uncertain',waitMessage)

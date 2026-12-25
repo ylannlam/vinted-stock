@@ -28,8 +28,8 @@ function fakeDb(tables){
 }
 const refused=status=>Object.assign(new Error('refus'),{status})
 const secret='cle-de-test'
-function event(type,data,key=secret){
-  const timestamp=Math.floor(Date.now()/1000),body=JSON.stringify({id:'evt',type,timestamp,data})
+function event(type,data,key=secret,more={}){
+  const timestamp=Math.floor(Date.now()/1000),body=JSON.stringify({id:'evt',type,timestamp,data,...more})
   return {headers:{'x-scalency-timestamp':String(timestamp),'x-scalency-signature':'sha256='+createHmac('sha256',key).update(body).digest('hex')},
     async *[Symbol.asyncIterator](){yield body}}
 }
@@ -50,6 +50,30 @@ test('vente reçue : elle est gardée malgré une annonce illisible, et une pann
   assert.equal(tables.scalency_records[0].remote_id,'ag-1')
   assert.deepEqual(await receiveScalency(event('job.done',{job:{id:7}}),db,async()=>{throw refused(429)}),{received:true,deferred:true})
   assert.deepEqual(await receiveScalency(event('job.done',{}),{from:()=>{throw Object.assign(new Error('base'),{code:'x'})}}),{received:false,deferred:true})
+})
+test('25/12/2026 : une rafale de messages ne relit la liste qu’une fois, et la lecture reste courte',async()=>{
+  const tables={...linked(),scalency_sync:[{kind:'conversations',updated_at:new Date(Date.now()-600000).toISOString()}]}
+  const db=fakeDb(tables),asked=[]
+  const read=async(path,options={})=>{asked.push([path,options.query?.view||'liste',options.timeoutMs,options.retries]);return {data:[],total:0,has_more:false}}
+  const message=ago=>event('message.new',{conversation:{id:'c1'}},secret,{created_at:new Date(Date.now()-ago).toISOString()})
+  // Premier message : la dernière lecture date de dix minutes, la liste est relue (lecture bornée à 6 s, sans relance).
+  assert.deepEqual(await receiveScalency(message(30000),db,read),{received:true})
+  assert.deepEqual(asked,[['conversations','liste',6000,0],['conversations','unread',6000,0]])
+  // Deuxième message de la même rafale, né avant cette lecture : elle l'a déjà rapporté, rien n'est redemandé.
+  assert.deepEqual(await receiveScalency(message(20000),db,read),{received:true})
+  assert.equal(asked.length,2)
+  // Un message né après la dernière lecture la relance.
+  tables.scalency_sync[0].updated_at=new Date(Date.now()-60000).toISOString()
+  assert.deepEqual(await receiveScalency(message(1000),db,read),{received:true})
+  assert.equal(asked.length,4)
+  // Sans date dans l'événement : relecture, comme avant.
+  tables.scalency_sync[0].updated_at=new Date().toISOString()
+  assert.deepEqual(await receiveScalency(event('message.new',{}),db,read),{received:true})
+  assert.equal(asked.length,6)
+})
+test('le code d’erreur de Scalency est gardé avec le refus',async()=>{
+  const fetcher=async()=>new Response(JSON.stringify({error:{code:'compte_indisponible',message:'Compte hors ligne.'}}),{status:409,headers:{'Content-Type':'application/json'}})
+  await assert.rejects(remote('items',{method:'POST',body:{},fetcher}),e=>e.status===409&&e.code==='compte_indisponible'&&e.message==='Compte hors ligne.')
 })
 test('une fausse signature reste refusée',async()=>{
   await assert.rejects(receiveScalency(event('job.done',{job:{id:7}},'autre'),fakeDb(linked()),()=>assert.fail('rien à lire')),e=>e.status===401)

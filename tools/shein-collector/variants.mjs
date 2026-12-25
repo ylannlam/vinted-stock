@@ -26,11 +26,13 @@ async function tap(target,timeout){
 async function firstVisible(locator) {
   for(const node of await locator.all())if(await node.isVisible())return node
 }
-export async function clickSize(page,base,size){
+export async function clickSize(page,base,size,script=false){
   const handle=await page.evaluateHandle(readSheinPage,{control:size,sku:base.supplier_sku,url:base.supplier_url})
   try{
     const option=handle.asElement()
     if(!option||!await option.isVisible()||!await option.isEnabled())return false
+    // Clic de secours : il part de la page elle-même, une fenêtre posée devant la taille ne l'arrête pas.
+    if(script){await option.evaluate(node=>node.click());return true}
     return await tap(option,1800)
   }catch{return false}finally{await handle.dispose()}
 }

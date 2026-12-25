@@ -244,3 +244,26 @@ test('16/12/2026 : erreur ChatGPT sans aucune image, la place est rendue après 
   await other.clock.runFor(180000)
   assert.deepEqual(await failures(other),[])
 })
+
+test('25/12/2026 : réponse en texte seul (refus), la place est rendue après 4 minutes ; avec une image ou « occupé », le suivi continue',async t=>{
+  const refuse=page=>page.evaluate(()=>{document.querySelector('#end').textContent='Je ne peux pas créer cette image car elle ne respecte pas nos règles de contenu. Peux-tu préciser ta demande ?'})
+  const {page}=await openTranscript(t,{clock:true})
+  await refuse(page)
+  await page.clock.runFor(200000)
+  assert.deepEqual(await failures(page),[],'moins de quatre minutes : on attend encore')
+  await page.clock.runFor(60000)
+  assert.deepEqual(await failures(page),['no_image'])
+  // Une image dans la réponse : ce n'est pas un refus.
+  const withImage=await openTranscript(t,{clock:true})
+  await refuse(withImage.page)
+  await withImage.page.evaluate(()=>{const img=document.createElement('img');img.src=window.pictures[0];document.querySelector('#photos').append(img)})
+  await withImage.page.clock.runFor(300000)
+  assert.deepEqual(await failures(withImage.page),[])
+  // Un texte qui change encore (ChatGPT écrit) remet le délai à zéro.
+  const typing=await openTranscript(t,{clock:true})
+  await refuse(typing.page)
+  await typing.page.clock.runFor(200000)
+  await typing.page.evaluate(()=>{document.querySelector('#end').textContent+=' Je prépare maintenant les deux vues demandées, un instant.'})
+  await typing.page.clock.runFor(100000)
+  assert.deepEqual(await failures(typing.page),[])
+})

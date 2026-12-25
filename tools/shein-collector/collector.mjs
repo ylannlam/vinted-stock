@@ -231,7 +231,9 @@ async function main() {
     // Retour accepté par SHEIN : la commande est relue tout de suite, le site affiche le bon état sans attendre l'heure suivante.
     api:async body=>{const answer=await apiCall(connection.token,body);if(body.event==='submitted')await orders?.soon().catch(()=>{});return answer}})
   // Panier SHEIN : les robes vendues y sont ajoutées avec leur taille. Le robot ne passe jamais au paiement.
-  const cart=process.argv.includes('--once')?null:createCartRobot({context:()=>page.context(),allowed:allowedPage,orders,api:body=>apiCall(connection.token,body)})
+  const cart=process.argv.includes('--once')?null:createCartRobot({context:()=>page.context(),allowed:allowedPage,orders,api:body=>apiCall(connection.token,body),
+    // Une capture de la fiche reste sur ce PC (dossier .data/echecs) quand un ajout au panier échoue.
+    failed:(tab,item,code,detail)=>saveFailure(dataDir,tab,{expected_sku:item.sku},{code,detail,size:item.size}).catch(()=>null)})
   const wake=queueWake(()=>{returns?.soon();cart?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}

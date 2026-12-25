@@ -35,6 +35,21 @@ const resultTimeout=2700000
 // take it back within an hour of use, the robe is free again instead of waiting for ever.
 const orphanTimeout=3600000,orphanKey='photoOrphans'
 const stalled=job=>!!(job?.watching&&job.watchSince&&Date.now()-job.watchSince>stallAfter)
+// Coupe-circuit (25/12/2026). Quand ChatGPT ne livre plus rien (page changée, panne), chaque robe gardait sa place 30 minutes puis
+// la suivante partait : toute la liste « À préparer » dépensait deux images par robe pour rien. Deux robes de suite sans aucune
+// photo 30 minutes après leur envoi arrêtent la file : elle n'envoie plus qu'une robe d'essai par heure. Un dépôt réussi, même
+// tardif, ou « Reprendre la file » sur Stock Vinted, la relance. Gardé hors session : un redémarrage de Chrome ne l'efface pas.
+// Trois erreurs ChatGPT de suite (bandeau « une erreur s'est produite ») arrêtent aussi la file, avec un essai au bout de 15 minutes.
+// Limite d'images atteinte : la pause passe de 30 minutes à 1 h puis 2 h tant que la limite revient, au lieu d'user un essai
+// par robe toutes les 30 minutes.
+const dryLimit=2,dryProbe=3600000,errorLimit=3,errorProbe=900000,dryKey='photoDry'
+const dryNone={count:0,errors:0,limits:0,halted:false,probeAt:0}
+let dry={...dryNone}
+const setDry=async next=>{dry=next;await chrome.storage.local.set({[dryKey]:next})}
+const clearDry=async()=>{if(dry.count||dry.errors||dry.limits||dry.halted)await setDry({...dryNone})}
+const noImageText='ChatGPT a répondu sans image (refus ou question). Ouvre ce chat pour lire sa réponse, puis autorise un nouvel envoi si tu veux réessayer.'
+const seenText='ChatGPT a produit des images pour cette robe, mais elles n’ont pas pu être déposées en 45 minutes (photo manquante, en trop ou collage). '+
+  'Ouvre ce chat : si les photos sont bonnes, dépose-les à la main ; sinon autorise un nouvel envoi.'
 let pending = Promise.resolve(), nextProbe = 0
 
 // Tab creation, claims and state changes must stay ordered, when several articles start together.
@@ -46,6 +61,8 @@ function transaction(fn) {
       orphans=stored[orphanKey]||{}
       tabLimit=validTabLimit(stored.photoTabLimit)?stored.photoTabLimit:4
       pausedUntil=Number(stored.photoPausedUntil)||0
+      const kept=(await chrome.storage.local.get(dryKey))[dryKey]
+      if(kept&&typeof kept==='object')dry={count:Number(kept.count)||0,errors:Number(kept.errors)||0,limits:Number(kept.limits)||0,halted:kept.halted===true,probeAt:Number(kept.probeAt)||0}
     }
     return fn()
   })
@@ -69,6 +86,9 @@ const forgetReceipt=id=>chrome.storage.local.remove(receiptKey(id))
 function publicStatus(job) {
   if(job?.state==='running' && !Number.isInteger(job.tab) && Date.now()<pausedUntil)
     return {state:'running',attention:true,text:'Limite ChatGPT atteinte. Reprise automatique à '+new Date(pausedUntil).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+'.'}
+  if(job?.state==='running' && !Number.isInteger(job.tab) && dry.halted)
+    return {state:'running',attention:true,halted:true,text:'ChatGPT n’a livré aucune photo pour les dernières robes envoyées : la file est arrêtée pour ne pas dépenser d’images pour rien. '+
+      'Une seule robe d’essai part de temps en temps'+(dry.probeAt>Date.now()?' (prochaine à '+new Date(dry.probeAt).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+')':'')+'. Elle repart seule dès qu’une robe est déposée.'}
   return job ? {state: job.state, text: job.text, ...(job.waiting?{attention:true}:{}), ...(job.again?{again:true}:{}), ...((job.path||job.candidatePath) ? {url: chatOrigin + (job.path||job.candidatePath)} : {}), ...((job.detached||job.sourceLost)&&!job.deposited ? {needsDepositRecovery:true} : {}), ...(job.deposited ? {deposited:job.deposited} : {}), ...(job.deposit?{pendingDeposit:true}:{}), ...(stalled(job)?{stalled:true}:{})} : idle
 }
 
@@ -138,6 +158,7 @@ async function reconcile(id, receipt) {
     return job
   }
   if (!receipt || job?.timedOut) return job
+  if (receipt.timedOut && !job) return {state:'check',text:receipt.note==='no_image'?noImageText:seenText,timedOut:true,...(receipt.path?{path:receipt.path}:{}),...(receipt.attemptId?{attemptId:receipt.attemptId}:{})}
   if (receipt.state === 'sending' && job?.authorized && Date.now() - receipt.at < 120000) return job
   if (job?.watching && ['submitted','sent','check','sending'].includes(receipt.state)) return job
   const state = ['sent','generated'].includes(receipt.state) ? receipt.state : 'check'
@@ -181,6 +202,8 @@ async function giveBack(job) {
 async function advanceWindow(windowId) {
   if(Date.now()<pausedUntil)return
   const held=Object.values(jobs).filter(job=>Number.isInteger(job.tab)&&(job.watching||job.state==='running'))
+  // File arrêtée par le coupe-circuit : une robe d'essai par heure, jamais pendant qu'une autre est encore attendue.
+  if(dry.halted&&(Date.now()<dry.probeAt||held.some(job=>!stalled(job))))return
   // Stalled chats free their slots, at most one extra round of tabs: a general outage does not open tabs without end.
   const occupied=held.length-Math.min(held.filter(stalled).length,tabLimit)
   if(occupied>=tabLimit)return
@@ -196,6 +219,7 @@ async function advanceWindow(windowId) {
       const {nudged, waiting, ...rest} = job
       await save(id, {...rest, tab: tab.id, tabOpened: Date.now(), ...(Number.isInteger(back) ? {back} : {}), text: 'Préparation du chat. Si ChatGPT demande une connexion, termine-la dans cet onglet.'})
       await trace(job, 'tab', 'ok')
+      if(dry.halted)await setDry({...dry,probeAt:Date.now()+(dry.count>=dryLimit?dryProbe:errorProbe)})
       return
     } catch {
       await closeTab(tab?.id)
@@ -303,7 +327,7 @@ async function recoverDeposit(req,sender){
   if(!tab&&req.openExistingOnly&&!(receipt.path&&!receipt.closed&&held<tabLimit))throw Error('Rouvre la conversation de cette annonce pour reprendre son dépôt.')
   if(!tab)tab=await chrome.tabs.create({url:chatOrigin+path,active:false,windowId:sender.tab.windowId})
   const following=prior?.watching && prior.tab===tab.id && prior.attemptId===receipt.attemptId
-  const next={...prior,sourceLost:false,state:following?prior.state:'sent',text:following?prior.text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
+  const next={...prior,dry:true,sourceLost:false,state:following?prior.state:'sent',text:following?prior.text:'Reprise du dépôt depuis le chat enregistré.',attemptId:receipt.attemptId,path,
     tab:tab.id,windowId:tab.windowId,sourceTab:sender.tab.id,sourceDocument:sender.documentId,sku:req.sku,watching:true,verified:matchedConversation,
     deposit:prior?.deposit||{reference:req.reference,minimum:req.minimum,sku:req.sku,token:req.token,photos:{}}}
   await save(req.id,next)
@@ -318,9 +342,33 @@ async function expireStale() {
   let changed = false
   for (const [id, job] of Object.entries(jobs)) {
     if (job.watching && !job.watchSince) {await save(id, {...job, watchSince: Date.now()}); continue}
-    if (job.watching && !job.deposited && Date.now() - job.watchSince > resultTimeout) {
+    const late = job.watching && !job.deposited && Date.now() - job.watchSince > resultTimeout
+    // Envoyée depuis 30 minutes, aucune photo : comptée une seule fois. La deuxième de suite arrête la file.
+    if (job.watching && !job.dry && !job.deposited && !job.deposit?.committed && (late || ['sent','submitted'].includes(job.state) && stalled(job))) {
+      const count=dry.count+1, halt=count>=dryLimit&&!dry.halted
       changed = true
+      await save(id, {...job, dry: true})
+      await trace(job, 'generation', 'blocked', {reason: halt?'queue_halted':'no_result'}, job.state)
+      await setDry({...dry, count, halted: dry.halted||halt, probeAt: halt?Date.now()+dryProbe:dry.probeAt})
+      if (!late) continue
+    }
+    if (late) {
+      changed = true
+      // Photos déjà enregistrées sur Stock Vinted, il ne manquait que la fin : la robe est terminée.
+      if (job.deposit?.committed) {
+        await writeReceipt(id, 'generated', job.path, job.attemptId, job.deposit.committed)
+        await trace(job, 'generation', 'ok', {reason: 'deposit_confirmed', observed: job.deposit.committed}, 'generated')
+        await save(id, {state: 'generated', text: receiptText.generated, attemptId: job.attemptId, ...(job.path ? {path: job.path} : {}), deposited: job.deposit.committed})
+        continue
+      }
       await trace(job, 'generation', 'timeout', {reason: 'result_timeout'}, 'error')
+      // Des images existent dans ce chat : les redemander en dépenserait deux de plus. La robe attend « à vérifier »,
+      // reçu gardé : ni un rechargement de Stock Vinted ni un redémarrage de Chrome ne la renvoient.
+      if (job.seen || Object.keys(job.deposit?.photos || {}).length) {
+        await chrome.storage.local.set({[receiptKey(id)]: {state: 'check', at: Date.now(), timedOut: true, ...(job.path ? {path: job.path} : {}), ...(job.attemptId ? {attemptId: job.attemptId} : {})}})
+        await save(id, {state: 'check', text: seenText, attemptId: job.attemptId, ...(job.path ? {path: job.path} : {}), timedOut: true})
+        continue
+      }
       // Without its receipt the robe can really be launched again, and no automatic recovery brings it back here.
       await forgetReceipt(id)
       await save(id, {state: 'error', text: 'ChatGPT n’a pas livré les photos de cette robe en 45 minutes (photos manquantes, en trop ou collage). Vérifie ce chat puis relance la robe.',
@@ -348,6 +396,14 @@ chrome.alarms?.onAlarm.addListener(alarm => {
 async function stockRequest(req, sender) {
   if (req?.action === 'diagnostics') return stockPhotoDiagnostics.list(req, jobs)
   if (req?.action === 'ack-diagnostics') return stockPhotoDiagnostics.acknowledge(req.receipts, jobs)
+  // « Reprendre la file » : l'utilisateur a vérifié ChatGPT, la file repart à plein régime.
+  if (req?.action === 'resume-queue') {
+    const was=dry.halted
+    await clearDry()
+    if(was)await trace(Object.values(jobs).find(j=>j.attemptId),'generation','ok',{reason:'queue_resumed'})
+    await advanceQueues()
+    return {resumed:was}
+  }
   if (req?.action === 'status') {
     if (!Array.isArray(req.ids) || req.ids.length > 100 || !req.ids.every(uuid)) throw Error('Sélection incorrecte.')
     const windows = new Set()
@@ -457,8 +513,10 @@ async function resultRequest(req, sender, path) {
     const messages={route_pending:'En attente du lien de la conversation ChatGPT.',prompt_identity_pending:'Recherche du message de cette annonce dans ChatGPT.',
       result_files_pending:'En attente des images dans la réponse de cette annonce.',result_verify_pending:'Images repérées. Vérification de la fin de génération.',completion_marker:'FINI reconnu pour cette annonce.',series_visible:'Série de photos repérée dans ChatGPT.',result_read_error:'Lecture de la réponse interrompue. Reprise automatique en cours.'}
     if(!Object.hasOwn(messages,req.reason))return null
-    if(job.text!==messages[req.reason]){
-      await save(id,{...job,text:messages[req.reason]})
+    // Des images ont été vues dans ce chat : retenu pour ne jamais les redemander toutes seules.
+    const sees=['result_verify_pending','series_visible','completion_marker'].includes(req.reason)||Number(req.observed)>0
+    if(job.text!==messages[req.reason]||sees&&!job.seen){
+      await save(id,{...job,text:messages[req.reason],...(sees?{seen:true}:{})})
     }
     await trace(job,'generation','start',{reason:req.reason,present:req.present,match:req.match,observed:req.observed,expected:req.expected,busy:req.busy,
       replyCount:req.replyCount,candidates:req.candidates,userSeen:req.userSeen,foreground:req.foreground,
@@ -487,10 +545,33 @@ async function resultRequest(req, sender, path) {
   if(req.stage==='failed'){
     // ChatGPT itself gave up on this message: no image will come, the slot and the robe are released.
     const limited=req.reason==='usage_limit'
+    if(req.reason==='no_image'){
+      // Réponse en texte seul : la renvoyer toute seule donnerait la même réponse. Le reçu est gardé, la robe attend
+      // « à vérifier ». Deux de suite arrêtent la file comme deux robes sans photo (page ChatGPT changée ?).
+      await trace(job,'generation','error',{reason:'no_image'},'check')
+      await chrome.storage.local.set({[receiptKey(id)]:{state:'check',at:Date.now(),timedOut:true,note:'no_image',...(job.path?{path:job.path}:{}),...(job.attemptId?{attemptId:job.attemptId}:{})}})
+      if(!job.dry){
+        const count=dry.count+1,halt=count>=dryLimit&&!dry.halted
+        await setDry({...dry,count,halted:dry.halted||halt,probeAt:halt?Date.now()+dryProbe:dry.probeAt})
+      }
+      await save(id,{state:'check',text:noImageText,attemptId:job.attemptId,...(job.path?{path:job.path}:{}),timedOut:true})
+      if(!job.watching)release(job)
+      await closeTab(job.tab)
+      await advanceQueues()
+      return null
+    }
     if(!limited&&req.reason!=='generation_error')throw Error('Motif d’échec inconnu.')
     await trace(job,'generation','error',{reason:req.reason},'error')
     await forgetReceipt(id)
-    if(limited){pausedUntil=Date.now()+limitPause;await chrome.storage.session.set({photoPausedUntil:pausedUntil})}
+    if(limited){
+      pausedUntil=Date.now()+limitPause*2**Math.min(dry.limits,2)
+      await chrome.storage.session.set({photoPausedUntil:pausedUntil})
+      await setDry({...dry,limits:dry.limits+1})
+    }else{
+      const errors=dry.errors+1,halt=errors>=errorLimit&&!dry.halted
+      await setDry({...dry,errors,halted:dry.halted||halt,probeAt:halt?Date.now()+errorProbe:dry.probeAt})
+      if(halt)await trace(job,'generation','blocked',{reason:'queue_halted'},'error')
+    }
     await save(id,{state:'error',again:true,attemptId:job.attemptId,...(job.path?{path:job.path}:{}),
       text:limited?'Limite ChatGPT atteinte : aucune photo produite pour cette robe.':'ChatGPT a signalé une erreur et n’a produit aucune photo.'})
     if(!job.watching)release(job)
@@ -512,6 +593,8 @@ async function resultRequest(req, sender, path) {
   const reason=final?(['voice_returned','image_ready'].includes(req.reason)?req.reason:null):stage==='sent'?(req.matched?'user_message':'generation_started'):stage==='check'?'no_ack':null
   await trace(job,stage==='submitted'?'send':final?'generation':'ack',stage==='submitted'?'clicked':stage==='check'?'timeout':'ok',reason?{reason}:{},stage)
   await save(id,final?{state:stage,text:next.text,path:next.path,attemptId:job.attemptId,deposited:job.deposit?.committed}:next)
+  // Des images sont arrivées : ChatGPT livre, le coupe-circuit se remet à zéro.
+  if (final) await clearDry()
   if (!job.watching) release(job)
   if (stage==='sent') await giveBack(job)
   if (final && req.close===true && path && next.verified) {
@@ -596,7 +679,7 @@ async function depositRequest(req,sender,pathname){
     return transaction(async()=>{
       const current=get()
       if(current.text!==text){
-        await save(req.id,{...current,state:'depositing',text})
+        await save(req.id,{...current,state:'depositing',text,seen:true})
         await trace(current,'deposit',req.issue===true?'check':'start',{reason:req.reason,view:req.view,observed:req.observed,expected:req.expected},'depositing')
       }
       return true
@@ -642,7 +725,9 @@ async function depositRequest(req,sender,pathname){
   if(job.deposit.committed)return job.deposit.committed
   const ack=await send('submit',{photos:keys.map(k=>job.deposit.photos[k])})
   if(!ack?.deposited||ack.count!==keys.length)throw Error('Les photos sont en attente de confirmation sur Stock Vinted.')
-  return transaction(async()=>{const current=get();await save(req.id,{...current,deposit:{...current.deposit,committed:ack.count}});await trace(current,'deposit','ok',{reason:'deposit_confirmed',observed:ack.count},'depositing');return ack.count})
+  // Un dépôt réussi prouve que ChatGPT livre : le coupe-circuit se remet à zéro et la file repart.
+  return transaction(async()=>{const current=get();await save(req.id,{...current,deposit:{...current.deposit,committed:ack.count}});await trace(current,'deposit','ok',{reason:'deposit_confirmed',observed:ack.count},'depositing');
+    const halted=dry.halted;await clearDry();if(halted)await advanceQueues();return ack.count})
 }
 
 async function handle(req, sender) {

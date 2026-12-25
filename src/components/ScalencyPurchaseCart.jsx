@@ -41,7 +41,7 @@ function RobotLines({group,robot,busy,onLine,packed}){
     const id=cartLineKey(e.sale,e.line),memo=robot.lines?.[id]||(!group.sku?{status:'hold',code:'sku_missing'}:!group.size?{status:'hold',code:'size_missing'}:packed?{status:'hold',code:'packed'}:null),state=cartLineState(memo)
     seen.set(state.text,{...state,ids:[...(seen.get(state.text)?.ids||[]),id],accounts:[...(seen.get(state.text)?.accounts||[]),e.sale.account]})
   }
-  return [...seen.values()].map(s=><p key={s.text} className="shop-robot-line" data-tone={s.tone}><span>{s.text}{seen.size>1?' ('+s.accounts.join(', ')+')':''}</span>
+  return [...seen.values()].map(s=><p key={s.text} className="shop-robot-line" data-tone={s.tone} title={s.hint}><span>{s.text}{seen.size>1?' ('+s.accounts.join(', ')+')':''}</span>
     {s.action&&<button type="button" className="shop-link" disabled={busy} onClick={()=>onLine(s.ids,s.action)}>{s.label}</button>}</p>)
 }
 export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,busy}){

@@ -128,6 +128,10 @@ test('une robe en génération sur un ordinateur n’est pas prise par un autre 
   await claimPhotos(db,{station:a,release:[r(2)]},now+70000)
   assert.deepEqual(await claimPhotos(db,{station:b,ids:[r(2)]},now+80000),{taken:[]})
   assert.deepEqual(await claimPhotos(db,{station:b,ids:[r(1)]},now+3700000),{taken:[]},'au bout d’une heure la robe est libre')
+  // Longue file : l'ordinateur qui génère renouvelle sa réservation, la robe reste à lui au-delà d'une heure.
+  await claimPhotos(db,{station:b,ids:[r(4)]},now)
+  await claimPhotos(db,{station:b,ids:[r(4)]},now+2400000)
+  assert.deepEqual(await claimPhotos(db,{station:a,ids:[r(4)]},now+4200000),{taken:[r(4)]},'réservation renouvelée à 40 minutes : encore prise à 70 minutes')
   await assert.rejects(claimPhotos(db,{station:'x',ids:[]}),/Poste/)
   await assert.rejects(claimPhotos(db,{station:a,ids:['x']}),/Sélection/)
 })
