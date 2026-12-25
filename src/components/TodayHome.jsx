@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import {query} from '../lib/scalency'
 import {useCachedState} from '../lib/useCachedState'
 import {deadlineInfo} from '../lib/packing'
@@ -12,8 +12,12 @@ const every=300000
 const when=deadline=>{const {tone,days}=deadlineInfo(deadline);return [tone==='late'?'En retard':days===0?'Aujourd’hui':days===1?'Demain':days==null?'Sans date':'Dans '+days+' jours',tone]}
 const stepText={pack:'Robe là',label:'Sans bordereau',coming:'Robe en route',buy:'Robe à commander'}
 
+// Un chiffre qui change sous les yeux est remonté (clé) avec la classe « bump » et se fait remarquer un instant.
+// Le premier affichage d'une ligne, lui, ne s'anime pas : la classe n'est posée que sur un chiffre qui a remplacé un autre.
 function Line({row,main}){
-  return <a className={'day-line '+row.tone} href={'#'+row.href}><strong>{row.n}</strong><span><b>{row.title}</b><small>{row.text}</small></span><i className={main?'main':undefined}>{row.label}</i></a>
+  const last=useRef(row.n),bumped=useRef(null)
+  if(last.current!==row.n){bumped.current=row.n;last.current=row.n}
+  return <a className={'day-line '+row.tone} href={'#'+row.href}><strong key={row.n} className={bumped.current===row.n?'bump':undefined}>{row.n}</strong><span><b>{row.title}</b><small>{row.text}</small></span><i className={main?'main':undefined}>{row.label}</i></a>
 }
 // `ready` : les rubriques de l'écran (messages, annonces à retirer…) sont lues. La journée est lue en même temps,
 // sans les attendre : avant, les deux lectures se suivaient et l'accueil mettait deux secondes de plus.

@@ -5,6 +5,7 @@ import {PageBoundary,reloadStaleScreen} from './components/WorkspaceUI'
 import './index.css'
 import './workspace.css'
 import './menu.css'
+import './motion.css'
 
 import {startPhotoCache} from './lib/photoCache'
 import {connectPhotoBridge} from './lib/chatPhotoExtension'
@@ -16,7 +17,7 @@ const App=lazy(()=>import('./App'))
 
 function Entry() {
   return <PageBoundary>
-    <Suspense fallback={<p role="status" className="p-8 text-center text-gray-500">Chargement de Stock Vinted…</p>}>
+    <Suspense fallback={<p role="status" className="app-loading p-8 text-center text-gray-500">Chargement de Stock Vinted…</p>}>
       <App/>
     </Suspense>
   </PageBoundary>

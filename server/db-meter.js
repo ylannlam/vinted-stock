@@ -22,10 +22,16 @@ function label(req){
   const name=v=>/^[a-z][a-z0-9_-]{0,39}$/i.test(String(v))?String(v):'autre'
   return [path.replace(/[^a-z0-9/_-]/gi,'').slice(0,40),...[q.scope,q.view||q.action||q.operation,b.action].filter(Boolean).map(name)].join(' ')
 }
+// Heure à partir de laquelle une lecture commencée par un autre appel peut servir à celui-ci (server/shared-read.js) :
+// son arrivée pour une lecture simple ; jamais pour un appel qui enregistre, ni hors de tout appel.
+export function joinFrom(){
+  const state=store.getStore()
+  return state&&state.reads?state.at:Infinity
+}
 export function meter(handler){
   return (req,res,...rest)=>{
     patch()
-    const state={n:0,at:Date.now()}
+    const state={n:0,at:Date.now(),reads:req.method==='GET'}
     res.once?.('finish',()=>{if(state.n)console.log('db-meter',JSON.stringify({route:label(req),db:state.n,ms:Date.now()-state.at}))})
     return store.run(state,()=>handler(req,res,...rest))
   }

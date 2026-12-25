@@ -1,0 +1,66 @@
+/* Mouvement du site. Un outil de travail : le mouvement sert à s'y retrouver (un écran arrive, une fenêtre s'ouvre,
+   un chiffre vient de changer), jamais à décorer. Trois durées, deux courbes, rien d'autre.
+   - Tout est dans le bloc « no-preference » : si le système demande moins de mouvement, rien ne bouge.
+   - Les images clés n'utilisent que opacity, translate et scale (jamais transform) : elles s'ajoutent à la position
+     d'un élément sans la remplacer.
+   - Aucune animation ne garde son dernier état (pas de forwards) : un élément déplacé resterait le repère des
+     éléments fixes qu'il contient (barres du bas, fenêtres). */
+:root {
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-in: cubic-bezier(.7, 0, .84, 0);
+  --t-fast: 100ms; --t-base: 200ms; --t-slow: 280ms;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 1. Un écran arrive : il monte de quelques points en apparaissant. Le menu, lui, ne bouge pas. */
+  .app-page > :is(main, .st-head, .st-filters, .st-wrap) { animation: sv-rise var(--t-slow) var(--ease-out); }
+
+  /* 2. Accueil : les lignes « à faire » arrivent l'une après l'autre, une seule fois (0,3 s en tout). */
+  .day-card > .day-line { animation: sv-rise var(--t-slow) var(--ease-out) backwards; }
+  .day-card > .day-line:nth-child(2) { animation-delay: 25ms; }
+  .day-card > .day-line:nth-child(3) { animation-delay: 50ms; }
+  .day-card > .day-line:nth-child(4) { animation-delay: 75ms; }
+  .day-card > .day-line:nth-child(5) { animation-delay: 100ms; }
+  .day-card > .day-line:nth-child(6) { animation-delay: 125ms; }
+  .day-card > .day-line:nth-child(7) { animation-delay: 150ms; }
+  .day-card > .day-line:nth-child(8) { animation-delay: 175ms; }
+  .day-card > .day-line:nth-child(9) { animation-delay: 200ms; }
+  .day-card > .day-line:nth-child(n+10) { animation-delay: 225ms; }
+  /* Un chiffre qui vient de changer se fait remarquer un instant. */
+  .day-line strong.bump { animation: sv-bump 450ms var(--ease-out); }
+
+  /* 3. Une fenêtre s'ouvre : elle grossit à peine, le fond s'assombrit. */
+  dialog[open] { animation: sv-pop var(--t-slow) var(--ease-out); }
+  dialog[open]::backdrop { animation: sv-fade var(--t-slow) ease-out; }
+  section[role='dialog'] { animation: sv-pop var(--t-slow) var(--ease-out); }
+  div[role='dialog'] { animation: sv-fade var(--t-base) ease-out; }
+  /* Menu complet du téléphone : la feuille monte du bas. */
+  .menu-more { animation: sv-fade var(--t-base) ease-out; }
+  .menu-more > section { animation: sv-sheet var(--t-slow) var(--ease-out); }
+
+  /* 4. Un bouton pressé s'enfonce d'un point : la réponse est immédiate, même si la suite prend du temps. */
+  button { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, color .15s ease, translate var(--t-fast) var(--ease-out); }
+  button:active:not(:disabled) { translate: 0 1px; }
+  a { transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease, color .15s ease; }
+
+  /* 5. Une photo qui finit de charger apparaît en fondu au lieu de surgir. */
+  img[data-ok=''] { animation: sv-fade var(--t-slow) ease-out; }
+
+  /* 6. Un volet qu'on déplie montre son contenu en douceur. */
+  details[open] > :not(summary) { animation: sv-rise var(--t-base) var(--ease-out); }
+
+  /* 7. Attente : le message n'apparaît que si le chargement dure, puis respire doucement. */
+  .app-loading { animation: sv-fade var(--t-slow) ease-out .25s backwards, sv-breathe 1.6s ease-in-out .6s infinite; }
+  .sh-photo-toast { animation: sv-rise var(--t-slow) var(--ease-out); }
+
+  /* Téléphone : le trait de l'onglet choisi s'étire. */
+  .menu-bottom [aria-current]::before { animation: sv-grow var(--t-slow) var(--ease-out); }
+
+  @keyframes sv-rise { from { opacity: 0; translate: 0 6px; } }
+  @keyframes sv-fade { from { opacity: 0; } }
+  @keyframes sv-pop { from { opacity: 0; scale: .97; } }
+  @keyframes sv-sheet { from { opacity: 0; translate: 0 28px; } }
+  @keyframes sv-grow { from { scale: 0 1; } }
+  @keyframes sv-bump { 0% { scale: 1.25; color: var(--act); } 100% { scale: 1; } }
+  @keyframes sv-breathe { 50% { opacity: .55; } }
+}

@@ -1,5 +1,6 @@
 import {orderClosure,orderLabel,preferOrder} from '../src/lib/scalencyOrderStatus.js'
 import {readBoardRows} from './team-board.js'
+import {sharedRead} from './shared-read.js'
 import {readSoldOut,soldOutKey} from './sold-out.js'
 import {skuReferences,skuSourceRows} from './scalency-sku.js'
 import {buildSkuActivity} from '../src/lib/skuActivity.js'
@@ -178,38 +179,43 @@ export function markSoldOut(groups,soldOut){
     if(found)ad.soldOut=found
   }
 }
-export async function readShopBoard(db,user,admin){
+// Les listes du tableau, sans les brouillons (réservés à l'admin) : la partie lourde, partagée entre les appels arrivés
+// en même temps (server/shared-read.js). Rien de ce qui est rendu ici ne doit être modifié par la suite.
+async function readBoardLists(db,user){
   // Durée et nombre de lignes de chaque lecture, en une ligne dans le journal du serveur.
   const took={},start=Date.now(),clock=(name,work)=>{const t=Date.now();return Promise.resolve(work).then(rows=>{took[name]=[Date.now()-t,Array.isArray(rows)?rows.length:1];return rows})}
   const inventoryRead=clock('annonces',all(db,'scalency_catalog_inventory','remote_id,account,payload,photo,seen_at,listed_size,size,emplacement,product_id,item_id,physical_status',q=>q,['account','remote_id']))
-  const draftRead=admin?all(db,'listing_drafts','id,fields,photo:photos->0->>path,updated_at',q=>q.eq('state','draft').eq('owner_id',user.id).not('fields->>account_id','is',null).neq('fields->>account_id','').is('vinted_id',null),['id']):Promise.resolve([])
-  // Ces deux lectures n'attendent que leur propre liste (annonces, brouillons), pas la fin de toutes les autres.
+  // Cette lecture n'attend que les annonces, pas la fin de toutes les autres.
   // Les tailles épuisées chez SHEIN sont un plus : leur lecture en panne ne doit pas vider le dressing.
   const soldRead=clock('épuisées',inventoryRead.then(rows=>readSoldOut(db,rows)).catch(error=>{console.warn('sold_out_read_failed',{code:error.code||'unknown'});return new Map()}))
-  const coverRead=draftRead.then(rows=>listingCovers(db,user.id,rows.map(r=>r.photo))).catch(()=>new Map())
-  const [accts,inventory,jobRows,orderRows,references,drafts,sync,posted,media,publicationAccounts,localPacks,covers,soldOut]=await Promise.all([
+  const [accts,inventory,jobRows,orderRows,references,sync,posted,media,publicationAccounts,localPacks,soldOut]=await Promise.all([
     clock('comptes',all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id'])),
     inventoryRead,
     clock('travaux',all(db,'scalency_records','payload',q=>q.eq('kind','jobs').eq('payload->>status','done').in('payload->>type',['publish','relist','hide','unhide']),['account','remote_id'])),
     clock('ventes',all(db,'scalency_records','payload',q=>q.eq('kind','orders').gte('sort_at',salesStart),['account','remote_id'])),
     clock('sku',skuReferences(db,user,{includeSupplierLinks:true})),
-    draftRead,
     db.from('scalency_settings').select('id,value').like('id','dressing-read-v1:%'),
     clock('refs',all(db,'scalency_settings','id,value',q=>q.like('id','dressing-ref:%'),['id'])),
     clock('photos',all(db,'scalency_settings','id,value',q=>q.like('id','dressing-cover:%'),['id'])),
     all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id']),
     all(db,'scalency_settings','id,value',q=>q.like('id',localPackPrefix+'%'),['id']),
-    coverRead,soldRead
+    soldRead
   ])
-  const read=Date.now()-start
+  console.log('board-parts',JSON.stringify({...took,total:Date.now()-start}))
+  return {accts,inventory,jobRows,orderRows,references,sync:check(sync),posted,media,publicationAccounts,localPacks,soldOut}
+}
+export async function readShopBoard(db,user,admin){
+  const draftRead=admin?all(db,'listing_drafts','id,fields,photo:photos->0->>path,updated_at',q=>q.eq('state','draft').eq('owner_id',user.id).not('fields->>account_id','is',null).neq('fields->>account_id','').is('vinted_id',null),['id']):Promise.resolve([])
+  const coverRead=draftRead.then(rows=>listingCovers(db,user.id,rows.map(r=>r.photo))).catch(()=>new Map())
+  const [lists,drafts,covers]=await Promise.all([sharedRead('tableau:'+user.id,()=>readBoardLists(db,user)),draftRead,coverRead])
+  const {accts,inventory,jobRows,orderRows,references,sync,posted,media,publicationAccounts,localPacks,soldOut}=lists
   const dataset=shopBoard({publicationAccounts,accounts:accts.map(r=>({id:r.remote_id,login:r.login})),inventory,jobs:jobRows.map(r=>r.payload),
     orders:orderRows.map(r=>r.payload),references,listingCovers:media.map(r=>r.value),postedRefs:posted.map(r=>r.value),drafts:drafts.map(d=>({id:d.id,account:d.fields.account_id,sku:d.fields.sku,title:d.fields.title,
       size:d.fields.size_text,price:d.fields.price,photo:covers.get(d.photo)?.original,thumbnail:covers.get(d.photo)?.preview,status:'brouillon',seen:d.updated_at,isDraft:true}))})
   markSoldOut(dataset.groups,soldOut)
   const stale=applyLocalPacks(dataset.sales,localPacks)
   if(stale.length)await db.from('scalency_settings').delete().in('id',stale.slice(0,50)).then(()=>{},()=>{})
-  console.log('board-parts',JSON.stringify({...took,lectures:read,total:Date.now()-start}))
-  const stamps=check(sync).map(r=>r.value?.at).filter(Boolean).sort()
-  const saleDates=check(sync).filter(r=>['dressing-read-v1:ventes','dressing-read-v1:annulations'].includes(r.id)).map(r=>r.value?.at).filter(Boolean).sort()
+  const stamps=sync.map(r=>r.value?.at).filter(Boolean).sort()
+  const saleDates=sync.filter(r=>['dressing-read-v1:ventes','dressing-read-v1:annulations'].includes(r.id)).map(r=>r.value?.at).filter(Boolean).sort()
   return {...dataset,salesCheckedAt:saleDates.length===2?saleDates[0]:null,checkedAt:stamps.length===6?stamps[0]:null}
 }
