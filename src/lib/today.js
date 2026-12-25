@@ -2,6 +2,9 @@
 const s=n=>n>1?'s':''
 const x=(n,one,many)=>n>1?many:one
 const few=(names,max=3)=>{const list=[...new Set(names.filter(Boolean))];return list.slice(0,max).join(', ')+(list.length>max?' et '+(list.length-max)+' autre'+s(list.length-max):'')}
+// Noms tirés d'une page de résultats (messages, publications) : quand la page ne contient pas tout, le nombre exact des
+// « autres » n'est pas connu. 25/12/2026 : « et 1 autre » était écrit alors que quatre autres comptes avaient des messages.
+const some=(names,total,max=3)=>{const list=[...new Set(names.filter(Boolean))];return names.length<total&&list.length?list.slice(0,max).join(', ')+'…':few(names,max)}
 const euro=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:0})+' €'
 const shortDay=day=>day?day.slice(8,10)+'/'+day.slice(5,7):''
 // Ce qu'un compte neuf attend maintenant : une annonce à programmer, ou le passage en normal.
@@ -40,11 +43,11 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
     add(now,'sku',cart.sku,x(cart.sku,'robe que le robot ne peut pas acheter','robes que le robot ne peut pas acheter'),'Il manque le SKU ou la taille','Compléter','ventes/panier','warn')
     add(now,'lost',cart.lost,x(cart.lost,'robe sortie du panier sans commande','robes sorties du panier sans commande'),'Si tu l’as payée, sa commande sera lue ; sinon remets-la au panier','Vérifier','ventes/panier','warn')
     add(now,'decide',cart.decide,x(cart.decide,'robe à confirmer avant achat','robes à confirmer avant achat'),'Peut-être déjà chez toi ou déjà commandée : le robot attend ta réponse','Répondre','ventes/panier','warn')
-    add(now,'cart-failed',cart.failed,x(cart.failed,'robe refusée par SHEIN','robes refusées par SHEIN'),'Taille épuisée ou fiche introuvable','Voir','ventes/panier','warn')
+    add(now,'cart-failed',cart.failed,x(cart.failed,'robe refusée par SHEIN','robes refusées par SHEIN'),'Taille épuisée, fiche introuvable ou ajout raté : le détail est dans le panier','Voir','ventes/panier','warn')
   }
   const needs=day?.robots?.shein?.needs
   add(now,'robot',['login_required','human_check'].includes(needs)?1:0,'robot SHEIN bloqué',(needs==='login_required'?'Reconnecte-toi à SHEIN':'Termine la vérification SHEIN')+' dans sa fenêtre, sur le PC portable : achats et retours attendent','Voir','catalogue','late')
-  add(now,'messages',conversations?.total,x(conversations?.total,'message non lu','messages non lus'),few((conversations?.rows||[]).map(r=>r.payload?.login))||'Des acheteurs attendent une réponse','Répondre','messages?filter=unread','warn')
+  add(now,'messages',conversations?.total,x(conversations?.total,'message non lu','messages non lus'),some((conversations?.rows||[]).map(r=>r.payload?.login),conversations?.total)||'Des acheteurs attendent une réponse','Répondre','messages?filter=unread','warn')
   add(now,'withdraw',items?.total,x(items?.total,'annonce à retirer','annonces à retirer'),'Robes déjà vendues, encore en ligne sur un autre compte','Retirer','dressing?filter=withdraw','warn')
   const out=day?.soldOut
   add(now,'soldout',out?.n,x(out?.n,'annonce en ligne que SHEIN n’a plus','annonces en ligne que SHEIN n’a plus'),'Taille épuisée : si elle se vend, tu ne pourras pas l’acheter'+(out?.accounts?.length?' · '+few(out.accounts):''),'Voir','dressing?stock=epuise','warn')
@@ -53,7 +56,7 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
     add(now,'banned',banned.length,x(banned.length,'compte vient d’être banni','comptes viennent d’être bannis'),few(banned.map(a=>a.login))+' : plus rien n’y sera publié · ouvre le plan de secours (ventes à envoyer, robes à remettre ailleurs)','Plan de secours','comptes/scalency','late')
     add(now,'check',check.length,x(check.length,'compte à vérifier','comptes à vérifier'),few(check.map(a=>a.login)),'Vérifier','comptes/scalency','warn')
     add(later,'paused',paused.length,x(paused.length,'compte en pause','comptes en pause'),few(paused.map(a=>a.login+(a.block.until?' jusqu’au '+shortDay(a.block.until):''))),'Voir','comptes/scalency')
-    add(now,'failed',jobs?.total,x(jobs?.total,'publication ratée','publications ratées'),few((jobs?.rows||[]).map(r=>r.payload?.title),2)||'Ces trois derniers jours','Voir','publication?filter=failed','warn')
+    add(now,'failed',jobs?.total,x(jobs?.total,'publication ratée','publications ratées'),some((jobs?.rows||[]).map(r=>r.payload?.title),jobs?.total,2)||'Ces trois derniers jours','Voir','publication?filter=failed','warn')
     const {ready,todo}=starterWork(day?.starters?.accounts)
     add(now,'new-ready',ready.length,x(ready.length,'compte neuf prêt','comptes neufs prêts'),few(ready.map(a=>a.login))+' : isolement terminé, passe-le'+s(ready.length)+' en normal','Voir','comptes/articles')
     add(now,'new-todo',todo.length,x(todo.length,'compte neuf à lancer','comptes neufs à lancer'),few(todo.map(a=>a.login))+(day?.starters?.missing?' · il manque '+day.starters.missing+' article'+s(day.starters.missing)+' en réserve':''),'Programmer','comptes/articles')

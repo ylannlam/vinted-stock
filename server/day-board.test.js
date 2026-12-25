@@ -101,3 +101,12 @@ test('panier : une robe sortie sans commande et une robe à confirmer sont compt
   const cart=dayCart({lines:{1:{status:'gone',quantity:1,at:at(3)},2:{status:'gone',quantity:1,at:at(1)},3:{status:'hold',code:'owned',quantity:1},4:{status:'hold',code:'unclear',quantity:1},5:{status:'hold',code:'packed',quantity:1},6:{status:'hold',code:'size_missing',quantity:1}}},now)
   assert.deepEqual([cart.lost,cart.decide,cart.sku],[1,2,1],'payée il y a une heure : la commande sera lue, rien à signaler')
 })
+test('25/12/2026 : noms tirés d’une page incomplète → pas de « et N autres » inventé',()=>{
+  const row=login=>({payload:{login}}),line=(rows,total)=>todayLines({day:null,groups:{conversations:{total,rows}},health:null,admin:false,at:now}).now.find(l=>l.key==='messages')
+  // Cinq conversations lues sur neuf : quatre comptes vus, d'autres possibles.
+  assert.equal(line(['camille','sofia','lali','camille','ambre'].map(row),9).text,'camille, sofia, lali…')
+  // Tout est lu : le nombre exact est dit.
+  assert.equal(line(['camille','sofia','lali','ambre'].map(row),4).text,'camille, sofia, lali et 1 autre')
+  assert.equal(line(['camille','sofia'].map(row),2).text,'camille, sofia')
+  assert.equal(line([],3).text,'Des acheteurs attendent une réponse')
+})
