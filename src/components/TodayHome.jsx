@@ -15,11 +15,15 @@ const stepText={pack:'Robe là',label:'Sans bordereau',coming:'Robe en route',bu
 function Line({row,main}){
   return <a className={'day-line '+row.tone} href={'#'+row.href}><strong>{row.n}</strong><span><b>{row.title}</b><small>{row.text}</small></span><i className={main?'main':undefined}>{row.label}</i></a>
 }
-export default function TodayHome({groups,admin,health,revision=0}){
-  const [day,setDay]=useCachedState(query,'day',null),[error,setError]=useState(''),[clock,setClock]=useState(()=>Date.now())
+// `ready` : les rubriques de l'écran (messages, annonces à retirer…) sont lues. La journée est lue en même temps,
+// sans les attendre : avant, les deux lectures se suivaient et l'accueil mettait deux secondes de plus.
+export default function TodayHome({groups,ready=true,admin,health,revision=0}){
+  const [day,setDay]=useCachedState(query,'day',null,'day'),[error,setError]=useState(''),[clock,setClock]=useState(()=>Date.now())
+  // Vrai dès qu'une lecture a réussi depuis l'ouverture de l'écran : avant, les chiffres affichés sont ceux d'une visite précédente.
+  const [fresh,setFresh]=useState(false)
   useEffect(()=>{
     let live=true,last=0
-    const read=()=>{last=Date.now();return query('day').then(value=>{if(live){setDay(value);setError('');setClock(Date.now())}}).catch(e=>{if(live)setError(e.message)})}
+    const read=()=>{last=Date.now();return query('day').then(value=>{if(live){setDay(value);setFresh(true);setError('');setClock(Date.now())}}).catch(e=>{if(live)setError(e.message)})}
     // Une lecture toutes les 5 minutes, page visible seulement ; au retour sur la page, pas plus d’une par minute.
     const tick=()=>{if(document.visibilityState==='visible'&&Date.now()-last>60000)read()}
     read()
@@ -33,12 +37,13 @@ export default function TodayHome({groups,admin,health,revision=0}){
   return <div className="day">
     {admin&&<ScalencyLinkNotice/>}
     {error&&<p className="day-note" role="alert">{day?'Accueil pas à jour : ':'Accueil indisponible : '}{error}</p>}
+    {day&&!fresh&&!error&&clock-Date.parse(day.at)>120000&&<p className="day-note day-old" role="status">Chiffres de {new Date(day.at).toLocaleString('fr-FR',{timeZone:'Europe/Paris',weekday:'long',hour:'2-digit',minute:'2-digit'})} · mise à jour…</p>}
     {partial.length>0&&<p className="day-note" role="status">Pas pu être lu cette fois : {partial.join(', ')}. Ce qui en dépend manque ci-dessous.</p>}
     <div className="day-grid">
       <section className="day-card" aria-label="À faire">
         <h2>À faire maintenant</h2>
         {now.map((row,i)=><Line key={row.key} row={row} main={!i}/>)}
-        {!now.length&&<p className="day-empty">{day||error?'Tout est fait pour l’instant.':'Lecture de la journée…'}</p>}
+        {!now.length&&<p className="day-empty">{(day||error)&&ready?'Tout est fait pour l’instant.':'Lecture de la journée…'}</p>}
         {later.length>0&&<><h2>Peut attendre</h2>{later.map(row=><Line key={row.key} row={row}/>)}</>}
       </section>
       <div className="day-side">

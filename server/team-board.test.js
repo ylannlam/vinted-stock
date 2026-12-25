@@ -101,6 +101,26 @@ test('all pages are read even if the API imposes a smaller row limit',async()=>{
  const actual=await readBoardRows(()=>({range:async(start)=>{offsets.push(start);return {data:rows.slice(start,start+200),count:rows.length,error:null}}}))
  assert.deepEqual(actual,rows);assert.deepEqual(offsets,[0,200,400,600,800,1000,1200])
 })
+test('25/12/2026 : après la première page, les suivantes partent ensemble au lieu de s’attendre',async()=>{
+ const rows=Array.from({length:3200},(_,id)=>({id}));let flying=0,most=0,calls=0
+ const actual=await readBoardRows(()=>({range:async(start,end)=>{calls++;flying++;most=Math.max(most,flying);await new Promise(r=>setTimeout(r,5));flying--;return {data:rows.slice(start,end+1),count:rows.length,error:null}}}))
+ assert.deepEqual(actual,rows);assert.equal(calls,7);assert.equal(most,6,'six pages à la fois, pas plus')
+})
+test('une page revenue plus courte que prévu : la suite est relue à partir de là, rien en double, rien de perdu',async()=>{
+ const rows=Array.from({length:1500},(_,id)=>({id}));let n=0;const offsets=[]
+ const actual=await readBoardRows(()=>({range:async(start,end)=>{n++;offsets.push(start);return {data:rows.slice(start,n===2?start+300:end+1),count:rows.length,error:null}}}))
+ assert.deepEqual(actual,rows);assert.deepEqual(offsets,[0,500,1000,800,1300])
+})
+test('la liste grandit pendant la lecture : les lignes arrivées entre-temps sont lues aussi',async()=>{
+ const rows=Array.from({length:1700},(_,id)=>({id}));let n=0
+ const actual=await readBoardRows(()=>({range:async(start,end)=>{const size=n++?1700:1000;return {data:rows.slice(start,Math.min(end+1,size)),count:size,error:null}}}))
+ assert.deepEqual(actual,rows)
+})
+test('total inconnu : lecture à la suite jusqu’à la page vide',async()=>{
+ const rows=Array.from({length:1100},(_,id)=>({id})),offsets=[]
+ const actual=await readBoardRows(()=>({range:async(start,end)=>{offsets.push(start);return {data:rows.slice(start,end+1),error:null}}}))
+ assert.deepEqual(actual,rows);assert.deepEqual(offsets,[0,500,1000,1100])
+})
 test('archived accounts and a completed daily creation post are not suggested again',()=>{
  const archived={vinted:{deleted_at:'2026-11-01',creation_stage:'ready'}}
  assert.equal(boardSection(archived),'blocked');assert.equal(stateLabel(archived),'Archivé · ne plus utiliser')

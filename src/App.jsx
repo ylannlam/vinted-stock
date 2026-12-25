@@ -11,7 +11,7 @@ import { captureDraft } from './lib/catalog'
 import { TAB_ADSPOWER, TAB_LISTINGS, TAB_SALES, TAB_BUDGET, TAB_CATALOG, TAB_RESOURCES, TAB_AGENT } from './constants'
 import {useNavigation} from './lib/navigation'
 import {readAllRows} from './lib/workspace'
-import {clearViewCache,setViewCacheScope} from './lib/viewCache'
+import {clearViewCache,forgetKeptViews,setViewCacheScope} from './lib/viewCache'
 import {forgetPhotos} from './lib/photoCache'
 import {preloadScreens} from './lib/preloadScreens'
 import {ErrorNotice,PageBoundary} from './components/WorkspaceUI'
@@ -98,6 +98,7 @@ export default function App() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
         clearViewCache()
+        forgetKeptViews()
         void forgetPhotos()
         setActiveTab(TAB_HOME)
         setUser(null)

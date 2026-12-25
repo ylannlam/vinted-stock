@@ -57,13 +57,16 @@ export function dayRobots({devices,statuses,chain},now=Date.now()){
 export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}={}){
   // Une partie illisible n'efface pas le reste de l'accueil : elle est rendue vide et nommée dans « missing ».
   const missing=[],safe=(name,run)=>Promise.resolve().then(run).catch(error=>{console.warn('day_part_failed',{part:name,code:error.code||'unknown'});missing.push(name);return null})
-  const shop=await board(db,user,false)
-  const matches=await safe('achats',()=>readPurchaseMatches(db,user,{board:async()=>shop}))
+  // Tout part en même temps : le tableau des boutiques, les achats (qui l'attendent) et les lectures qui n'en dépendent pas.
+  // Avant, trois étapes s'attendaient l'une l'autre et l'accueil mettait deux secondes.
+  const shopRead=board(db,user,false)
+  const matchRead=safe('achats',()=>readPurchaseMatches(db,user,{board:()=>shopRead}))
   const admin=role==='admin'
-  const [received,cart,returns,starters,planning,devices,statuses,chain,lastRead]=await Promise.all([
+  const [shop,matches,received,cart,returns,starters,planning,devices,statuses,chain,lastRead]=await Promise.all([
+    shopRead,matchRead,
     safe('réception',()=>readBoardRows(()=>db.from('shein_receipts').select('sale,sale_line,return_stage,physical:items!inner(emplacement,deleted_at)',{count:'exact'}).is('physical.deleted_at',null).not('sale','is',null).order('stock_id'))),
     safe('panier',()=>readCartRobot(db)),
-    safe('retours',()=>readSheinReturns(db,undefined,{matches})),
+    safe('retours',async()=>readSheinReturns(db,undefined,{matches:await matchRead})),
     admin?safe('comptes neufs',()=>starterSummary(db,user,now)):null,
     admin?safe('places',async()=>checked(await db.rpc('scalency_publication_planning',{p_owner:user.id,p_day:parisDay(new Date(now)),p_filter:'planned',p_account:null,p_page:0}))):null,
     safe('robots',async()=>checked(await db.from('catalog_collectors').select('id,name,last_seen_at,enabled').is('revoked_at',null))),

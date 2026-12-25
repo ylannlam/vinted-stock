@@ -12,6 +12,31 @@ let writeAt=0
 export function noteWrite(now=Date.now()){writeAt=now}
 export function lastWriteAt(){return writeAt}
 export function clearViewCache(){owners=new WeakMap();epoch++}
+// Copie gardée d'une visite à l'autre (rechargement, réouverture sur le téléphone) : l'écran s'affiche tout de suite avec
+// ses derniers chiffres pendant que les nouveaux sont lus. Petites réponses seulement ; ignorée après 12 h ou pour un
+// autre utilisateur, effacée à la déconnexion.
+const KEPT='sv-vue:'
+export const KEPT_LIFETIME=12*3600000,KEPT_MAX=60000
+const box=()=>{try{return globalThis.localStorage||null}catch{return null}}
+export function keepView(name,value,now=Date.now(),store=box()){
+  if(!scope||!store)return
+  try{
+    const text=JSON.stringify({scope,at:now,value})
+    if(text.length<=KEPT_MAX)store.setItem(KEPT+name,text);else store.removeItem(KEPT+name)
+  }catch{}
+}
+export function keptView(name,now=Date.now(),store=box()){
+  if(!scope||!store)return undefined
+  try{
+    const kept=JSON.parse(store.getItem(KEPT+name)||'null')
+    if(kept&&kept.scope===scope&&now-kept.at>=0&&now-kept.at<KEPT_LIFETIME)return kept.value
+    if(kept)store.removeItem(KEPT+name)
+  }catch{}
+  return undefined
+}
+export function forgetKeptViews(store=box()){
+  try{for(let i=(store?.length||0)-1;i>=0;i--){const key=store.key(i);if(key?.startsWith(KEPT))store.removeItem(key)}}catch{}
+}
 export function setViewCacheScope(next){if(next!==scope){scope=next;clearViewCache()}}
 export function readViewCache(owner,key,now=Date.now()) {
   const entry=owners.get(owner)?.get(key)

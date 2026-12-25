@@ -1,5 +1,6 @@
 .day{display:grid;gap:14px}
 .day-note{padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:14px}
+.day-note.day-old{padding:0;border:0;background:none;color:var(--soft)}
 .day-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:18px;align-items:start}
 .day-side{display:grid;gap:16px;min-width:0}.day-side .daily-publications{margin:0;background:#fff}
 .day-card{overflow:hidden;border:1px solid var(--line);border-radius:12px;background:#fff}

@@ -84,6 +84,16 @@ test('une partie illisible est nommée sans effacer le reste',async()=>{
     assert.ok(day.missing.includes('achats')&&day.missing.includes('panier'))
   }finally{console.warn=quiet}
 })
+test('25/12/2026 : l’accueil lance toutes ses lectures sans attendre le tableau des boutiques',async()=>{
+  const seen=[],empty={data:[],count:0,error:null}
+  const query=name=>new Proxy(function(){},{get:(_,k)=>k==='then'?((ok,no)=>{seen.push(name);return Promise.resolve(empty).then(ok,no)}):()=>query(name)})
+  const db={from:query,rpc:query}
+  let before
+  const board=async()=>{await new Promise(r=>setTimeout(r,30));before=[...seen];return {sales:[],salesCheckedAt:null,groups:[]}}
+  const quiet=console.warn;console.warn=()=>{}
+  try{await readDay(db,{id:'u'},'admin',{now,board})}finally{console.warn=quiet}
+  for(const name of ['shein_orders','shein_receipts','catalog_collectors','scalency_publication_planning','shein_sync_runs'])assert.ok(before.includes(name),name+' déjà demandé quand le tableau répond')
+})
 test('panier : une robe sortie sans commande et une robe à confirmer sont comptées à part',()=>{
   const at=h=>new Date(now-h*3600000).toISOString()
   const cart=dayCart({lines:{1:{status:'gone',quantity:1,at:at(3)},2:{status:'gone',quantity:1,at:at(1)},3:{status:'hold',code:'owned',quantity:1},4:{status:'hold',code:'unclear',quantity:1},5:{status:'hold',code:'packed',quantity:1},6:{status:'hold',code:'size_missing',quantity:1}}},now)
