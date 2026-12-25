@@ -1,5 +1,25 @@
 # Sauvegarde de la base
 
+## Copie quotidienne de la vraie base (sur le PC)
+
+La base utilisée par le site tourne dans Ubuntu, sur le PC. Ce n'est pas le projet Supabase en ligne décrit plus bas, abandonné le 27/11/2026 : la sauvegarde GitHub de la suite de ce document ne protège donc pas les données actuelles.
+
+Constat du 25/12/2026 : aucune copie automatique n'existait ; la dernière copie datait du 10/12/2026.
+
+Installation, une seule fois, dans Ubuntu :
+
+    sudo sh /mnt/c/Users/utilisateur/vinted-stock/tools/sauvegarde/nuit.sh installer
+
+- Une copie de la base par jour, à la première heure où le PC est allumé ; 30 jours gardés (environ 4 Mo par copie).
+- Une copie des photos et fichiers par semaine ; les 2 dernières gardées (environ 400 Mo chacune). Au total : moins de 1,5 Go.
+- Dossier : `~/sauvegardes-stock-vinted`, fichiers `nuit-…`. Journal : `nuit.log` dans ce dossier (une ligne par jour, « OK » ou « ÉCHEC »).
+- Une copie n'est gardée que si elle est relisible. Les copies faites à la main (`base-…`, `stockage-…`) ne sont jamais supprimées.
+- Limite : les copies restent sur le même PC. Pour survivre à une panne du disque, en recopier une de temps en temps sur une clé USB (elles contiennent des données privées : adresses, e-mails).
+- Arrêter : `sudo rm /etc/cron.d/stock-vinted-sauvegarde`.
+- Essai sans rien toucher de réel : `bash tools/sauvegarde/nuit.test.sh` (fausse base, dossier jetable).
+
+## Ancien mécanisme (projet Supabase en ligne, abandonné)
+
 Le mécanisme est préparé. Il ne devient une sauvegarde opérationnelle qu'après configuration des secrets, une première exécution réussie et activation du planning.
 
 ## Ce que conserve la copie
