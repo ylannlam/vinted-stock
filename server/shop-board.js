@@ -179,19 +179,22 @@ export function markSoldOut(groups,soldOut){
   }
 }
 export async function readShopBoard(db,user,admin){
+  // Durée et nombre de lignes de chaque lecture, en une ligne dans le journal du serveur.
+  const took={},start=Date.now(),clock=(name,work)=>{const t=Date.now();return Promise.resolve(work).then(rows=>{took[name]=[Date.now()-t,Array.isArray(rows)?rows.length:1];return rows})}
   const [accts,inventory,jobRows,orderRows,references,drafts,sync,posted,media,publicationAccounts,localPacks]=await Promise.all([
-    all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id']),
-    all(db,'scalency_catalog_inventory','remote_id,account,payload,photo,seen_at,listed_size,size,emplacement,product_id,item_id,physical_status',q=>q,['account','remote_id']),
-    all(db,'scalency_records','payload',q=>q.eq('kind','jobs').eq('payload->>status','done').in('payload->>type',['publish','relist','hide','unhide']),['account','remote_id']),
-    all(db,'scalency_records','payload',q=>q.eq('kind','orders').gte('sort_at',salesStart),['account','remote_id']),
-    skuReferences(db,user,{includeSupplierLinks:true}),
+    clock('comptes',all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id'])),
+    clock('annonces',all(db,'scalency_catalog_inventory','remote_id,account,payload,photo,seen_at,listed_size,size,emplacement,product_id,item_id,physical_status',q=>q,['account','remote_id'])),
+    clock('travaux',all(db,'scalency_records','payload',q=>q.eq('kind','jobs').eq('payload->>status','done').in('payload->>type',['publish','relist','hide','unhide']),['account','remote_id'])),
+    clock('ventes',all(db,'scalency_records','payload',q=>q.eq('kind','orders').gte('sort_at',salesStart),['account','remote_id'])),
+    clock('sku',skuReferences(db,user,{includeSupplierLinks:true})),
     admin?all(db,'listing_drafts','id,fields,photo:photos->0->>path,updated_at',q=>q.eq('state','draft').eq('owner_id',user.id).not('fields->>account_id','is',null).neq('fields->>account_id','').is('vinted_id',null),['id']):[],
     db.from('scalency_settings').select('id,value').like('id','dressing-read-v1:%'),
-    all(db,'scalency_settings','id,value',q=>q.like('id','dressing-ref:%'),['id']),
-    all(db,'scalency_settings','id,value',q=>q.like('id','dressing-cover:%'),['id']),
+    clock('refs',all(db,'scalency_settings','id,value',q=>q.like('id','dressing-ref:%'),['id'])),
+    clock('photos',all(db,'scalency_settings','id,value',q=>q.like('id','dressing-cover:%'),['id'])),
     all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id']),
     all(db,'scalency_settings','id,value',q=>q.like('id',localPackPrefix+'%'),['id'])
   ])
+  const read=Date.now()-start
   // Les tailles épuisées chez SHEIN sont un plus : leur lecture en panne ne doit pas vider le dressing.
   const [covers,soldOut]=await Promise.all([listingCovers(db,user.id,drafts.map(r=>r.photo)).catch(()=>new Map()),
     readSoldOut(db,inventory).catch(error=>{console.warn('sold_out_read_failed',{code:error.code||'unknown'});return new Map()})])
@@ -201,6 +204,7 @@ export async function readShopBoard(db,user,admin){
   markSoldOut(dataset.groups,soldOut)
   const stale=applyLocalPacks(dataset.sales,localPacks)
   if(stale.length)await db.from('scalency_settings').delete().in('id',stale.slice(0,50)).then(()=>{},()=>{})
+  console.log('board-parts',JSON.stringify({...took,lectures:read,total:Date.now()-start}))
   const stamps=check(sync).map(r=>r.value?.at).filter(Boolean).sort()
   const saleDates=check(sync).filter(r=>['dressing-read-v1:ventes','dressing-read-v1:annulations'].includes(r.id)).map(r=>r.value?.at).filter(Boolean).sort()
   return {...dataset,salesCheckedAt:saleDates.length===2?saleDates[0]:null,checkedAt:stamps.length===6?stamps[0]:null}

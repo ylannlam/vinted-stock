@@ -56,10 +56,12 @@ export function dayRobots({devices,statuses,chain},now=Date.now()){
 }
 export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}={}){
   // Une partie illisible n'efface pas le reste de l'accueil : elle est rendue vide et nommée dans « missing ».
-  const missing=[],safe=(name,run)=>Promise.resolve().then(run).catch(error=>{console.warn('day_part_failed',{part:name,code:error.code||'unknown'});missing.push(name);return null})
+  // Durée de chaque partie, écrite en une ligne dans le journal du serveur : c'est ce qui dit quoi accélérer.
+  const took={},start=Date.now(),clock=(name,work)=>{const t=Date.now();return Promise.resolve().then(work).finally(()=>{took[name]=Math.max(took[name]||0,Date.now()-t)})}
+  const missing=[],safe=(name,run)=>clock(name,run).catch(error=>{console.warn('day_part_failed',{part:name,code:error.code||'unknown'});missing.push(name);return null})
   // Tout part en même temps : le tableau des boutiques, les achats (qui l'attendent) et les lectures qui n'en dépendent pas.
   // Avant, trois étapes s'attendaient l'une l'autre et l'accueil mettait deux secondes.
-  const shopRead=board(db,user,false)
+  const shopRead=clock('boutiques',()=>board(db,user,false))
   const matchRead=safe('achats',()=>readPurchaseMatches(db,user,{board:()=>shopRead}))
   const admin=role==='admin'
   const [shop,matches,received,cart,returns,starters,planning,devices,statuses,chain,lastRead]=await Promise.all([
@@ -74,6 +76,7 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
     safe('photos',()=>chainStatus(db,now)),
     safe('robots',async()=>checked(await db.from('shein_sync_runs').select('errors').not('finished_at','is',null).order('finished_at',{ascending:false}).limit(1)))
   ])
+  console.log('day-parts',JSON.stringify({...took,total:Date.now()-start}))
   const here=(received||[]).filter(p=>!p.return_stage).map(p=>({sale:p.sale,sale_line:p.sale_line,state:'arrived',location:p.physical?.emplacement||null}))
   const known=new Set(here.map(r=>r.sale+'|'+r.sale_line))
   const arrivals=matches?arrivalMap([...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))]):null
