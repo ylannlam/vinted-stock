@@ -26,6 +26,10 @@ function pick(o){const b=o.closest('tbody');o.parentElement.hidden=true;b.queryS
  b.querySelector('.more').innerHTML=(o.textContent==='Plus besoin'?'':['Hanches','Poitrine','Taille'].map(x=>'<label class="second-return-item"><input type="checkbox">'+x+'</label>').join(''))+'<textarea class="sui-textarea__inner"></textarea>'}
 function attention(){pop.innerHTML='<div role="dialog" class="country-tips-drawer">Attention <button class="sui-dialog__closebtn" aria-label="close">x</button><button onclick="offer()">Confirmer le retrait/retour ('+n()+' articles)</button></div>'}
 function offer(){if(!opts.partial)return method()
+ // « normal » : la fenêtre vue sur SHEIN le 25/12/2026. Sa croix ferme tout et laisse la page à la sélection des articles.
+ if(opts.partial==='normal'||opts.partial==='cross')return pop.innerHTML='<div role="dialog" class="sui-dialog">Les remboursements partiels sans retour sont admissibles 1. Vous pouvez conserver tous les articles et vous n\\'avez pas besoin de les retourner. Il n\\'est pas nécessaire de retourner un total de '+n()+' articles'
+  +'<button class="sui-dialog__closebtn" aria-label="close" onclick="pop.innerHTML=\\'\\'"></button>'+(opts.partial==='cross'?'':'<button onclick="method()">Retour pour remboursement intégral</button>')
+  +'<button onclick="fetch(\\'/accepte\\')">Accepter un remboursement partiel <span>Conservez '+n()+' produits et recevez un remboursement partiel de 3,96€.</span></button></div>'
  pop.innerHTML='<div role="dialog">Gardez vos articles et recevez un remboursement partiel de 3,00 €<button onclick="fetch(\\'/accepte\\')">Accepter le remboursement</button><button onclick="'+(opts.partial==='strange'?'':'method()')+'">'+(opts.partial==='strange'?'Continuer':'Non, retourner les articles')+'</button></div>'}
 function method(){pop.innerHTML='';one.hidden=true;two.hidden=false
  const card=(g,t,p)=>'<div class="card" data-g="'+g+'" onclick="sel(this)"><b>'+t+'</b><p>'+p+'</p></div>'
@@ -111,6 +115,7 @@ test('l’essai va jusqu’au bouton « Soumettre » sans cliquer dessus',{skip:
 for(const [name,options,message] of [
   ['étiquette payante',{price:'4,50 €'},/demande 4,50/],['frais affichés',{fees:true},/frais de 4,50/],['choix non retenu',{stuck:true},/bien sélectionné/],
   ['nombre d’articles différent',{extra:1},/nombre d’articles/],['offre partielle au refus ambigu',{partial:'strange'},/remboursement partiel/],
+  ['offre partielle avec seulement une croix',{partial:'cross'},/bouton de refus n’est pas reconnu\. Boutons affichés : Accepter un remboursement partiel/],
 ])test('arrêt avant envoi : '+name,{skip:!chrome},async()=>{
   const r=await run(options);assert.deepEqual(r.events,['review'],r.logs.join('\n'));assert.match(r.last.message,message);assert.deepEqual([r.site.sent.length,r.site.accepted],[0,0])
 })

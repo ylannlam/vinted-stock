@@ -151,7 +151,8 @@ export function pickRows(rows,items,aside=null){
   return picks
 }
 const partial=/rembours[^.]{0,60}partiel|partiel[^.]{0,60}rembours|(?:garde[rz]|conserve[rz])[^.]{0,60}(?:article|produit)[^.]{0,120}rembours|rembours[^.]{0,80}sans (?:le |les |avoir a )?(?:retour|renvoy)/
-const refuse=/^(?:non(?:,? merci)?|refuser.*|decliner.*|ignorer|pas maintenant)$/
+// « Retour pour remboursement intégral » : libellé vu sur SHEIN le 25/12/2026, à côté de « Accepter un remboursement partiel ».
+const refuse=/^(?:non(?:,? merci)?|refuser.*|decliner.*|ignorer|pas maintenant|retour(?:ner)?(?: (?:des|les|mes) articles)? (?:pour|contre|avec) (?:un |le )?remboursement (?:integral|complet|total).*)$/
 // « Continuer » tout seul est ambigu : il pourrait accepter l'offre. Seule une suite explicite du retour compte.
 const decline=/^(?:non,? )?(?:(?:continuer|poursuivre|maintenir)(?: .*)?(?:retour|demande).*|(?:je (?:veux|souhaite) )?retourner (?:quand meme|l'article|les articles).*)$/
 const accept=/accept|obtenir|profiter|recevoir|garder|conserver|rembours/
@@ -200,9 +201,10 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     for(let turn=0;turn<3;turn++){
       const offer=(await page.evaluate(readDialogs)).find(d=>partial.test(plain(d.text))&&!d.buttons.some(b=>/^confirmer le retrait/.test(plain(b.text))))
       if(!offer)return
-      const button=offer.buttons.find(b=>refuse.test(plain(b.text)))||offer.buttons.find(b=>decline.test(plain(b.text))&&!accept.test(plain(b.text)))||offer.buttons.find(b=>b.close)
-      if(!button)throw new Stop('SHEIN propose un remboursement partiel et le bouton de refus n’est pas reconnu.')
-      log('Retour SHEIN : remboursement partiel refusé.')
+      // La croix n'est pas un refus : sur SHEIN elle ferme la fenêtre et ramène à la sélection des articles, le retour n'avance plus.
+      const button=offer.buttons.find(b=>refuse.test(plain(b.text)))||offer.buttons.find(b=>decline.test(plain(b.text))&&!accept.test(plain(b.text)))
+      if(!button)throw new Stop('SHEIN propose un remboursement partiel et le bouton de refus n’est pas reconnu. Boutons affichés : '+(offer.buttons.map(b=>b.text.replace(/\d{5,}/g,'#').slice(0,50)).filter(Boolean).join(' | ')||'aucun')+'.')
+      log('Retour SHEIN : remboursement partiel refusé (« '+button.text.slice(0,50)+' »).')
       await page.locator('[data-robot-button="'+button.id+'"]').click();await wait(800)
     }
     throw new Stop('SHEIN propose encore un remboursement partiel après plusieurs refus.')
@@ -249,7 +251,11 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
   }
   async function option(name,want,others,key,free,allowed=0){
     const first=await until(async()=>{await refusePartial();const o=await page.evaluate(markOption,{want,others,key});return o.count===1?o:null})
-    if(!first){const seen=await page.evaluate(readChoices).catch(()=>'');throw new Stop('Choix « '+name+' » introuvable sur SHEIN.'+(seen?' SHEIN propose : '+seen:''))}
+    if(!first){
+      // Encore à la première étape : les lignes lues seraient des prix d'articles, pas des choix. Autant le dire.
+      if(await page.getByRole('button',{name:/^\s*étape suivante\s*$/i}).isVisible().catch(()=>false))throw new Stop('SHEIN est resté à la sélection des articles : l’étape « Méthode de retour » ne s’est pas ouverte.')
+      const seen=await page.evaluate(readChoices).catch(()=>'');throw new Stop('Choix « '+name+' » introuvable sur SHEIN.'+(seen?' SHEIN propose : '+seen:''))
+    }
     if(free&&!first.prices.length&&!first.free)throw new Stop('« '+name+' » : prix illisible sur SHEIN.')
     const fee=Math.max(0,...first.prices)
     if(free&&fee>allowed)throw new Stop('SHEIN demande '+euros(fee)+' pour « '+name+' ». Rien n’a été envoyé.','fee',fee)
