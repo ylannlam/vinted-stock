@@ -31,6 +31,7 @@ import {localPackPrefix,readShopBoard,readSalesToSend} from './shop-board.js'
 import {readServerMemory} from './server-memory.js'
 import {refreshShopPage,saveListingSku} from './shop-refresh.js'
 import {salesStart,restrictOrderPage} from '../src/lib/shopPeriod.js'
+import {beyond} from './pagination.js'
 const fail=(message,status)=>{throw new ScalencyError(message,status)}
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const pageSize=36
@@ -158,7 +159,7 @@ export async function syncPage(db,kind,{older=false,force=false,since=0,request=
   }
   return next
 }
-async function collectionPage(db,kind,q,size=pageSize){
+export async function collectionPage(db,kind,q,size=pageSize){
   const page=Math.max(0,Math.min(100000,parseInt(q.page,10)||0))
   if(kind==='jobs'&&q.filter==='failed'&&!q.focus&&!q.account){
     const term=value(q,'search').toLowerCase(),rows=(await readRecentFailures(db)).filter(r=>!term||String(r.payload.title||'').toLowerCase().includes(term))
@@ -181,7 +182,8 @@ async function collectionPage(db,kind,q,size=pageSize){
   if(kind==='accounts')read=read.order('payload->>linked',{ascending:false}).order('payload->>login')
   if(kind==='conversations'&&q.filter==='unread')read=read.eq('payload->>unread','true')
   if(kind==='orders'&&q.filter==='prepare')read=read.or('payload->>normalized_status.is.null,payload->>normalized_status.not.in.(cancelled,refunded,returning,returned,expired,suspended,completed,shipped,delivered,ready_for_pickup)').is('payload->>packed_at',null).in('payload->>state',['ready','to_pack','to_order','waiting','to_prepare','preparing','partial','to_ship'])
-  const r=await read.order('sort_at',{ascending:false,nullsFirst:false}).order('remote_id').order('account').range(page*size,(page+1)*size-1)
+  // Une page qui n’existe plus (la liste a raccourci entre-temps) : page vide, l’écran revient en arrière, au lieu d’une panne.
+  const r=beyond(await read.order('sort_at',{ascending:false,nullsFirst:false}).order('remote_id').order('account').range(page*size,(page+1)*size-1))
   checked(r)
   return {rows:r.data,total:r.count,page,pageSize:size}
 }
@@ -326,7 +328,7 @@ async function getDraft(db,user,id){
 }
 async function drafts(db,user,q){
   const page=Math.max(0,parseInt(q.page,10)||0)
-  const r=await db.from('listing_drafts').select('id,version,state,fields,updated_at',{count:'exact'}).eq('owner_id',user.id).eq('state','draft').order('updated_at',{ascending:false}).range(page*pageSize,(page+1)*pageSize-1)
+  const r=beyond(await db.from('listing_drafts').select('id,version,state,fields,updated_at',{count:'exact'}).eq('owner_id',user.id).eq('state','draft').order('updated_at',{ascending:false}).range(page*pageSize,(page+1)*pageSize-1))
   checked(r);return {rows:r.data,total:r.count,page,pageSize}
 }
 const pushActions=['push','push-on','push-off','push-test']
@@ -425,7 +427,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       const page=Math.max(0,parseInt(q.page)||0)
       let read=db.from('workspace_sales').select('id,source,account_login,actual_cost,notes,location,sale_date,order_status,listing_photo_url',{count:'exact'}).gte('sale_date',salesStart)
       if(q.focus)read=read.eq('id',value(q,'focus'))
-      const result=await read.order('sale_date',{ascending:false}).order('id').range(page*pageSize,(page+1)*pageSize-1)
+      const result=beyond(await read.order('sale_date',{ascending:false}).order('id').range(page*pageSize,(page+1)*pageSize-1))
       checked(result)
       return res.json({page,pageSize,total:result.count,rows:result.data.map(x=>({remote_id:x.id,account:x.account_login,payload:{archive:true,id:x.id,title:x.source?.title,account:x.account_login,status_fr:x.order_status,photo_url:x.listing_photo_url,actual_cost:x.actual_cost,notes:x.notes,location:x.location,date:x.sale_date}}))})
     }
@@ -439,7 +441,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
       const page=Math.max(0,parseInt(q.page,10)||0)
       let read=db.from('items').select('id,category,size,photo_url,emplacement,status,shein_url',{count:'exact'}).is('deleted_at',null).eq('status','en_stock')
       if(q.search)read=read.ilike('emplacement','%'+value(q,'search')+'%')
-      const r=await read.order('emplacement').order('id').range(page*pageSize,(page+1)*pageSize-1);checked(r)
+      const r=beyond(await read.order('emplacement').order('id').range(page*pageSize,(page+1)*pageSize-1));checked(r)
       return res.json({rows:r.data,total:r.count,page,pageSize})
     }
     if(action==='order')return res.json(await orderDetails(db,remoteId(q.id),q.account))

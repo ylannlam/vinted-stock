@@ -108,8 +108,9 @@ function WorkspaceList({kind,admin,params}){
  // Ouverte depuis le panier SHEIN : « Fermer » et l’enregistrement du SKU ramènent au même jour et au même article.
  const back=kind==='orders'&&params.depuis==='panier'?'ventes/panier?'+new URLSearchParams(Object.entries({jour:params.jour,seul:params.seul,article:params.article}).filter(([,v])=>v)):null
  const reload=()=>setRev(n=>n+1)
- const lastDirectoryPage=currentAccounts&&data?Math.max(0,Math.ceil(data.total/data.pageSize)-1):null
- useEffect(()=>{if(lastDirectoryPage!=null&&page>lastDirectoryPage)setPage(lastDirectoryPage)},[lastDirectoryPage,page])
+ // La liste a raccourci (annonces retirées, messages lus…) : on revient à la dernière page qui existe.
+ const lastPage=data&&Number.isFinite(data.total)&&data.pageSize>0?Math.max(0,Math.ceil(data.total/data.pageSize)-1):null
+ useEffect(()=>{if(lastPage!=null&&page>lastPage)setPage(lastPage)},[lastPage,page])
  useEffect(()=>{let live=true;const timer=setTimeout(()=>{query(kind,{search,filter,page,...(params.account?{account:params.account}:{}),...(params.id&&kind!=='home'?{focus:params.id}:{})}).then(r=>{if(!live)return;setData(r);if(params.id&&!opened.current){let found=r.rows?.find(x=>x.remote_id===params.id);if(found){setSelected(found);opened.current=true}}}).catch(e=>live&&setErr(e.message))},search?200:0);return()=>{live=false;clearTimeout(timer)}},[kind,filter,page,search,rev,params.id,params.account])
  async function sync(older=false,force=true){
    if(syncing.current)return

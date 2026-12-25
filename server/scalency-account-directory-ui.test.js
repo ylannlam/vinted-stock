@@ -80,3 +80,50 @@ test('accueil, annuaire et cadence suivent les comptes actuels et isolent les an
   assert.match(document.querySelector('.day-robots').textContent,/Comptes ScalencyÉtat illisible/)
   assert.match(document.body.textContent,/Pas pu être lu cette fois : comptes/)
 })
+
+test('une liste qui a raccourci ramène à la dernière page qui existe au lieu de rester sur une page vide',async t=>{
+  const {window}=parseHTML('<html><body><div id="root"></div></body></html>')
+  const require=createRequire(import.meta.url),React=require('react')
+  const {Simulate}=require('react-dom/test-utils')
+  globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
+  window.location={hash:''}
+  const root=require('react-dom/client').createRoot(document.getElementById('root'))
+  t.after(async()=>{
+    await React.act(async()=>root.unmount())
+    delete globalThis.window;delete globalThis.document;delete globalThis.IS_REACT_ACT_ENVIRONMENT
+  })
+  // 40 conversations au départ ; pendant que l’écran passe à la page 2, il n’en reste que 3.
+  let total=40
+  const asked=[]
+  const job=i=>({remote_id:'j'+i,account:'a',payload:{id:'j'+i,title:'Robe '+i,buyer:'Acheteuse '+i,unread:false}})
+  const api={
+    async query(view,q={}){
+      if(view!=='conversations')throw Error(view)
+      asked.push(q.page)
+      const from=q.page*36
+      // Réponse du serveur pour une page qui n’existe plus : vide, total inconnu (0).
+      if(from&&from>=total)return {rows:[],total:0,page:q.page,pageSize:36}
+      return {rows:Array.from({length:Math.min(36,total-from)},(_,i)=>job(from+i)),total,page:q.page,pageSize:36}
+    },
+    async act(){},formatDate(){return ''}
+  }
+  const source=fileURLToPath(new URL('../src/components/ScalencyWorkspace.jsx',import.meta.url))
+  const external=['../lib/scalency','./ScalencyDraft','./ScalencyBatchStudio','./ScalencyQuickAccount','./ScalencyRelations','./PublicationTracker','./DailyPublicationCount','./Wardrobe','./SalesDesk']
+  const result=await build({entryPoints:[source],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'},external})
+  const mod=new Module(source)
+  mod.require=id=>id==='../lib/scalency'?api:external.includes(id)?()=>null:require(id)
+  mod._compile(result.outputFiles[0].text,source)
+  const settle=()=>React.act(async()=>new Promise(resolve=>setTimeout(resolve,15)))
+  await React.act(async()=>root.render(React.createElement(mod.exports.default,{kind:'conversations',admin:true,params:{}})))
+  await settle()
+  const pages=()=>document.querySelector('.sc-pages span').textContent
+  const rows=()=>document.querySelectorAll('.sc-panel .sc-row').length
+  assert.equal(pages(),'1 / 2');assert.equal(rows(),36)
+  total=3
+  const next=Array.from(document.querySelectorAll('.sc-pages button')).find(b=>b.textContent==='Suivant')
+  await React.act(async()=>Simulate.click(next))
+  await settle();await settle()
+  assert.deepEqual(asked,[0,1,0],'la page vide n’est demandée qu’une fois, puis on revient à la première')
+  assert.equal(pages(),'1 / 1');assert.equal(rows(),3)
+  assert.doesNotMatch(document.body.textContent,/Aucun résultat pour cette sélection/)
+})
