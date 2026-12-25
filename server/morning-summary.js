@@ -62,12 +62,15 @@ export function morningText({now,later},at=Date.now()){
 }
 // Les mêmes lectures que l'accueil. Si rien n'est lisible (base éteinte), aucun texte : mieux vaut pas de message
 // qu'un « rien à faire » faux.
-export async function composeMorning(db,user,role,{now=Date.now(),day,home}={}){
+export async function composeMorning(db,user,role,{now=Date.now(),day,home,health}={}){
+  const admin=role==='admin'
   day||=async(...args)=>(await import('./day-board.js')).readDay(...args)
   home||=async(...args)=>(await import('./scalency-workspace.js')).readHome(...args)
-  const [today,board]=await Promise.all([day(db,user,role).catch(()=>null),home(db,role).catch(()=>null)])
+  // État des comptes tel que la base le connaît (compte banni, à vérifier, places libres) : lu sans rien écrire.
+  health||=async base=>(await import('./scalency-account-health.js')).readStoredHealth(base)
+  const [today,board,report]=await Promise.all([day(db,user,role).catch(()=>null),home(db,role).catch(()=>null),admin?health(db).catch(()=>null):null])
   if(!today&&!board)return null
-  return morningText(todayLines({day:today,groups:board?.groups||{},health:null,admin:role==='admin',at:now}),now)
+  return morningText(todayLines({day:today,groups:board?.groups||{},health:report?{report}:null,admin,at:now}),now)
 }
 
 // force : essai demandé par l'utilisateur (ne compte pas comme le résumé du jour) ; only : ses appareils seulement.

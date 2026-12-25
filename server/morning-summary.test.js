@@ -102,14 +102,23 @@ test('le texte du matin reprend les lignes de l’accueil, court',()=>{
 })
 
 test('le résumé lit la journée comme l’accueil, et se tait si rien n’est lisible',async()=>{
-  const day=async(db,user,role)=>{assert.equal(user.id,'ana');assert.equal(role,'admin');return {sales:{late:0,pack:1,risk:0},cart:{pay:2,sku:0,lost:0,decide:0,failed:0}}}
-  const home=async(db,role)=>{assert.equal(role,'admin');return {groups:{orders:{total:7,pack:7},conversations:{total:9,rows:[]},items:{total:0,rows:[]},jobs:{total:0,rows:[]}}}}
-  assert.deepEqual(await composeMorning({},ana,'admin',{now:at,day,home}),{title:'3 choses à faire ce matin',body:'1 colis à emballer\n2 robes à payer sur SHEIN\n9 messages non lus'})
+  const day=async(db,user)=>{assert.equal(user.id,'ana');return {sales:{late:0,pack:1,risk:0},cart:{pay:2,sku:0,lost:0,decide:0,failed:0}}}
+  const home=async()=>({groups:{orders:{total:7,pack:7},conversations:{total:9,rows:[]},items:{total:0,rows:[]},jobs:{total:0,rows:[]}}})
+  const none=async()=>({checkedAt:new Date(at).toISOString(),accounts:[]})
+  assert.deepEqual(await composeMorning({},ana,'admin',{now:at,day,home,health:none}),{title:'3 choses à faire ce matin',body:'1 colis à emballer\n2 robes à payer sur SHEIN\n9 messages non lus'})
+  // Un compte banni cette nuit est dans le message du matin, comme sur l'accueil.
+  const banned=async()=>({checkedAt:new Date(at).toISOString(),accounts:[{id:'1',login:'compte-a',linked:true,block:{kind:'banned',observedAt:new Date(at-3600000).toISOString()}},{id:'2',login:'compte-b',linked:true}]})
+  assert.deepEqual((await composeMorning({},ana,'admin',{now:at,day,home,health:banned})).body.split('\n'),['1 colis à emballer','2 robes à payer sur SHEIN','9 messages non lus','1 compte vient d’être banni'])
+  // Les comptes ne regardent que l'administrateur ; leur lecture en panne n'empêche pas le reste.
+  let asked=0
+  const stock=await composeMorning({},ana,'stock',{now:at,day:async()=>({sales:{late:0,pack:1,risk:0}}),home:async()=>({groups:{}}),health:async()=>{asked++;return banned()}})
+  assert.equal(stock.body,'1 colis à emballer');assert.equal(asked,0)
+  assert.equal((await composeMorning({},ana,'admin',{now:at,day,home,health:async()=>{throw new Error('panne')}})).title,'3 choses à faire ce matin')
   // Journée illisible : l'ancien décompte des ventes sert, comme sur l'accueil.
-  const fallback=await composeMorning({},ana,'admin',{now:at,day:async()=>{throw new Error('panne')},home})
+  const fallback=await composeMorning({},ana,'admin',{now:at,day:async()=>{throw new Error('panne')},home,health:none})
   assert.deepEqual(fallback.body.split('\n'),['7 colis à emballer','9 messages non lus'])
-  assert.equal(await composeMorning({},ana,'admin',{now:at,day:async()=>{throw new Error('panne')},home:async()=>{throw new Error('panne')}}),null,'base éteinte : aucun « rien à faire » inventé')
-  assert.equal((await composeMorning({},ana,'admin',{now:at,day:async()=>({sales:{late:0,pack:0,risk:0}}),home:async()=>({groups:{}})})).title,'Rien d’urgent ce matin')
+  assert.equal(await composeMorning({},ana,'admin',{now:at,day:async()=>{throw new Error('panne')},home:async()=>{throw new Error('panne')},health:banned}),null,'base éteinte : aucun « rien à faire » inventé')
+  assert.equal((await composeMorning({},ana,'admin',{now:at,day:async()=>({sales:{late:0,pack:0,risk:0}}),home:async()=>({groups:{}}),health:none})).title,'Rien d’urgent ce matin')
 })
 
 test('l’envoi du matin part une fois par jour, à chaque téléphone abonné',async()=>{
