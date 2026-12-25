@@ -41,8 +41,13 @@ async function send(){const on=[...document.querySelectorAll('.card.is-active b'
  .map(b=>({id:b.className.slice(20),reason:b.querySelector('.first-return-reason input').value,detail:[...b.querySelectorAll('.second-return-item')].filter(l=>l.firstChild.checked).map(l=>l.textContent).join(),comment:b.querySelector('textarea').value,...(b.querySelector('.return-quantity-number')&&{quantity:Number(b.querySelector('.return-quantity-number input').value)})}))
  await fetch('/envoi',{method:'POST',body:JSON.stringify({on,rows})});document.body.innerHTML='Demande de retour réussie, veuillez consulter l’historique'}
 </script></body></html>`
-const history=(site,ref)=>`<html><body>Historique<script>window.GB_OrderReturnRefundList=${JSON.stringify({return_refund_history:{refund_order_list:[],return_order_list:site.returns.filter(r=>r.refs.includes(ref)).map(r=>({return_order_id:r.id,tracking_no:'12345678',return_order_goods_list:r.goods.map(g=>({order_goods_id:g.id,goods_sn:g.sku}))}))}})}</script></body></html>`
+const history=(site,ref)=>`<html><body>Historique<script>window.GB_OrderReturnRefundList=${JSON.stringify({return_refund_history:{refund_order_list:[],return_order_list:site.returns.filter(r=>r.refs.includes(ref)).map(r=>({return_order_id:r.id,return_order_no:r.no,tracking_no:'12345678',return_order_goods_list:r.goods.map(g=>({order_goods_id:g.id,goods_sn:g.sku}))}))}})}</script></body></html>`
 const label=site=>`<html><body><button onclick="${site.options?.nolabel?'':'go()'}">Imprimez l’étiquette</button><script>function go(){const a=document.createElement('a');a.href=${site.options?.direct?"'/bon.pdf'":"URL.createObjectURL(new Blob(['"+pdf.toString().replace(/\n/g,'\\n')+"'],{type:'application/pdf'}))"};a.download='label.pdf';a.click()}</script></body></html>`
+// Page d'étiquette vue le 25/12/2026 : une vignette « Étiquette de retour » ouvre l'image (data:image/jpeg) dans une fenêtre.
+// « Enregistrer l'étiquette » téléchargerait un fichier : le robot n'en a pas besoin.
+const labelNew=`<html><body><div class="return-label-new"><p>InPost - Imprimer l'étiquette</p><div class="label-ctn" onclick="show()"><i>JPG</i><span>Étiquette de retour</span></div><button onclick="fetch('/enregistre')">Enregistrer l'étiquette</button></div><div id="pop"></div>
+<script>function show(){const c=document.createElement('canvas');c.width=420;c.height=630;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,420,630);g.fillStyle='#000';g.fillRect(30,30,200,60)
+ document.getElementById('pop').innerHTML='<div role="dialog" class="sui-dialog"><h3>Étiquette de retour</h3><img class="label-img label-img1" src="'+c.toDataURL('image/jpeg',.6)+'"></div>'}</script></body></html>`
 const chrome=['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync)
 const base={sku:'sz111',size:'38(M)',color:'Rouge foncé',title:'Robe',units:1,reason:'L’article est trop petit',detail:'Poitrine',comment:'trop petit'}
 const items=[{...base,id:'i1',ref:'GTESTRETOUR1'},{...base,id:'i3',ref:'GTESTRETOUR2',reason:'Plus besoin',detail:'',comment:''}]
@@ -62,13 +67,20 @@ async function run(options,lot={},returns=[]){
       if(options.frozen&&p.startsWith('/orders/return/'))return page('<html><body><script>setTimeout(()=>{for(;;);},300)</script></body></html>')
       if(p.startsWith('/orders/return/'))return page(form(site,p.split('/').at(-1)))
       if(p.startsWith('/user/order_return/return_refund_list/'))return page(history(site,p.split('/').at(-1)))
+      if(p==='/enregistre'){site.saved=(site.saved||0)+1;return route.fulfill({body:'ok'})}
+      // Page sans vignette : seul « Enregistrer l'étiquette » existe, il télécharge l'image. Comme pour /bon.pdf, le
+      // téléchargement d'une fausse page ne se lit pas directement : le fichier est repris avec la session du navigateur.
+      if(p==='/bon.jpg')return route.fulfill({contentType:'image/jpeg',headers:{'content-disposition':'attachment; filename=label.jpg'},body:Buffer.from('ffd8ffe000104a464946000101','hex')})
+      if(options.saveonly&&p.startsWith('/orders/returnLabelNew/'))return page(`<html><body><button onclick="const a=document.createElement('a');a.href='/bon.jpg';a.download='label.jpg';a.click()">Enregistrer l'étiquette</button></body></html>`)
+      // Nouvelle page : SHEIN n'y répond qu'avec le numéro du retour ; avec son identifiant, il renvoie à la liste des commandes.
+      if(options.newlabel&&p.startsWith('/orders/returnLabelNew/'))return page(url.searchParams.get('return_order_id')==='N900'?labelNew:'<html><body><script>location.replace("/user/orders/list")</script></body></html>')
       if(p.startsWith('/orders/returnLabelNew/'))return page(label(site))
       return page('<html><body>Accueil</body></html>')
     })
     let given=false
     const robot=createReturnsRobot({context:()=>context,allowed:allowedPage,log:l=>logs.push(l),patience:1500,labelPatience:options.nolabel?4000:25000,limit:options.limit||120000,
       // Aucune vraie adresse n'est jamais appelée.
-      readFile:async url=>{site.read=url;return url==='https://fr.shein.com/bon.pdf'?pdf:Buffer.from('non')},api:async body=>{
+      readFile:async url=>{site.read=url;return url==='https://fr.shein.com/bon.pdf'?pdf:url==='https://fr.shein.com/bon.jpg'?Buffer.from('ffd8ffe000104a464946000101','hex'):Buffer.from('non')},api:async body=>{
       calls.push(structuredClone(body))
       if(body.action!=='returns_claim')return {saved:true}
       if(given)return {lot:null}
@@ -132,6 +144,16 @@ test('un envoi non confirmé est vérifié sans jamais être renvoyé',{skip:!ch
 test('fichier impossible à lire directement : il est repris avec la session du navigateur',{skip:!chrome},async()=>{
   const r=await run({direct:true},{phase:'label',returns:[{ref:'GTESTRETOUR1',return_order_id:'R900'}]})
   assert.deepEqual(r.events,['returns_label'],r.logs.join('\n'));assert.equal(r.site.read,'https://fr.shein.com/bon.pdf')
+})
+test('nouvelle page d’étiquette SHEIN : numéro du retour dans l’adresse, image lue dans la fenêtre, rien n’est téléchargé',{skip:!chrome},async()=>{
+  const r=await run({newlabel:true},{phase:'label',returns:[{ref:'GTESTRETOUR1',return_order_id:'R900'}]},[{id:'R900',no:'N900',refs:['GTESTRETOUR1'],goods:[]}])
+  assert.deepEqual(r.events,['returns_label'],r.logs.join('\n'))
+  assert.equal(Buffer.from(r.calls.find(c=>c.action==='returns_label').file,'base64').subarray(0,3).toString('hex'),'ffd8ff');assert.equal(r.site.saved,undefined)
+})
+test('étiquette sans vignette : le bouton « Enregistrer l’étiquette » suffit, le fichier téléchargé est lu',{skip:!chrome},async()=>{
+  const r=await run({saveonly:true},{phase:'label',returns:[{ref:'GTESTRETOUR1',return_order_id:'R900'}]})
+  assert.deepEqual(r.events,['returns_label'],r.logs.join('\n'))
+  assert.equal(Buffer.from(r.calls.find(c=>c.action==='returns_label').file,'base64').subarray(0,3).toString('hex'),'ffd8ff');assert.equal(r.site.read,'https://fr.shein.com/bon.jpg')
 })
 test('page figée : le robot abandonne l’étape et rend la main',{skip:!chrome},async()=>{
   const r=await run({frozen:true,limit:4000});assert.deepEqual(r.events,['retry']);assert.equal(r.site.sent.length,0)

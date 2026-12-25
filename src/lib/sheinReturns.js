@@ -30,7 +30,9 @@ export function returnDeadline(observation,delivered,ordered){
 // Suivi SHEIN d'un article : même commande, même SKU, même taille.
 const fits=(g,item)=>same(g.sku,item.sku)&&(!g.size||!item.size||sameSize(g.size,item.size))
 export const trackUnits=(track,ref,item)=>track.ref!==ref?0:(track.goods||[]).filter(g=>fits(g,item)).reduce((n,g)=>n+g.quantity,0)
-export const trackDropped=t=>!!(t.refunded||t.arrived||t.shipping>=4||/^(?:on_the_way|signed)$/.test(t.code||''))
+// « on_the_way » ne prouve rien à lui seul : SHEIN l'écrit dès la création du retour (vu le 25/12/2026, deux secondes après
+// la demande). Il ne compte que daté d'au moins dix minutes après la demande : le passage d'un transporteur, pas la création.
+export const trackDropped=t=>!!(t.refunded||t.arrived||t.shipping>=4||t.code==='signed'||t.code==='on_the_way'&&t.seen>0&&t.asked>0&&t.seen-t.asked>=600000)
 export function returnRow({order,item,linked=0,sales=[],maybe=[],choice=null,seen={},lot=null,tracks=[]},today=purchaseDay()){
   const observation=item.return_observation||{}
   // L'historique des retours est relu plus souvent que la commande : il l'emporte quand il est plus récent.

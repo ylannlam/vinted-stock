@@ -24,7 +24,7 @@ export function ReturnCard({lot,parcel,busy,onAction,onLabel}){
   const act=(op,label,main,more)=><button type="button" className={main?'sr-main':undefined} disabled={busy} onClick={()=>onAction(op,lot,more)}>{label}</button>
   const items=lot?lot.items:parcel.goods,n=lot?lotUnits(lot):parcel.goods.reduce((s,g)=>s+g.quantity,0)
   const refs=parcel?parcel.refs:[...new Set(lot.items.map(i=>i.ref))]
-  const links=lot?.returns?.length?lot.returns.map(r=>[r.ref,returnPage(r.ref,r.return_order_id)]):refs.map(ref=>[ref,returnPage(ref)])
+  const links=refs.map(ref=>[ref,returnPage(ref)])
   const before=lot&&['queued','running','checked','review','uncertain','submitting'].includes(lot.state)
   return <li className={'sr-card'+(lot&&['review','uncertain'].includes(lot.state)||parcel?.late?' alert':'')}><div className="sr-body">
     <h3>{many(n,'robe')} · {lot?(lot.auto?'préparé seul le ':'demandé le ')+when(lot.created_at):'retour fait à la main'}</h3>

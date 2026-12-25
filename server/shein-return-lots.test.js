@@ -49,6 +49,18 @@ test('parcours complet : un seul PC, reçu avant envoi, bon d’envoi privé',as
   for(const key of ['lease','label_path','baseline','collector'])assert.equal(key in shown,false);assert.doesNotMatch(JSON.stringify(shown),/secret/)
   assert.equal((await changeLot(db,'return_lot_deposited',{id},t0)).state,'deposited')
 })
+test('étiquette SHEIN en image JPG : elle est rangée en PDF prêt à imprimer',async()=>{
+  const jpeg='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/wAALCAAMAAgBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/AOmor//Z'
+  const db=fake(),{id}=await make(db),{lot}=await claimLot(db,device,t0),say=(event,more)=>reportLot(db,device,{id,lease:lot.lease,event,...more},t0)
+  await say('submitting',{baseline:[]});await say('submitted',{returns:[{ref:'G1',return_order_id:'R900'}]})
+  const send=bytes=>saveLotLabel(db,device,{id,lease:lot.lease,file:bytes.toString('base64')},t0)
+  await assert.rejects(send(Buffer.from('ffd8ff00112233','hex')),/illisible/);assert.equal(db.files.size,0)
+  assert.equal((await send(Buffer.from(jpeg,'base64'))).state,'ready')
+  const [[path,file]]=[...db.files];assert.match(path,/retours-shein\/.*\.pdf$/);assert.equal(Buffer.from(file).subarray(0,5).toString(),'%PDF-')
+  // Image 8 × 12 : la page fait 100 mm de large (283 points) et garde la proportion.
+  const {PDFDocument}=await import('pdf-lib'),size=(await PDFDocument.load(file)).getPage(0).getSize()
+  assert.deepEqual([Math.round(size.width),Math.round(size.height)],[283,425])
+})
 test('coupure pendant l’envoi : le lot est vérifié, jamais rempli à nouveau ; après 4 échecs, c’est à l’utilisateur',async()=>{
   const db=fake(),{id}=await make(db);let now=t0,{lot}=await claimLot(db,device,now)
   await reportLot(db,device,{id,lease:lot.lease,event:'submitting',baseline:['R100']},now)

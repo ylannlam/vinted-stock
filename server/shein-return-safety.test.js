@@ -141,6 +141,8 @@ test('accueil : retour accepté sans bon d’envoi signalé ; écran : robe vend
   const base={id:'l',created_at:'2026-12-24T10:00:00Z',mode:'submit',items:[{id:'a',title:'Robe a',size:'M',units:1,ref:'GTPU0001'}],returns:[{ref:'GTPU0001',return_order_id:'R1'}]}
   const ready=html({...base,state:'ready',has_label:true,missing:{GTPU0001:'2026-12-25T10:00:00Z'},left:[{id:'b',title:'Robe b',size:'L',why:'sold'},{id:'c',title:'Robe c',size:'S',message:'Article introuvable'}]})
   assert.match(ready,/Retour annulé sur SHEIN<\/button>/);assert.match(ready,/SHEIN ne montre plus ce retour/)
+  // « Voir sur SHEIN » ouvre l'historique des retours de la commande : l'ancienne adresse directe de l'étiquette renvoie à la liste des commandes.
+  assert.match(ready,/href="https:\/\/fr\.shein\.com\/user\/order_return\/return_refund_list\/GTPU0001"[^>]*>Voir sur SHEIN/);assert.doesNotMatch(ready,/returnLabelNew/)
   assert.match(ready,/1 robe laissée de côté, elle est revenue dans la liste : Robe b L\. Vendue entre-temps : garde-la pour sa vente\./)
   assert.match(ready,/1 robe laissée de côté, elle est revenue dans la liste : Robe c S\. SHEIN ne la propose pas au retour\./)
   assert.doesNotMatch(html({...base,state:'checked'}),/Retour annulé sur SHEIN/,'pas avant l’envoi')

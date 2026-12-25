@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {changeLot,claimLot,createLot,lotPrefix,readLots,reportLot} from './shein-return-lots.js'
 import {readTracks,refsToRead,saveReturnTrack} from './shein-return-track.js'
-import {nextParcel,returnGroups,returnParcels,returnRow} from '../src/lib/sheinReturns.js'
+import {nextParcel,returnGroups,returnParcels,returnRow,trackDropped} from '../src/lib/sheinReturns.js'
 
 const now=Date.parse('2026-12-24T12:00:00Z'),hour=3600000,today='2026-12-24'
 // Base en mémoire : assez de PostgREST pour les réglages, les commandes et les articles.
@@ -94,6 +94,24 @@ test('colis scanné par le transporteur : le lot passe tout seul à « déposé 
   assert.deepEqual(await refsToRead(db,now),['GTPU0001'])
   await saveReturnTrack(db,device,{ref:'GTPU0001',returns:[track({refunded:null,arrived:null,shipping:0,code:''})]},now);assert.equal((await readLots(db))[0].state,'ready')
   await saveReturnTrack(db,device,{ref:'GTPU0001',returns:[track({refunded:null,arrived:null,shipping:4})]},now);assert.equal((await readLots(db))[0].state,'deposited')
+})
+test('SHEIN écrit « en route » dès la création : pas de faux « déposé », et un lot noté à tort repart chercher son bon d’envoi',async()=>{
+  // Relevé réel du 25/12/2026 : statut 3, « on_the_way » daté deux secondes après la demande.
+  const fresh={refunded:null,arrived:null,shipping:3,code:'on_the_way',asked:real.asked,seen:real.asked+2000}
+  assert.equal(trackDropped(fresh),false);assert.equal(trackDropped({...fresh,seen:real.asked+3*hour}),true,'un vrai passage, des heures après')
+  assert.equal(trackDropped({...fresh,code:'',shipping:4}),true);assert.equal(trackDropped({...fresh,code:'signed'}),true)
+  const db=fake({shein_orders:[{ref:'GTPU0001'}]}),{id}=await make(db),lot=()=>db.T.scalency_settings.find(r=>r.id===lotPrefix+id).value
+  const read=()=>saveReturnTrack(db,device,{ref:'GTPU0001',returns:[track(fresh)]},now),at=ms=>new Date(now-ms).toISOString()
+  Object.assign(lot(),{state:'submitted',returns:[{ref:'GTPU0001',return_order_id:'R017N2'}]})
+  await read();assert.equal(lot().state,'submitted')
+  // Le lot du 25/12 : noté déposé 26 secondes après l'envoi, sans bon d'envoi.
+  Object.assign(lot(),{state:'deposited',submitted_at:at(60000),deposited_at:at(34000)})
+  await read();assert.equal(lot().state,'submitted');assert.equal(lot().deposited_at,null)
+  // Un « Colis déposé » cliqué plus tard, ou un lot qui a déjà son bon d'envoi, n'est jamais défait.
+  Object.assign(lot(),{state:'deposited',submitted_at:at(3*hour),deposited_at:at(hour)})
+  await read();assert.equal(lot().state,'deposited')
+  Object.assign(lot(),{label_path:'retours-shein/x.pdf',submitted_at:at(60000),deposited_at:at(34000)})
+  await read();assert.equal(lot().state,'deposited')
 })
 test('article absent chez SHEIN : il sort du lot, les autres continuent',async()=>{
   const db=fake(),{id}=await make(db),{lot}=await claimLot(db,device,now),say=(event,more)=>reportLot(db,device,{id,lease:lot.lease,event,...more},now)

@@ -155,11 +155,30 @@ export async function saveLotLabel(db,device,body,now=Date.now()){
   const lot=await readLot(db,body.id)
   if(!body.lease||lot.lease!==body.lease||lot.collector!==device.id||lot.state!=='submitted')throw new AppError('Ce lot n’est plus attribué à ce PC.',409)
   if(typeof body.file!=='string'||body.file.length>4000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(body.file))throw new AppError('Bon d’envoi illisible.')
-  const bytes=Buffer.from(body.file,'base64'),pdf=bytes.subarray(0,5).toString()==='%PDF-',png=bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
-  if(!pdf&&!png)throw new AppError('Le bon d’envoi reçu n’est ni un PDF ni une image.')
+  let bytes=Buffer.from(body.file,'base64'),pdf=bytes.subarray(0,5).toString()==='%PDF-'
+  const png=bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a',jpg=bytes.subarray(0,3).toString('hex')==='ffd8ff'
+  if(!pdf&&!png&&!jpg)throw new AppError('Le bon d’envoi reçu n’est ni un PDF ni une image.')
+  // Depuis le 25/12/2026 SHEIN donne l'étiquette en image JPG : elle est rangée en PDF de 100 mm de large, prête à imprimer.
+  if(jpg){try{bytes=await jpegPdf(bytes);pdf=true}catch{throw new AppError('Bon d’envoi illisible.')}}
   const path='retours-shein/'+lot.id+(pdf?'.pdf':'.png')
   check(await db.storage.from(bucket).upload(path,bytes,{contentType:pdf?'application/pdf':'image/png',upsert:true}))
   return {saved:true,state:(await writeLot(db,lot,{state:'ready',label_path:path,label_at:stamp(now),message:'',next_at:null,...free},now)).state}
+}
+async function jpegPdf(bytes){
+  const {PDFDocument}=await import('pdf-lib'),doc=await PDFDocument.create(),image=await doc.embedJpg(bytes)
+  const width=100*72/25.4,height=width*image.height/image.width
+  doc.addPage([width,height]).drawImage(image,{x:0,y:0,width,height})
+  return Buffer.from(await doc.save())
+}
+// Lot noté « déposé » à tort : SHEIN écrit « en route » dès la création du retour, le lot passait à « déposé » dans la minute
+// et son bon d'envoi n'était plus récupéré. SHEIN dit que rien n'est parti, le lot n'a pas de bon d'envoi et il a été noté
+// déposé moins de dix minutes après l'envoi (personne n'a cliqué « Colis déposé ») : il repart chercher son bon d'envoi.
+export async function unmarkDropped(db,ids,now=Date.now()){
+  for(const lot of await readLots(db)){
+    if(lot.state!=='deposited'||lot.label_path||!lot.returns?.length||!lot.returns.every(r=>ids.has(r.return_order_id)))continue
+    if(!(Date.parse(lot.deposited_at)-Date.parse(lot.submitted_at)<600000))continue
+    await writeLot(db,lot,{state:'submitted',deposited_at:null,attempts:0,message:'',next_at:null,...free},now).catch(error=>{if(error.status!==409)throw error})
+  }
 }
 // SHEIN a scanné le colis : le lot est déposé, sans attendre un clic.
 export async function markDropped(db,ids,now=Date.now()){

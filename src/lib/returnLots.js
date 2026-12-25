@@ -14,4 +14,6 @@ export const lotStates={
   uncertain:{label:'À vérifier sur SHEIN',tone:'late'},cancelled:{label:'Retour annulé',tone:'neutral'},
 }
 export const lotUnits=lot=>lot.items.reduce((n,i)=>n+i.units,0)
-export const returnPage=(ref,id)=>'https://fr.shein.com/'+(id?'orders/returnLabelNew/'+encodeURIComponent(ref)+'?return_order_id='+encodeURIComponent(id):'user/order_return/return_refund_list/'+encodeURIComponent(ref))
+// Toujours l'historique des retours de la commande : l'ancienne adresse directe de l'étiquette (avec l'identifiant du retour)
+// renvoie maintenant à la liste des commandes (vu le 25/12/2026). Sur cette page, « Détails » ouvre l'étiquette.
+export const returnPage=ref=>'https://fr.shein.com/user/order_return/return_refund_list/'+encodeURIComponent(ref)

@@ -76,6 +76,13 @@ export function readReturnList(){
   roots.forEach(r=>walk(r,0))
   return [...found.values()]
 }
+// Numéro que SHEIN attend dans l'adresse de l'étiquette (« return_order_no »), différent de l'identifiant du retour.
+export function readLabelNo(id){
+  const list=globalThis.GB_OrderReturnRefundList?.return_refund_history?.return_order_list
+  if(!Array.isArray(list))return null
+  const no=String(list.find(o=>String(o.return_order_id)===String(id))?.return_order_no||'')
+  return {no:/^[A-Za-z0-9_-]{4,60}$/.test(no)?no:''}
+}
 // Suivi et remboursement de chaque retour d'une commande. Nom, adresse, e-mail et moyen de paiement ne sont jamais lus.
 export function readReturnTrack(){
   const root=globalThis.GB_OrderReturnRefundList,h=root?.return_refund_history
@@ -103,7 +110,8 @@ function readChoices(){
 }
 function readEmbeddedLabel(){
   const frame=[...document.querySelectorAll('iframe,embed,object')].map(n=>n.src||n.data||'').find(v=>/^blob:|\.pdf(?:$|\?)/i.test(v))
-  const image=[...document.querySelectorAll('[role="dialog"] img')].filter(n=>n.naturalWidth>=400&&n.naturalHeight>=400)[0]?.src
+  // Depuis le 25/12/2026 SHEIN montre l'étiquette en image (data:image/jpeg) dans une fenêtre « Étiquette de retour ».
+  const image=[...document.querySelectorAll('[role="dialog"] img,.sui-dialog img,img.label-img')].filter(n=>n.naturalWidth>=400&&n.naturalHeight>=400)[0]?.src
   return frame||image||null
 }
 async function fetchInPage(url){
@@ -327,7 +335,7 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
   }
   async function captureLabel(){
     let done;const got=new Promise(resolve=>{done=resolve}),browser=context(),spies=[]
-    const good=b=>b&&(b.subarray(0,5).toString()==='%PDF-'||b.subarray(0,8).toString('hex')==='89504e470d0a1a0a')
+    const good=b=>b&&(b.subarray(0,5).toString()==='%PDF-'||b.subarray(0,8).toString('hex')==='89504e470d0a1a0a'||b.subarray(0,3).toString('hex')==='ffd8ff')
     const offer=async read=>{const b=await read().catch(()=>null);if(good(b))done(b)}
     const on=(target,event,handler)=>{target.on(event,handler);spies.push(()=>target.off(event,handler))}
     const fromUrl=url=>offer(async()=>{const u=new URL(url);if(u.protocol!=='https:'||!hosts.test(u.hostname))return null;return readFile(url)})
@@ -339,14 +347,22 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
     on(browser,'page',p=>{opened.push(p);p.on('download',download);p.waitForLoadState('domcontentloaded').then(()=>/\.pdf(?:$|\?)/i.test(p.url())&&fromUrl(p.url())).catch(()=>{})})
     try{
       const press=async name=>{const b=page.getByText(name).filter({visible:true});if(await b.count()){await b.last().click({timeout:5000}).catch(()=>{});return true}return false}
-      if(!await until(()=>press(/^\s*imprime[rz] l[’']étiquette\s*$/i),patience))return null
+      // Ancienne page : un bouton « Imprimer l’étiquette ». Nouvelle page (25/12/2026) : une vignette « Étiquette de retour » qui ouvre l'image.
+      // La vignette est cliquée par son emplacement (« .label-ctn »), sinon par son texte. Si elle manque, le bouton
+      // « Enregistrer l’étiquette » suffit à continuer : la boucle ci-dessous le presse et lit le fichier téléchargé.
+      const save=/^\s*(?:enregistrer|télécharger) l[’']étiquette\s*$/i
+      const thumb=async()=>{const t=page.locator('.label-ctn').filter({visible:true});if(await t.count()){await t.first().click({timeout:5000}).catch(()=>{});return true}return press(/^\s*étiquette de retour\s*$/i)}
+      if(!await until(async()=>await press(/^\s*imprime[rz] l[’']étiquette\s*$/i)||await thumb()||await page.getByText(save).filter({visible:true}).count()>0,patience))return null
       for(const end=now()+labelPatience;now()<end;){
         const bytes=await Promise.race([got,wait(1000).then(()=>null)])
         if(bytes)return bytes
         const inside=await soft(page.evaluate(readEmbeddedLabel))
         if(inside?.startsWith('blob:'))await offer(async()=>Buffer.from(await page.evaluate(fetchInPage,inside),'base64'))
+        else if(inside?.startsWith('data:'))await offer(async()=>{const m=inside.match(/^data:image\/(?:jpeg|png);base64,([A-Za-z0-9+/=]+)$/);return m?Buffer.from(m[1],'base64'):null})
         else if(inside)await fromUrl(inside)
-        await soft(press(/^\s*(?:enregistrer|télécharger) l[’']étiquette\s*$/i))
+        // L'image lue suffit : pas de clic « Enregistrer », qui déposerait un fichier sur le PC du robot.
+        if(await Promise.race([got,wait(50).then(()=>null)]))continue
+        await soft(press(save))
       }
       return null
     }finally{spies.forEach(off=>off());
@@ -355,7 +371,11 @@ export function createReturnsRobot({context,allowed,api,dir,log=console.log,now=
   }
   async function label(lot,returns,report){
     for(const r of returns){
-      await go(returnLabel(r.ref,r.return_order_id))
+      // L'adresse de l'étiquette attend le numéro du retour : avec son identifiant, SHEIN renvoie à la liste des commandes
+      // (vu le 25/12/2026). Le numéro est lu dans l'historique de la commande ; sans lui, l'ancienne adresse est essayée.
+      await go(returnHistory(r.ref))
+      const found=await until(()=>page.evaluate(readLabelNo,r.return_order_id))
+      await go(returnLabel(r.ref,found?.no||r.return_order_id))
       const bytes=await captureLabel()
       if(bytes){
         await api({action:'returns_label',id:lot.id,lease:lot.lease,file:bytes.toString('base64')})

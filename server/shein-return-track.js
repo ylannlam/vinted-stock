@@ -1,6 +1,6 @@
 import {AppError} from './dotb.js'
 import {readBoardRows} from './team-board.js'
-import {closeVanished,markDropped,readLots} from './shein-return-lots.js'
+import {closeVanished,markDropped,readLots,unmarkDropped} from './shein-return-lots.js'
 import {trackDropped} from '../src/lib/sheinReturns.js'
 import {purchaseDay} from '../src/lib/dailyPurchases.js'
 
@@ -67,6 +67,8 @@ export async function saveReturnTrack(db,device,body,now=Date.now()){
     {id:readPrefix+ref,value:{at,ids:list.map(r=>r.id),open:open.length,asked:Math.max(0,...open.map(r=>r.value.asked||0))||null}}],{onConflict:'id'}))
   const dropped=new Set(list.filter(r=>trackDropped(r.value)).map(r=>r.id))
   if(dropped.size)await markDropped(db,dropped,now)
+  const waiting=new Set(list.filter(r=>!trackDropped(r.value)).map(r=>r.id))
+  if(waiting.size)await unmarkDropped(db,waiting,now)
   await closeVanished(db,ref,new Set(list.map(r=>r.id)),now).catch(error=>console.warn('shein_return_vanished_failed',{code:error.code||error.status||'unknown'}))
   return {saved:true}
 }
