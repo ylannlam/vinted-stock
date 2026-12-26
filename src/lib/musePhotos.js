@@ -21,16 +21,16 @@ export async function museRobe(row,api){
   if(detail.sku!==row.sku||detail.size!==row.size_label)return {state:'skipped',text:'Le SKU ou la taille a changé. Actualise la file.'}
   if(detail.rule_reason)return {state:'skipped',text:detail.rule_warning||'Cette attribution a changé.'}
   if(!row.account||!detail.product?.id)return {state:'skipped',text:'Fiche incomplète : compte ou produit manquant.'}
-  // Vérifié avant toute dépense : sans photo de dos, Muse inventerait le dos.
+  // Vérifié avant toute dépense. Sans photo de dos (cas fréquent sur SHEIN), le dos est déduit de la face, comme avec ChatGPT.
   const views=await api.getViews(row.id)
-  if(!views?.front||!views.back)return {state:'skipped',text:'Pas de photo de dos sur SHEIN : à préparer à la main.'}
+  if(!views?.front)return {state:'skipped',text:'Aucune photo SHEIN pour cette robe.'}
   const expected={sku:row.sku,size:row.size_label,account:row.account,productId:detail.product.id}
   const made=await Promise.allSettled(MUSE_VIEWS.map(view=>oneImage(api,{id:row.id,view,expected})))
   const paid=made.filter(result=>result.status==='fulfilled').length,failed=made.find(result=>result.status==='rejected')
   if(failed)throw Object.assign(failed.reason instanceof Error?failed.reason:Error('Génération interrompue.'),{paid})
   try{await api.deposit({...expected,id:row.id},made.map(result=>result.value))}
   catch(error){throw Object.assign(error instanceof Error?error:Error('Dépôt interrompu.'),{paid,status:undefined})}
-  return {state:'done',text:MUSE_PHOTOS+' photos déposées',paid}
+  return {state:'done',text:MUSE_PHOTOS+' photos déposées',paid,guessed:!views.back}
 }
 
 // État du lancement, gardé hors de l'écran : il survit à un changement de compte, d'onglet du site ou à un rechargement de la liste.

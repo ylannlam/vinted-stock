@@ -68,7 +68,7 @@ export default function MusePhotos({rows,getTask,getViews}){
   }
   const robes=run.order.map(id=>({id,...run.robes[id]})),done=robes.filter(r=>r.state==='done').length
   const closed=robes.filter(r=>['done','error','skipped','left'].includes(r.state)).length
-  const issues=robes.filter(r=>['error','skipped'].includes(r.state)),notStarted=robes.filter(r=>r.state==='left').length
+  const issues=robes.filter(r=>['error','skipped'].includes(r.state)),notStarted=robes.filter(r=>r.state==='left').length,guessed=robes.filter(r=>r.state==='done'&&r.guessed).length
   return <section className="sh-source sh-photo-robot" aria-label="Photos avec Muse">
     <div className="sh-robot-bar"><h2>Photos avec Muse</h2>
       <span className={'sh-robot-state'+(run.busy?' on':'')}>{run.stopping?'Arrêt en cours':run.busy?'En marche':!status?'Vérification…':status.ready?'Prêt':'À brancher'}</span>
@@ -90,6 +90,7 @@ export default function MusePhotos({rows,getTask,getViews}){
       {issues.length>0&&<span> · {issues.length} à revoir</span>}
       {notStarted>0&&<span> · {plural(notStarted,'robe pas lancée','robes pas lancées')}</span>}
       {run.stopping&&<span> · les robes en cours se terminent, les suivantes ne partent pas</span>}
+      {guessed>0&&<span> · {guessed>1?guessed+' robes sans photo de dos sur SHEIN : dos déduits de la face':'1 robe sans photo de dos sur SHEIN : dos déduit de la face'}</span>}
       {run.halted&&<p className="sh-warning">{run.halted}</p>}
       {issues.length>0&&<ul style={{margin:'.4rem 0 0',paddingLeft:'1.1rem'}}>{issues.map(r=><li key={r.id}><strong style={{display:'inline',color:'inherit'}}>{r.sku}{r.size?' · '+r.size:''}</strong> : {r.text}</li>)}</ul>}
     </div>}

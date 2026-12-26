@@ -55,9 +55,24 @@ test('une image de dos : fond, face et dos joints dans cet ordre, photos d’ori
   assert.deepEqual(db.saved.get(day),{start:1},'relevé du jour posé à la première demande')
   assert.equal(result.spent,0.01)
 })
-test('rien n’est demandé à Muse sans photo de dos, sans fond, sans prompt, ou avec une miniature',async()=>{
+test('robe sans photo de dos sur SHEIN : le fond et la face seulement sont joints, et le dos est déduit de la face',async()=>{
+  const net=network(),noBack={views:async()=>({front:shein('face'),back:null,by:'gemini'})}
+  const result=await ask(fakeDb(),net,{},noBack)
+  assert.equal(result.guessed,true)
+  const sent=JSON.parse(net.muse()[0].options.body)
+  assert.equal(sent.images.length,2)
+  assert.match(sent.prompt,/2 = vêtement de face\. Aucune photo de dos n’est disponible\./);assert.doesNotMatch(sent.prompt,/3 = /)
+  assert.match(sent.prompt,/RAPPEL FINAL[^]*le dos le plus simple et le plus probable/)
+  assert.ok(!net.calls.some(c=>c.url.includes('dos')))
+  // La face ne reçoit pas la consigne du dos déduit ; une robe avec sa photo de dos non plus.
+  const face=network();await ask(fakeDb(),face,{view:'front'},noBack)
+  assert.doesNotMatch(JSON.parse(face.muse()[0].options.body).prompt,/le plus probable/)
+  const full=network();assert.equal((await ask(fakeDb(),full)).guessed,false)
+  assert.doesNotMatch(JSON.parse(full.muse()[0].options.body).prompt,/le plus probable|Aucune photo de dos/)
+})
+test('rien n’est demandé à Muse sans photo de face, sans fond, sans prompt, ou avec une miniature',async()=>{
   for(const [extra,message] of [
-    [{views:async()=>({front:shein('face'),back:null,by:'gemini'})},/pas de photo de dos/],
+    [{views:async()=>({front:null,back:null,by:'gemini'})},/Aucune photo SHEIN/],
     [{resources:async()=>({account:{...account.account,original:''}})},/fond de ce compte/],
     [{resources:async()=>({account:{original:'https://stock.example/fond.jpg',front:'',back:''}})},/prompt de ce compte/],
   ]){
@@ -131,6 +146,9 @@ test('prompt : la vue demandée en tête, la consigne du compte entière, le rap
   assert.match(face,/ni œil, ni joue, ni oreille/);assert.doesNotMatch(face,/vue de profil/)
   const sol={front:'Génère EXACTEMENT 2 photographies. Le vêtement est posé à plat sur le sol, photographié avec un smartphone. Aucun mannequin.'}
   assert.equal(museWorn(sol.front),false);assert.doesNotMatch(musePrompt(sol,'back'),/RAPPEL FINAL|mannequin tourne/)
+  // À plat et sans photo de dos : seule la consigne du dos déduit s'ajoute, à la fin.
+  const solSansDos=musePrompt(sol,'back',{back:false})
+  assert.match(solSansDos,/RAPPEL FINAL[^]*le plus probable/);assert.doesNotMatch(solSansDos,/mannequin tourne/);assert.doesNotMatch(musePrompt(sol,'front',{back:false}),/RAPPEL FINAL/)
   assert.match(musePrompt(miroir,'back',{checked:false}),/vue n’a pas été vérifiée/)
   assert.equal(musePrompt({front:'',back:''},'front'),'');assert.equal(musePrompt(miroir,'profil'),'')
 })

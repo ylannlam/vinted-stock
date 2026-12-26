@@ -18,9 +18,14 @@ test('une robe : la face puis le dos sont demandés avec la robe attendue, et d�
   assert.deepEqual(a.calls[0].expected,{sku:'SKU1',size:'M',account:'acc',productId:'p1'})
   assert.deepEqual(a.deposits[0].images.map(i=>i.base64),['front','back']);assert.equal(a.deposits[0].target.id,'robe-1')
 })
-test('aucune dépense pour une robe sans photo de dos, déjà traitée, changée ou hors règles',async()=>{
+test('robe sans photo de dos : générée quand même, et signalée comme dos déduit',async()=>{
+  const a=api({getViews:async()=>({front:'face',back:null})}),result=await museRobe(row(1),a)
+  assert.deepEqual([result.state,result.paid,result.guessed],['done',2,true]);assert.equal(a.deposits.length,1)
+  assert.equal((await museRobe(row(2),api())).guessed,false)
+})
+test('aucune dépense pour une robe sans photo SHEIN, déjà traitée, changée ou hors règles',async()=>{
   for(const [more,r,text] of [
-    [{getViews:async()=>({front:'face',back:null})},row(1),/Pas de photo de dos/],
+    [{getViews:async()=>({front:null,back:null})},row(1),/Aucune photo SHEIN/],
     [{getTask:async()=>({sku:'SKU1',size:'M',draft:{status:'ready'},product:{id:'p1'}})},row(1),/Déjà traitée/],
     [{getTask:async()=>({sku:'SKU1',size:'L',product:{id:'p1'}})},row(1),/taille a changé/],
     [{getTask:async()=>({sku:'SKU1',size:'M',product:{id:'p1'},rule_reason:'x',rule_warning:'Prix trop haut.'})},row(1),/Prix trop haut/],
@@ -41,7 +46,7 @@ test('coupure : une seule seconde demande ; une image refusée n’est pas redem
 test('lot : trois robes à la fois, les problèmes n’arrêtent pas les autres, le compte des images payées suit',async()=>{
   museReset()
   let running=0,most=0
-  const a=api({getViews:async id=>id==='robe-2'?{front:'face',back:null}:{front:'face',back:'dos'}})
+  const a=api({getViews:async id=>id==='robe-2'?{front:null,back:null}:{front:'face',back:'dos'}})
   a.generate=async request=>{running++;most=Math.max(most,running);await new Promise(r=>setTimeout(r,5));running--;a.calls.push(request)
     if(request.id==='robe-4')throw Object.assign(Error('Muse a refusé cette image deux fois.'),{status:422});return {mime:'image/webp',base64:request.view}}
   const end=await museRun([1,2,3,4,5,6,7].map(n=>row(n)),a,{skipped:[{row:row(9),text:'Déjà en cours avec ChatGPT.'}]})

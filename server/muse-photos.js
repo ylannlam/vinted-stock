@@ -1,6 +1,6 @@
 // Photos de robes par Muse Image (Meta), via la passerelle IA de Vercel : une image par demande, 0,01 $ l'image.
 // La page demande la face puis le dos, reçoit chaque image et la dépose par le même chemin que l'extension ChatGPT.
-// Rien n'est demandé à Muse tant que la robe, le compte, le plafond du jour et les trois photos jointes ne sont pas bons.
+// Rien n'est demandé à Muse tant que la robe, le compte, le plafond du jour et les photos jointes ne sont pas bons.
 import {AppError,isId} from './dotb.js'
 import {readPhotos} from './account-photos.js'
 import {readDressViews} from './dress-views.js'
@@ -143,17 +143,17 @@ export async function musePhoto(db,req,body,{request=fetch,now=Date.now(),views=
   if(money.balance<MUSE_PRICE)throw new AppError('Le crédit Muse est épuisé. Recharge-le dans Vercel, puis relance.',402)
   if(money.spent+MUSE_PRICE>money.cap+1e-9)throw new AppError('Plafond du jour atteint ('+money.cap.toLocaleString('fr-FR')+' $). La génération Muse reprend demain.',429)
   const account=photo?.account||{}
-  const prompt=musePrompt(account,view,{checked:found?.by!=='usual'})
+  const prompt=musePrompt(account,view,{checked:found?.by!=='usual',back:!!found?.back})
   if(!prompt)throw new AppError('Renseigne le prompt de ce compte.',409)
   if(!account.original)throw new AppError('Renseigne le fond de ce compte.',409)
-  // Sans photo de dos, Muse inventerait le dos : la robe est laissée, rien n'est dépensé.
-  if(!found?.front||!found.back)throw new AppError('Cette robe n’a pas de photo de dos sur SHEIN. Choisis ses vues sur la fiche, ou prépare-la à la main.',409)
+  if(!found?.front)throw new AppError('Aucune photo SHEIN n’est disponible pour cette robe.',409)
+  // Beaucoup de fiches SHEIN n'ont pas de photo de dos : comme avec ChatGPT, seule la face est jointe et le dos en est déduit.
   const [background,front,back]=await Promise.all([
-    download(account.original,request,{max:8*1024*1024,redirect:'follow'}),dressPhoto(found.front,request),dressPhoto(found.back,request)])
+    download(account.original,request,{max:8*1024*1024,redirect:'follow'}),dressPhoto(found.front,request),found.back?dressPhoto(found.back,request):null])
   if(!background)throw new AppError('Le fond du compte est inaccessible. Vérifie le fond enregistré puis réessaie.',409)
   const started=Date.now()
-  const {image,attempt}=await generate(token,JSON.stringify({model,size:MUSE_SIZE,n:1,prompt,images:[background,front,back].map(data=>({image_url:dataUrl(data)}))}),request)
+  const {image,attempt}=await generate(token,JSON.stringify({model,size:MUSE_SIZE,n:1,prompt,images:[background,front,back].filter(Boolean).map(data=>({image_url:dataUrl(data)}))}),request)
   const kind=imageKind(Buffer.from(image.slice(0,64),'base64'))
   if(!kind)throw new AppError('Muse a renvoyé une image illisible. Réessaie cette robe.',502)
-  return {mime:'image/'+kind,base64:image,attempt,seconds:Math.round((Date.now()-started)/100)/10,spent:cents(money.spent+MUSE_PRICE),cap:money.cap}
+  return {mime:'image/'+kind,base64:image,attempt,guessed:!found.back,seconds:Math.round((Date.now()-started)/100)/10,spent:cents(money.spent+MUSE_PRICE),cap:money.cap}
 }
