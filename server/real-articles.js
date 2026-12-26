@@ -75,9 +75,11 @@ export async function realArticles(db,user){
   // Une annonce postée à la main dans Scalency compte aussi dans l'objectif du compte.
   const posts=await readPosts(db,starters.map(a=>a.id)),all=id=>[...of(id),...otherPosts(posts.filter(p=>p.account===id),of(id))]
   const last=id=>all(id).filter(r=>sentStates.includes(r.state)).map(r=>r.published_at||r.scheduled_at||r.updated_at).sort().at(-1)||null
-  const byId=new Map(health.accounts.map(a=>[a.id,a]))
+  // Un compte retiré de partout garde son nom sur ses annonces déjà parties, et ses articles en attente reviennent en réserve.
+  const byId=new Map([...health.accounts,...(health.retired||[])].map(a=>[a.id,a]))
   return {accounts:starters.map(a=>({id:a.id,login:a.login||a.id,target:a.start.target,since:a.start.at,last:last(a.id),
-      blocked:a.block&&a.block.kind!=='starter'?a.block.label:null,...startProgress(all(a.id),a.start.target)})).sort((a,b)=>Number(b.ready)-Number(a.ready)||a.login.localeCompare(b.login,'fr')),
+      blocked:a.block&&a.block.kind!=='starter'?a.block.label:null,banned:a.block?.kind==='banned',...startProgress(all(a.id),a.start.target)})).sort((a,b)=>Number(b.ready)-Number(a.ready)||a.login.localeCompare(b.login,'fr')),
+    retired:(health.retired||[]).map(a=>({id:a.id,login:a.login||a.id})).sort((a,b)=>a.login.localeCompare(b.login,'fr')),
     others:others.map(a=>({id:a.id,login:a.login||a.id,fresh:fresh.has(a.id)})).sort((a,b)=>Number(b.fresh)-Number(a.fresh)||a.login.localeCompare(b.login,'fr')),
     articles:drafts.map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id,
       // En attente chez Scalency sur un compte perdu : la page le ramène dans la réserve.

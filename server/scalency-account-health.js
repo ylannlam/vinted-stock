@@ -134,6 +134,8 @@ function observedOnly(ban,restriction,now){
   return {...block('restricted',restriction.until||null),observedAt:restriction.checked_at,observed:true}
 }
 const username=value=>vintedLogin(value).toLowerCase()
+// « Retirer de partout » : un compte banni retiré à la main (scalency_settings « account-retired:<compte> »).
+export const retiredPrefix='account-retired:'
 // The accounts as last copied from Scalency, for a display that does not wait for it (the live list can take 5 to 10 s).
 // Marked partial: the page asks for the live one at the same time, and no check before preparing or publishing reads this.
 export async function readStoredHealth(db){
@@ -151,8 +153,9 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
   const getRecords=prefix=>db.from('scalency_settings').select('id,value').like('id',prefix+':%')
   const registered=readBoardRows(()=>db.from('vinted_accounts').select('id,pseudo,statut,creation_stage,deban_at,blocked_at,is_shadowbanned,deleted_at',{count:'exact'})
     .is('deleted_at',null).order('id'))
-  const [report,bans,restrictions,starts,natives]=await Promise.all([read(),getRecords('profile-ban'),getRecords('profile-restriction'),getRecords('account-start'),registered])
-  if(bans.error||restrictions.error||starts.error)throw new ScalencyError(unavailable,503)
+  const [report,bans,restrictions,starts,natives,retired]=await Promise.all([read(),getRecords('profile-ban'),getRecords('profile-restriction'),getRecords('account-start'),registered,
+    db.from('scalency_settings').select('id,value').like('id',retiredPrefix+'%')])
+  if(bans.error||restrictions.error||starts.error||retired.error)throw new ScalencyError(unavailable,503)
   const observations=new Map([...bans.data,...restrictions.data].map(row=>[row.id,row.value]))
   const byId=new Map(natives.map(row=>[row.id,row])),byName=new Map()
   for(const row of natives){
@@ -198,7 +201,12 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
   if(record&&kept&&toSync.length)await syncObservedBans(db,toSync).catch(()=>{})
   if(record&&toRemember.length)await rememberRestrictions(db,toRemember).catch(()=>{})
   if(record&&(starting.seed||starting.created.length))await rememberStarts(db,starting,report.accounts).catch(()=>{})
-  return result
+  // Un compte retiré de partout n'est plus dans « accounts » : aucun écran ne le liste ni ne lui donne de robe.
+  // Il reste à part dans « retired », pour l'afficher sur ses anciennes annonces et pouvoir le remettre.
+  const gone=new Map((retired.data||[]).filter(r=>r.id.startsWith(retiredPrefix)).map(r=>[r.id.slice(retiredPrefix.length),r.value]))
+  if(!result.accounts.some(a=>gone.has(a.id)))return result
+  return {...result,accounts:result.accounts.filter(a=>!gone.has(a.id)),
+    retired:result.accounts.filter(a=>gone.has(a.id)).map(a=>({...a,retired_at:gone.get(a.id)?.at||null}))}
 }
 // A ban seen by the robot is written once in the Comptes tab (Banni déf.). If someone then puts the account
 // back to Actif by hand, that choice stays until the robot sees a newer ban.

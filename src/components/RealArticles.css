@@ -12,6 +12,8 @@
 .ra-count strong{font-weight:650;font-variant-numeric:tabular-nums}
 .ra-goal{display:grid;gap:3px;font-size:14px;color:var(--soft)}
 .ra-actions{display:flex;flex-wrap:wrap;gap:8px}
+.ra .ra-link{background:none!important;border:0!important;box-shadow:none!important;padding:6px 2px!important;min-height:0;color:var(--act)!important;font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.ra .ra-link:disabled{opacity:.5;cursor:default}
 .ra-state.published>span{color:var(--ok);font-weight:600}
 .ra-state.attention>span{color:var(--late);font-weight:600}
 .ra-add{display:flex;flex-wrap:wrap;align-items:end;gap:6px 14px;margin-top:8px;padding-top:12px;border-top:1px solid var(--line)}

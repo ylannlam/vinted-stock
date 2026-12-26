@@ -480,6 +480,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='sku-link')return res.json(await linkSku(db,b))
   if(action==='cadence-save')return res.json(await setCadence(db,b))
   if(action==='account-start'){const {saveStart}=await import('./account-start.js');return res.json(await saveStart(db,b))}
+  if(action==='account-retire'){const {retireAccount}=await import('./account-retire.js');return res.json(await retireAccount(db,user,b))}
   if(action==='account-steps'){const {followSteps}=await import('./account-steps.js');return res.json(await followSteps(db))}
   if(['real-photo','real-create','real-save','real-send','real-move','real-check','real-return','real-delete'].includes(action)){
     const real=await import('./real-articles.js')

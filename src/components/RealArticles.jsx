@@ -199,7 +199,21 @@ export default function RealArticles({article=''}){
     if(!window.confirm(account.login+' recevra les robes du catalogue comme les autres comptes.'+(early||'')+' Continuer ?'))return
     if(await start(account.id,'normal'))setNotice(account.login+' est passé en normal.')
   }
+  // Un compte banni : un clic le sort de toutes les listes du site. Rien n'est touché chez Scalency ni sur Vinted.
+  async function retire(account){
+    if(!window.confirm('Retirer '+account.login+' de partout ?\n\nIl disparaît des comptes neufs, de la répartition, de la préparation et des alertes. Ses robes encore en attente de préparation sortent de la file.\n\nSes ventes et ses colis restent visibles, sa fiche reste dans l’onglet Comptes, et rien n’est touché chez Scalency ni sur Vinted.'))return
+    setBusy(account.id);setNotice('');setError('')
+    try{
+      const {removed}=await act('account-retire',{account:account.id,retired:true});await load()
+      setNotice(account.login+' est retiré de partout.'+(removed?' '+plural(removed,'robe')+' en attente '+(removed>1?'sont sorties':'est sortie')+' de la préparation.':''))
+    }catch(e){setError(e.message)}finally{setBusy('')}
+  }
+  async function putBack(account){
+    setBusy(account.id);setNotice('');setError('')
+    try{await act('account-retire',{account:account.id,retired:false});await load();setNotice(account.login+' est de retour dans les listes.')}catch(e){setError(e.message)}finally{setBusy('')}
+  }
   const done=text=>{setOpen(null);if(text)setNotice(text);load()}
+  const retired=data?.retired||[]
   const accounts=data?.accounts||[],articles=data?.articles||[],others=data?.others||[],fresh=others.filter(a=>a.fresh)
   const accountOf=id=>accounts.find(a=>a.id===id)
   const waitingOf=id=>articles.filter(a=>a.state==='scheduled'&&a.movable&&a.fields.account_id===id).sort((a,b)=>String(a.scheduled_at).localeCompare(String(b.scheduled_at)))
@@ -218,9 +232,11 @@ export default function RealArticles({article=''}){
           <div className="ra-name"><b>{a.login}</b><small>{a.blocked||(a.ready?'Prêt à passer en normal':a.day?'Jour '+a.day+' du démarrage':'Pas encore commencé')}</small></div>
           <div className="ra-count"><strong>{a.online} sur {a.target} en ligne</strong><small>{waitingText(a)}</small></div>
           <label className="ra-goal"><span>Objectif sur 2 jours</span><select value={a.target} disabled={!!busy} onChange={e=>start(a.id,'starter',Number(e.target.value))}><option value={2}>2 annonces</option><option value={3}>3 annonces</option></select></label>
-          <div className="ra-actions">{a.sent>=a.target&&waitingOf(a.id).length?<button type="button" onClick={()=>setOpen({kind:'move',id:a.id})}>Reprogrammer</button>
+          <div className="ra-actions">{a.banned?<button type="button" className="sc-primary" disabled={!!busy} onClick={()=>retire(a)}>{busy===a.id?'Retrait…':'Retirer de partout'}</button>
+            :a.sent>=a.target&&waitingOf(a.id).length?<button type="button" onClick={()=>setOpen({kind:'move',id:a.id})}>Reprogrammer</button>
             :<button type="button" className={a.ready?'':'sc-primary'} disabled={!!a.blocked||a.sent>=a.target||!ready.length} onClick={()=>setOpen({kind:'launch',id:a.id})}>{a.sent?'Programmer la suite':'Lancer le démarrage'}</button>}
-            <button type="button" className={a.ready?'sc-primary':''} disabled={busy===a.id} onClick={()=>finish(a)}>Passer en normal</button></div></li>)}</ul>
+            <button type="button" className={a.ready&&!a.banned?'sc-primary':''} disabled={busy===a.id} onClick={()=>finish(a)}>Passer en normal</button></div></li>)}</ul>
+        {retired.length>0&&<p className="ra-note ra-retired">{retired.length>1?'Comptes retirés de partout':'Compte retiré de partout'} : {retired.map((a,i)=><span key={a.id}>{i>0&&' · '}{a.login} <button type="button" className="ra-link" disabled={!!busy} onClick={()=>putBack(a)} aria-label={'Remettre '+a.login+' dans les listes'}>Remettre</button></span>)}</p>}
         {others.length>0&&<form className="ra-add" onSubmit={async e=>{e.preventDefault();const found=others.find(a=>a.id===pick);if(await start(pick,'starter',target))setNotice(found.login+' est coupé du catalogue.')}}>
           <Field label="Mettre un compte existant en compte neuf"><select required value={pick} onChange={e=>setPick(e.target.value)}><option value="">Choisir un compte</option>
             {fresh.length>0&&<optgroup label="Sans aucune annonce connue">{fresh.map(a=><option key={a.id} value={a.id}>{a.login}</option>)}</optgroup>}
