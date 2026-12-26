@@ -151,3 +151,24 @@ test('écran Ventes : une vente bloquée sans bordereau est dite « à vérifier
   const ready=html(row({hasLabel:true,deadline:ago(-2)}))
   assert.doesNotMatch(ready,/À vérifier sur Vinted/);assert.match(ready,/>Imprimer</)
 })
+
+test('écran Ventes : la robe au panier SHEIN est dite « dans ton panier », la robe sortie du panier a son bouton',async()=>{
+  const {createRequire,Module}=await import('node:module'),{fileURLToPath}=await import('node:url'),{build}=await import('esbuild')
+  const require=createRequire(import.meta.url),React=require('react'),{renderToStaticMarkup}=require('react-dom/server')
+  const source=fileURLToPath(new URL('../src/components/PackingRow.jsx',import.meta.url))
+  const compiled=await build({entryPoints:[source],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'}})
+  const mod=new Module(source);mod.require=require;mod._compile(compiled.outputFiles[0].text,source)
+  const r={id:'v1',account:'lola',accountId:'7',title:'Haut',status:'label_sent',state:'to_order',hasLabel:true,deadline:new Date(Date.now()+2*86400000).toISOString(),date:new Date(Date.now()-86400000).toISOString(),amount:12,currency:'EUR'}
+  const lines=[{id:'l1',title:'Haut',sku:'sz2607130013323522223362',size:'XL',quantity:1}],key=JSON.stringify(['7','v1','l1'])
+  const html=(memo,arrivals=new Map())=>renderToStaticMarkup(React.createElement(mod.exports.default,{row:{...r,lines},lines,arrivals,checked:false,busy:false,main:false,racks:false,onToggle(){},onPhoto(){},onPrint(){},onMark(){},
+    cart:{paused:false,seen_at:new Date().toISOString(),lines:memo?{[key]:memo}:{}},cartBusy:false,onCart(){}}))
+  const inCart=html({status:'in_cart'})
+  assert.match(inCart,/Dans ton panier SHEIN/);assert.doesNotMatch(inCart,/Achat SHEIN non retrouvé/);assert.doesNotMatch(inCart,/au panier</)
+  const gone=html({status:'gone'})
+  assert.match(gone,/Sortie du panier : payée ou retirée/);assert.match(gone,/>Remettre au panier</)
+  // Sans mémoire du robot, la vente garde son étiquette habituelle.
+  assert.match(html(null),/Achat SHEIN non retrouvé/)
+  // Robe déjà commandée : seule l'étiquette de l'achat compte.
+  const ordered=html({status:'gone'},new Map([['v1|l1',{sale:'v1',sale_line:'l1',state:'ordered'}]]))
+  assert.match(ordered,/Commandée chez SHEIN/);assert.doesNotMatch(ordered,/Remettre au panier/)
+})

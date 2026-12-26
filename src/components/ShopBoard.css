@@ -103,4 +103,5 @@
 .shop-soldout{margin:6px 0 0;padding:4px 7px;border-radius:6px;background:var(--warnt,#fdf0d9);color:var(--warn,#8a5300);font-size:.8rem;font-weight:600}
 /* Annonces masquées par Vinted : bouton pleine largeur, note de Scalency sur trois lignes au plus. */
 .shop-hidden-intro{margin:0 0 12px;color:var(--muted);font-size:.9rem;line-height:1.5;max-width:110ch}.shop-hidden-intro strong{color:var(--ink)}
-.shop-unmask{width:100%;margin-top:9px}.shop-card-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.shop-unmask{width:100%;margin-top:9px}
+.pack-cart{display:inline-flex;align-items:center;gap:6px 10px;flex-wrap:wrap}.pack-cart .shop-button{min-height:38px;padding-block:6px}.shop-card-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}

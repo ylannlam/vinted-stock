@@ -186,3 +186,16 @@ test('une pièce déjà bloquée « vendue sans vente » peut être affectée à
     assert.deepEqual(res.body.choices.line?.map(c=>c.sale),sales)
   }
 })
+
+test('écran Ventes : les arrivées viennent avec l’état du panier SHEIN, sans ce que le robot garde pour lui',async()=>{
+  const memo={status:'in_cart',sku:'sz1',size:'M',quantity:1}
+  const value={rev:12,holder:{device:'pc',until:'2026-12-26T00:10:00Z'},before:[{sku:'sz1',size:'M',quantity:1}],paused:false,seen_at:'2026-12-26T00:00:00Z',checked_at:'2026-12-26T00:00:03Z',problem:null,lines:{k:memo},extra:[]}
+  const readMatches=async()=>({matches:new Map(),held:{},received:{},items:new Map()})
+  const res=reply()
+  await parcelLogistics({method:'GET',query:{view:'arrivals'}},res,{db:fakeDb({scalency_settings:()=>({data:{value},error:null})}),readMatches})
+  assert.deepEqual(res.body,{rows:[],cart:{paused:false,problem:null,seen_at:'2026-12-26T00:00:00Z',lines:{k:memo}}})
+  // Panier illisible : les arrivées sont rendues quand même, l'écran n'affirme rien sur le panier.
+  const next=reply()
+  await parcelLogistics({method:'GET',query:{view:'arrivals'}},next,{db:fakeDb({scalency_settings:()=>({data:null,error:{code:'57014',message:'timeout'}})}),readMatches})
+  assert.deepEqual(next.body,{rows:[],cart:null})
+})

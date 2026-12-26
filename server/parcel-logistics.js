@@ -99,10 +99,12 @@ export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurc
   }
   // Écran d'emballage : la robe de chaque vente est-elle là ? Une pièce réceptionnée donne aussi son emplacement.
   if(req.method==='GET'&&req.query.view==='arrivals'){
-    const [pieces,matches]=await Promise.all([receipts(db),readMatches(db,user)])
+    // Avec l'état du panier SHEIN tenu par le robot : la page Ventes dit pour chaque vente si la robe y est déjà.
+    const [pieces,matches,robot]=await Promise.all([receipts(db),readMatches(db,user),readCartRobot(db).catch(()=>null)])
     const here=pieces.filter(p=>p.sale&&!p.return_stage).map(p=>({sale:p.sale,sale_line:p.sale_line,state:'arrived',location:p.physical.emplacement||null,ref:p.article.order_ref}))
     const known=new Set(here.map(r=>r.sale+'|'+r.sale_line))
-    return res.json({rows:[...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))]})
+    return res.json({rows:[...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))],
+      cart:robot&&{paused:!!robot.paused,problem:robot.problem||null,seen_at:robot.seen_at||null,lines:robot.lines||{}}})
   }
   if(req.method==='GET'){
     const cart=req.query.view==='stock'

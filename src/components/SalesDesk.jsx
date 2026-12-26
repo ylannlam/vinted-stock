@@ -10,6 +10,7 @@ import {saleBucket,sortSales,textMatch} from '../lib/shopView'
 import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
 import {nextParcel,arrivalInfo,arrivalMap,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack} from '../lib/packing'
 import {logisticsRequest} from '../lib/logisticsRequest'
+import {cartAlert} from '../lib/sheinCart'
 import {act} from '../lib/scalency'
 import {salesPeriodLabel} from '../lib/shopPeriod'
 import './ShopBoard.css'
@@ -21,17 +22,18 @@ const plural=(n,one,many)=>n+' '+(n>1?many:one)
 // (mémoire de la page, 15 minutes). Un lien qui cible un compte repart d'une liste neuve.
 const kept={at:0}
 // Robes livrées par SHEIN : relues au plus toutes les 5 minutes, ou sur « Actualiser ».
-let arrivalsAt=0,arrivalsKept=null
+// Dans la même lecture : l'état du panier SHEIN tenu par le robot (cartKept), sans requête de plus.
+let arrivalsAt=0,arrivalsKept=null,cartKept=null
 function useArrivals(checkedAt){
-  const [state,setState]=useState({map:arrivalsKept,failed:false})
+  const [state,setState]=useState({map:arrivalsKept,cart:cartKept,failed:false})
   useEffect(()=>{
     let live=true
-    if(arrivalsKept&&Date.now()-arrivalsAt<300000){setState(before=>before.map===arrivalsKept?before:{map:arrivalsKept,failed:false});return}
-    logisticsRequest({view:'arrivals'}).then(r=>{arrivalsKept=arrivalMap(r.rows);arrivalsAt=Date.now();if(live)setState({map:arrivalsKept,failed:false})})
+    if(arrivalsKept&&Date.now()-arrivalsAt<300000){setState(before=>before.map===arrivalsKept&&before.cart===cartKept?before:{map:arrivalsKept,cart:cartKept,failed:false});return}
+    logisticsRequest({view:'arrivals'}).then(r=>{arrivalsKept=arrivalMap(r.rows);cartKept=r.cart||null;arrivalsAt=Date.now();if(live)setState({map:arrivalsKept,cart:cartKept,failed:false})})
       .catch(()=>{if(live)setState(before=>({...before,failed:true}))})
     return ()=>{live=false}
   },[checkedAt])
-  return state
+  return {...state,setCart:cart=>{cartKept=cart;setState(before=>({...before,cart}))}}
 }
 // Lien de l'accueil (« ventes?etape=retard ») : la bonne étape et le bon filtre, sur une liste neuve.
 export function openingView(step,sales){
@@ -46,7 +48,17 @@ function SalesGrid({board,params,reread}){
   const [labels,setLabels]=useState(null),[sheets,setSheets]=useState(null),[photo,setPhoto]=useState(null)
   // Emballage enregistré à l'instant : affiché tout de suite, puis confirmé par la lecture suivante du tableau.
   const [marks,setMarks]=useState(()=>new Map()),[busy,setBusy]=useState(()=>new Set()),[notice,setNotice]=useState(null),[error,setError]=useState('')
-  const selection=useShopSelection(back.keys),{map:arrivals,failed:noArrivals}=useArrivals(board.salesCheckedAt)
+  const selection=useShopSelection(back.keys),{map:arrivals,cart,setCart,failed:noArrivals}=useArrivals(board.salesCheckedAt)
+  const [cartBusy,setCartBusy]=useState(false),robotAlert=cartAlert(cart)
+  // « Remettre au panier », « Réessayer », « L'acheter quand même » : la demande part au robot, qui ajoute à son prochain passage.
+  async function cartDo(ids,action){
+    setCartBusy(true);setError('')
+    // Une ligne remise à zéro n'a plus de mémoire tant que le robot n'est pas repassé : la vente affiche « le robot va l'ajouter ».
+    try{let robot;for(const id of ids)robot=(await logisticsRequest({},{op:'cart_line',id,do:action})).robot
+      if(robot)setCart({...robot,lines:{...Object.fromEntries(ids.map(id=>[id,{status:'waiting'}])),...robot.lines}})}
+    catch(e){setError(e.message)}
+    finally{setCartBusy(false)}
+  }
   useEffect(()=>{Object.assign(kept,{at:Date.now(),account,search,tab,focus,sort,page,keys:selection.keys})},[account,search,tab,focus,sort,page,selection.keys])
   useEffect(()=>{setMarks(before=>{
     const next=new Map([...before].filter(([id,value])=>{const r=board.sales.find(s=>s.id===id);return r&&!!(r.packed||r.localPacked)!==value}))
@@ -108,6 +120,7 @@ function SalesGrid({board,params,reread}){
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {notice&&<p className="pack-notice" role="status">{notice.packed?plural(notice.rows.length,'vente marquée emballée','ventes marquées emballées'):plural(notice.rows.length,'vente remise à emballer','ventes remises à emballer')}.
       {notice.packed&&!labels&&<button className="shop-link" onClick={()=>mark(notice.rows,false)}>Annuler</button>}<button className="shop-link" onClick={()=>setNotice(null)}>Masquer</button></p>}
+    {robotAlert&&<p className={robotAlert.tone==='bad'?'shop-alert':'pack-carriers'} role="status">{robotAlert.text} <a className="shop-link" href="#ventes/panier">Voir le panier</a></p>}
     {noArrivals&&<p className="pack-carriers">Les arrivées SHEIN n’ont pas pu être lues : l’état de chaque robe peut manquer.</p>}
     {strange.length>0&&<details className="pack-strange"><summary>{plural(strange.length,'vente au statut inconnu : vérifie si elle est à envoyer','ventes au statut inconnu : vérifie si elles sont à envoyer')}</summary>
       {strange.map(r=><a key={key(r)} href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{r.account} · {shown(r)[0].title||r.title||r.id} · {r.label||r.status||r.state||'sans statut'}</a>)}</details>}
@@ -118,7 +131,7 @@ function SalesGrid({board,params,reread}){
         return visible.length>0&&<section key={group.title}>{group.title&&<h2 className={'pack-group '+group.tone}>{group.title}<span>{group.rows.length}</span>
             <button type="button" className="shop-link" aria-label={(all?'Décocher : ':'Cocher : ')+group.title} onClick={()=>selection.togglePage(keys)}>{all?'Décocher':'Cocher'}</button></h2>}
           <ul>{visible.map(r=><PackingRow key={key(r)} row={r} lines={shown(r)} arrivals={arrivals} racks={racks} main={r===first} checked={selection.keys.has(key(r))} busy={busy.has(r.id)}
-            onToggle={()=>selection.toggle(key(r))} onPhoto={setPhoto} onPrint={()=>setLabels([r])} onMark={packed=>mark([r],packed)}/>)}</ul></section>})}</div>
+            onToggle={()=>selection.toggle(key(r))} onPhoto={setPhoto} onPrint={()=>setLabels([r])} onMark={packed=>mark([r],packed)} cart={cart} cartBusy={cartBusy} onCart={cartDo}/>)}</ul></section>})}</div>
       :<p className="shop-empty">{staged.length||search||account?'Aucune vente ne correspond à ces filtres.':{pack:'Rien à emballer : tous les bordereaux disponibles sont traités.',packed:'Aucun colis en attente de dépôt.',waiting:'Toutes les ventes ont leur bordereau.'}[tab]}</p>}
     <PageBar page={here} setPage={setPage} total={rows.length} size={size}/>
     {picked.length>0&&!labels&&<div className="pack-bar" role="region" aria-label="Ventes cochées"><b aria-live="polite">{plural(picked.length,'vente cochée','ventes cochées')+(hidden?' (dont '+hidden+' hors de la liste affichée)':'')}</b>
