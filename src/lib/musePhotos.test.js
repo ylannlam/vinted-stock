@@ -1,0 +1,71 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {museReset,museRobe,museRun,museStop,museStore} from './musePhotos.js'
+
+const row=(n,more={})=>({id:'robe-'+n,sku:'SKU'+n,size_label:'M',account:'acc',...more})
+function api(more={}){
+  const calls=[],deposits=[]
+  return {calls,deposits,
+    getTask:async id=>({sku:'SKU'+id.split('-')[1],size:'M',product:{id:'p'+id.split('-')[1]},price:'25'}),
+    getViews:async()=>({front:'face',back:'dos',by:'gemini'}),
+    generate:async request=>{calls.push(request);return {mime:'image/webp',base64:request.view}},
+    deposit:async(target,images)=>{deposits.push({target,images})},...more}
+}
+test('une robe : la face puis le dos sont demandés avec la robe attendue, et déposés dans cet ordre',async()=>{
+  const a=api(),result=await museRobe(row(1),a)
+  assert.deepEqual([result.state,result.paid],['done',2])
+  assert.deepEqual(a.calls.map(c=>c.view),['front','back'])
+  assert.deepEqual(a.calls[0].expected,{sku:'SKU1',size:'M',account:'acc',productId:'p1'})
+  assert.deepEqual(a.deposits[0].images.map(i=>i.base64),['front','back']);assert.equal(a.deposits[0].target.id,'robe-1')
+})
+test('aucune dépense pour une robe sans photo de dos, déjà traitée, changée ou hors règles',async()=>{
+  for(const [more,r,text] of [
+    [{getViews:async()=>({front:'face',back:null})},row(1),/Pas de photo de dos/],
+    [{getTask:async()=>({sku:'SKU1',size:'M',draft:{status:'ready'},product:{id:'p1'}})},row(1),/Déjà traitée/],
+    [{getTask:async()=>({sku:'SKU1',size:'L',product:{id:'p1'}})},row(1),/taille a changé/],
+    [{getTask:async()=>({sku:'SKU1',size:'M',product:{id:'p1'},rule_reason:'x',rule_warning:'Prix trop haut.'})},row(1),/Prix trop haut/],
+    [{},row(1,{account:''}),/Fiche incomplète/],
+  ]){
+    const a=api(more),result=await museRobe(r,a)
+    assert.equal(result.state,'skipped');assert.match(result.text,text);assert.equal(a.calls.length,0);assert.equal(a.deposits.length,0)
+  }
+})
+test('coupure : une seule seconde demande ; une image refusée n’est pas redemandée et rien n’est déposé',async()=>{
+  let fails=1
+  const flaky=api();flaky.generate=async request=>{flaky.calls.push(request);if(request.view==='back'&&fails-->0)throw Object.assign(Error('coupure'),{transient:true});return {mime:'image/webp',base64:request.view}}
+  assert.equal((await museRobe(row(1),flaky)).state,'done');assert.equal(flaky.calls.length,3)
+  const refused=api();refused.generate=async request=>{refused.calls.push(request);if(request.view==='back')throw Object.assign(Error('refusée deux fois'),{status:422});return {mime:'image/webp',base64:'front'}}
+  await assert.rejects(museRobe(row(1),refused),e=>e.paid===1&&/refusée/.test(e.message))
+  assert.equal(refused.calls.length,2);assert.equal(refused.deposits.length,0)
+})
+test('lot : trois robes à la fois, les problèmes n’arrêtent pas les autres, le compte des images payées suit',async()=>{
+  museReset()
+  let running=0,most=0
+  const a=api({getViews:async id=>id==='robe-2'?{front:'face',back:null}:{front:'face',back:'dos'}})
+  a.generate=async request=>{running++;most=Math.max(most,running);await new Promise(r=>setTimeout(r,5));running--;a.calls.push(request)
+    if(request.id==='robe-4')throw Object.assign(Error('Muse a refusé cette image deux fois.'),{status:422});return {mime:'image/webp',base64:request.view}}
+  const end=await museRun([1,2,3,4,5,6,7].map(n=>row(n)),a,{skipped:[{row:row(9),text:'Déjà en cours avec ChatGPT.'}]})
+  assert.ok(most<=6&&most>2,'trois robes, deux images chacune : '+most)
+  const states=Object.fromEntries(end.order.map(id=>[id,end.robes[id].state]))
+  assert.deepEqual(states,{'robe-1':'done','robe-2':'skipped','robe-3':'done','robe-4':'error','robe-5':'done','robe-6':'done','robe-7':'done','robe-9':'skipped'})
+  assert.equal(end.images,10);assert.equal(end.busy,false);assert.equal(end.runs,1);assert.equal(end.robes['robe-4'].sku,'SKU4')
+})
+test('plafond ou crédit épuisé : le lot s’arrête, les robes suivantes ne partent pas et rien n’est payé pour elles',async()=>{
+  museReset()
+  const a=api()
+  a.generate=async request=>{a.calls.push(request);if(request.id!=='robe-1')throw Object.assign(Error('Plafond du jour atteint (3 $).'),{status:429});return {mime:'image/webp',base64:request.view}}
+  const end=await museRun([1,2,3,4,5].map(n=>row(n)),a,{parallel:1})
+  assert.equal(end.halted,'Plafond du jour atteint (3 $).')
+  assert.deepEqual(end.order.map(id=>end.robes[id].state),['done','left','left','left','left'])
+  assert.deepEqual([...new Set(a.calls.map(c=>c.id))],['robe-1','robe-2'],'la robe 3 n’est jamais demandée')
+})
+test('arrêt demandé : les robes en cours se terminent et sont déposées, les suivantes ne partent pas',async()=>{
+  museReset()
+  const a=api(),seen=[]
+  const off=museStore.subscribe(()=>seen.push(museStore.get().stopping))
+  a.generate=async request=>{a.calls.push(request);if(request.id==='robe-1'&&request.view==='front')museStop();await new Promise(r=>setTimeout(r,5));return {mime:'image/webp',base64:request.view}}
+  const end=await museRun([1,2,3].map(n=>row(n)),a,{parallel:1})
+  off()
+  assert.deepEqual(end.order.map(id=>end.robes[id].state),['done','left','left']);assert.equal(a.deposits.length,1)
+  assert.ok(seen.includes(true));assert.equal(end.stopping,false)
+})

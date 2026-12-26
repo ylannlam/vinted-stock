@@ -66,6 +66,15 @@ async function handler(req, res) {
       const {claimChainLease}=await import('../server/photo-chain-lease.js')
       return res.json(await claimChainLease(db,req.body))
     }
+    if(req.method==='GET'&&req.query?.view==='muse-status'){
+      const {museStatus}=await import('../server/muse-photos.js')
+      res.setHeader('Cache-Control','private, no-store')
+      return res.json(await museStatus(db,req))
+    }
+    if(req.method==='POST'&&req.body?.action==='muse-photo'){
+      const {musePhoto}=await import('../server/muse-photos.js')
+      return res.json(await musePhoto(db,req,req.body))
+    }
     if(req.method==='POST'&&req.body?.action==='warm-listings')return res.json(await warmListings(db))
     if(req.method==='POST'&&req.body?.action==='reset-unfinished'){
       if(role!=='admin')return res.status(403).json({error:'Réservé à l’administrateur.'})

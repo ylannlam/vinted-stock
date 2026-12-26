@@ -20,6 +20,8 @@ export function authorizePhotoDeposit(token,target){
   for(const [key,value] of Object.entries(grants()))if(!fresh(value))localStorage.removeItem(prefix+key)
   localStorage.setItem(prefix+token,JSON.stringify({...target,created:Date.now()}))
 }
+// Dépôt terminé ou abandonné : son autorisation ne reste pas dans le navigateur.
+export const forgetPhotoDeposit=token=>{try{localStorage.removeItem(prefix+token)}catch{}}
 // Most recent first. A second launch of the same robe can leave an older grant that the extension still follows.
 export function findPhotoDeposits(row){
   return Object.entries(grants()).filter(([,target])=>target?.id===row.id && target.sku===row.sku &&

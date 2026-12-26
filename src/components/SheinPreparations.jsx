@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {catalogRequest} from '../lib/api'
 import {queuePreparation,recoverPreparation,retryIntake,watchIntake} from '../lib/batchIntake'
 import {safeUrl} from '../lib/fulfillment'
@@ -6,6 +6,8 @@ import {usePersistedState} from '../lib/usePersistedState'
 import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
 import TitleAiNotice from './TitleAiNotice'
 import PhotoRobot,{forgetChainTried} from './PhotoRobot'
+import MusePhotos from './MusePhotos'
+import {museStore} from '../lib/musePhotos.js'
 import {requestPhotoExtension} from '../lib/chatPhotoExtension'
 import {samePhoto} from '../lib/dressViews'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
@@ -238,6 +240,9 @@ function Task({row,login,tray,onLock,onQueue,onSaved,onNext,priceRevision,focusD
 
 export default function SheinPreparations({initialAccount='',initialOrder='',owner=''}){
   const [stored,setStored]=usePersistedState('shein-preparation-account','')
+  // Qui fait les photos sur cet appareil : l'extension ChatGPT (comme avant) ou Muse, lancé à la main compte par compte.
+  const [savedEngine,setEngine]=usePersistedState('photo-engine','chatgpt'),engine=savedEngine==='muse'?'muse':'chatgpt'
+  const museBusy=useSyncExternalStore(museStore.subscribe,museStore.get).busy
   const [account,setAccount]=useState(initialAccount||stored),[order,setOrder]=useState(initialOrder),[stage,setStage]=useState('pending'),[page,setPage]=useState(0)
   const [list,setList]=useState(null),[id,setId]=useState(''),[revision,setRevision]=useState(0),[error,setError]=useState(''),[taskBusy,setBusy]=useState(false)
   const [clearing,setClearing]=useState(false),[clearError,setClearError]=useState(''),[gone,setGone]=useState(null)
@@ -470,8 +475,13 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
         {!order&&<a href={preparationLink(active,lot.lot)}>Suivre ce lot →</a>}
       </Shortage>)}
     </section>}
-    {stage==='pending'&&loaded&&!list.stale&&<PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} getViews={getTaskViews}
-      accountName={id=>list.groups?.find(a=>a.remote_id===id)?.login||''} loadAllRows={allRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/>}
+    {stage==='pending'&&loaded&&!list.stale&&<div className="sh-robot-actions" role="radiogroup" aria-label="Photos faites par" style={{margin:'0 0 .6rem'}}><strong>Photos faites par</strong>
+      {[['chatgpt','ChatGPT (extension)'],['muse','Muse (2 centimes la robe)']].map(([value,label])=><label key={value}>
+        <input type="radio" name="photo-engine" style={{width:'1.1rem',height:'1.1rem',minHeight:0,padding:0,margin:0,accentColor:'var(--act)'}} checked={engine===value} disabled={museBusy} onChange={()=>setEngine(value)}/> {label}</label>)}</div>}
+    {stage==='pending'&&loaded&&!list.stale&&engine==='muse'&&<MusePhotos rows={rows} getTask={id=>get('task',{id,resources:'lazy'})} getViews={getTaskViews}/>}
+    {/* Avec Muse, le robot ChatGPT reste présent mais caché et sans départ automatique : les robes déjà parties dans ChatGPT finissent de se déposer. */}
+    {stage==='pending'&&loaded&&!list.stale&&<div style={{display:engine==='muse'?'none':'contents'}}><PhotoRobot key={[active,order,page].join('/')} rows={rows} onGenerated={imagesReady} getTask={id=>get('task',{id,resources:'lazy'})} getResources={getTaskResources} getViews={getTaskViews}
+      accountName={id=>list.groups?.find(a=>a.remote_id===id)?.login||''} loadAllRows={engine==='muse'?null:allRows} allCount={(list.groups||[]).reduce((n,g)=>n+(g.count||0),0)}/></div>}
     {!loaded&&!error&&<p className="sh-empty" role="status">Chargement des articles…</p>}
     {loaded&&stage==='fix'&&rows.some(r=>r.problem==='staged'&&!r.blocked)&&<p className="sh-notice" style={{display:'flex',flexWrap:'wrap',gap:'.5rem 1rem',alignItems:'center'}}>
       <span>Photos mises de côté : si ChatGPT a livré moins d’images que demandé, relance ces robes.</span>
