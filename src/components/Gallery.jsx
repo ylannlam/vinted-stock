@@ -4,6 +4,11 @@ import ItemCard from './ItemCard'
 import LotCard from './LotCard'
 import {sheinProduct,sheinPhotoUrl} from '../lib/catalog'
 import {supabase} from '../lib/supabase'
+import {query} from '../lib/scalency'
+
+// Photos SHEIN gardées pour les robes absentes du catalogue : une seule lecture par visite, relue après un échec.
+let saved=null
+const savedPhotos=()=>saved||(saved=query('stock-photos').then(r=>r?.photos||{}).catch(()=>{saved=null;return {}}))
 
 export default function Gallery({ items, loading, lotSelected, onToggleLot, onMarkSold, onMarkSent, onMarkUnsent, onRemettreEnVente, onRemettreEnStock, onMarkReceived, onDelete, onUpdateEmplacement, onBordereauDrop, onPhotoDrop, onEdit, onLotMarkSent, onDeleteLot, isLotTab, empty='Aucun article ici.', onPreparePhoto }) {
   const [page,setPage]=useState(0)
@@ -17,15 +22,21 @@ export default function Gallery({ items, loading, lotSelected, onToggleLot, onMa
     if(!supplierIds)return
     let active=true
     async function read(){
-      const photos=new Map()
+      const photos=new Map(),ids=supplierIds.split(',')
       try{
         const {data,error}=await supabase.from('catalog_products')
-          .select('supplier_id,photo_url,first_photo:photos->>0').in('supplier_id',supplierIds.split(','))
+          .select('supplier_id,photo_url,first_photo:photos->>0').in('supplier_id',ids)
         if(!error)for(const product of data||[]){
           const url=sheinPhotoUrl(product.photo_url)||sheinPhotoUrl(product.first_photo)
           if(url)photos.set(product.supplier_id,url)
         }
-      }finally{if(active)setSupplierPhotos(photos)}
+      }catch{}
+      // La photo du catalogue d'abord ; sinon celle lue sur la fiche SHEIN de la robe.
+      try{
+        const kept=await savedPhotos()
+        for(const id of ids){const url=!photos.has(id)&&sheinPhotoUrl(kept[id]);if(url)photos.set(id,url)}
+      }catch{}
+      if(active)setSupplierPhotos(photos)
     }
     read().catch(()=>{})
     return ()=>{active=false}

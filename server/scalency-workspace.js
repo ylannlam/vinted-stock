@@ -347,12 +347,13 @@ export async function readHome(db,role){
 }
 export async function scalencyHandler(req,res,{db,user,role}){
   const q=req.query, b=req.body||{}, action=req.method==='GET'?q.view:b.action
-  if(role!=='admin'&&!['shop-board','shop-refresh','home','day','orders','items','order','label','pack','unpack','stock','link','relations','product',...pushActions].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
+  if(role!=='admin'&&!['shop-board','shop-refresh','home','day','orders','items','order','label','pack','unpack','stock','stock-photos','link','relations','product',...pushActions].includes(action)&&!(action==='sync'&&['orders','items'].includes(b.kind)))fail('Réservé à l’administrateur.',403)
   // Résumé du matin : chacun abonne ou désabonne son propre téléphone.
   if(pushActions.includes(action))return (await import('./morning-summary.js')).pushHandler(req,res,{db,user,role})
   if(req.method==='GET'){
     if(action==='shop-board')return res.json(await readShopBoard(db,user,role==='admin'))
     if(action==='server-status')return res.json(await readServerMemory(db))
+    if(action==='stock-photos')return res.json(await (await import('./stock-photos.js')).readStockPhotos(db))
     if(action==='hidden-listings'){res.setHeader('Cache-Control','private, no-store');return res.json(await (await import('./listing-guard.js')).hiddenCases())}
     if(action==='shop-refresh')return res.json(await refreshShopPage(db,q.source,q.cursor||'',q.force==='1'))
     if(action==='daily-publications'){
@@ -474,6 +475,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   }
   if(req.method!=='POST')fail('Méthode invalide.',405)
   if(action==='listing-sku')return res.json(await saveListingSku(db,b))
+  if(action==='stock-photos-save')return res.json(await (await import('./stock-photos.js')).saveStockPhotos(db,b))
   if(action==='listing-unmask')return res.json(await (await import('./listing-guard.js')).unmaskCase(b))
   if(action==='sku-link')return res.json(await linkSku(db,b))
   if(action==='cadence-save')return res.json(await setCadence(db,b))

@@ -9,8 +9,8 @@ test('le stock privilégie sa photo puis le fournisseur exact et récupère une 
   const rootPath=fileURLToPath(new URL('..',import.meta.url))
   const bundle=await build({entryPoints:[rootPath+'/src/components/Gallery.jsx'],bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',loader:{'.css':'empty'},
     plugins:[{name:'stock-db',setup(builder){
-      builder.onResolve({filter:/^\.\.\/lib\/supabase$/},()=>({path:'db',namespace:'fixture'}))
-      builder.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const supabase=globalThis.stockPhotoDb'}))
+      builder.onResolve({filter:/^\.\.\/lib\/(supabase|scalency)$/},a=>({path:a.path,namespace:'fixture'}))
+      builder.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:/scalency/.test(a.path)?'export const query=(...a)=>globalThis.stockPhotoQuery(...a)':'export const supabase=globalThis.stockPhotoDb'}))
     }}]})
   const {window}=parseHTML('<html><body><div id="root"></div></body></html>')
   globalThis.window=window
@@ -27,6 +27,9 @@ test('le stock privilégie sa photo puis le fournisseur exact et récupère une 
       return {data:[{supplier_id:'22',photo_url:supplierUrl},{supplier_id:'11',photo_url:'https://old.supabase.co/missing'}]}
     }})}
   }}
+  // Photos lues sur les fiches SHEIN pour les robes absentes du catalogue : lues une seule fois par visite.
+  const keptUrl='https://img.ltwebstatic.com/kept-33.jpg',keptCalls=[]
+  globalThis.stockPhotoQuery=async view=>{keptCalls.push(view);return {photos:{'33':keptUrl,'22':'https://img.ltwebstatic.com/kept-22.jpg','44':'https://ailleurs.example/x.jpg'}}}
   const mod=new Module(fileURLToPath(import.meta.url))
   mod.paths=Module._nodeModulePaths(rootPath)
   mod._compile(bundle.outputFiles[0].text,mod.id)
@@ -35,6 +38,7 @@ test('le stock privilégie sa photo puis le fournisseur exact et récupère une 
     await React.act(async()=>root.unmount())
     delete globalThis.window
     delete globalThis.document
+    delete globalThis.stockPhotoQuery
     delete globalThis.stockPhotoDb
     delete globalThis.IS_REACT_ACT_ENVIRONMENT
   })
@@ -62,6 +66,15 @@ test('le stock privilégie sa photo puis le fournisseur exact et récupère une 
     await fail()
     assert.equal(image(),null,'les autres produits et anciens liens de stockage ne servent jamais de secours')
   }
+  // Robe absente du catalogue : la photo lue sur sa fiche SHEIN prend le relais. Le catalogue garde la priorité (fiche 22 plus haut).
+  await render([{...item,shein_url:'https://fr.shein.com/robe-p-33.html'}])
+  await fail()
+  assert.equal(image().getAttribute('src'),keptUrl)
+  assert.match(image().getAttribute('alt'),/Photo fournisseur/)
+  await render([{...item,shein_url:'https://fr.shein.com/robe-p-44.html'}])
+  await fail()
+  assert.equal(image(),null,'une image gardée qui ne vient pas de SHEIN ne s’affiche pas')
+  assert.deepEqual(keptCalls,['stock-photos'],'une seule lecture des photos gardées pour toute la visite')
 })
 
 test('stock : chaque bouton porte son nom et un geste qui change l’article demande une confirmation',async t=>{
