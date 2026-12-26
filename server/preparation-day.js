@@ -25,7 +25,7 @@ async function all(query){
 
 // Only unscheduled drafts belong in the preparation stock. The planning RPC already counts reservations.
 export async function dayInputs(db,day,account){
-  const [tasks,drafts,orders,sizes,categories]=await Promise.all([
+  const [tasks,drafts,orders,sizes,categories,stockOnly]=await Promise.all([
     all(()=>{
       const q=db.from('shein_preparations').select('id,account,product_id,sku,size_label').is('submitted_at',null)
       return account?q.eq('account',account):q
@@ -42,6 +42,7 @@ export async function dayInputs(db,day,account){
     // Paginated: past the row limit of one answer, an account would silently lose its size or its fixed category.
     all(()=>db.from('scalency_settings').select('id,value').like('id','listing-size:%')),
     all(()=>db.from('scalency_settings').select('id,value').like('id','listing-category:%')),
+    all(()=>db.from('scalency_settings').select('id,value').like('id','listing-stock:%')),
   ])
   // Submitting a task retains its ID on the draft. Parallel reads can see both sides of that transition.
   const draftIds=new Set(drafts.map(d=>d.id).filter(Boolean))
@@ -63,7 +64,9 @@ export async function dayInputs(db,day,account){
     if(kind!=='error')draftCounts.set(draft.account,(draftCounts.get(draft.account)||0)+1)
   }
   return {day,counts,draftCounts,draftDetail,orders,sizes:new Map(sizes.map(s=>[s.id.slice('listing-size:'.length),s.value.size])),
-    categories:new Map((categories||[]).map(c=>[c.id.slice('listing-category:'.length),c.value?.category]).filter(([,c])=>c))}
+    categories:new Map((categories||[]).map(c=>[c.id.slice('listing-category:'.length),c.value?.category]).filter(([,c])=>c)),
+    // Comptes « stock seulement » : ils ne reçoivent que les robes en rayon.
+    stockOnly:new Set((stockOnly||[]).filter(s=>s.value?.only===true).map(s=>s.id.slice('listing-stock:'.length)))}
 }
 const shortageOf=order=>{
   const r=order.value.result
@@ -83,7 +86,7 @@ export async function accountDay(db,input,account,userId=null){
   const others=userId?Object.entries(detail.owners).reduce((n,[owner,count])=>owner===userId?n:n+count,0):0
   // The last run of the day that left places empty stays readable after the panel is closed.
   const lastToday=mine.filter(o=>o.value.day===day&&o.value.status==='completed'&&o.value.result).sort((a,b)=>(b.value.sequence||0)-(a.value.sequence||0))[0]
-  return {day,account,size:sizes.get(account)||'',category:categories?.get(account)||null,limit:capacity.day_limit,remaining:capacity.remaining,pending,drafts,
+  return {day,account,size:sizes.get(account)||'',category:categories?.get(account)||null,stock_only:input.stockOnly?.has(account)||false,limit:capacity.day_limit,remaining:capacity.remaining,pending,drafts,
     drafts_ready:detail.ready,drafts_todo:detail.todo,drafts_error:detail.error,drafts_others:others,
     needed:Math.max(0,capacity.remaining-pending-drafts),sequence:resume?latest.value.sequence:(latest?.value.sequence||0)+1,
     shortage:lastToday?.value.result.missing>0?[shortageOf(lastToday)]:[],latest_lot:completed?.id.slice(dayOrderPrefix.length)||null}

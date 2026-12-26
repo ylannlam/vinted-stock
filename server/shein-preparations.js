@@ -9,13 +9,13 @@ import {reviewMetadata} from './scalency-batch.js'
 import {listingFields,verifiedPhotos} from './listing-studio-core.js'
 import {ASSET_BUCKET,uploadTarget} from './resources.js'
 import {readPhotos} from './account-photos.js'
-import {gridPrice,salePriceOf,measurementAssessment,reconcileCatalogMeasures,CATEGORIES} from '../src/lib/library.js'
+import {gridPrice,salePriceOf,measurementAssessment,reconcileCatalogMeasures,CATEGORIES,productCategory} from '../src/lib/library.js'
 import {notifyCollector} from './collector-wake.js'
 import {validateListingPhoto} from '../src/lib/listingStudio.js'
 import {requestedPhotoCount} from '../src/lib/photoRobot.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
-import {allocationDetail,allocationPool,allocationSlot,distribute,priorWork,dailySpread,rememberRejected,forgetRejected,accountCategory} from './preparation-allocation.js'
+import {allocationDetail,allocationPool,allocationSlot,distribute,priorWork,dailySpread,rememberRejected,forgetRejected,accountCategory,accountStockOnly,stockPieces} from './preparation-allocation.js'
 import {allocationCatalog} from './catalog-allocation-filters.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
@@ -243,7 +243,7 @@ export async function clearPreparations(db,{account,lot,ids},{includeBlocked=fal
   return {removed}
 }
 
-const reasonText={already:'cet article est déjà utilisé sur ce compte',daily:'cette robe est déjà répartie 2 fois dans cette taille, ou 3 fois en tout, aujourd’hui',size:'la taille n’est pas disponible',identity:'le SKU de la fiche est à confirmer',excluded:'il est exclu de la répartition',ceiling:'il dépasse le plafond d’achat',spread:'l’écart de prix entre tailles dépasse 5 €',unverified:'la fiche SHEIN est à revérifier',max_price:'il dépasse le prix maximum',max_rise:'sa hausse dépasse la limite',missing_price:'son prix d’achat manque',missing_history:'son premier prix manque'}
+const reasonText={stock_size:'ce compte ne reçoit que ton stock, et cette robe y est dans une autre taille',already:'cet article est déjà utilisé sur ce compte',daily:'cette robe est déjà répartie 2 fois dans cette taille, ou 3 fois en tout, aujourd’hui',size:'la taille n’est pas disponible',identity:'le SKU de la fiche est à confirmer',excluded:'il est exclu de la répartition',ceiling:'il dépasse le plafond d’achat',spread:'l’écart de prix entre tailles dépasse 5 €',unverified:'la fiche SHEIN est à revérifier',max_price:'il dépasse le prix maximum',max_rise:'sa hausse dépasse la limite',missing_price:'son prix d’achat manque',missing_history:'son premier prix manque'}
 // leaving: the article leaves the account (removed or moved). It stays possible when the account is banned
 // or restricted, otherwise its articles would be stuck there.
 async function pendingTask(db,account,id,{leaving=false}={}){
@@ -322,11 +322,15 @@ export async function movePreparation(db,{account,id,to,size}){
   const catalog=await allocationCatalog(db,{product_ids:[task.product_id]})
   // The destination's fixed category applies: a top never lands on a dresses-only account.
   if(!catalog.products.length)throw new AppError('Déplacement impossible : la fiche de cet article est introuvable dans le catalogue.',409)
-  const [fixed,spread]=await Promise.all([accountCategory(db,to),dailySpread(db)])
+  const [fixed,spread,stockOnly]=await Promise.all([accountCategory(db,to),dailySpread(db),accountStockOnly(db,to)])
   // The daily limit per dress: the article leaves the source account, so only the others count.
   for(const given of spread.values())given.delete(account)
-  const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy,spread,account:to,...(fixed?{scope:{category:fixed}}:{})})
+  const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy,spread,account:to,
+    // The destination's « stock seulement » applies too: only a dress on the shelf, in that size, lands there.
+    ...(fixed||stockOnly?{scope:{...(fixed?{category:fixed}:{}),...(stockOnly?{stock:true}:{})}}:{}),...(stockOnly?{stock:await stockPieces(db)}:{})})
   if(!pool.length){
+    const wrongCategory=fixed&&![].concat(fixed).includes(productCategory(catalog.products[0]))
+    if(stockOnly&&!wrongCategory&&!Object.keys(skipped).length)throw new AppError('Déplacement impossible : ce compte ne reçoit que les robes de ton stock, et celle-ci n’y est pas.',409)
     if(fixed&&!Object.keys(skipped).length){
       const names=[].concat(fixed).map(c=>CATEGORIES.find(([id])=>id===c)?.[1]||c)
       throw new AppError('Déplacement impossible : ce compte ne reçoit que '+(names.length>1?'les catégories « '+names.join(', ')+' »':'la catégorie « '+names[0]+' »')+'.',409)

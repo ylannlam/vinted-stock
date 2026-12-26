@@ -63,8 +63,8 @@ export default function PreparationGoals({selection=[],onClearSelection}){
   const categories=pickedCategories(savedCategory)
   const order=orders.some(([id])=>id===savedOrder)?savedOrder:'oldest'
   const [useSelection,setUseSelection]=useState(true)
-  const [savingCategory,setSavingCategory]=useState({})
-  const savingAny=Object.keys(savingCategory).length>0
+  const [savingCategory,setSavingCategory]=useState({}),[savingStock,setSavingStock]=useState({})
+  const savingAny=Object.keys(savingCategory).length>0||Object.keys(savingStock).length>0
   const [error,setError]=useState(''),[refreshing,setRefreshing]=useState(false),[active,setActive]=useState('')
   const running=useRef(false),revision=useRef(0),mounted=useRef(true)
   // verified: Scalency has confirmed the planning since the panel was opened. patient: it had its chance (6 s).
@@ -172,6 +172,20 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     }
   }
   const login=id=>accounts.find(a=>a.account===id)?.login||id
+  // « Stock seulement » : le compte ne reçoit que les robes rangées dans l'onglet Stock. Gardé d'un jour à l'autre.
+  async function saveStock(a,only){
+    const show=stock_only=>setPlan(p=>p&&{...p,accounts:p.accounts.map(x=>x.account===a.account?{...x,stock_only}:x)})
+    // Une lecture du planning déjà partie remettrait l'ancien réglage à l'écran.
+    revision.current++;setRefreshing(false);show(only);setErrors(old=>({...old,[key(a)]:''}))
+    setSavingStock(old=>({...old,[a.account]:true}))
+    try{
+      const kept=(await catalogRequest('POST',{action:'account-stock',account:a.account,only})).stock_only
+      if(mounted.current){revision.current++;setRefreshing(false);show(kept)}
+    }catch(e){
+      // La réponse a pu se perdre alors que le réglage est gardé : le planning est relu.
+      if(mounted.current){revision.current++;show(!only);setErrors(old=>({...old,[key(a)]:e.message}));refresh()}
+    }finally{if(mounted.current)setSavingStock(({[a.account]:_,...rest})=>rest)}
+  }
   // Saved on the account at once and kept from one day to the next ("only dresses and trousers on this account").
   async function saveCategory(a,list){
     const show=category=>setPlan(p=>p&&{...p,accounts:p.accounts.map(x=>x.account===a.account?{...x,category}:x)})
@@ -218,7 +232,7 @@ export default function PreparationGoals({selection=[],onClearSelection}){
     {plan&&!verified&&!patient&&refreshing&&<p role="status" style={{fontSize:'.86rem',marginBottom:'.6rem'}}>Scalency répond lentement. Tu peux répartir : les quantités sont recalculées au clic.</p>}
     {!plan&&!error&&<p role="status">Lecture du planning…</p>}
     {plan&&!accounts.length&&<p>Aucun compte actif disponible.</p>}
-    {!!accounts.length&&<div className="sh-day-scroll"><table className="sh-day-table"><thead><tr><th>Compte</th><th>Taille</th><th title="Réglage gardé d’un jour à l’autre">Catégories du compte</th><th>À ajouter</th><th><span className="sr-only">Action</span></th></tr></thead>
+    {!!accounts.length&&<div className="sh-day-scroll"><table className="sh-day-table"><thead><tr><th>Compte</th><th>Taille</th><th title="Réglages gardés d’un jour à l’autre">Ce que le compte reçoit</th><th>À ajouter</th><th><span className="sr-only">Action</span></th></tr></thead>
       <tbody>{accounts.map(a=>{
         const result=results[key(a)],lots=a.shortage||[],lot=result?.assigned?result.lot:a.latest_lot,fixed=pickedCategories(a.category)
         const shortage=result?.missing>0?result:lots[0]
@@ -227,14 +241,16 @@ export default function PreparationGoals({selection=[],onClearSelection}){
           {a.pending>0&&<small>{a.pending} à préparer</small>}
           {drafts.length>0&&<small>Brouillons : {drafts.join(' · ')}{a.drafts_others>0&&' · dont '+a.drafts_others+' d’un autre opérateur'}</small>}
           {result&&!result.error&&<small role="status">{result.assigned} article{result.assigned>1?'s':''} attribué{result.assigned>1?'s':''} sur {result.quantity}</small>}
-          {shortage&&<Shortage order={shortage}>{shortage.lot&&<a href={preparationLink(a.account,shortage.lot)}>Ouvrir le lot →</a>}</Shortage>}
+          {shortage&&<Shortage order={shortage}>{a.stock_only&&<small>Compte « stock seulement » : il ne reçoit que les robes de ton stock, dans sa taille.</small>}{shortage.lot&&<a href={preparationLink(a.account,shortage.lot)}>Ouvrir le lot →</a>}</Shortage>}
           {errors[key(a)]&&<small role="alert">{errors[key(a)]}</small>}
           {a.needed>0&&!sizeOf(a)&&<small style={{color:'#b91c1c',fontWeight:600}}>Taille à renseigner : ce compte ne recevra rien</small>}</th>
           <td>{a.needed>0?(a.size&&!editing[a.account]?<span className="sh-default-size">{a.size} <button type="button" style={{textDecoration:'underline',fontSize:'.78rem'}} disabled={!!active} onClick={()=>setEditing(old=>({...old,[a.account]:true}))} aria-label={'Changer la taille pour '+a.login}>changer</button></span>
             :<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder={a.size||'Taille'} style={a.needed>0&&!sizeOf(a)?{borderColor:'#dc2626',boxShadow:'0 0 0 2px #fecaca'}:undefined} aria-invalid={a.needed>0&&!sizeOf(a)||undefined} value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>)
             :<span className="sh-default-size">{a.size||'—'}</span>}</td>
           <td><CategoryPicker small only name={'Catégories fixes pour '+a.login} value={fixed} disabled={!!active} onChange={list=>saveCategory(a,list)}/>
-            {savingCategory[a.account]&&<small role="status">Enregistrement…</small>}
+            <label style={{display:'flex',alignItems:'center',gap:'.4rem',marginTop:'.2rem',minHeight:32,fontSize:'.84rem',fontWeight:500,cursor:'pointer'}} title="Ce compte ne reçoit que les robes rangées dans l’onglet Stock, dans sa taille">
+              <input type="checkbox" style={{width:18,height:18,minHeight:0,maxWidth:'none',padding:0,flex:'none'}} checked={!!a.stock_only} disabled={!!active||!!savingStock[a.account]} onChange={e=>saveStock(a,e.target.checked)}/>Stock seulement</label>
+            {(savingCategory[a.account]||savingStock[a.account])&&<small role="status">Enregistrement…</small>}
             {fixed.length>0&&categories.length>0&&fixed.join()!==categories.join()&&<small>Prioritaire sur « {categories.map(categoryLabel).join(', ')} »</small>}</td>
           <td>{a.needed>0?<><input type="number" aria-label={'Nombre d’articles pour '+a.login} min={1} max={Math.min(a.needed,250)} value={quantities[a.account]??Math.min(a.needed,250)} disabled={!!active}
             onChange={e=>setQuantities(old=>({...old,[a.account]:e.target.value}))}/><small>sur {a.needed}</small></>

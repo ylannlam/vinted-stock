@@ -11,6 +11,7 @@ import {byPerformance,ensurePerformance} from './allocation-performance.js'
 import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
 import {notifyCollector} from './collector-wake.js'
 import {parisToUtc} from '../src/lib/publicationPlan.js'
+import {sheinProduct} from '../src/lib/catalog.js'
 
 const check=result=>{if(result.error)throw result.error;return result.data}
 const normalize=value=>String(value||'').trim().toLowerCase()
@@ -187,9 +188,40 @@ export function categoryChoice(raw){
   const list=[...new Set(given)].sort()
   return list.length>1?list:list[0]||null
 }
-export function accountScope(scope,category){
-  if(!category)return scope
-  return {...(scope||{}),category,order:scope?.order||'oldest'}
+export function accountScope(scope,category,stockOnly=false){
+  if(!category&&!stockOnly)return scope
+  return {...(scope||{}),...(category?{category}:{}),...(stockOnly?{stock:true}:{}),order:scope?.order||'oldest'}
+}
+// « Stock seulement » : le compte ne reçoit que les robes rangées dans l'onglet Stock, dans la taille donnée au compte.
+// Gardé d'un jour à l'autre, comme les catégories du compte. Les robes choisies à la main n'en tiennent pas compte.
+export const accountStockKey=account=>'listing-stock:'+account
+export async function accountStockOnly(db,account){
+  return check(await db.from('scalency_settings').select('value').eq('id',accountStockKey(account)).maybeSingle())?.value?.only===true
+}
+export async function saveAccountStock(db,body){
+  const {account,only}=body||{}
+  if(typeof account!=='string'||!account.trim()||account.length>150)throw new AppError('Compte invalide.')
+  if(typeof only!=='boolean')throw new AppError('Choisis « stock seulement » ou « tout le catalogue ».')
+  await requireWorkspaceAccount(db,account)
+  if(only)check(await db.from('scalency_settings').upsert({id:accountStockKey(account),value:{only:true}},{onConflict:'id'}))
+  else check(await db.from('scalency_settings').delete().eq('id',accountStockKey(account)))
+  return {account,stock_only:only}
+}
+// Les pièces en rayon : numéro de fiche SHEIN → tailles détenues. Une pièce sans lien d'article ne peut pas être reconnue.
+export async function stockPieces(db){
+  const rows=await pages(()=>db.from('items').select('id,size,shein_url').is('deleted_at',null).eq('status','en_stock').not('shein_url','is',null).order('id'))
+  const held=new Map()
+  for(const row of rows){
+    const fiche=sheinProduct(row.shein_url)?.supplier_id
+    if(fiche)held.set(fiche,[...(held.get(fiche)||[]),String(row.size||'').trim()])
+  }
+  return held
+}
+const sameSize=(a,b)=>{const x=normalize(a),y=normalize(b);return !!x&&(x===y||(!!letterSize(a)&&letterSize(a)===letterSize(b)))}
+// null : pas en rayon. Sinon les tailles en rayon, et si l'une est celle demandée.
+export function stockHeld(stock,product,size){
+  const sizes=stock?.get(String(product.supplier_id||''))
+  return sizes?{sizes,match:sizes.some(s=>sameSize(s,size))}:null
 }
 export function allocationScope(raw){
   if(raw==null)return null
@@ -212,7 +244,7 @@ function givenSize(variant,size){
   return simple?size:literal
 }
 // plan: the exact articles shown in the preview, in their order. Validation then gives what was previewed, or less if one became ineligible.
-export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null,spread=null,account=null}={}){
+export function allocationPool(products,previous,size,filters=noPriceFilters,{scope=null,plan=null,policy=null,taken=null,spread=null,account=null,stock=null}={}){
   // A dress sold on this account comes back: its finished history no longer blocks it, only what is still
   // live (listing online, publication or preparation in progress) or a refusal does.
   // A sale linked to a catalog article frees that article only, never another one sharing its SKU; a sale known
@@ -245,6 +277,12 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
   for(const p of resold.size||resoldSkus.size?[...products].sort((x,y)=>isResold(y)-isResold(x)):products){
     if(wanted&&!wanted.has(p.id))continue
     if(categories&&!categories.includes(productCategory(p)))continue
+    // Compte « stock seulement » : sans la liste du rayon, rien n'est donné (jamais tout le catalogue par défaut).
+    if(scope?.stock){
+      const held=stockHeld(stock,p,size)
+      if(!held)continue
+      if(!held.match){skip('stock_size',p,'En stock en '+[...new Set(held.sizes.filter(Boolean))].join(', ')+'.');continue}
+    }
     const sku=normalize(p.supplier_sku)
     if(!sku){skip('identity',p);continue}
     if(usedProducts.has(p.id)||usedSkus.has(sku)){skip('already',p);continue}
@@ -336,7 +374,8 @@ async function fill(db,command,key,catalog,budget=command.quantity){
   const free=slots.filter(id=>!occupied.has(id)).slice(0,budget)
   // Read once per run: the next accounts of the same run see what this one received (noted by take).
   catalog.spread??=await dailySpread(db)
-  const {pool,skipped,reasons,recheck}=allocationPool(catalog.products,previous,size,catalog.filters,{scope:command.scope||null,plan:command.plan||null,policy:catalog.policy,taken:catalog.taken,spread:catalog.spread,account})
+  if(command.scope?.stock)catalog.stock??=await stockPieces(db)
+  const {pool,skipped,reasons,recheck}=allocationPool(catalog.products,previous,size,catalog.filters,{scope:command.scope||null,plan:command.plan||null,policy:catalog.policy,taken:catalog.taken,spread:catalog.spread,account,stock:catalog.stock||null})
   if(recheck.length)await rereadStale(db,catalog,recheck,owner)
   const take=row=>{catalog.taken?.set(row.product_id,(catalog.taken.get(row.product_id)||0)+1);noteSpread(catalog.spread,row)}
   while(free.length&&pool.length){
@@ -443,6 +482,8 @@ export async function previewToday(db,body){
   const [inputs,health,catalog,spread]=await Promise.all([dayInputs(db,day),readAccountHealth(db),allocationCatalog(db,scope),dailySpread(db,day)])
   const allowed=new Map(health.accounts.filter(a=>a.linked&&!a.block).map(a=>[a.id,a]))
   const taken=new Map(),report=[]
+  let shelf=null
+  const held=async wanted=>wanted?shelf??=await stockPieces(db):null
   const pick=(account,product,size)=>{taken.set(product.id,(taken.get(product.id)||0)+1);noteSpread(spread,{account,product_id:product.id,sku:product.supplier_sku,size_label:size})}
   for(const row of accounts){
     const {account}=row
@@ -456,16 +497,16 @@ export async function previewToday(db,body){
       const previous=await priorWork(db,account),owned=new Set(previous.map(r=>r.id))
       const free=Array.from({length:interrupted.quantity},(_,i)=>allocationSlot(prefix+row.request_id,i)).filter(id=>!owned.has(id)).length
       const left=Math.min(250,plan.needed,free)
-      const {pool,skipped,reasons}=allocationPool(source.products,previous,interrupted.size,source.filters,{scope:interrupted.scope||null,plan:interrupted.plan||null,policy:source.policy,taken,spread,account})
+      const {pool,skipped,reasons}=allocationPool(source.products,previous,interrupted.size,source.filters,{scope:interrupted.scope||null,plan:interrupted.plan||null,policy:source.policy,taken,spread,account,stock:await held(interrupted.scope?.stock)})
       const items=pool.slice(0,left).map(({product,size})=>{pick(account,product,size);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
-      report.push({account,size:interrupted.size,quantity:left,category:interrupted.scope?.category||null,resume:true,items,missing:left-items.length,skipped,reasons})
+      report.push({account,size:interrupted.size,quantity:left,category:interrupted.scope?.category||null,stock_only:!!interrupted.scope?.stock,resume:true,items,missing:left-items.length,skipped,reasons})
       continue
     }
     const quantity=Math.min(250,plan.needed,row.quantity??250)
-    const own=accountScope(scope,plan.category)
-    const {pool,skipped,reasons}=allocationPool(catalog.products,await priorWork(db,account),size,catalog.filters,{scope:own,policy:catalog.policy,taken,spread,account})
+    const own=accountScope(scope,plan.category,plan.stock_only)
+    const {pool,skipped,reasons}=allocationPool(catalog.products,await priorWork(db,account),size,catalog.filters,{scope:own,policy:catalog.policy,taken,spread,account,stock:await held(own?.stock)})
     const items=pool.slice(0,quantity).map(({product,size})=>{pick(account,product,size);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
-    report.push({account,size,quantity,category:own?.category||null,items,missing:quantity-items.length,skipped,reasons})
+    report.push({account,size,quantity,category:own?.category||null,stock_only:!!own?.stock,items,missing:quantity-items.length,skipped,reasons})
   }
   return report
 }
@@ -484,7 +525,7 @@ export async function distributeToday(db,user,body){
       const existing=known.get(id)
       const plan=await accountDay(db,inputs,account)
       const size=sizeOf(plan,row)
-      const own=accountScope(scope,plan.category)
+      const own=accountScope(scope,plan.category,plan.stock_only)
       const wanted={size,asked:scope||null,...(own?{scope:own}:{}),...(row.plan?{plan:row.plan}:{}),...(row.quantity!=null?{requested:row.quantity}:{})}
       if(existing){
         if(existing.value.account!==account||existing.value.day!==day)return {account,error:'Le planning a changé. Actualise les quantités.'}
@@ -538,7 +579,7 @@ export async function distribute(db,user,body,{beforeRun=null,picked=null}={}){
   if(!isId(request_id)||typeof account!=='string'||!account||typeof size!=='string'||!size.trim()||size.length>80||/[\x00-\x1f]/.test(size)||!Number.isInteger(quantity)||quantity<1||quantity>250)throw new AppError('Choisis un compte, une taille et entre 1 et 250 articles.')
   await requireWorkspaceAccount(db,account)
   const asked=allocationScope(body.scope)
-  const scope=picked?asked:accountScope(asked,await accountCategory(db,account))
+  const scope=picked?asked:accountScope(asked,...await Promise.all([accountCategory(db,account),accountStockOnly(db,account)]))
   const id=prefix+request_id,command={mode:'catalog',account,owner:user.id,size:size.trim(),quantity,asked:asked||null,...(scope?{scope}:{}),...(picked?{plan:picked,manual:true}:{}),status:'allocating',attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').upsert({id,value:command},{onConflict:'id',ignoreDuplicates:true}))
   const existing=check(await db.from('scalency_settings').select('id,value').eq('id',id).single())

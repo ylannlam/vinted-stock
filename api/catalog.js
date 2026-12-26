@@ -17,7 +17,7 @@ import {allocatePreparations,clearPreparations,retryGeneration,redoGeneration,di
 
 import {readAllocationFilters,saveAllocationFilters} from '../server/catalog-allocation-filters.js'
 import {readRules,saveRules,saveExclusion} from '../server/shein-rule-store.js'
-import {pickChoices,pickForAccount,dailyGoals,distributeToday,previewToday,saveAccountCategory,warmListings} from '../server/preparation-allocation.js'
+import {pickChoices,pickForAccount,dailyGoals,distributeToday,previewToday,saveAccountCategory,saveAccountStock,warmListings} from '../server/preparation-allocation.js'
 
 import {chooseDressViews,readDressViews} from '../server/dress-views.js'
 export const config = { maxDuration: 180 }
@@ -157,6 +157,7 @@ async function handler(req, res) {
     if(req.method==='POST'&&body?.action==='pick-for-account')return res.json(await pickForAccount(db,user,body))
     if(req.method==='POST'&&body?.action==='distribute-preview')return res.json(await previewToday(db,body))
     if(req.method==='POST'&&body?.action==='account-category')return res.json(await saveAccountCategory(db,body))
+    if(req.method==='POST'&&body?.action==='account-stock')return res.json(await saveAccountStock(db,body))
     if(req.method==='POST'&&body?.action==='replace-preparation')return res.json(await replacePreparation(db,user,body))
     if(req.method==='POST'&&body?.action==='move-preparation')return res.json(await movePreparation(db,body))
     if(req.method==='POST'&&body?.action==='distribute')return res.json(await distribute(db,user,body))
