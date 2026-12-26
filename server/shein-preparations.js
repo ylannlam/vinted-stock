@@ -243,7 +243,7 @@ export async function clearPreparations(db,{account,lot,ids},{includeBlocked=fal
   return {removed}
 }
 
-const reasonText={stock_size:'ce compte ne reçoit que ton stock, et cette robe y est dans une autre taille',already:'cet article est déjà utilisé sur ce compte',daily:'cette robe est déjà répartie 2 fois dans cette taille, ou 3 fois en tout, aujourd’hui',size:'la taille n’est pas disponible',identity:'le SKU de la fiche est à confirmer',excluded:'il est exclu de la répartition',ceiling:'il dépasse le plafond d’achat',spread:'l’écart de prix entre tailles dépasse 5 €',unverified:'la fiche SHEIN est à revérifier',max_price:'il dépasse le prix maximum',max_rise:'sa hausse dépasse la limite',missing_price:'son prix d’achat manque',missing_history:'son premier prix manque'}
+const reasonText={stock_size:'ce compte ne reçoit que ton stock, et la taille de cette pièce n’est pas notée dans l’onglet Stock',already:'cet article est déjà utilisé sur ce compte',daily:'cette robe est déjà répartie 2 fois dans cette taille, ou 3 fois en tout, aujourd’hui',size:'la taille n’est pas disponible',identity:'le SKU de la fiche est à confirmer',excluded:'il est exclu de la répartition',ceiling:'il dépasse le plafond d’achat',spread:'l’écart de prix entre tailles dépasse 5 €',unverified:'la fiche SHEIN est à revérifier',max_price:'il dépasse le prix maximum',max_rise:'sa hausse dépasse la limite',missing_price:'son prix d’achat manque',missing_history:'son premier prix manque'}
 // leaving: the article leaves the account (removed or moved). It stays possible when the account is banned
 // or restricted, otherwise its articles would be stuck there.
 async function pendingTask(db,account,id,{leaving=false}={}){
@@ -326,7 +326,7 @@ export async function movePreparation(db,{account,id,to,size}){
   // The daily limit per dress: the article leaves the source account, so only the others count.
   for(const given of spread.values())given.delete(account)
   const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy,spread,account:to,
-    // The destination's « stock seulement » applies too: only a dress on the shelf, in that size, lands there.
+    // The destination's « stock seulement » applies too: only a dress on the shelf lands there, in the size of the piece.
     ...(fixed||stockOnly?{scope:{...(fixed?{category:fixed}:{}),...(stockOnly?{stock:true}:{})}}:{}),...(stockOnly?{stock:await stockPieces(db)}:{})})
   if(!pool.length){
     const wrongCategory=fixed&&![].concat(fixed).includes(productCategory(catalog.products[0]))

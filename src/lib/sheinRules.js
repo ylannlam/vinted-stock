@@ -8,7 +8,7 @@ export function priceWindows(rules){
   const allocationHours=Math.min(rules.allocationHours??ruleDefaults.allocationHours,supplierPriceIntervalHours)
   return {allocationHours,publicationHours:Math.min(rules.publicationHours??ruleDefaults.publicationHours,allocationHours)}
 }
-export const reasonLabels={stock_size:'En stock dans une autre taille',recent:'Déjà faite il y a moins de 36 h',already:'Déjà utilisé sur le compte',unverified:'Prix ou fiche à revérifier',size:'Taille indisponible',history:'Hausse supérieure à 5 €',spread:'Écart entre tailles supérieur à 5 €',excluded:'Exclusion manuelle',ceiling:'Plafond d’achat dépassé',margin:'Coefficient insuffisant',trials:'Limite de comptes test atteinte',daily:'Déjà assez répartie aujourd’hui'}
+export const reasonLabels={stock_size:'Taille de la pièce à noter dans le Stock',recent:'Déjà faite il y a moins de 36 h',already:'Déjà utilisé sur le compte',unverified:'Prix ou fiche à revérifier',size:'Taille indisponible',history:'Hausse supérieure à 5 €',spread:'Écart entre tailles supérieur à 5 €',excluded:'Exclusion manuelle',ceiling:'Plafond d’achat dépassé',margin:'Coefficient insuffisant',trials:'Limite de comptes test atteinte',daily:'Déjà assez répartie aujourd’hui'}
 export const norm=v=>String(v??'').trim().normalize('NFKC').toLocaleLowerCase('fr')
 const otherRange=/(?:^|[^a-z])(tall|curvy?|petite|maternity|plus size|curve)(?:$|[^a-z])/i
 export const moneyCents=value=>{const n=Number(String(value??'').replace(',','.'));return Number.isFinite(n)&&n>0?Math.round(n*100):null}

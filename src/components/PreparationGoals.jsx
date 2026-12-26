@@ -104,7 +104,8 @@ export default function PreparationGoals({selection=[],onClearSelection}){
   },[shown,verified])
   useEffect(()=>{if(selection.length)setUseSelection(true)},[selection.length])
   const accounts=plan?.accounts||[],key=a=>plan.day+'/'+a.account
-  const sizeOf=a=>(sizes[a.account]||'').trim()||a.size
+  // Un compte « stock seulement » n'a pas besoin de taille : chaque robe part dans celle de la pièce en rayon.
+  const sizeOf=a=>a.stock_only?'Stock':(sizes[a.account]||'').trim()||a.size
   const maxOf=a=>Math.min(a.needed,250)
   // Untouched field = the need of the day. Once edited, it must be a whole number between 1 and the need (empty is invalid).
   const quantityOf=a=>{
@@ -241,10 +242,10 @@ export default function PreparationGoals({selection=[],onClearSelection}){
           {a.pending>0&&<small>{a.pending} à préparer</small>}
           {drafts.length>0&&<small>Brouillons : {drafts.join(' · ')}{a.drafts_others>0&&' · dont '+a.drafts_others+' d’un autre opérateur'}</small>}
           {result&&!result.error&&<small role="status">{result.assigned} article{result.assigned>1?'s':''} attribué{result.assigned>1?'s':''} sur {result.quantity}</small>}
-          {shortage&&<Shortage order={shortage}>{a.stock_only&&<small>Compte « stock seulement » : il ne reçoit que les robes de ton stock, dans sa taille.</small>}{shortage.lot&&<a href={preparationLink(a.account,shortage.lot)}>Ouvrir le lot →</a>}</Shortage>}
+          {shortage&&<Shortage order={shortage}>{a.stock_only&&<small>Compte « stock seulement » : il ne reçoit que les robes de ton stock, chacune dans la taille de la pièce.</small>}{shortage.lot&&<a href={preparationLink(a.account,shortage.lot)}>Ouvrir le lot →</a>}</Shortage>}
           {errors[key(a)]&&<small role="alert">{errors[key(a)]}</small>}
           {a.needed>0&&!sizeOf(a)&&<small style={{color:'#b91c1c',fontWeight:600}}>Taille à renseigner : ce compte ne recevra rien</small>}</th>
-          <td>{a.needed>0?(a.size&&!editing[a.account]?<span className="sh-default-size">{a.size} <button type="button" style={{textDecoration:'underline',fontSize:'.78rem'}} disabled={!!active} onClick={()=>setEditing(old=>({...old,[a.account]:true}))} aria-label={'Changer la taille pour '+a.login}>changer</button></span>
+          <td>{a.stock_only?<span className="sh-default-size" title="Chaque robe part dans la taille de la pièce en rayon">Toutes</span>:a.needed>0?(a.size&&!editing[a.account]?<span className="sh-default-size">{a.size} <button type="button" style={{textDecoration:'underline',fontSize:'.78rem'}} disabled={!!active} onClick={()=>setEditing(old=>({...old,[a.account]:true}))} aria-label={'Changer la taille pour '+a.login}>changer</button></span>
             :<input aria-label={'Taille pour '+a.login} list="sh-day-sizes" maxLength={80} placeholder={a.size||'Taille'} style={a.needed>0&&!sizeOf(a)?{borderColor:'#dc2626',boxShadow:'0 0 0 2px #fecaca'}:undefined} aria-invalid={a.needed>0&&!sizeOf(a)||undefined} value={sizes[a.account]||''} disabled={!!active} onChange={e=>setSizes(old=>({...old,[a.account]:e.target.value}))}/>)
             :<span className="sh-default-size">{a.size||'—'}</span>}</td>
           <td><CategoryPicker small only name={'Catégories fixes pour '+a.login} value={fixed} disabled={!!active} onChange={list=>saveCategory(a,list)}/>

@@ -192,7 +192,9 @@ export function accountScope(scope,category,stockOnly=false){
   if(!category&&!stockOnly)return scope
   return {...(scope||{}),...(category?{category}:{}),...(stockOnly?{stock:true}:{}),order:scope?.order||'oldest'}
 }
-// « Stock seulement » : le compte ne reçoit que les robes rangées dans l'onglet Stock, dans la taille donnée au compte.
+// « Stock seulement » : le compte ne reçoit que les robes rangées dans l'onglet Stock, chacune dans la taille de la pièce
+// en rayon. La taille du compte ne compte pas : il n'en a pas besoin, « Stock » la remplace dans ses demandes.
+export const stockSize='Stock'
 // Gardé d'un jour à l'autre, comme les catégories du compte. Les robes choisies à la main n'en tiennent pas compte.
 export const accountStockKey=account=>'listing-stock:'+account
 export async function accountStockOnly(db,account){
@@ -218,10 +220,13 @@ export async function stockPieces(db){
   return held
 }
 const sameSize=(a,b)=>{const x=normalize(a),y=normalize(b);return !!x&&(x===y||(!!letterSize(a)&&letterSize(a)===letterSize(b)))}
-// null : pas en rayon. Sinon les tailles en rayon, et si l'une est celle demandée.
-export function stockHeld(stock,product,size){
+// undefined : pas en rayon. '' : en rayon, mais aucune pièce n'a sa taille notée. Sinon la taille dans laquelle la robe part
+// (deux pièces de tailles différentes : celle demandée si elle y est, sinon la première).
+export function stockSizeOf(stock,product,size){
   const sizes=stock?.get(String(product.supplier_id||''))
-  return sizes?{sizes,match:sizes.some(s=>sameSize(s,size))}:null
+  const found=sizes&&(sizes.find(s=>sameSize(s,size))||sizes.find(s=>s.trim())||'').trim()
+  // « l » noté à la main dans le Stock s'écrit « L » sur l'annonce.
+  return found&&/^[a-z0-9]{1,4}$/i.test(found)?found.toUpperCase():found
 }
 export function allocationScope(raw){
   if(raw==null)return null
@@ -278,17 +283,18 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
     if(wanted&&!wanted.has(p.id))continue
     if(categories&&!categories.includes(productCategory(p)))continue
     // Compte « stock seulement » : sans la liste du rayon, rien n'est donné (jamais tout le catalogue par défaut).
+    let own=size
     if(scope?.stock){
-      const held=stockHeld(stock,p,size)
-      if(!held)continue
-      if(!held.match){skip('stock_size',p,'En stock en '+[...new Set(held.sizes.filter(Boolean))].join(', ')+'.');continue}
+      own=stockSizeOf(stock,p,size)
+      if(own===undefined)continue
+      if(!own){skip('stock_size',p,'Note la taille de la pièce dans l’onglet Stock.');continue}
     }
     const sku=normalize(p.supplier_sku)
     if(!sku){skip('identity',p);continue}
     if(usedProducts.has(p.id)||usedSkus.has(sku)){skip('already',p);continue}
-    const full=spreadFull(spread,account,p,size)
+    const full=spreadFull(spread,account,p,own)
     if(full){skip('daily',p,full);continue}
-    const variant=variantForSize({sizes:usableSizes(p)},size)
+    const variant=variantForSize({sizes:usableSizes(p)},own)
     if((p.sizes?.length&&!variant)||variant?.availability==='unavailable'){skip('size',p);continue}
     const reason=priceReason(p,variant,filters)
     if(reason){skip(reason,p);continue}
@@ -299,7 +305,7 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
       if(blocked.recheck)recheck.push(p)
       continue
     }
-    pool.push({product:p,size:givenSize(variant,size)})
+    pool.push({product:p,size:givenSize(variant,own)})
     usedProducts.add(p.id);usedSkus.add(sku)
   }
   // The old deposited preparation of a resold dress holds its place (one per account and article): it is replaced.
@@ -467,7 +473,7 @@ export function runTaken(raw){
   for(const [id,n] of entries)taken.set(id,n)
   return taken
 }
-const sizeOf=(plan,row)=>String(row.size||'').trim()||plan.size
+const sizeOf=(plan,row)=>plan.stock_only?stockSize:String(row.size||'').trim()||plan.size
 const badSize=size=>!size||size.length>80||/[\x00-\x1f]/.test(size)
 // Two tabs on the same planning step with different choices must not pass for a retried click.
 // Normalised: JSONB does not keep key order. The plan is not part of it: an interrupted order resumes with its own plan.
@@ -580,7 +586,7 @@ export async function distribute(db,user,body,{beforeRun=null,picked=null}={}){
   await requireWorkspaceAccount(db,account)
   const asked=allocationScope(body.scope)
   const scope=picked?asked:accountScope(asked,...await Promise.all([accountCategory(db,account),accountStockOnly(db,account)]))
-  const id=prefix+request_id,command={mode:'catalog',account,owner:user.id,size:size.trim(),quantity,asked:asked||null,...(scope?{scope}:{}),...(picked?{plan:picked,manual:true}:{}),status:'allocating',attempt:new Date().toISOString()}
+  const id=prefix+request_id,command={mode:'catalog',account,owner:user.id,size:scope?.stock?stockSize:size.trim(),quantity,asked:asked||null,...(scope?{scope}:{}),...(picked?{plan:picked,manual:true}:{}),status:'allocating',attempt:new Date().toISOString()}
   check(await db.from('scalency_settings').upsert({id,value:command},{onConflict:'id',ignoreDuplicates:true}))
   const existing=check(await db.from('scalency_settings').select('id,value').eq('id',id).single())
   if(['account','owner','size','quantity'].some(k=>command[k]!==existing.value[k])||allocationIntent(command)!==allocationIntent(existing.value))throw new AppError('Cette répartition correspond à une autre demande.',409)
@@ -697,8 +703,9 @@ export async function allocatePreparations(db,user,goals){
     const card=plan.accounts.find(a=>a.account===goal.account)
     if(!card)throw new AppError('Un compte est suspendu ou indisponible.',409)
     const quantity=Math.min(card.needed,Math.max(0,goal.target-card.pending-card.drafts))
-    if(!quantity||!card.size){report.push({account:goal.account,assigned:0,missing:quantity});continue}
-    report.push(await distribute(db,user,{account:goal.account,quantity,size:card.size,request_id:allocationSlot('catalog-target:'+plan.day+':'+goal.account+':'+goal.target,card.pending+card.drafts)}))
+    const size=card.stock_only?stockSize:card.size
+    if(!quantity||!size){report.push({account:goal.account,assigned:0,missing:quantity});continue}
+    report.push(await distribute(db,user,{account:goal.account,quantity,size,request_id:allocationSlot('catalog-target:'+plan.day+':'+goal.account+':'+goal.target,card.pending+card.drafts)}))
   }
   return report
 }
