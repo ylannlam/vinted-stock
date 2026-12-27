@@ -24,7 +24,7 @@ function all(db,table,columns,configure,keys){
   })
 }
 
-export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders,references,drafts,postedRefs=[],listingCovers=[]}){
+export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders,references,drafts,postedRefs=[],listingCovers=[],hiddenItems=[]}){
   // Publication receipts can outlive the account in the current Scalency directory.
   const logins=new Map([...publicationAccounts,...accounts].filter(r=>r.id&&r.login?.trim()).map(r=>[String(r.id),r.login.trim()]))
   const login=id=>logins.get(String(id))||id
@@ -64,7 +64,9 @@ export function shopBoard({accounts,publicationAccounts=[],inventory,jobs,orders
     receipt.sku=posted('listing',receipt.account,receipt.id)||receipt.sku||posted('job',receipt.account,job.id)
     feeds[job.type==='publish'?'publications':'republications'].push(receipt)
   }
-  for(const ad of feeds.annonces)if(ad.status==='inactive'&&visibility.get(identity(ad.account,ad.id))?.hidden)ad.hidden=true
+  // Masquée par nous (demande « hide ») ou par Vinted (cas suivi par Scalency). Une annonce en ligne ou vendue garde son état.
+  const guarded=new Set(hiddenItems.map(String))
+  for(const ad of feeds.annonces)if(ad.status==='inactive'&&(visibility.get(identity(ad.account,ad.id))?.hidden||guarded.has(String(ad.id))))ad.hidden=true
   const recent=new Map()
   for(const r of orders){
     if(!inSalesPeriod(r.order_date))continue
@@ -188,7 +190,7 @@ async function readBoardLists(db,user){
   // Cette lecture n'attend que les annonces, pas la fin de toutes les autres.
   // Les tailles épuisées chez SHEIN sont un plus : leur lecture en panne ne doit pas vider le dressing.
   const soldRead=clock('épuisées',inventoryRead.then(rows=>readSoldOut(db,rows)).catch(error=>{console.warn('sold_out_read_failed',{code:error.code||'unknown'});return new Map()}))
-  const [accts,inventory,jobRows,orderRows,references,sync,posted,media,publicationAccounts,localPacks,soldOut]=await Promise.all([
+  const [accts,inventory,jobRows,orderRows,references,sync,posted,media,publicationAccounts,localPacks,soldOut,hiddenItems]=await Promise.all([
     clock('comptes',all(db,'scalency_records','remote_id,login:payload->>login',q=>q.eq('kind','accounts'),['remote_id'])),
     inventoryRead,
     clock('travaux',all(db,'scalency_records','payload',q=>q.eq('kind','jobs').eq('payload->>status','done').in('payload->>type',['publish','relist','hide','unhide']),['account','remote_id'])),
@@ -199,17 +201,19 @@ async function readBoardLists(db,user){
     clock('photos',all(db,'scalency_settings','id,value',q=>q.like('id','dressing-cover:%'),['id'])),
     all(db,'publication_accounts','id,login',q=>q.not('login','is',null),['id']),
     all(db,'scalency_settings','id,value',q=>q.like('id',localPackPrefix+'%'),['id']),
-    soldRead
+    soldRead,
+    // Annonces masquées par Vinted (liste rangée par la synchronisation). Un plus : sa lecture en panne ne vide pas le dressing.
+    clock('masquées',Promise.resolve(db.from('scalency_settings').select('value').eq('id','dressing-hidden-v1')).then(r=>{const list=r?.data?.[0]?.value?.items;return Array.isArray(list)?list:[]},()=>[]))
   ])
   console.log('board-parts',JSON.stringify({...took,total:Date.now()-start}))
-  return {accts,inventory,jobRows,orderRows,references,sync:check(sync),posted,media,publicationAccounts,localPacks,soldOut}
+  return {accts,inventory,jobRows,orderRows,references,sync:check(sync),posted,media,publicationAccounts,localPacks,soldOut,hiddenItems}
 }
 export async function readShopBoard(db,user,admin){
   const draftRead=admin?all(db,'listing_drafts','id,fields,photo:photos->0->>path,updated_at',q=>q.eq('state','draft').eq('owner_id',user.id).not('fields->>account_id','is',null).neq('fields->>account_id','').is('vinted_id',null),['id']):Promise.resolve([])
   const coverRead=draftRead.then(rows=>listingCovers(db,user.id,rows.map(r=>r.photo))).catch(()=>new Map())
   const [lists,drafts,covers]=await Promise.all([sharedRead('tableau:'+user.id,()=>readBoardLists(db,user)),draftRead,coverRead])
-  const {accts,inventory,jobRows,orderRows,references,sync,posted,media,publicationAccounts,localPacks,soldOut}=lists
-  const dataset=shopBoard({publicationAccounts,accounts:accts.map(r=>({id:r.remote_id,login:r.login})),inventory,jobs:jobRows.map(r=>r.payload),
+  const {accts,inventory,jobRows,orderRows,references,sync,posted,media,publicationAccounts,localPacks,soldOut,hiddenItems}=lists
+  const dataset=shopBoard({publicationAccounts,hiddenItems,accounts:accts.map(r=>({id:r.remote_id,login:r.login})),inventory,jobs:jobRows.map(r=>r.payload),
     orders:orderRows.map(r=>r.payload),references,listingCovers:media.map(r=>r.value),postedRefs:posted.map(r=>r.value),drafts:drafts.map(d=>({id:d.id,account:d.fields.account_id,sku:d.fields.sku,title:d.fields.title,
       size:d.fields.size_text,price:d.fields.price,photo:covers.get(d.photo)?.original,thumbnail:covers.get(d.photo)?.preview,status:'brouillon',seen:d.updated_at,isDraft:true}))})
   markSoldOut(dataset.groups,soldOut)

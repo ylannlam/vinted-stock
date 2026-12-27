@@ -2,7 +2,8 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import {query} from '../lib/scalency'
 import {lastWriteAt,readViewCache,viewCacheEpoch,writeViewCache} from '../lib/viewCache'
 
-const sources=['ventes','annulations','articles','retraits','publications','references']
+// « masquees » : la liste des annonces masquées par Vinted (une demande, au plus toutes les 15 minutes côté serveur).
+const sources=['ventes','annulations','articles','retraits','publications','references','masquees']
 // Le tableau complet coûte une vingtaine de lectures en base : il n’est relu que si la synchronisation a vu
 // un changement, si un autre poste vient de synchroniser, ou au plus tard toutes les 10 minutes.
 let boardReadAt=0,readAsked=0,readShown=0

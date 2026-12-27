@@ -279,6 +279,33 @@ test('l’accueil ne compte pas une vente dont la ligne répétée est d’abord
   assert.equal(countSalesToSend([],[o]),0)
 })
 
+test('27/12/2026 : une annonce masquée par Vinted est « Masquée », pas « Hors ligne » ; en ligne ou vendue, elle garde son état',()=>{
+  const dataset=shopBoard({accounts:[{id:'a',login:'test-shop'}],references,drafts:[],jobs:[],orders:[],hiddenItems:['11','12','13','99'],
+    inventory:[item('11',{status:'inactive'}),item('12',{status:'active'}),item('13',{status:'inactive',sold:true}),item('14',{status:'inactive'})]})
+  const state=id=>listingRows(dataset).find(r=>r.id===id).state
+  assert.deepEqual(['11','12','13','14'].map(state),['hidden','live','sold','offline'])
+})
+test('la liste des annonces masquées est lue chez Scalency au plus toutes les 15 minutes, sans jamais arrêter le dressing',async()=>{
+  const rows=new Map(),calls=[]
+  const db={from:()=>({select:()=>({eq:(_c,id)=>({maybeSingle:async()=>({data:rows.has(id)?{value:rows.get(id)}:null,error:null})})}),
+    upsert:async row=>{rows.set(row.id,row.value);return {error:null}}})}
+  const cases=list=>async path=>{calls.push(path);return {data:list.map(([id,item_id,status])=>({id,item_id,status})),settings:{}}}
+  const first=await refreshShopPage(db,'masquees','',false,cases([[1,'300','to_validate'],[2,'100','waiting_agent'],[3,'200','done'],[4,'300','failed'],[5,'pas un numéro','to_validate']]))
+  assert.deepEqual(first,{next:null,summary:{changed:1}})
+  assert.deepEqual(calls,['listing-guard'])
+  assert.deepEqual(rows.get('dressing-hidden-v1').items,['100','300'],'un cas démasqué (« done ») n’est plus masqué ; chaque annonce une seule fois')
+  assert.deepEqual(await refreshShopPage(db,'masquees','',false,cases([])),{next:null,skipped:true},'moins de 15 minutes : aucune demande')
+  assert.equal(calls.length,1)
+  assert.deepEqual(await refreshShopPage(db,'masquees','',true,cases([[2,'100','waiting_agent'],[1,'300','to_validate']])),{next:null,summary:{changed:0}},'« Actualiser » relit ; même liste : rien de changé')
+  rows.get('dressing-hidden-v1').at=new Date(Date.now()-16*60000).toISOString()
+  assert.deepEqual(await refreshShopPage(db,'masquees','',false,cases([[2,'100','waiting_agent']])),{next:null,summary:{changed:1}})
+  assert.deepEqual(rows.get('dressing-hidden-v1').items,['100'])
+  // Scalency en panne : le passage continue, l'ancienne liste reste.
+  const quiet=console.warn;console.warn=()=>{}
+  try{assert.deepEqual(await refreshShopPage(db,'masquees','',true,async()=>{throw new Error('panne')}),{next:null,skipped:true})}finally{console.warn=quiet}
+  assert.deepEqual(rows.get('dressing-hidden-v1').items,['100'])
+  await assert.rejects(refreshShopPage(db,'masquees','suite',false,cases([])),/invalide/,'cette liste n’a qu’une page')
+})
 test('une référence déjà connue avec le même SKU est retrouvée et n’est pas réécrite',async()=>{
   const key='dressing-ref:'+JSON.stringify(['listing','a','123'])
   let asked

@@ -2,6 +2,7 @@ import {retireOrderTwins,saveOrderPage,shown} from './scalency-order-store.js'
 import {remote,remoteId,snapshot,ScalencyError} from './scalency-api.js'
 import {preserveShopCovers} from './shop-covers.js'
 import {restrictOrderPage,salesStart} from '../src/lib/shopPeriod.js'
+import {hiddenCases} from './listing-guard.js'
 
 export const shopSources={ventes:['orders',{state:'all',sort:'order_date'}],annulations:['orders',{state:'cancelled',sort:'order_date'}],articles:['items',{}],retraits:['items',{status:'deleted'}],publications:['jobs',{scope:'closed'}],references:['item-refs',{}]}
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -80,7 +81,27 @@ async function savePublications(db,jobs,at,save){
   return {wanted,changed:changed.length,write:rows=>save(db,'jobs',rows,at)}
 }
 const saveJobs=async(...args)=>(await import('./scalency-workspace.js')).saveRecords(...args)
+// Annonces masquées par Vinted. L'API de Scalency rend ces annonces « inactive », comme une annonce retirée : seule sa liste
+// des cas masqués fait la différence (27/12/2026 : 263 masquées chez Scalency, 0 dans le dressing du site).
+// Une seule demande par passage, au plus toutes les 15 minutes ; « Actualiser » la refait tout de suite.
+// Un cas « done » a été démasqué : son annonce n'est plus comptée. Une panne ici ne doit jamais arrêter la lecture du dressing.
+export const hiddenKey='dressing-hidden-v1',hiddenEvery=900000
+async function refreshHidden(db,force,request){
+  try{
+    const old=check(await db.from('scalency_settings').select('value').eq('id',hiddenKey).maybeSingle())?.value
+    if(!force&&Date.now()-Date.parse(old?.at)<hiddenEvery)return {next:null,skipped:true}
+    const {cases}=await hiddenCases(request)
+    const items=[...new Set(cases.filter(c=>c.status!=='done').map(c=>c.item))].sort()
+    const changed=JSON.stringify(items)!==JSON.stringify(Array.isArray(old?.items)?old.items:[])
+    check(await db.from('scalency_settings').upsert({id:hiddenKey,value:{at:new Date().toISOString(),items}}))
+    return {next:null,summary:{changed:changed?1:0}}
+  }catch(error){
+    console.warn('hidden_listings_read_failed',error?.message||String(error))
+    return {next:null,skipped:true}
+  }
+}
 export async function refreshShopPage(db,source,cursor='',force=false,request=remote,save=saveJobs){
+  if(source==='masquees'&&cursor==='')return refreshHidden(db,force,request)
   if(!Object.hasOwn(shopSources,source)||typeof cursor!=='string'||cursor.length>1500)throw new ScalencyError('Page de synchronisation invalide.')
   const key='dressing-read-v1:'+source
   // « Actualiser » relit toutes les références ; l'historique des publications ne change pas une fois terminé.
