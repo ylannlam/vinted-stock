@@ -13,7 +13,7 @@ test('onglet Suggestions : cocher puis « Ajouter au Catalogue » envoie les rob
    category:'Robes longues pour femmes',sizes:['S','M','L'],from:{kind:'popular',label:'robe longue'},found_at:'2026-12-27T08:00:00.000Z',...more})
  const data={items:[robe(1),robe(2,{reviews:320,from:{kind:'similar',label:'Robe satin dos nu'}}),robe(3,{image:'',from:null})],waiting:2,
    config:{on:true,words:['robe de soirée','robe longue']},criteria:{minRating:4.5,minReviews:100,minSizes:3,sizes:['S','M','L','XL'],ceiling:25},
-   robot:{pages:7,found:5,daily:40,last_at:'2026-12-27T09:30:00.000Z',paused_until:null,reason:null,full:false}}
+   robot:{pages:7,found:5,daily:40,last_at:'2026-12-27T09:30:00.000Z',paused_until:null,reason:null,full:false,last_list:{at:'2026-12-27T09:31:00.000Z',read:20,added:2,why:{max_price:9,rating:5,known:1,reviews:3}}}}
  const calls=[];let fail=false
  globalThis.suggestionRequest=async(method,body,query)=>{
    if(method==='GET'){assert.equal(query,'?view=suggestions');return structuredClone(data)}
@@ -47,6 +47,7 @@ test('onglet Suggestions : cocher puis « Ajouter au Catalogue » envoie les rob
    assert.equal(cards()[0].querySelector('a').getAttribute('href'),'https://fr.shein.com/Robe-p-1.html')
    assert.equal(cards()[0].querySelector('a').getAttribute('rel'),'noreferrer')
    assert.match(text(),/Aujourd’hui : 7 pages ouvertes sur 40 au plus, 5 robes retenues\..*2 robes attendent la vérification de leurs tailles\./)
+   assert.match(text(),/Dernière page de résultats : 20 robes lues, 2 gardées \(9 trop chères, 5 note trop basse, 3 pas assez d’avis, 1 déjà connue\)\./)
    assert.match(text(),/Critères : robe à 25,00 € au plus · note de 4,5 ou plus avec au moins 100 avis · au moins 3 tailles disponibles parmi S, M, L, XL/)
    assert.ok(button('Ajouter au Catalogue').disabled&&button('Refuser').disabled,'rien de coché : rien à envoyer')
    // Cocher deux robes, en ajouter : seules celles-là partent.

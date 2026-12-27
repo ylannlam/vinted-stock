@@ -120,6 +120,8 @@ test('le robot reçoit une page de liste, pas plus d’une toutes les cinq minut
     robe(109,{image:'https://evil.example/x.jpg',reviews:150}),{id:'abc'},null,robe(101,{title:'doublon'})]
   const done=await scoutReport(b.db,device,{ref:first.page.ref,kind:'list',products:seen},t0+min)
   assert.deepEqual(done,{saved:true,read:10,added:2})
+  assert.deepEqual((await listSuggestions(b.db,t0+min)).robot.last_list,{at:new Date(t0+min).toISOString(),read:10,added:2,
+    why:{max_price:1,rating:1,reviews:1,category:1,sold_out:1,known:3}},'l’onglet dit pourquoi les autres robes de la page ont été écartées')
   assert.equal(b.suggestion('101').status,'candidate')
   assert.deepEqual(b.suggestion('101').from,{kind:'popular',label:'robe de soirée'})
   assert.equal(b.suggestion('101').sold_out,undefined)

@@ -13,6 +13,16 @@ const sources={popular:'Populaire sur SHEIN',new:'Nouveauté SHEIN',similar:'Res
 export const reasonOf=from=>from?.kind&&sources[from.kind]?sources[from.kind]+' : '+(from.label||''):'Trouvée sur SHEIN'
 export const reviewsOf=n=>n>=1000?'1 000+ avis':plural(n,'avis','avis')
 
+const reasons={max_price:['trop chère','trop chères'],price:['sans prix lisible','sans prix lisible'],rating:['note trop basse','note trop basse'],reviews:['pas assez d’avis','pas assez d’avis'],
+  category:['pas une robe du rayon','pas des robes du rayon'],sold_out:['épuisée','épuisées'],known:['déjà connue','déjà connues']}
+// La dernière page de résultats : combien de robes lues, combien gardées, pourquoi les autres ne le sont pas.
+export function lastPage(last){
+  if(!last)return ''
+  if(last.problem)return 'Dernière page de résultats : illisible.'
+  if(!last.read)return 'Dernière page de résultats : aucune robe lue.'
+  const why=Object.entries(last.why||{}).filter(([k])=>reasons[k]).sort((a,b)=>b[1]-a[1]).map(([k,n])=>n+' '+reasons[k][n>1?1:0])
+  return 'Dernière page de résultats : '+plural(last.read,'robe lue','robes lues')+', '+(last.added?plural(last.added,'gardée','gardées'):'aucune gardée')+(why.length?' ('+why.join(', ')+')':'')+'.'
+}
 // Où en est le robot, en une phrase.
 export function robotLine(data){
   const {robot,config,waiting}=data
@@ -83,6 +93,7 @@ export default function Suggestions(){
     {data&&<>
       <p className="shop-hidden-intro" role="status">{robotLine(data)}
         {data.config.on&&data.robot.paused_until&&<> <button className="shop-link" disabled={!!working} onClick={()=>configure({resume:true},'resume')}>Reprendre la recherche maintenant</button></>}</p>
+      {lastPage(data.robot.last_list)&&<p className="shop-hidden-intro">{lastPage(data.robot.last_list)}</p>}
       <p className="shop-hidden-intro"><strong>Critères :</strong> robe à {Number.isFinite(c.ceiling)?euros(c.ceiling)+' au plus':'tout prix'} · note de {String(c.minRating).replace('.',',')} ou plus avec au moins {c.minReviews} avis · au moins {c.minSizes} tailles disponibles parmi {c.sizes.join(', ')} · pas déjà dans ton Catalogue.</p>
       <details className="shop-hidden-intro"><summary>Réglages de la recherche</summary>
         <div className="shop-filterbar" style={{marginTop:10}}>

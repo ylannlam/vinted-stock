@@ -189,18 +189,23 @@ export async function scoutReport(db,device,body,now=Date.now()){
   state.cursor=(state.cursor||0)+1
   state.visits={...state.visits,[current.source]:(state.visits?.[current.source]||0)+1}
   let read=0,added=0
+  // Pourquoi les robes de la page n'ont pas été gardées : affiché dans l'onglet, pour comprendre une page qui ne donne rien.
+  const why={}
   if(!problem){
     const byId=new Map((Array.isArray(body.products)?body.products.slice(0,150):[]).map(listed).filter(Boolean).map(p=>[p.id,p]))
     read=byId.size
-    const ceiling=await priceCeiling(db),good=[...byId.values()].filter(p=>!listVerdict(p,ceiling))
+    const ceiling=await priceCeiling(db),good=[]
+    for(const p of byId.values()){const reason=listVerdict(p,ceiling);if(reason)why[reason]=(why[reason]||0)+1;else good.push(p)}
     const known=await knownIds(db,good.map(p=>p.id))
+    const seen=good.filter(p=>known.has(p.id)).length
+    if(seen)why.known=seen
     // Les plus éprouvées d'abord : beaucoup d'avis, puis la meilleure note. Quelques-unes par page, pour varier.
     const fresh=good.filter(p=>!known.has(p.id)).sort((a,b)=>b.reviews-a.reviews||b.rating-a.rating||(a.id<b.id?-1:1)).slice(0,pace.perList)
     if(fresh.length)check(await db.from('scalency_settings').upsert(fresh.map(({sold_out,...p})=>({id:prefix+p.id,value:{...p,status:'candidate',from:current.from,found_at:at}})),{onConflict:'id',ignoreDuplicates:true}))
     added=fresh.length
     state.found=(state.found||0)+added
   }
-  state.last_list={at,read,added,...(problem&&{problem})}
+  state.last_list={at,read,added,...(problem&&{problem}),...(Object.keys(why).length&&{why})}
   await saveSetting(db,stateKey,state)
   return {saved:true,read,added}
 }
@@ -215,7 +220,7 @@ export async function listSuggestions(db,now=Date.now()){
     items:ready.map(v=>({id:v.id,title:v.title,url:v.url,image:v.image||'',price:v.price,rating:v.rating,reviews:v.reviews,category:v.category||'',sizes:v.sizes||[],from:v.from||null,found_at:v.found_at})),
     waiting:rows.length-ready.length,config,criteria:{...criteria,ceiling},
     robot:{pages:state.day===parisDay(now)?state.pages||0:0,found:state.day===parisDay(now)?state.found||0:0,daily:pace.dailyPages,last_at:state.last_at||null,
-      paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,full:ready.length>=pace.maxReady},
+      paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,full:ready.length>=pace.maxReady,last_list:state.last_list||null},
   }
 }
 
