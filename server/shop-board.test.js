@@ -5,7 +5,7 @@ import {shopBoard,countSalesToSend,salesSummary,localPackPrefix} from './shop-bo
 import {preserveShopCovers} from './shop-covers.js'
 import {refreshShopPage,saveListingSku} from './shop-refresh.js'
 import {restrictOrderPage,salesStart} from '../src/lib/shopPeriod.js'
-import {listingRows,performanceRows,printableLabel,saleBucket,sortListings,textMatch} from '../src/lib/shopView.js'
+import {listingRows,performanceRows,printableLabel,saleBucket,sortListings,textMatch,toggleSort} from '../src/lib/shopView.js'
 import {mergeLabels} from '../src/lib/batchLabels.js'
 
 const before='2026-09-30T21:59:59.999Z'
@@ -279,6 +279,31 @@ test('l’accueil ne compte pas une vente dont la ligne répétée est d’abord
   assert.equal(countSalesToSend([],[o]),0)
 })
 
+test('tri du dressing sur plusieurs critères : les annonces bien placées sur chacun passent devant',()=>{
+  const day=n=>new Date(Date.parse('2026-12-01T00:00:00Z')+n*86400000).toISOString()
+  const rows=[
+    {id:'a',favourites:100,views:10,price:20,date:day(1)},   // beaucoup de favoris, peu de vues
+    {id:'b',favourites:60,views:500,price:30,date:day(2)},   // bien placée sur les deux
+    {id:'c',favourites:5,views:900,price:50,date:day(3)},    // beaucoup de vues, peu de favoris
+    {id:'d',favourites:null,views:null,price:null,date:day(4)}, // pas encore lue : dernière place sur les chiffres
+    {id:'e',favourites:60,views:500,price:10,date:day(5)}]   // ex æquo avec b, plus récente
+  const order=sort=>sortListings(rows,sort).map(r=>r.id).join('')
+  // Un seul critère : comme avant, en texte ou en liste.
+  assert.equal(order('likes'),'aebcd');assert.equal(order(['likes']),'aebcd')
+  assert.equal(order('views'),'cebad');assert.equal(order('price'),'cbaed');assert.equal(order('recent'),'edcba')
+  assert.equal(order('inconnu'),'edcba');assert.equal(order([]),'edcba')
+  // Favoris + vues : places a=0+3, b=1+1, c=3+0, d=4+4, e=1+1 → e et b devant (2), puis c et a (3, la plus récente d'abord), d dernière.
+  assert.equal(order(['likes','views']),'ebcad')
+  assert.equal(order(['views','likes']),'ebcad','l’ordre des coches ne change rien')
+  assert.equal(order(['likes','likes','views','inconnu']),'ebcad','un critère répété ou inconnu ne compte pas')
+  // Favoris + vues + prix : a=0+3+2, b=1+1+1, c=3+0+0, d=4+4+4, e=1+1+3 → b et c (3), puis a et e (5).
+  assert.equal(order(['likes','views','price']),'cbead')
+  assert.equal(rows.map(r=>r.id).join(''),'abcde','la liste reçue n’est pas modifiée')
+  // Cocher, décocher : toujours au moins un critère.
+  assert.deepEqual(toggleSort(['recent'],'likes'),['recent','likes'])
+  assert.deepEqual(toggleSort(['recent','likes'],'recent'),['likes'])
+  assert.deepEqual(toggleSort(['likes'],'likes'),['likes'])
+})
 test('27/12/2026 : une annonce masquée par Vinted est « Masquée », pas « Hors ligne » ; en ligne ou vendue, elle garde son état',()=>{
   const dataset=shopBoard({accounts:[{id:'a',login:'test-shop'}],references,drafts:[],jobs:[],orders:[],hiddenItems:['11','12','13','99'],
     inventory:[item('11',{status:'inactive'}),item('12',{status:'active'}),item('13',{status:'inactive',sold:true}),item('14',{status:'inactive'})]})

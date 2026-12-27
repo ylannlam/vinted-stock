@@ -73,7 +73,7 @@ export function Gallery({board,admin,params,reread,accounts,soldView}){
   const [account,setAccount]=useState(()=>params.login||(params.account?(all.find(r=>r.accountId===params.account)?.account||params.account):''))
   const [search,setSearch]=useState(params.q||'')
   const [skuFilter,setSkuFilter]=useState('all'),[supply,setSupply]=useState(params.stock==='epuise'?'out':'all')
-  const [sort,setSort]=useState('recent'),[status,setStatus]=useState('all'),[age,setAge]=useState('all'),[page,setPage]=useState(0)
+  const [sort,setSort]=useState(['recent']),[status,setStatus]=useState('all'),[age,setAge]=useState('all'),[page,setPage]=useState(0)
   const [detail,setDetail]=useState(null),[print,setPrint]=useState(null)
   const [editingSku,setEditingSku]=useState(null),[notice,setNotice]=useState('')
   function editSku(row){setDetail(null);setNotice('');setEditingSku(row)}
@@ -97,10 +97,11 @@ export function Gallery({board,admin,params,reread,accounts,soldView}){
   const picked=rows.filter(r=>selection.keys.has(recordKey(r))),size=36,here=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1))
   const displayed=rows.slice(here*size,(here+1)*size)
   return <><ShopFilters search={search} setSearch={update(setSearch)} hint="Titre, compte, SKU ou n° d’annonce" account={account} setAccount={update(setAccount)} accounts={accounts}
-    sort={sort} setSort={setSort} options={[[ 'recent','Plus récentes'],['likes','Plus de favoris'],['views','Plus de vues'],['price','Prix décroissant']]}>
+    sort={sort} setSort={value=>{setSort(value);setPage(0)}} options={[[ 'recent','Plus récentes'],['likes','Plus de favoris'],['views','Plus de vues'],['price','Prix décroissant']]}>
     <label><span>Ancienneté</span><select value={age} onChange={e=>update(setAge)(e.target.value)}><option value="all">Toutes les dates</option><option value="new">30 jours ou moins</option><option value="old">Plus de 30 jours</option></select></label>
     <label><span>Référence</span><select value={skuFilter} onChange={e=>update(setSkuFilter)(e.target.value)}><option value="all">Tous les SKU</option><option value="known">Avec SKU</option><option value="missing">SKU à identifier</option></select></label>
     {!soldView&&(outCount>0||supply==='out')&&<label><span>Chez SHEIN</span><select value={supply} onChange={e=>update(setSupply)(e.target.value)}><option value="all">Toutes</option><option value="out">Taille épuisée ({outCount})</option></select></label>}</ShopFilters>
+    {sort.length>1&&<p className="shop-sort-note" role="status">Tri sur {sort.length} critères : les annonces bien placées sur chacun passent en premier.</p>}
     {!soldView&&<FilterTabs options={statusLabels} counts={counts} value={status} onChange={update(setStatus)} label="État de l'annonce"/>}
     <SelectionBar count={picked.length} totalVisible={rows.length} noun="annonces" selection={selection} pageKeys={displayed.map(recordKey)}>
       <button className="shop-primary" disabled={!picked.length} onClick={()=>setPrint(picked.map(r=>({...r,reference:r.isDraft?'Brouillon':'Annonce n° '+r.id})))}>Imprimer les fiches{picked.length?' ('+picked.length+')':''}</button>

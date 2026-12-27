@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import ResourceDialog from './ResourceDialog'
-import {price} from '../lib/shopView'
+import {price,toggleSort} from '../lib/shopView'
 
 export function ShopCover({src,title,small=false,thumbnail,card=false}){
   const [failed,setFailed]=useState('')
@@ -21,7 +21,11 @@ export function ShopHeader({title,children,busy,refresh}){
 export function ShopFilters({search,setSearch,hint,account,setAccount,accounts,sort,setSort,options,children}){
   return <div className="shop-filterbar"><label className="shop-search"><span>Rechercher</span><input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={hint}/></label>
     <label><span>Compte</span><select value={account} onChange={e=>setAccount(e.target.value)}><option value="">Tous les comptes</option>{accounts.map(a=><option key={a}>{a}</option>)}</select></label>
-    <label><span>Trier par</span><select value={sort} onChange={e=>setSort(e.target.value)}>{options.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>{children}</div>
+    {Array.isArray(sort)
+      // Plusieurs critères à la fois : des boutons à cocher à la place de la liste.
+      ?<div className="shop-sorts" role="group" aria-label="Trier par"><span>Trier par <small>· plusieurs choix possibles</small></span>
+        <div>{options.map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>setSort(toggleSort(sort,key))}>{label}</button>)}</div></div>
+      :<label><span>Trier par</span><select value={sort} onChange={e=>setSort(e.target.value)}>{options.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>}{children}</div>
 }
 export function FilterTabs({options,counts,value,onChange,label}){
   return <div className="shop-statuses" role="group" aria-label={label}>{Object.entries(options).map(([k,title])=><button key={k} aria-pressed={value===k} onClick={()=>onChange(k)}>{title}<span>{counts[k]||0}</span></button>)}</div>

@@ -31,10 +31,26 @@ export function listingRows(board){
   for(const r of board.drafts)rows.push({...r,state:'draft',date:r.seen,approx:false})
   return rows
 }
+// Tri des annonces. Un seul critère : du plus grand au plus petit. Plusieurs critères cochés : chaque critère donne une place
+// à chaque annonce (les ex æquo ont la même place) et les annonces sont rangées par total de leurs places : celles qui sont
+// bien placées sur tous les critères passent devant. Une valeur inconnue compte comme la dernière place.
+const known=value=>{const n=Number(value??-1);return Number.isFinite(n)?n:-1}
+const sortValues={likes:r=>known(r.favourites),views:r=>known(r.views),price:r=>known(r.price),recent:r=>timestamp(r.date)}
 export function sortListings(rows,sort){
-  const value=r=>sort==='likes'?Number(r.favourites??-1):sort==='views'?Number(r.views??-1):sort==='price'?Number(r.price??-1):timestamp(r.date)
-  return [...rows].sort((a,b)=>value(b)-value(a)||timestamp(b.date)-timestamp(a.date)||String(a.id).localeCompare(String(b.id)))
+  const keys=[...new Set((Array.isArray(sort)?sort:[sort]).filter(k=>Object.hasOwn(sortValues,k)))]
+  if(!keys.length)keys.push('recent')
+  const last=(a,b)=>timestamp(b.date)-timestamp(a.date)||String(a.id).localeCompare(String(b.id))
+  if(keys.length===1){const value=sortValues[keys[0]];return [...rows].sort((a,b)=>value(b)-value(a)||last(a,b))}
+  const place=new Map(rows.map(r=>[r,0]))
+  for(const k of keys){
+    const value=sortValues[k],ordered=[...rows].sort((a,b)=>value(b)-value(a))
+    let rank=0
+    ordered.forEach((r,i)=>{if(i&&value(r)!==value(ordered[i-1]))rank=i;place.set(r,place.get(r)+rank)})
+  }
+  return [...rows].sort((a,b)=>place.get(a)-place.get(b)||last(a,b))
 }
+// Cocher ou décocher un critère de tri : il en reste toujours au moins un.
+export const toggleSort=(sort,key)=>sort.includes(key)?(sort.length>1?sort.filter(k=>k!==key):sort):[...sort,key]
 export function performanceRows(groups,account){
   const rows=[]
   for(const g of groups){
