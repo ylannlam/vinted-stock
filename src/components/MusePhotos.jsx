@@ -1,7 +1,8 @@
-import {useEffect,useState,useSyncExternalStore} from 'react'
+import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {authenticatedFetch,catalogRequest} from '../lib/api'
 import {authorizePhotoDeposit,forgetPhotoDeposit,receivePhotoDeposit} from '../lib/generatedPhotoDeposit'
-import {MUSE_PHOTOS,museRun,museStop,museStore} from '../lib/musePhotos.js'
+import {MUSE_PHOTOS,museChain,museLot,museStop,museStore} from '../lib/musePhotos.js'
+import {usePersistedState} from '../lib/usePersistedState'
 
 const dollars=n=>Number(n||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' $'
 const plural=(n,one,many)=>n+' '+(n>1?many:one)
@@ -34,9 +35,15 @@ async function deposit(target,images){
   }finally{forgetPhotoDeposit(token)}
 }
 
-export default function MusePhotos({rows,getTask,getViews}){
+// Robes réservées par ce navigateur le temps du lot, puis rendues si elles n'ont pas abouti.
+const claims=body=>catalogRequest('POST',{action:'photo-claims',station:museStation(),...body})
+
+// loadAllRows(accept) : les robes à préparer de tous les comptes ; allCount : leur nombre. Sans eux, seul le compte ouvert est proposé.
+export default function MusePhotos({rows,getTask,getViews,loadAllRows=null,allCount=0,autoDelay=4000}){
   const run=useSyncExternalStore(museStore.subscribe,museStore.get)
   const [status,setStatus]=useState(null),[error,setError]=useState('')
+  // Case cochée : page ouverte, toutes les robes à préparer partent seules, compte après compte. Décochée au départ : Muse est payant.
+  const [auto,setAuto]=usePersistedState('muse-chain',false)
   useEffect(()=>{
     let current=true
     Promise.resolve().then(()=>catalogRequest('GET',undefined,'?view=muse-status')).then(s=>{if(current){setStatus(s);setError('')}}).catch(e=>{if(current)setError(e.message)})
@@ -50,37 +57,63 @@ export default function MusePhotos({rows,getTask,getViews}){
     return ()=>window.removeEventListener('beforeunload',warn)
   },[run.busy])
   const waiting=rows.filter(r=>!r.submitted_at&&!r.images_generated)
-  const price=status?.price||0.01,cost=waiting.length*MUSE_PHOTOS*price
+  const total=loadAllRows?allCount:0,active=run.busy||run.chain
+  const price=status?.price||0.01,cost=waiting.length*MUSE_PHOTOS*price,allCost=total*MUSE_PHOTOS*price
   const left=status?.ready?Math.max(0,status.cap-status.spent):0
+  const api={getTask,getViews,generate,deposit,claim:ids=>claims({ids}).then(r=>r.taken||[]),release:release=>claims({release})}
   async function launch(){
-    if(run.busy||!waiting.length||!status?.ready)return
+    if(active||!waiting.length||!status?.ready)return
     setError('')
-    let batch=waiting.slice(0,100),skipped=[]
-    // Robes déjà parties vers ChatGPT ou lancées sur un autre ordinateur : laissées là-bas. Ce contrôle n'empêche jamais un lancement.
-    const taken=await Promise.resolve().then(()=>catalogRequest('POST',{action:'photo-claims',station:museStation(),ids:batch.map(r=>r.id)})).then(r=>r.taken||[]).catch(()=>[])
-    if(taken.length){
-      skipped=batch.filter(r=>taken.includes(r.id)).map(row=>({row,text:'Déjà en cours avec ChatGPT ou sur un autre ordinateur.'}))
-      batch=batch.filter(r=>!taken.includes(r.id))
-    }
-    const result=await museRun(batch,{getTask,getViews,generate,deposit},{skipped})
-    const release=batch.filter(r=>result.robes[r.id]?.state!=='done').map(r=>r.id)
-    if(release.length)void Promise.resolve().then(()=>catalogRequest('POST',{action:'photo-claims',station:museStation(),release})).catch(()=>{})
+    await museLot(waiting.slice(0,100),api)
   }
+  // Clic sur « Tous les comptes » : tout repart, y compris les robes qui avaient échoué pendant cette visite.
+  async function launchAll(){
+    if(active||!total||!status?.ready)return
+    setError('')
+    const end=await museChain(loadAllRows,api,{again:true})
+    if(end.error)setError(end.error)
+  }
+  // Départ automatique : dès que des robes attendent, après un court délai qui laisse le temps de décocher.
+  // idle : le dernier passage n'a plus rien trouvé à lancer. La file n'est relue que si le nombre de robes en attente change
+  // (une robe arrive ou part), jamais en boucle pour des robes qui ne peuvent pas partir.
+  const automatic=auto&&!!loadAllRows&&!!status?.ready
+  const [idle,setIdle]=useState(false),retry=useRef(null)
+  useEffect(()=>()=>clearTimeout(retry.current),[])
+  useEffect(()=>{setIdle(false)},[total])
+  useEffect(()=>{
+    if(!automatic||active||run.halted||!total||idle)return
+    const timer=setTimeout(()=>{
+      void museChain(loadAllRows,api,{keep:true}).then(end=>{
+        setIdle(true)
+        if(!end.error)return
+        // Lecture de la file interrompue : nouvel essai dans une minute.
+        setError(end.error)
+        clearTimeout(retry.current)
+        retry.current=setTimeout(()=>setIdle(false),60000)
+      })
+    },autoDelay)
+    return ()=>clearTimeout(timer)
+  },[automatic,active,run.halted,total,idle])
   const robes=run.order.map(id=>({id,...run.robes[id]})),done=robes.filter(r=>r.state==='done').length
   const closed=robes.filter(r=>['done','error','skipped','left'].includes(r.state)).length
   const issues=robes.filter(r=>['error','skipped'].includes(r.state)),notStarted=robes.filter(r=>r.state==='left').length,guessed=robes.filter(r=>r.state==='done'&&r.guessed).length
   return <section className="sh-source sh-photo-robot" aria-label="Photos avec Muse">
     <div className="sh-robot-bar"><h2>Photos avec Muse</h2>
-      <span className={'sh-robot-state'+(run.busy?' on':'')}>{run.stopping?'Arrêt en cours':run.busy?'En marche':!status?'Vérification…':status.ready?'Prêt':'À brancher'}</span>
-      <p>{waiting.length?plural(waiting.length,'robe à faire','robes à faire')+' sur ce compte':'Aucune robe à faire sur ce compte'}</p>
+      <span className={'sh-robot-state'+(active?' on':'')}>{run.stopping?'Arrêt en cours':active?'En marche':!status?'Vérification…':status.ready?'Prêt':'À brancher'}</span>
+      <p>{waiting.length?plural(waiting.length,'robe à faire','robes à faire')+' sur ce compte':'Aucune robe à faire sur ce compte'}{total>0&&' · '+total+' sur tous les comptes'}</p>
       <div className="sh-robot-main">
-        {run.busy?<button type="button" className="sh-stop" disabled={run.stopping} onClick={museStop}>{run.stopping?'Arrêt en cours…':'Arrêter'}</button>
-          :<button type="button" className="sh-primary" disabled={!status?.ready||!waiting.length} onClick={launch}>
-            {waiting.length?'Générer '+plural(waiting.length,'robe','robes')+' · '+dollars(cost):'Générer'}</button>}
+        {/* Arrêter coupe aussi le départ automatique : sinon la génération repartirait aussitôt. */}
+        {active?<button type="button" className="sh-stop" disabled={run.stopping} onClick={()=>{if(auto)setAuto(false);museStop()}}>{run.stopping?'Arrêt en cours…':'Arrêter'}</button>
+          :<>{total>0&&<button type="button" disabled={!status?.ready} onClick={launchAll} title="Toutes les robes à préparer, compte après compte">Tous les comptes ({total}) · {dollars(allCost)}</button>}
+            <button type="button" className="sh-primary" disabled={!status?.ready||!waiting.length} onClick={launch}>
+            {waiting.length?'Générer '+plural(waiting.length,'robe','robes')+' · '+dollars(cost):'Générer'}</button></>}
       </div></div>
     <p className="sh-muted">Le site crée la face et le dos de chaque robe avec le fond et le prompt du compte, sans ChatGPT ni extension, puis dépose les photos sur l’annonce. Garde Stock Vinted ouvert pendant le lot.</p>
     {status?.ready&&<p>{dollars(MUSE_PHOTOS*price)} la robe · aujourd’hui {dollars(status.spent)} sur {dollars(status.cap)} · crédit restant {dollars(status.balance)}</p>}
-    {status?.ready&&waiting.length>0&&cost>left+1e-9&&!run.busy&&<p className="sh-warning" role="status">Le plafond du jour laisse {dollars(left)} : la génération s’arrêtera avant la fin de ce lot.</p>}
+    {loadAllRows&&<div className="sh-robot-settings"><div className="sh-robot-actions">
+      <label className="sh-check" title="Page ouverte : toutes les robes à préparer partent seules, compte après compte."><input type="checkbox" checked={!!auto} disabled={run.stopping} onChange={()=>{setIdle(false);setAuto(!auto)}}/> Génération automatique</label>
+      <small>{auto?'Page ouverte : toutes les robes à préparer partent seules, compte après compte, jusqu’au plafond du jour.':'Coche pour que toutes les robes partent seules, sans cliquer compte par compte.'}</small></div></div>}
+    {status?.ready&&!active&&(auto?allCost:cost)>left+1e-9&&<p className="sh-warning" role="status">Le plafond du jour laisse {dollars(left)} : la génération s’arrêtera avant la fin.</p>}
     {status&&!status.ready&&<p className="sh-warning" role="status">{status.reason==='key'?'Muse n’est pas encore branché : la clé manque sur le serveur.':status.error||'Muse est indisponible pour le moment.'}</p>}
     {error&&<p className="sh-warning" role="alert">{error}</p>}
     {robes.length>0&&<div className="sh-robot-result" role="status">
@@ -91,7 +124,7 @@ export default function MusePhotos({rows,getTask,getViews}){
       {notStarted>0&&<span> · {plural(notStarted,'robe pas lancée','robes pas lancées')}</span>}
       {run.stopping&&<span> · les robes en cours se terminent, les suivantes ne partent pas</span>}
       {guessed>0&&<span> · {guessed>1?guessed+' robes sans photo de dos sur SHEIN : dos déduits de la face':'1 robe sans photo de dos sur SHEIN : dos déduit de la face'}</span>}
-      {run.halted&&<p className="sh-warning">{run.halted}</p>}
+      {run.halted&&<p className="sh-warning">{run.halted}{auto&&!!loadAllRows&&' La génération automatique est en pause : elle reprend quand tu cliques « Tous les comptes ».'}</p>}
       {issues.length>0&&<ul style={{margin:'.4rem 0 0',paddingLeft:'1.1rem'}}>{issues.map(r=><li key={r.id}><strong style={{display:'inline',color:'inherit'}}>{r.sku}{r.size?' · '+r.size:''}</strong> : {r.text}</li>)}</ul>}
     </div>}
   </section>

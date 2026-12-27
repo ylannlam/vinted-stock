@@ -75,6 +75,63 @@ export const forgetPhotoDeposit=()=>globalThis.museDeposit.push(['forget'])`}))
     assert.match(text,/Dernier lot · 2 \/ 3 robes déposées/);assert.match(text,/4 images payées \(0,04 \$\)/);assert.match(text,/1 à revoir/)
     assert.match(text,/SKU3 · M : Déjà en cours avec ChatGPT ou sur un autre ordinateur/)
     assert.equal(reads,before+1,'le solde est relu une fois à la fin du lot')
+    assert.equal(p.button('Tous les comptes'),undefined,'sans la file de tous les comptes, seul le compte ouvert est proposé')
+  }finally{await p.close()}
+})
+
+test('Muse sur tous les comptes : un bouton pour tout lancer, et la case « Génération automatique » fait partir les robes sans clic',async()=>{
+  const p=page(),asked=[],loads=[],others=[5,6,7,8,9,'a','b'].map(n=>({id:n+'1111111-1111-4111-8111-111111111111',sku:'AUTRE'+n,size_label:'S',account:'acc'+n}))
+  globalThis.museDeposit=[]
+  const done=()=>globalThis.museDeposit.filter(d=>d[0]==='submit').map(d=>d[1].id)
+  globalThis.museCatalog=async(method,body)=>method==='GET'?{ready:true,price:0.01,balance:14.79,spent:0,cap:3}:{taken:[]}
+  let slow=0
+  globalThis.museFetch=async(url,options)=>{const body=JSON.parse(options.body);asked.push(body);if(slow)await new Promise(r=>setTimeout(r,slow));return {ok:true,status:200,json:async()=>({mime:'image/webp',base64:body.view+':'+body.expected.sku})}}
+  try{
+    const MusePhotos=await compile('/src/components/MusePhotos.jsx',b=>{
+      b.onResolve({filter:/generatedPhotoDeposit$/},()=>({path:'deposit',namespace:'deposit'}))
+      b.onLoad({filter:/.*/,namespace:'deposit'},()=>({contents:`export const authorizePhotoDeposit=()=>{}
+export const receivePhotoDeposit=async data=>{globalThis.museDeposit.push([data.operation,data]);return data.operation==='upload'?{path:data.base64}:{deposited:true}}
+export const forgetPhotoDeposit=()=>{}`}))
+    })
+    let pending=others.slice(0,2),stuck=0
+    const props=()=>({rows:[],getTask:async id=>({sku:others.find(r=>r.id===id).sku,size:'S',product:{id:'p-'+id}}),getViews:async()=>({front:'f',back:'b'}),autoDelay:30,
+      allCount:pending.filter(r=>!done().includes(r.id)).length+stuck,loadAllRows:async accept=>{await new Promise(r=>setTimeout(r,15));const ready=pending.filter(r=>!done().includes(r.id)).filter(accept);loads.push(ready.length);return ready}})
+    const view=()=>p.act(async()=>p.root.render(p.createElement(MusePhotos,props())))
+    // Attendre un état plutôt qu'une durée : les essais tournent en parallèle, les délais s'allongent.
+    const wait=async(check,ms=8000)=>{for(const end=Date.now()+ms;!check()&&Date.now()<end;)await p.settle(40)}
+    await view();await p.settle(120)
+    // Case décochée au départ : rien ne part tout seul, même page ouverte.
+    const box=()=>document.querySelector('input[type="checkbox"]')
+    assert.equal(box().checked,false);assert.equal(asked.length,0);assert.equal(loads.length,0)
+    assert.match(document.body.textContent,/Aucune robe à faire sur ce compte · 2 sur tous les comptes/)
+    assert.equal(p.button('Tous les comptes').textContent,'Tous les comptes (2) · 0,04 $')
+    // Un clic : les robes des autres comptes partent, chacune avec son compte.
+    await p.act(async()=>p.button('Tous les comptes').click());await wait(()=>done().length===2);await p.settle()
+    assert.deepEqual(asked.map(a=>a.expected.sku+':'+a.expected.account+':'+a.view).sort(),['AUTRE5:acc5:back','AUTRE5:acc5:front','AUTRE6:acc6:back','AUTRE6:acc6:front'])
+    assert.equal(done().length,2);assert.match(document.querySelector('.sh-robot-result').textContent,/2 \/ 2 robes déposées/)
+    // Case cochée (choix gardé) : une robe arrive, elle part seule après le délai.
+    await view();await p.act(async()=>box().click())
+    assert.equal(p.kept.get('muse-chain'),'true')
+    pending=others.slice(0,3);asked.length=0
+    await view();await wait(()=>done().length===3);await p.settle()
+    assert.deepEqual(asked.map(a=>a.expected.sku+':'+a.view).sort(),['AUTRE7:back','AUTRE7:front']);assert.equal(done().length,3)
+    assert.match(document.querySelector('.sh-robot-result').textContent,/3 \/ 3 robes déposées/,'le total de la visite reste affiché')
+    // Plus rien à faire : la file n’est pas relue en boucle.
+    await view();const quiet=loads.length;await p.settle(200);assert.equal(loads.length,quiet)
+    // Une robe reste en attente sans pouvoir partir (déjà tentée, compte bloqué) : la file est lue une fois, pas en boucle.
+    stuck=1;await view();await wait(()=>loads.length>quiet);for(let turn=0;turn<5;turn++)await p.settle(70)
+    assert.equal(loads.length,quiet+1);assert.equal(asked.length,2)
+    stuck=0
+    // Arrêter pendant un lot automatique : les robes en cours se terminent, la quatrième ne part pas, et la case est décochée
+    // pour que rien ne reparte tout seul.
+    pending=others;asked.length=0;slow=600
+    await view();await wait(()=>asked.length>=6)
+    assert.equal(asked.length,6,'trois robes à la fois')
+    await p.act(async()=>p.button('Arrêter').click());await wait(()=>done().length===6);await p.settle(80)
+    assert.equal(p.kept.get('muse-chain'),'false');assert.equal(box().checked,false)
+    assert.equal(asked.some(a=>a.expected.sku==='AUTREb'),false);assert.equal(done().length,6)
+    await view();assert.equal(p.button('Tous les comptes').textContent,'Tous les comptes (1) · 0,02 $')
+    await p.settle(150);assert.equal(asked.some(a=>a.expected.sku==='AUTREb'),false,'rien ne repart tout seul après un arrêt')
   }finally{await p.close()}
 })
 
@@ -107,6 +164,8 @@ test('Préparation : choisir Muse cache le robot ChatGPT et coupe son départ au
     assert.equal(globalThis.robotProps.loadAllRows,null,'plus de départ automatique vers ChatGPT')
     assert.equal(document.getElementById('robot-chatgpt').parentNode.style.display,'none')
     assert.match(document.querySelector('[aria-label="Photos avec Muse"]').textContent,/Générer 1 robe · 0,02 \$/)
+    assert.match(document.querySelector('[aria-label="Photos avec Muse"]').textContent,/Tous les comptes \(1\) · 0,02 \$/,'Muse reçoit la file de tous les comptes')
+    assert.equal(document.querySelector('[aria-label="Photos avec Muse"] input[type="checkbox"]').checked,false,'le départ automatique de Muse est décoché au départ')
     await p.act(async()=>radios()[0].click());await p.settle(60)
     assert.equal(typeof globalThis.robotProps.loadAllRows,'function');assert.equal(document.querySelector('[aria-label="Photos avec Muse"]'),null)
   }finally{await p.close()}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {museReset,museRobe,museRun,museStop,museStore} from './musePhotos.js'
+import {museChain,museReset,museRobe,museRun,museStop,museStore} from './musePhotos.js'
 
 const row=(n,more={})=>({id:'robe-'+n,sku:'SKU'+n,size_label:'M',account:'acc',...more})
 function api(more={}){
@@ -73,4 +73,54 @@ test('arrêt demandé : les robes en cours se terminent et sont déposées, les 
   off()
   assert.deepEqual(end.order.map(id=>end.robes[id].state),['done','left','left']);assert.equal(a.deposits.length,1)
   assert.ok(seen.includes(true));assert.equal(end.stopping,false)
+})
+
+// La file de tous les comptes, lue par paquets : les robes déposées en sortent, les autres y restent.
+function queue(robes,a,size=2){
+  const reads=[]
+  return {reads,load:async accept=>{
+    const waiting=robes.filter(r=>!a.deposits.some(d=>d.target.id===r.id)),ready=waiting.filter(accept).slice(0,size)
+    reads.push(ready.map(r=>r.id));return ready
+  }}
+}
+test('tous les comptes : les paquets s’enchaînent jusqu’au bout, une robe refusée ou prise ailleurs n’est tentée qu’une fois, et l’écran garde le total',async()=>{
+  museReset()
+  const robes=[1,2,3,4,5].map(n=>row(n,{account:'acc'+(n%2)})),released=[]
+  const a=api({claim:async ids=>ids.filter(id=>id==='robe-5'),release:async ids=>{released.push(...ids)}})
+  a.generate=async request=>{a.calls.push(request);if(request.id==='robe-2')throw Object.assign(Error('Muse a refusé cette image deux fois.'),{status:422});return {mime:'image/webp',base64:request.view}}
+  const q=queue(robes,a)
+  assert.deepEqual(await museChain(q.load,a),{error:''})
+  const end=museStore.get()
+  assert.deepEqual(q.reads,[['robe-1','robe-2'],['robe-3','robe-4'],['robe-5'],[]])
+  assert.deepEqual(end.order.map(id=>[id,end.robes[id].state]),[['robe-1','done'],['robe-2','error'],['robe-3','done'],['robe-4','done'],['robe-5','skipped']])
+  assert.match(end.robes['robe-5'].text,/Déjà en cours avec ChatGPT/);assert.equal(a.calls.some(c=>c.id==='robe-5'),false)
+  assert.deepEqual([end.images,end.runs,end.chain,end.busy],[6,3,false,false])
+  await new Promise(r=>setTimeout(r,5));assert.deepEqual(released,['robe-2'],'seule la robe non déposée et réservée ici est rendue')
+  // Passage automatique suivant : rien ne repart, la robe refusée n’est pas repayée.
+  const before=a.calls.length
+  await museChain(q.load,a,{keep:true});assert.equal(a.calls.length,before);assert.equal(museStore.get().order.length,5)
+  // Clic de l’utilisateur : les robes déjà tentées repartent.
+  await museChain(q.load,a,{again:true});assert.ok(a.calls.length>before);assert.deepEqual(museStore.get().order,['robe-2','robe-5'])
+})
+test('tous les comptes : au plafond la chaîne s’arrête sans lire la suite, et les robes pas lancées repartent au passage suivant',async()=>{
+  museReset()
+  let capped=true
+  const a=api(),robes=[1,2,3,4].map(n=>row(n)),q=queue(robes,a)
+  a.generate=async request=>{a.calls.push(request);if(capped&&request.id!=='robe-1')throw Object.assign(Error('Plafond du jour atteint (3 $).'),{status:429});return {mime:'image/webp',base64:request.view}}
+  await museChain(q.load,a)
+  assert.equal(museStore.get().halted,'Plafond du jour atteint (3 $).');assert.deepEqual(q.reads,[['robe-1','robe-2']]);assert.equal(museStore.get().chain,false)
+  capped=false
+  await museChain(q.load,a,{keep:true})
+  assert.deepEqual(museStore.get().order.map(id=>museStore.get().robes[id].state),['done','done','done','done']);assert.equal(a.deposits.length,4)
+})
+test('tous les comptes : arrêt demandé, le paquet suivant ne part pas',async()=>{
+  museReset()
+  const a=api(),robes=[1,2,3,4].map(n=>row(n)),q=queue(robes,a)
+  a.generate=async request=>{a.calls.push(request);if(request.id==='robe-2'&&request.view==='front')museStop();await new Promise(r=>setTimeout(r,5));return {mime:'image/webp',base64:request.view}}
+  await museChain(q.load,a)
+  const end=museStore.get()
+  assert.deepEqual(q.reads,[['robe-1','robe-2']]);assert.equal(a.calls.some(c=>c.id==='robe-3'),false)
+  assert.deepEqual([end.chain,end.busy,end.stopping],[false,false,false])
+  // Lecture de la file en panne : l’erreur est rendue, rien ne reste bloqué.
+  assert.deepEqual(await museChain(async()=>{throw Error('Réseau coupé.')},a),{error:'Réseau coupé.'});assert.equal(museStore.get().chain,false)
 })
