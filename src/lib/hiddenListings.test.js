@@ -34,6 +34,26 @@ test('tri : meilleures stats d’abord, ou favoris, vues, date de masquage',()=>
   assert.deepEqual(order('views'),['1','3','5','2']);assert.deepEqual(order('recent')[0],'2')
   assert.deepEqual(rows.map(r=>r.id),['2','3','1','5'],'la liste d’origine n’est pas modifiée')
 })
+test('27/12/2026 : plusieurs tris cochés ensemble, pour démasquer d’abord les annonces récentes qui marchaient',()=>{
+  const day=n=>new Date(Date.parse('2026-12-01T00:00:00Z')+n*86400000).toISOString()
+  const listings=[
+    ad(11,900,120,{published:day(1)}),            // très regardée, mais ancienne
+    ad(12,400,60,{published:day(20)}),            // récente et bien regardée
+    ad(13,5,0,{published:day(25)}),               // la plus récente, personne ne la regarde
+    ad(14,300,50,{age:10,seen:day(26)}),          // sans date de publication : calculée, le 16
+    ad(15,2,0)]                                   // sans date du tout
+  const rows=hiddenRows([11,12,13,14,15].map((item,k)=>hiddenCase(k+1,item,{created:day(26-k)})),{groups:[{sku:'s',listings}]})
+  const order=sort=>sortHidden(rows,sort).map(r=>r.id).join(' ')
+  assert.deepEqual(rows.map(r=>r.published),[day(1),day(20),day(25),day(16),null])
+  assert.equal(order('published'),'13 12 14 11 15');assert.equal(order(['published']),'13 12 14 11 15')
+  assert.equal(order(['likes']),'11 12 14 13 15');assert.equal(order([]),order('best'));assert.equal(order('inconnu'),order('best'))
+  // Publiées récemment + favoris + vues. Places : 11 = 3+0+0, 12 = 1+1+1, 13 = 0+3+3, 14 = 2+2+2, 15 = 4+3+4.
+  // 11 et 12 à égalité (3) : la mieux regardée d'abord ; puis 13 et 14 (6), pareil.
+  assert.equal(order(['published','likes','views']),'11 12 14 13 15')
+  // Publiées récemment + favoris : 11 = 3+0, 12 = 1+1, 13 = 0+3, 14 = 2+2, 15 = 4+3 → la récente bien aimée passe devant.
+  assert.equal(order(['published','likes']),'12 11 13 14 15')
+  assert.equal(order(['likes','published']),'12 11 13 14 15','l’ordre des coches ne change rien')
+})
 test('beaucoup d’annonces masquées sur un compte : le compte est signalé',()=>{
   const cases=[...Array.from({length:12},(_,k)=>hiddenCase(k+1,2000+k,{account:'clara'})),hiddenCase(50,1),hiddenCase(51,2,{account:'clara',status:'done'})]
   assert.deepEqual(crowdedAccounts(hiddenRows(cases,board)),[{account:'clara',count:12}],'les cas déjà traités ne comptent pas')

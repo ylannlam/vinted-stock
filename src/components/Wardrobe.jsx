@@ -101,7 +101,6 @@ export function Gallery({board,admin,params,reread,accounts,soldView}){
     <label><span>Ancienneté</span><select value={age} onChange={e=>update(setAge)(e.target.value)}><option value="all">Toutes les dates</option><option value="new">30 jours ou moins</option><option value="old">Plus de 30 jours</option></select></label>
     <label><span>Référence</span><select value={skuFilter} onChange={e=>update(setSkuFilter)(e.target.value)}><option value="all">Tous les SKU</option><option value="known">Avec SKU</option><option value="missing">SKU à identifier</option></select></label>
     {!soldView&&(outCount>0||supply==='out')&&<label><span>Chez SHEIN</span><select value={supply} onChange={e=>update(setSupply)(e.target.value)}><option value="all">Toutes</option><option value="out">Taille épuisée ({outCount})</option></select></label>}</ShopFilters>
-    {sort.length>1&&<p className="shop-sort-note" role="status">Tri sur {sort.length} critères : les annonces bien placées sur chacun passent en premier.</p>}
     {!soldView&&<FilterTabs options={statusLabels} counts={counts} value={status} onChange={update(setStatus)} label="État de l'annonce"/>}
     <SelectionBar count={picked.length} totalVisible={rows.length} noun="annonces" selection={selection} pageKeys={displayed.map(recordKey)}>
       <button className="shop-primary" disabled={!picked.length} onClick={()=>setPrint(picked.map(r=>({...r,reference:r.isDraft?'Brouillon':'Annonce n° '+r.id})))}>Imprimer les fiches{picked.length?' ('+picked.length+')':''}</button>

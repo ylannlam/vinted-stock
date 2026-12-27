@@ -22,11 +22,16 @@ export function textMatch(row,search){
   return strip(search).split(/\s+/).every(word=>haystack.includes(word))
 }
 
+// Date de mise en ligne d'une annonce : celle de la publication, sinon calculée depuis son âge à la dernière lecture.
+export function listingDate(r){
+  const calculated=r.age!=null&&Number.isFinite(+r.age)&&+r.age>=0&&timestamp(r.seen)?new Date(timestamp(r.seen)-Number(r.age)*86400000).toISOString():null
+  return {date:r.published||calculated,approx:!!(r.estimated||(!r.published&&!!calculated))}
+}
 export function listingRows(board){
   const rows=[]
   for(const group of board.groups)for(const r of group.listings){
-    const calculated=r.age!=null&&Number.isFinite(+r.age)&&+r.age>=0&&timestamp(r.seen)?new Date(timestamp(r.seen)-Number(r.age)*86400000).toISOString():null
-    rows.push({...r,sku:group.sku,state:listingStates[r.status]||'unknown',date:r.published||calculated,approx:r.estimated||(!r.published&&!!calculated)})
+    const {date,approx}=listingDate(r)
+    rows.push({...r,sku:group.sku,state:listingStates[r.status]||'unknown',date,approx})
   }
   for(const r of board.drafts)rows.push({...r,state:'draft',date:r.seen,approx:false})
   return rows
@@ -36,14 +41,16 @@ export function listingRows(board){
 // bien placées sur tous les critères passent devant. Une valeur inconnue compte comme la dernière place.
 const known=value=>{const n=Number(value??-1);return Number.isFinite(n)?n:-1}
 const sortValues={likes:r=>known(r.favourites),views:r=>known(r.views),price:r=>known(r.price),recent:r=>timestamp(r.date)}
-export function sortListings(rows,sort){
-  const keys=[...new Set((Array.isArray(sort)?sort:[sort]).filter(k=>Object.hasOwn(sortValues,k)))]
-  if(!keys.length)keys.push('recent')
-  const last=(a,b)=>timestamp(b.date)-timestamp(a.date)||String(a.id).localeCompare(String(b.id))
-  if(keys.length===1){const value=sortValues[keys[0]];return [...rows].sort((a,b)=>value(b)-value(a)||last(a,b))}
+export const sortListings=(rows,sort)=>rankSort(rows,sort,sortValues,(a,b)=>timestamp(b.date)-timestamp(a.date)||String(a.id).localeCompare(String(b.id)),'recent')
+// Le même tri pour toute liste : « values » donne la valeur de chaque critère, « last » départage les ex æquo,
+// « fallback » est le critère pris quand aucun critère connu n'est demandé.
+export function rankSort(rows,sort,values,last,fallback){
+  const keys=[...new Set((Array.isArray(sort)?sort:[sort]).filter(k=>Object.hasOwn(values,k)))]
+  if(!keys.length)keys.push(fallback)
+  if(keys.length===1){const value=values[keys[0]];return [...rows].sort((a,b)=>value(b)-value(a)||last(a,b))}
   const place=new Map(rows.map(r=>[r,0]))
   for(const k of keys){
-    const value=sortValues[k],ordered=[...rows].sort((a,b)=>value(b)-value(a))
+    const value=values[k],ordered=[...rows].sort((a,b)=>value(b)-value(a))
     let rank=0
     ordered.forEach((r,i)=>{if(i&&value(r)!==value(ordered[i-1]))rank=i;place.set(r,place.get(r)+rank)})
   }
