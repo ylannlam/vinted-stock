@@ -1,0 +1,88 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {build} from 'esbuild'
+import {parseHTML} from 'linkedom'
+import {Module,createRequire} from 'node:module'
+import {fileURLToPath} from 'node:url'
+
+test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pause Vinted visible et reprise',async()=>{
+ const file=fileURLToPath(import.meta.url),require=createRequire(file)
+ const {window}=parseHTML('<html><body><main id="root"></main></body></html>')
+ globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
+ const now=Date.now(),iso=ago=>new Date(now-ago).toISOString()
+ const sale=(id,price,at)=>({id:String(id),title:'Robe '+id,brand:'',size:'M',price,likes:4,image:id===3?'':'https://images1.vinted.net/t/'+id+'.jpeg',since:'2026-01-05T09:00:00.000Z',at,url:'https://www.vinted.fr/items/'+id})
+ const account=(id,login,more={})=>({id,login,url:'https://www.vinted.fr/member/'+id,read_at:iso(600000),since:iso(9e7),online:12,complete:true,problem:null,waiting:0,sold:[],...more})
+ const data={on:true,max:20,last_at:iso(600000),paused_until:null,reason:null,accounts:[
+   account('7','lea',{sold:[sale(1,40,'2026-01-05T10:00:00.000Z'),sale(3,null,'2026-01-05T08:30:00.000Z')]}),
+   account('8','nina',{complete:false,sold:[sale(2,25.5,'2026-01-05T11:00:00.000Z')]}),
+   account('9','zoe',{read_at:null,online:null})]}
+ const calls=[],reads=[];let fail='',slow=null
+ globalThis.rivalRequest=async(method,body,query)=>{
+   if(method==='GET'){reads.push(query);const answer=structuredClone(data);if(slow&&query.endsWith(slow.period)){await slow.wait;answer.accounts=[]}return answer}
+   calls.push(structuredClone(body))
+   if(fail)throw new Error(fail)
+   if(body.action==='rival-add'){data.accounts.push(account('10','mia',{read_at:null}));return {added:1}}
+   if(body.action==='rival-remove'){data.accounts=data.accounts.filter(a=>a.id!==body.id);return {removed:1}}
+   if(body.resume)Object.assign(data,{paused_until:null,reason:null})
+   if(body.on!==undefined)data.on=body.on
+   return {on:data.on}
+ }
+ const {act,createElement}=require('react'),{createRoot}=require('react-dom/client'),root=createRoot(document.getElementById('root'))
+ const wait=async()=>{for(let i=0;i<10;i++)await act(async()=>{await new Promise(r=>setTimeout(r,5))})}
+ const text=()=>document.body.textContent,cards=()=>[...document.querySelectorAll('article')],rows=()=>[...document.querySelectorAll('tbody tr')]
+ const button=label=>[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith(label))
+ const click=async el=>{await act(async()=>{if(el.type==='checkbox')el.checked=!el.checked;el.dispatchEvent(new window.Event('click',{bubbles:true}))});await wait()}
+ const type=async value=>{const el=document.querySelector('form input:not([type=checkbox])');await act(async()=>{const key=Object.keys(el).find(k=>k.startsWith('__reactProps'));el[key].onChange({target:{value}})})}
+ const submit=async()=>{await act(async()=>{document.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}))});await wait()}
+ try{
+   const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/components/Rivals.jsx',import.meta.url))],
+     bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'},
+     plugins:[{name:'api-fixture',setup(b){
+       b.onResolve({filter:/^(\.\.\/lib|\.)\/api$/},()=>({path:'api',namespace:'fixture'}))
+       b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const catalogRequest=globalThis.rivalRequest'}))
+     }}]})
+   const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
+   const {accountLine,statusLine,soldBetween}=mod.exports
+   await act(async()=>root.render(createElement(mod.exports.default)));await wait()
+   assert.deepEqual(reads,['?view=rivals&period=today'])
+   assert.deepEqual(rows().map(r=>[...r.querySelectorAll('td')].slice(0,3).map(c=>c.textContent)),[['2','40,00 €','12'],['1','25,50 €','12'],['0','–','–']])
+   assert.match(rows()[1].textContent,/ses ventes ne sont pas toutes vues/);assert.match(rows()[2].textContent,/Pas encore lu/)
+   // La plus récente d'abord, tous comptes confondus.
+   assert.deepEqual(cards().map(c=>/Robe \d/.exec(c.textContent)[0]),['Robe 2','Robe 1','Robe 3'])
+   assert.match(cards()[2].textContent,/Sans photo.*Prix non lu/)
+   assert.equal(cards()[0].querySelector('a').getAttribute('href'),'https://www.vinted.fr/items/2')
+   // Un seul compte, puis une autre période.
+   await click([...document.querySelectorAll('.shop-statuses button')].find(b=>b.textContent.startsWith('lea')))
+   assert.equal(cards().length,2)
+   await click(button('7 jours'));assert.equal(reads.at(-1),'?view=rivals&period=week')
+   // « Hier » répond après « 7 jours » : la réponse en retard ne remplace pas ce qui est affiché.
+   let release;slow={period:'yesterday',wait:new Promise(r=>{release=r})}
+   await click(button('Hier'));await click(button('7 jours'));release();await wait()
+   assert.equal(rows().length,3);slow=null
+   // Un lien refusé reste dans le champ avec le message ; accepté, il est vidé.
+   assert.ok(button('Suivre').disabled)
+   await type('robe');fail='« robe » n’est pas un lien de profil Vinted.';await submit()
+   assert.match(document.querySelector('[role=alert]').textContent,/pas un lien de profil/)
+   assert.equal(button('Suivre').disabled,false,'le lien est gardé')
+   fail='';await type('https://www.vinted.fr/member/10');await submit()
+   assert.deepEqual(calls.at(-1),{action:'rival-add',links:'https://www.vinted.fr/member/10'})
+   assert.equal(rows().length,4);assert.match(text(),/1 compte ajouté\. La première lecture sert de repère/);assert.ok(button('Suivre').disabled)
+   // Retirer le compte affiché : on revient à tous les comptes.
+   await click(rows()[0].querySelector('button'));assert.deepEqual(calls.at(-1),{action:'rival-remove',id:'7'})
+   assert.deepEqual(cards().map(c=>/Robe \d/.exec(c.textContent)[0]),['Robe 2'])
+   // Pause demandée par Vinted : elle se voit, et se reprend.
+   Object.assign(data,{paused_until:iso(-3600000),reason:'human_check'});await click(button('Actualiser'))
+   assert.match(text(),/Vinted demande une vérification au robot.*SHEIN continue/)
+   await click(button('Reprendre maintenant'));assert.deepEqual(calls.at(-1),{action:'rival-config',resume:true});assert.ok(!button('Reprendre maintenant'))
+   await click(document.querySelector('input[type=checkbox]'));assert.deepEqual(calls.at(-1),{action:'rival-config',on:false})
+   assert.match(text(),/Suivi éteint/)
+   // Phrases : robot éteint depuis longtemps, compte fermé, vente à cheval sur deux jours, première vente sans heure de départ.
+   assert.match(accountLine(account('1','a',{read_at:iso(4*3600000)})),/vérifie que le robot est allumé/)
+   assert.match(accountLine(account('1','a',{problem:'account_missing'})),/introuvable/)
+   assert.match(statusLine({on:true,accounts:[],max:20}),/Aucun compte suivi/)
+   const at=new Date(2026,0,5,10,0).toISOString()
+   assert.equal(soldBetween({since:new Date(2026,0,5,9,0).toISOString(),at},Date.parse(at)),'Vendue entre 09:00 et 10:00')
+   assert.match(soldBetween({since:new Date(2026,0,4,23,0).toISOString(),at},Date.parse(at)),/^Vendue entre le 4 .* et le 5 /)
+   assert.equal(soldBetween({since:null,at},Date.parse(at)),'Vendue avant 10:00')
+ }finally{await act(async()=>root.unmount());delete globalThis.rivalRequest}
+})

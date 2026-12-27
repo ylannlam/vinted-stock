@@ -15,6 +15,7 @@ import {createOrdersReader,ordersInterval} from './orders.mjs'
 import {createReturnsRobot} from './returns.mjs'
 import {createCartRobot} from './cart.mjs'
 import {createScoutRobot} from './scout.mjs'
+import {createVintedWatch} from './vinted.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {keepActive,keepAwake,pageVisibility,purgeOld,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
@@ -188,10 +189,10 @@ async function main() {
   const explicitBrowser=process.argv.includes('--opera')?'opera':process.argv.includes('--navigateur-robot')?'robot':null
   const browserMode=explicitBrowser||(await loadJSON('browser.json'))?.mode||'robot'
   // Une fenêtre du robot restée ouverte après un arrêt brutal garde son profil : elle seule est fermée.
-  const closeLeftovers=()=>new Promise(done=>{
+  const closeLeftovers=(profile='navigateur')=>new Promise(done=>{
     if(process.platform!=='win32')return done()
     const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command',"Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:STOCK_PROFILE) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
-      {stdio:'ignore',windowsHide:true,env:{...process.env,STOCK_PROFILE:path.join(dataDir,'navigateur')}})
+      {stdio:'ignore',windowsHide:true,env:{...process.env,STOCK_PROFILE:path.join(dataDir,profile)}})
     child.once('error',done);child.once('exit',()=>setTimeout(done,1500))
   })
   const openRobotBrowser=async again=>{
@@ -237,6 +238,21 @@ async function main() {
     failed:(tab,item,code,detail)=>saveFailure(dataDir,tab,{expected_sku:item.sku},{code,detail,size:item.size}).catch(()=>null)})
   // Recherche de nouvelles robes : seulement quand il n'y a aucune fiche à lire, une page toutes les cinq minutes au plus.
   const scout=process.argv.includes('--once')?null:createScoutRobot({context:()=>page.context(),allowed:allowedPage,api:body=>apiCall(connection.token,body)})
+  // Concurrents : une fenêtre à part, avec son propre profil, ouverte le temps de la lecture. L'onglet SHEIN reste au premier
+  // plan dans la sienne : caché derrière un autre onglet, SHEIN ne réagit plus aux clics.
+  const openVinted=async again=>{
+    for(const channel of ['msedge','chrome']) {
+      try {
+        const context=await chromium.launchPersistentContext(path.join(dataDir,'vinted'),{channel,headless:false,locale:'fr-FR',viewport:{width:1100,height:800}})
+        const tab=context.pages()[0]||await context.newPage()
+        await keepActive(tab)
+        return {page:tab,close:()=>within(context.close(),10000)}
+      }catch{}
+    }
+    if(!again){await closeLeftovers('vinted');return openVinted(true)}
+    throw Error('la fenêtre Vinted ne s’ouvre pas.')
+  }
+  const rivals=process.argv.includes('--once')?null:createVintedWatch({open:openVinted,api:body=>apiCall(connection.token,body)})
   const wake=queueWake(()=>{returns?.soon();cart?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
@@ -334,6 +350,7 @@ async function main() {
     finally{heartbeatBusy=false}
   },30000)
   console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. '+(browserMode==='opera'?'Ferme l’onglet du robot pour arrêter.':'Si tu fermes sa fenêtre Edge, il la rouvre 10 minutes plus tard. Pour l’arrêter, ferme cette fenêtre-ci.'))
+  rivals?.run(()=>stopping)
   try {
     while(!stopping) {
       alive();connectWake()
@@ -505,7 +522,7 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {sleepAgain();await journal.flush();clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
+  } finally {sleepAgain();await journal.flush();clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
     // Un navigateur figé garderait ce programme ouvert : le lanceur attend sa fin pour redémarrer.
     if(process.exitCode===75)setTimeout(()=>process.exit(75),3000).unref()}
 }

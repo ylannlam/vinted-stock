@@ -8,8 +8,9 @@ const ScalencyWorkspace=lazy(()=>import('./components/ScalencyWorkspace'))
 const BudgetTab=lazy(()=>import('./components/BudgetTab'))
 const CatalogueTab=lazy(()=>import('./components/CatalogueTab'))
 const Suggestions=lazy(()=>import('./components/Suggestions'))
+const Rivals=lazy(()=>import('./components/Rivals'))
 import { captureDraft } from './lib/catalog'
-import { TAB_ADSPOWER, TAB_LISTINGS, TAB_SALES, TAB_BUDGET, TAB_CATALOG, TAB_SUGGESTIONS, TAB_RESOURCES, TAB_AGENT } from './constants'
+import { TAB_ADSPOWER, TAB_LISTINGS, TAB_SALES, TAB_BUDGET, TAB_CATALOG, TAB_SUGGESTIONS, TAB_RIVALS, TAB_RESOURCES, TAB_AGENT } from './constants'
 import {useNavigation} from './lib/navigation'
 import {readAllRows} from './lib/workspace'
 import {clearViewCache,forgetKeptViews,setViewCacheScope} from './lib/viewCache'
@@ -520,6 +521,7 @@ export default function App() {
       {activeTab===TAB_HISTORY&&<HistoryTab isAdmin={isAdmin} onRestored={()=>{fetchItems();fetchCommandes()}}/>}
       {activeTab === TAB_BUDGET && isAdmin && <BudgetTab onOpenSale={row=>setActiveTab(TAB_SALES,row.order?{id:row.order,account:row.account}:{id:row.id,filter:'archive'})} />}
       {activeTab===TAB_SUGGESTIONS && isAdmin && <Suggestions/>}
+      {activeTab===TAB_RIVALS && isAdmin && <Rivals/>}
       {activeTab === TAB_CATALOG && (userRole==='admin'||userRole==='stock') && <CatalogueTab initialProduct={navigationFilters.product} openGoals={navigationFilters.repartition==='1'} pickFor={navigationFilters.pour} isAdmin={isAdmin} onPreparePhoto={isAdmin?setPhotoArticle:undefined} onCreateListing={isAdmin?sku=>setActiveTab(TAB_LISTINGS,{sku}):undefined} />}
       </PageBoundary></Suspense>
 

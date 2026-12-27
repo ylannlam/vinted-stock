@@ -125,6 +125,13 @@ async function handler(req, res) {
       if(req.method==='GET')return res.json(await suggestions.listSuggestions(db))
       return res.json(req.body.action==='suggestion-decide'?await suggestions.decideSuggestions(db,user,req.body):await suggestions.saveSuggestionConfig(db,req.body))
     }
+    // Concurrents suivis sur Vinted : leurs ventes, et la liste des comptes à suivre.
+    if(req.method==='GET'&&req.query?.view==='rivals'||req.method==='POST'&&['rival-add','rival-remove','rival-config'].includes(req.body?.action)){
+      if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
+      const rivals=await import('../server/rivals.js')
+      res.setHeader('Cache-Control','private, no-store')
+      return res.json(req.method==='GET'?await rivals.listRivals(db,req.query.period):await rivals.saveRivals(db,req.body))
+    }
     if(req.method==='GET'&&req.query?.view==='pick-choices'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       res.setHeader('Cache-Control','private, no-store')
