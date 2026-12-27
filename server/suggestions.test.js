@@ -93,6 +93,11 @@ test('pages à visiter : populaires, ressemblantes et nouveautés à tour de rô
   assert.equal(listUrl(list[1],1),'https://fr.shein.com/pdsearch/robe%20satin/')
   assert.equal(listUrl(list[1],3),'https://fr.shein.com/pdsearch/robe%20satin/?page=3')
   assert.equal(listUrl(list[2],1),'https://fr.shein.com/pdsearch/robe%20longue?sort=9&source=sort&sourceStatus=1&page=1')
+  // Avec un plafond d'achat, le filtre de prix de SHEIN est demandé (euros entiers, arrondis vers le bas).
+  assert.equal(listUrl(list[0],2,24.9),'https://fr.shein.com/pdsearch/robe%20longue?sort=8&source=sort&sourceStatus=1&min_price=1&max_price=24&page=2')
+  assert.equal(listUrl(list[1],1,25),'https://fr.shein.com/pdsearch/robe%20satin/?min_price=1&max_price=25')
+  assert.equal(listUrl(list[1],2,25),'https://fr.shein.com/pdsearch/robe%20satin/?min_price=1&max_price=25&page=2')
+  assert.equal(listUrl(list[1],1,Infinity),'https://fr.shein.com/pdsearch/robe%20satin/','sans plafond, pas de filtre')
 })
 test('plafond de prix : le plus bas entre la règle du site (25 €), le filtre du Catalogue et les règles de publication',async()=>{
   assert.equal(await priceCeiling(base().db),25)
@@ -108,7 +113,7 @@ test('le robot reçoit une page de liste, pas plus d’une toutes les cinq minut
   assert.deepEqual(await scoutNext(b.db,{id:'pc',enabled:false},{},t0),{wait:1800},'un PC en pause ne cherche pas')
   const first=await scoutNext(b.db,device,{},t0)
   assert.equal(first.page.kind,'list')
-  assert.equal(first.page.url,'https://fr.shein.com/pdsearch/robe%20de%20soir%C3%A9e?sort=8&source=sort&sourceStatus=1&page=1')
+  assert.equal(first.page.url,'https://fr.shein.com/pdsearch/robe%20de%20soir%C3%A9e?sort=8&source=sort&sourceStatus=1&min_price=1&max_price=25&page=1')
   assert.match(first.page.ref,/^[0-9a-f-]{36}$/)
   assert.deepEqual(await scoutNext(b.db,device,{},t0+2*min),{wait:180},'trois minutes à attendre avant la page suivante')
   assert.equal(b.state().pages,1,'une demande refusée ne compte pas comme une page')
@@ -246,7 +251,7 @@ test('les sources tournent, et chaque source avance d’une page à chaque visit
   const urls=[]
   for(let i=0;i<9;i++){
     const at=t0+i*6*min,next=await scoutNext(b.db,device,{},at)
-    urls.push(decodeURIComponent(next.page.url.replace('https://fr.shein.com/pdsearch/','')).replace('&source=sort&sourceStatus=1',''))
+    urls.push(decodeURIComponent(next.page.url.replace('https://fr.shein.com/pdsearch/','')).replace('&source=sort&sourceStatus=1','').replace('min_price=1&max_price=25&','').replace('?min_price=1&max_price=25',''))
     await scoutReport(b.db,device,{ref:next.page.ref,kind:'list',products:[]},at+min)
   }
   assert.deepEqual(urls.slice(0,7),['robe de soirée?sort=8&page=1','robe satin dos nu élégante/','robe de soirée?sort=9&page=1',

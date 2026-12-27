@@ -107,10 +107,14 @@ export function scoutSources(config,similar=[]){
   return out
 }
 // L'adresse telle que SHEIN l'écrit lui-même : la recherche simple, ou la recherche triée par son menu (vue le 27/12/2026).
-export const listUrl=(source,page)=>{
+// Avec un plafond, le filtre de prix de SHEIN est demandé : sans lui, une page de robes de soirée sort presque toute au-dessus
+// (27/12/2026 : 18 robes sur 20 trop chères). Si SHEIN n'en tient pas compte, le tri du site écarte quand même les robes trop chères.
+export const listUrl=(source,page,ceiling)=>{
   const base='https://fr.shein.com/pdsearch/'+encodeURIComponent(source.words)
-  if(source.sort)return base+'?'+new URLSearchParams({sort:String(source.sort),source:'sort',sourceStatus:'1',page:String(page)})
-  return base+'/'+(page>1?'?page='+page:'')
+  const price=Number.isFinite(ceiling)&&ceiling>=1?{min_price:'1',max_price:String(Math.floor(ceiling))}:{}
+  if(source.sort)return base+'?'+new URLSearchParams({sort:String(source.sort),source:'sort',sourceStatus:'1',...price,page:String(page)})
+  const query=new URLSearchParams({...price,...(page>1&&{page:String(page)})}).toString()
+  return base+'/'+(query&&'?'+query)
 }
 
 const items=db=>db.from('scalency_settings').select('id,value').like('id',prefix+'%')
@@ -138,7 +142,7 @@ export async function scoutNext(db,device,body,now=Date.now()){
     else{
       if(!(now-Date.parse(state.similar?.at||'')<86400000))state.similar={at:iso(now),list:await similarSources(db,now).catch(error=>{console.warn('suggest_similar_failed',{code:error?.code||'unknown'});return []})}
       const all=scoutSources(config,state.similar.list||[]),source=all[(state.cursor||0)%all.length],visits=state.visits?.[source.key]||0
-      page={kind:'list',url:listUrl(source,visits%pace.sourcePages+1),source:source.key,from:{kind:source.kind,label:source.label}}
+      page={kind:'list',url:listUrl(source,visits%pace.sourcePages+1,await priceCeiling(db)),source:source.key,from:{kind:source.kind,label:source.label}}
     }
     const at=iso(now)
     Object.assign(state,{current:{...page,ref:randomUUID(),at},last_at:at,pages:(state.pages||0)+1,paused_until:null,reason:null})
