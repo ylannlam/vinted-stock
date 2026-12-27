@@ -117,6 +117,14 @@ async function handler(req, res) {
       const goals=await dailyGoals(db,user,{ready})
       return res.json({...goals,sync_delayed})
     }
+    // Suggestions de robes trouvées par le robot SHEIN : la liste, le choix (Catalogue ou refus), les réglages.
+    if(req.method==='GET'&&req.query?.view==='suggestions'||req.method==='POST'&&['suggestion-decide','suggestion-config'].includes(req.body?.action)){
+      if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
+      const suggestions=await import('../server/suggestions.js')
+      res.setHeader('Cache-Control','private, no-store')
+      if(req.method==='GET')return res.json(await suggestions.listSuggestions(db))
+      return res.json(req.body.action==='suggestion-decide'?await suggestions.decideSuggestions(db,user,req.body):await suggestions.saveSuggestionConfig(db,req.body))
+    }
     if(req.method==='GET'&&req.query?.view==='pick-choices'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       res.setHeader('Cache-Control','private, no-store')

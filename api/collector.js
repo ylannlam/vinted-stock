@@ -62,7 +62,7 @@ export function robotDiagnostic(input,job){
   return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
-const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report'])
+const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report'])
 
 async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -97,6 +97,11 @@ async function handler(req,res) {
       if(body.action==='orders_report')return res.json(await reportSheinSync(db,device,body))
       if(body.action==='assistant_summary')return res.json(await assistantSummary(db,{day:body.day,include_earlier:body.include_earlier}))
       if(body.action==='orders_import')return res.json(await importSheinOrder(db,device,body.order))
+      // Recherche de nouvelles robes : le site dit quelle page ouvrir, puis trie ce que le robot a lu.
+      if(body.action.startsWith('scout_')){
+        const scout=await import('../server/suggestions.js')
+        return res.json(await (body.action==='scout_next'?scout.scoutNext:scout.scoutReport)(db,device,body))
+      }
       if(body.action.startsWith('cart_')){
         const [cart,{readCartContext}]=await Promise.all([import('../server/shein-cart.js'),import('../server/parcel-logistics.js')])
         // Site fermé, personne ne relit Scalency : le robot demande lui-même les dernières ventes et annulations avant d'acheter.

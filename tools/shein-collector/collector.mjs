@@ -14,6 +14,7 @@ import {openOperaTab} from './opera-session.mjs'
 import {createOrdersReader,ordersInterval} from './orders.mjs'
 import {createReturnsRobot} from './returns.mjs'
 import {createCartRobot} from './cart.mjs'
+import {createScoutRobot} from './scout.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {keepActive,keepAwake,pageVisibility,purgeOld,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
@@ -234,6 +235,8 @@ async function main() {
   const cart=process.argv.includes('--once')?null:createCartRobot({context:()=>page.context(),allowed:allowedPage,orders,api:body=>apiCall(connection.token,body),
     // Une capture de la fiche reste sur ce PC (dossier .data/echecs) quand un ajout au panier échoue.
     failed:(tab,item,code,detail)=>saveFailure(dataDir,tab,{expected_sku:item.sku},{code,detail,size:item.size}).catch(()=>null)})
+  // Recherche de nouvelles robes : seulement quand il n'y a aucune fiche à lire, une page toutes les cinq minutes au plus.
+  const scout=process.argv.includes('--once')?null:createScoutRobot({context:()=>page.context(),allowed:allowedPage,api:body=>apiCall(connection.token,body)})
   const wake=queueWake(()=>{returns?.soon();cart?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
@@ -399,7 +402,15 @@ async function main() {
         const checkSchedule=Date.now()>=nextScheduledClaim
         const {job,paused}=await apiCall(connection.token,{action:'claim',queued_only:!checkSchedule&&!currentJob})
         if(checkSchedule)nextScheduledClaim=Date.now()+60000
-        if(!job){currentJob=null;if(paused)await wait(30000);else if(ordersTurn!=='busy')await wake.wait();continue}
+        if(!job){
+          currentJob=null
+          if(paused){await wait(30000);continue}
+          // File vide : le robot en profite pour chercher des robes à proposer. Jamais après un refus récent de SHEIN,
+          // ni tant que SHEIN attend quelque chose de l'utilisateur (vérification, connexion).
+          if(!refusals&&!attention())await turnOf(scout,'Recherche de robes',3*60000)
+          if(ordersTurn!=='busy')await wake.wait()
+          continue
+        }
         currentJob=job
         readingStarted=performance.now();readingFinished=0;timings={}
         console.log(`Récupération : ${job.expected_sku||job.expected_supplier_id}`)
