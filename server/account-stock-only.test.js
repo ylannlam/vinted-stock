@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {dailyGoals,distributeToday,previewToday,listingSource,allocationPool,accountScope,allocationScope,stockPieces,stockShelf,stockFiches,stockSizeOf,stockSize,saveAccountStock,accountStockOnly} from './preparation-allocation.js'
+import {dailyGoals,distributeToday,previewToday,warmListings,listingSource,allocationPool,accountScope,allocationScope,stockPieces,stockShelf,stockFiches,stockSizeOf,stockSize,saveAccountStock,accountStockOnly} from './preparation-allocation.js'
 import {noPriceFilters,preparationTerms} from './catalog-allocation-filters.js'
 import {reasonLabels} from '../src/lib/sheinRules.js'
 
@@ -206,8 +206,16 @@ test('« stock seulement » de bout en bout : réglage gardé, répartition limi
  const seventh=mine.find(r=>r.sku==='SZ7')
  assert.equal((await preparationTerms(db,seventh)).reason,null)
  assert.equal((await preparationTerms(db,{...seventh,id:'20000000-0000-4000-8000-000000000007'})).reason,'size')
+ // Ouvrir la répartition suffit : un lien ajouté depuis (la 96) part au robot sans attendre un clic sur Répartir. Une deuxième ouverture ne redemande rien.
+ items.push({id:'ic',size:'L',shein_url:link(96),status:'en_stock'})
+ assert.deepEqual(await warmListings(db,owner),{ready:true,reading:1})
+ assert.deepEqual(requests.at(-1).p_refs.map(x=>x.reference_key),['product:96']);assert.equal(requests.at(-1).p_user,owner.id)
+ assert.deepEqual(await warmListings(db,owner),{ready:true});assert.equal(requests.length,3)
  // Décoché : le réglage disparaît et le compte reçoit de nouveau tout le catalogue.
  assert.deepEqual(await saveAccountStock(db,{account:'compte-1',only:false}),{account:'compte-1',stock_only:false})
  assert.equal(await accountStockOnly(db,'compte-1'),false)
  assert.equal((await dailyGoals(db)).accounts.find(a=>a.account==='compte-1').stock_only,false)
+ // Plus aucun compte « stock seulement » : ouvrir la répartition ne demande plus rien au robot, même pour un lien neuf.
+ items.push({id:'id',size:'L',shein_url:link(95),status:'en_stock'})
+ assert.deepEqual(await warmListings(db,owner),{ready:true});assert.equal(requests.length,3)
 })

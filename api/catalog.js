@@ -75,7 +75,7 @@ async function handler(req, res) {
       const {musePhoto}=await import('../server/muse-photos.js')
       return res.json(await musePhoto(db,req,req.body))
     }
-    if(req.method==='POST'&&req.body?.action==='warm-listings')return res.json(await warmListings(db))
+    if(req.method==='POST'&&req.body?.action==='warm-listings')return res.json(await warmListings(db,user))
     if(req.method==='POST'&&req.body?.action==='reset-unfinished'){
       if(role!=='admin')return res.status(403).json({error:'Réservé à l’administrateur.'})
       const {resetUnfinished}=await import('../server/reset-unfinished.js')

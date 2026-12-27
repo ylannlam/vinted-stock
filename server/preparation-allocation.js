@@ -130,8 +130,19 @@ export async function refreshListings(db,account=null){
   catch{throw new AppError('Scalency ne répond pas : impossible de vérifier les annonces déjà en ligne sur les comptes. Réessaie dans une minute.',503)}
 }
 // Opening the distribution screen: read in advance, errors are reported at the click.
-export async function warmListings(db){
-  try{await listingSource.refresh(db);return {ready:true}}catch{return {ready:false}}
+export async function warmListings(db,user=null){
+  // En même temps : si un compte est en « stock seulement », les fiches du rayon jamais lues partent au robot SHEIN.
+  const waking=wakeStockReads(db,user)
+  const ready=await listingSource.refresh(db).then(()=>true,()=>false),reading=await waking
+  return {ready,...(reading?{reading}:{})}
+}
+// Ouvrir la répartition suffit : pas besoin d'attendre un clic sur Répartir pour que le robot lise un lien ajouté au Stock.
+export async function wakeStockReads(db,user=null){
+  try{
+    const on=check(await db.from('scalency_settings').select('id').like('id',accountStockKey('')+'%').eq('value->>only','true').limit(1))
+    if(!on.length)return 0
+    return (await stockFiches(db,{products:[],filters:noPriceFilters},await stockShelf(db),{user:user?.id||null,request:true,load:false})).requested
+  }catch(error){console.error('stock_read_request_failed',{code:error?.code||null});return 0}
 }
 // Tests replace the Scalency read.
 export const listingSource={refresh:refreshListings}
