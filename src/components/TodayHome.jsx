@@ -54,7 +54,8 @@ export default function TodayHome({groups,ready=true,admin,health,revision=0}){
       <div className="day-side">
         {next.length>0&&<section className="day-card"><h2>Prochains envois<a href="#ventes">Tout voir</a></h2>
           <ul className="day-next">{next.map(row=>{const [label,tone]=when(row.deadline);return <li key={row.id}><a href="#ventes" title={row.title}>
-            {row.photo?<SmallPhoto src={row.photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<span aria-hidden="true"/>}<b className={tone}>{label}</b><small>{stepText[row.step]}</small></a></li>})}</ul></section>}
+            {row.photo?<SmallPhoto src={row.photo} alt="" loading="lazy" referrerPolicy="no-referrer"/>:<i aria-hidden="true"/>}
+            <span><b>{row.title||'Commande'}</b><small>{[row.account,stepText[row.step]].filter(Boolean).join(' · ')}</small></span><em className={tone}>{label}</em></a></li>})}</ul></section>}
         {robots.length>0&&<section className="day-card"><h2>Automatismes</h2>
           <ul className="day-robots">{robots.map(r=><li key={r.key} className={r.tone}><a href={'#'+r.href}><b>{r.name}</b><small>{r.text}</small></a></li>)}</ul></section>}
         {admin&&<DailyPublicationCount/>}

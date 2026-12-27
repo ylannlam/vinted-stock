@@ -12,16 +12,16 @@
 .pack-list{border:1px solid var(--line);border-radius:12px;background:#fff;overflow:hidden}.pack-list ul{list-style:none;margin:0;padding:0}
 .pack-group{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 16px;background:var(--fill);border-bottom:1px solid var(--line);font:650 15px/1.3 var(--body)}section+section>.pack-group{border-top:1px solid var(--line)}
 .pack-group span{font-variant-numeric:tabular-nums}.pack-group button{margin-left:auto;min-height:32px;padding:0 4px;color:var(--ink)}.pack-group.late{background:var(--latet);color:var(--late)}.pack-group.today{background:var(--warnt);color:var(--warn)}
-.pack-row{display:grid;grid-template-columns:22px minmax(0,1fr) 185px 185px 165px;gap:8px 16px;align-items:center;padding:14px 16px}
+.pack-row{display:grid;grid-template-columns:22px minmax(0,1fr) 185px 185px 165px;gap:8px 16px;align-items:center;padding:10px 16px}
 .pack-row+.pack-row{border-top:1px solid var(--hair)}.pack-row:hover{background:#f6faf8}.pack-row.picked{background:var(--on)}
 .pack-tick{display:grid;place-items:center;align-self:stretch;cursor:pointer}.pack-tick input{width:21px;height:21px;accent-color:var(--act);cursor:pointer}
-.pack-lines{display:grid;gap:10px;min-width:0}.pack-line{display:flex;gap:14px;align-items:center;min-width:0}.pack-line>div{min-width:0}
+.pack-lines{display:grid;gap:10px;min-width:0}.pack-line{display:flex;gap:14px;align-items:center;min-width:0}.pack-line>div{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;min-width:0}.pack-line>div>a{flex:1 1 100%}
 .pack-line.closed .pack-photo,.pack-line.closed .pack-rack{opacity:.55}.pack-line.closed a{text-decoration:line-through}
 /* L'étiquette de rayon : le repère que l'on cherche des yeux. */
 .pack-rack{flex:none;display:grid;place-content:center;min-width:52px;height:38px;padding:0 8px;border:2px solid var(--ink);border-radius:6px;background:#fff;font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}.pack-rack.none{border:2px dashed var(--edge);background:none;color:var(--soft)}
-.pack-photo{flex:none;width:76px;height:96px;padding:0;border:0;border-radius:8px;overflow:hidden;background:var(--tone);cursor:zoom-in}.pack-photo:disabled{cursor:default;opacity:1!important}.pack-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.pack-photo{flex:none;width:64px;height:80px;padding:0;border:0;border-radius:8px;overflow:hidden;background:var(--tone);cursor:zoom-in}.pack-photo:disabled{cursor:default;opacity:1!important}.pack-photo img{width:100%;height:100%;object-fit:cover;display:block}
 .pack-line a{display:inline-block;color:var(--ink);font-weight:650;font-size:15px;line-height:1.35;text-decoration:none;overflow-wrap:anywhere}.pack-line a:hover{text-decoration:underline}
-.pack-facts{display:flex;flex-wrap:wrap;gap:6px;margin:5px 0 3px;font-size:13px;color:var(--soft)}.pack-facts b{background:var(--tone);color:var(--ink);border-radius:6px;padding:2px 8px;font-weight:650}.pack-row.picked .pack-facts b{background:#fff}
+.pack-facts{display:flex;flex-wrap:wrap;gap:6px;margin:0;font-size:13px;color:var(--soft)}.pack-facts b{background:var(--tone);color:var(--ink);border-radius:6px;padding:2px 8px;font-weight:650}.pack-row.picked .pack-facts b{background:#fff}
 .pack-row small,.pack-print small{display:block;color:var(--soft);font-size:13px;line-height:1.4;overflow-wrap:anywhere}.pack-line small .shop-copy-control{margin-left:4px}
 .pack-sale b{overflow-wrap:anywhere;font-size:15px;font-weight:650}.pack-state{display:grid;gap:6px;justify-items:start}
 .pack-due{font-size:14px;line-height:1.35}.pack-due.late{color:var(--late);font-weight:650}.pack-due.today{font-weight:650}.pack-due.none{color:var(--soft)}

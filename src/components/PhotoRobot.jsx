@@ -616,9 +616,9 @@ export default function PhotoRobot({rows,getTask,getResources,getViews,onGenerat
   if(!connected) return <section className="sh-source sh-photo-robot" aria-label="Extension photo pour ChatGPT">
     <h2>Générer les photos dans ChatGPT</h2>
     {loadAllRows&&<PhotoChainRemote waiting={allCount}/>}
-    <p>L’extension ouvre un chat par article et y envoie le fond, les photos et le prompt du compte.</p>
-    <a className="underline" href={extensionDownload} download>Télécharger l’extension photo</a>
-    <details className="mt-2"><summary>Installer dans Chrome ou Edge</summary>
+    <details className="sh-ext-help" open={!loadAllRows}><summary>Installer l’extension photo sur cet ordinateur</summary>
+      <p>L’extension ouvre un chat par article et y envoie le fond, les photos et le prompt du compte.</p>
+      <a className="underline" href={extensionDownload} download>Télécharger l’extension photo</a>
       <ol className="list-decimal space-y-1 pl-6 pt-2 text-sm"><li>Décompresse le ZIP dans un dossier que tu garderas sur ce PC.</li>
         <li>Ouvre <code>chrome://extensions</code> dans Chrome ou <code>edge://extensions</code> dans Edge. Active le <strong>Mode développeur</strong>.</li>
         <li>Clique sur <strong>Charger l’extension non empaquetée</strong> et choisis le dossier contenant <code>manifest.json</code>.</li>

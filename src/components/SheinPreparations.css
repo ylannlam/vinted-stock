@@ -76,12 +76,12 @@
 .sh-robot-bar{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem .8rem;margin-bottom:.4rem}.sh-robot-bar h2{font-size:1.05rem}.sh-prep .sh-robot-bar p{color:var(--soft)}
 .sh-robot-state{display:inline-flex;align-items:center;gap:.4rem;padding:.15rem .6rem;border-radius:20px;background:var(--tone);font-size:.82rem;font-weight:650}.sh-robot-state::before{content:'';width:.5rem;height:.5rem;border-radius:50%;background:var(--edge)}.sh-robot-state.on{background:var(--okt);color:var(--ok)}.sh-robot-state.on::before{background:var(--ok)}
 .sh-robot-main{display:flex;flex-wrap:wrap;gap:.5rem;margin-left:auto}.sh-robot-main button{font-weight:650;min-height:42px}
-.sh-robot-settings{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.4rem;margin:.7rem 0;padding:.6rem 0;border-block:1px solid var(--hair)}
+.sh-robot-settings{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.4rem;margin:.5rem 0;padding:.35rem 0;border-block:1px solid var(--hair)}
 .sh-robot-actions{display:flex;align-items:center;gap:.5rem 1.1rem;flex-wrap:wrap}.sh-prep .sh-robot-actions label{display:flex;align-items:center;gap:.5rem;font-size:.875rem;font-weight:550}
 .sh-prep .sh-robot-actions :is(select,input:not([type=checkbox])){width:auto;min-height:36px;padding:.3rem .55rem;background:white}.sh-prep .sh-robot-actions input[type=checkbox]{width:1.1rem;height:1.1rem;min-height:0;accent-color:var(--act)}.sh-robot-actions button{font-size:.875rem;padding:.4rem .75rem}
 .sh-robot-result{margin:.75rem 0;padding:.65rem .85rem;background:var(--tone);border-radius:8px;font-size:.81rem}
 .sh-robot-result strong{display:block;color:var(--act)}.sh-robot-result progress{display:block;width:100%;height:.34rem;margin:.35rem 0;accent-color:var(--act)}
-.sh-robot-list{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .7rem;margin-top:.7rem;font-size:.875rem;color:var(--soft)}.sh-robot-list strong{color:var(--warn)}.sh-robot-list>button:last-child:not(:first-child){margin-left:auto;font-size:.875rem;padding:.4rem .75rem}
+.sh-robot-list{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .7rem;margin-top:.45rem;font-size:.875rem;color:var(--soft)}.sh-robot-list strong{color:var(--warn)}.sh-robot-list>button:last-child:not(:first-child){margin-left:auto;font-size:.875rem;padding:.4rem .75rem}
 .sh-prep .sh-robot-fold{display:inline-flex;align-items:center;gap:.5rem;padding:.35rem 0;border:0;background:none;font-weight:650;color:var(--ink)}.sh-prep .sh-robot-fold:hover:enabled{background:none;text-decoration:underline}
 .sh-robot-fold::before{content:'';width:.45rem;height:.45rem;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}.sh-robot-fold[aria-expanded=true]::before{transform:rotate(45deg) translate(-2px,-2px)}
 .sh-robot-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr));gap:.5rem;align-items:start;margin:.5rem 0}.sh-robot-choices[hidden]{display:none}
@@ -110,6 +110,11 @@
 
 .sh-prep button.sh-stop{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:.5rem 1rem;border:1px solid var(--late);border-radius:8px;background:#fff;color:var(--late);font-weight:650;line-height:1.2}.sh-prep button.sh-stop:hover:enabled{background:var(--latet)}.sh-prep button.sh-stop:disabled{opacity:.6}
 .sh-chain-remote{display:grid;gap:6px;margin:8px 0 12px;padding:12px;border-radius:12px;background:var(--tone)}
+@media(min-width:741px){.sh-chain-remote{grid-template-columns:minmax(0,1fr) auto;grid-auto-flow:row dense;align-items:center;column-gap:16px}.sh-chain-remote>*{grid-column:1}.sh-chain-remote>button{grid-column:2}
+.sh-prep .sh-heading-buttons :is(.sh-secondary,.sh-clear){min-height:38px;padding:.4rem .7rem;font-size:.875rem;white-space:nowrap}}
+@media(min-width:1280px){.sh-heading-buttons{flex:none;flex-wrap:nowrap}}
+.sh-work>:is(.sh-warning,.sh-notice,[role=alert]){margin-bottom:.8rem}
+.sh-ext-help>summary{padding:.2rem 0}.sh-ext-help>p{margin:.4rem 0}
 .sh-chain-remote p{margin:0}
 
 /* Choix de plusieurs catégories : même allure qu'une liste déroulante, avec des cases à cocher. */
