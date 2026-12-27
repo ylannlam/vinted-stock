@@ -15,7 +15,8 @@ export function Shortage({order,children}){
       <ul>{(order.reasons?.[key]||[]).map((p,i)=><li key={i}><code>{p.sku}</code>{p.detail&&p.detail!==labels[key]?' · '+p.detail:''}</li>)}</ul>
       {n>(order.reasons?.[key]?.length||0)&&<small>{n-(order.reasons?.[key]?.length||0)} autres références</small>}</details>)}
     {order.refresh_failed&&<small role="alert">La demande de vérification des fiches a échoué. La répartition sera retentée au prochain passage du robot.</small>}
-    {!Object.values(order.skipped||{}).some(Boolean)&&<small>{order.attempted===false?'Demande enregistrée. Premier passage en attente.':'Catalogue insuffisant pour compléter la demande.'}</small>}
+    {order.skipped?.stock_reading>0&&<small>Laisse le robot SHEIN allumé : il lit ces fiches. Relance ensuite la répartition.</small>}
+    {!Object.values(order.skipped||{}).some(Boolean)&&<small>{order.attempted===false?'Demande enregistrée. Premier passage en attente.':order.size==='Stock'?'Pas d’autre pièce dans ton Stock pour ce compte.':'Catalogue insuffisant pour compléter la demande.'}</small>}
     {children}
   </details>
 }

@@ -1,14 +1,15 @@
 import {dayInputs,accountDay,todayInParis,dayOrderPrefix} from './preparation-day.js'
 import {pages,allocationSlot,replacementId,activePreparationRows} from './preparation-eligibility.js'
-import {markPicked} from './hand-picked.js'
+import {markPicked,markStock} from './hand-picked.js'
 export {allocationSlot} from './preparation-eligibility.js'
 import {AppError,isId} from './dotb.js'
 import {remote,ScalencyError} from './scalency-api.js'
 import {dailyCapacities} from './scalency-cadence.js'
 import {readAccountHealth,readStoredHealth,requireWorkspaceAccount} from './scalency-account-health.js'
 import {variantForSize,productCategory,CATEGORIES,letterSize} from '../src/lib/library.js'
-import {byPerformance,ensurePerformance} from './allocation-performance.js'
-import {allocationCatalog,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
+import {byPerformance,ensurePerformance,attachPerformance} from './allocation-performance.js'
+import {allocationCatalog,allocationProducts,noPriceFilters,priceReason,policyReason,usableSizes} from './catalog-allocation-filters.js'
+import {readParts} from './paged-read.js'
 import {notifyCollector} from './collector-wake.js'
 import {parisToUtc} from '../src/lib/publicationPlan.js'
 import {sheinProduct} from '../src/lib/catalog.js'
@@ -200,24 +201,82 @@ export const accountStockKey=account=>'listing-stock:'+account
 export async function accountStockOnly(db,account){
   return check(await db.from('scalency_settings').select('value').eq('id',accountStockKey(account)).maybeSingle())?.value?.only===true
 }
-export async function saveAccountStock(db,body){
+export async function saveAccountStock(db,body,user=null){
   const {account,only}=body||{}
   if(typeof account!=='string'||!account.trim()||account.length>150)throw new AppError('Compte invalide.')
   if(typeof only!=='boolean')throw new AppError('Choisis « stock seulement » ou « tout le catalogue ».')
   await requireWorkspaceAccount(db,account)
-  if(only)check(await db.from('scalency_settings').upsert({id:accountStockKey(account),value:{only:true}},{onConflict:'id'}))
-  else check(await db.from('scalency_settings').delete().eq('id',accountStockKey(account)))
-  return {account,stock_only:only}
-}
-// Les pièces en rayon : numéro de fiche SHEIN → tailles détenues. Une pièce sans lien d'article ne peut pas être reconnue.
-export async function stockPieces(db){
-  const rows=await pages(()=>db.from('items').select('id,size,shein_url').is('deleted_at',null).eq('status','en_stock').not('shein_url','is',null).order('id'))
-  const held=new Map()
-  for(const row of rows){
-    const fiche=sheinProduct(row.shein_url)?.supplier_id
-    if(fiche)held.set(fiche,[...(held.get(fiche)||[]),String(row.size||'').trim()])
+  let reading=0
+  if(only){
+    check(await db.from('scalency_settings').upsert({id:accountStockKey(account),value:{only:true}},{onConflict:'id'}))
+    // Les fiches du rayon que le robot SHEIN n'a jamais lues partent tout de suite : elles seront prêtes à la répartition.
+    // Un échec ici ne défait pas le réglage : la répartition les redemandera.
+    reading=await stockShelf(db).then(shelf=>stockFiches(db,{products:[],filters:noPriceFilters},shelf,{user:user?.id||null,request:true,load:false}))
+      .then(found=>found.requested,error=>{console.error('stock_read_request_failed',{code:error?.code||null});return 0})
   }
-  return held
+  else check(await db.from('scalency_settings').delete().eq('id',accountStockKey(account)))
+  return {account,stock_only:only,...(reading?{reading}:{})}
+}
+// Le rayon. held : numéro de fiche SHEIN → tailles détenues. links : le lien de chaque fiche. labels : où trouver la pièce
+// (emplacement · taille). loose : les pièces qu'on ne peut pas reconnaître, sans lien d'article ou avec un lien qui ne mène pas à une fiche.
+export async function stockShelf(db){
+  const rows=await pages(()=>db.from('items').select('id,size,shein_url,emplacement').is('deleted_at',null).eq('status','en_stock').order('id'))
+  const held=new Map(),links=new Map(),labels=new Map(),loose=[]
+  for(const row of rows){
+    const fiche=sheinProduct(row.shein_url),size=String(row.size||'').trim(),label=[String(row.emplacement||'').trim(),size].filter(Boolean).join(' · ')
+    if(!fiche){loose.push({label,linked:!!String(row.shein_url||'').trim()});continue}
+    held.set(fiche.supplier_id,[...(held.get(fiche.supplier_id)||[]),size])
+    if(!links.has(fiche.supplier_id)){links.set(fiche.supplier_id,fiche.supplier_url);labels.set(fiche.supplier_id,label)}
+  }
+  return {held,links,labels,loose}
+}
+export const stockPieces=async db=>(await stockShelf(db)).held
+// Les fiches du rayon absentes du Catalogue. Elles ne vont qu'aux comptes « stock seulement » : le Catalogue des autres comptes
+// ne change pas. Une fiche que le robot SHEIN n'a pas encore lue lui est demandée (request), au plus une fois toutes les six
+// heures, sans entrer au Catalogue. skipped / reasons : ce qui manque, affiché avec le résultat de la répartition.
+// load : false quand seule la demande de lecture compte (réglage du compte).
+const stockReadDelay=6*3600000
+export async function stockFiches(db,catalog,shelf,{user=null,request=false,load=true}={}){
+  const skipped={},reasons={}
+  function note(reason,sku,detail){
+    skipped[reason]=(skipped[reason]||0)+1
+    const group=reasons[reason]||=[]
+    if(group.length<50)group.push({sku,product_id:null,title:'',detail})
+  }
+  for(const piece of shelf.loose)note('stock_link',piece.label||'Pièce sans emplacement',piece.linked?'Ce lien ne mène pas à une fiche : colle le lien de la page de la robe sur SHEIN.':'Aucun lien SHEIN sur cette pièce.')
+  const known=new Set(catalog.products.map(p=>String(p.supplier_id||'')))
+  const outside=[...shelf.held.keys()].filter(fiche=>!known.has(fiche))
+  if(!outside.length)return {products:[],skipped,reasons,requested:0}
+  const rows=(await readParts(outside,async part=>check(await db.from('catalog_products').select('id,supplier_id,supplier_sku').in('supplier_id',part)))).flat()
+  // Une fiche sans SKU n'a pas été lue jusqu'au bout : elle est redemandée comme une fiche inconnue.
+  const read=rows.filter(r=>String(r.supplier_sku||'').trim())
+  const products=load&&read.length?await allocationProducts(db,read.map(r=>r.id),catalog.filters,{sold:true}):[]
+  if(products.length&&catalog.scored)await attachPerformance(db,products)
+  const done=new Set(read.map(r=>String(r.supplier_id))),unread=outside.filter(fiche=>!done.has(fiche))
+  let requested=0
+  if(unread.length){
+    const jobs=(await readParts(unread,async part=>check(await db.from('catalog_collection_jobs').select('expected_supplier_id,status,message,created_at')
+      .in('expected_supplier_id',part).order('created_at',{ascending:false}).limit(500)))).flat()
+    const latest=new Map()
+    for(const job of jobs)if(!latest.has(job.expected_supplier_id))latest.set(job.expected_supplier_id,job)
+    const busy=job=>['queued','running'].includes(job?.status),recent=job=>!!job&&Date.now()-Date.parse(job.created_at)<stockReadDelay
+    const ask=request?unread.filter(fiche=>!busy(latest.get(fiche))&&!recent(latest.get(fiche))).slice(0,100):[]
+    let asked=new Set()
+    // Un échec de la demande n'arrête jamais la répartition.
+    if(ask.length)try{
+      check(await db.rpc('library_add_references',{p_source:'manual',p_user:user,p_refs:ask.map(fiche=>({reference_key:'product:'+fiche,input:shelf.links.get(fiche),expected_supplier_id:fiche,expected_sku:null}))}))
+      asked=new Set(ask);requested=ask.length
+      await notifyCollector(db)
+    }catch(error){console.error('stock_read_request_failed',{code:error?.code||null})}
+    for(const fiche of unread){
+      const job=latest.get(fiche),where=shelf.labels.get(fiche)||'fiche '+fiche
+      if(asked.has(fiche))note('stock_reading',where,'Lecture demandée au robot SHEIN.')
+      else if(busy(job))note('stock_reading',where,'Le robot SHEIN la lit.')
+      else if(['failed','blocked'].includes(job?.status))note('stock_unread',where,job.message||'Dernière lecture SHEIN en échec.')
+      else note('stock_reading',where,'À lire par le robot SHEIN.')
+    }
+  }
+  return {products,skipped,reasons,requested}
 }
 const sameSize=(a,b)=>{const x=normalize(a),y=normalize(b);return !!x&&(x===y||(!!letterSize(a)&&letterSize(a)===letterSize(b)))}
 // undefined : pas en rayon. '' : en rayon, mais aucune pièce n'a sa taille notée. Sinon la taille dans laquelle la robe part
@@ -290,20 +349,25 @@ export function allocationPool(products,previous,size,filters=noPriceFilters,{sc
       if(!own){skip('stock_size',p,'Note la taille de la pièce dans l’onglet Stock.');continue}
     }
     const sku=normalize(p.supplier_sku)
-    if(!sku){skip('identity',p);continue}
+    if(!sku){if(scope?.stock)skip('stock_unread',p,p.collection_message||'Fiche SHEIN pas encore lue.');else skip('identity',p);continue}
     if(usedProducts.has(p.id)||usedSkus.has(sku)){skip('already',p);continue}
     const full=spreadFull(spread,account,p,own)
     if(full){skip('daily',p,full);continue}
     const variant=variantForSize({sizes:usableSizes(p)},own)
-    if((p.sizes?.length&&!variant)||variant?.availability==='unavailable'){skip('size',p);continue}
-    const reason=priceReason(p,variant,filters)
-    if(reason){skip(reason,p);continue}
     const blocked=policyReason(p,variant,policy)
-    if(blocked){
-      skip(blocked.reason,p,blocked.detail)
-      // recheck: nothing proves the refusal (prices too old to compare). The run asks the robot to read the fiche again.
-      if(blocked.recheck)recheck.push(p)
-      continue
+    if(scope?.stock){
+      // La pièce est en rayon : ni la rupture ni le prix chez SHEIN ne la retiennent. Seule une exclusion posée à la main compte.
+      if(blocked?.reason==='excluded'){skip('excluded',p,blocked.detail);continue}
+    }else{
+      if((p.sizes?.length&&!variant)||variant?.availability==='unavailable'){skip('size',p);continue}
+      const reason=priceReason(p,variant,filters)
+      if(reason){skip(reason,p);continue}
+      if(blocked){
+        skip(blocked.reason,p,blocked.detail)
+        // recheck: nothing proves the refusal (prices too old to compare). The run asks the robot to read the fiche again.
+        if(blocked.recheck)recheck.push(p)
+        continue
+      }
     }
     pool.push({product:p,size:givenSize(variant,own)})
     usedProducts.add(p.id);usedSkus.add(sku)
@@ -380,9 +444,17 @@ async function fill(db,command,key,catalog,budget=command.quantity){
   const free=slots.filter(id=>!occupied.has(id)).slice(0,budget)
   // Read once per run: the next accounts of the same run see what this one received (noted by take).
   catalog.spread??=await dailySpread(db)
-  if(command.scope?.stock)catalog.stock??=await stockPieces(db)
-  const {pool,skipped,reasons,recheck}=allocationPool(catalog.products,previous,size,catalog.filters,{scope:command.scope||null,plan:command.plan||null,policy:catalog.policy,taken:catalog.taken,spread:catalog.spread,account,stock:catalog.stock||null})
+  // « Stock seulement » : le rayon et ses fiches absentes du Catalogue, lus une fois pour tous les comptes du passage.
+  let more=null
+  if(command.scope?.stock){
+    catalog.shelf??=await stockShelf(db)
+    catalog.stock=catalog.shelf.held
+    more=catalog.fiches??=await stockFiches(db,catalog,catalog.shelf,{user:owner,request:true})
+  }
+  const {pool,skipped,reasons,recheck}=allocationPool(more?[...catalog.products,...more.products]:catalog.products,previous,size,catalog.filters,{scope:command.scope||null,plan:command.plan||null,policy:catalog.policy,taken:catalog.taken,spread:catalog.spread,account,stock:catalog.stock||null})
   if(recheck.length)await rereadStale(db,catalog,recheck,owner)
+  // Une pièce du rayon garde sa place jusqu'à l'envoi, quels que soient le prix et les tailles chez SHEIN.
+  if(more&&free.length&&pool.length)await markStock(db,free)
   const take=row=>{catalog.taken?.set(row.product_id,(catalog.taken.get(row.product_id)||0)+1);noteSpread(catalog.spread,row)}
   while(free.length&&pool.length){
     const choices=pool.splice(0,Math.min(free.length,pool.length,32))
@@ -405,7 +477,7 @@ async function fill(db,command,key,catalog,budget=command.quantity){
   const slot_indices=slots.flatMap((id,i)=>actual.has(id)?[i]:[])
   // product_ids: what this order gave. The screen sends their counters to the next group of accounts (see runTaken).
   const product_ids=slot_indices.map(i=>actual.get(slots[i])).filter(Boolean)
-  return {account,quantity,size,assigned:slot_indices.length,missing:quantity-slot_indices.length,slot_indices,product_ids,skipped,reasons}
+  return {account,quantity,size,assigned:slot_indices.length,missing:quantity-slot_indices.length,slot_indices,product_ids,skipped:{...skipped,...more?.skipped},reasons:{...reasons,...more?.reasons}}
 }
 
 async function runOrder(db,entry,catalog){
@@ -488,8 +560,11 @@ export async function previewToday(db,body){
   const [inputs,health,catalog,spread]=await Promise.all([dayInputs(db,day),readAccountHealth(db),allocationCatalog(db,scope),dailySpread(db,day)])
   const allowed=new Map(health.accounts.filter(a=>a.linked&&!a.block).map(a=>[a.id,a]))
   const taken=new Map(),report=[]
-  let shelf=null
-  const held=async wanted=>wanted?shelf??=await stockPieces(db):null
+  // Le rayon et ses fiches hors Catalogue, lus une seule fois. L'aperçu ne demande aucune lecture au robot.
+  let shelf=null,fiches=null
+  const held=async wanted=>wanted?(shelf??=await stockShelf(db)).held:null
+  const outside=async wanted=>wanted?fiches??=await stockFiches(db,catalog,shelf??=await stockShelf(db)):null
+  const withNotes=(found,more)=>({skipped:{...found.skipped,...more?.skipped},reasons:{...found.reasons,...more?.reasons}})
   const pick=(account,product,size)=>{taken.set(product.id,(taken.get(product.id)||0)+1);noteSpread(spread,{account,product_id:product.id,sku:product.supplier_sku,size_label:size})}
   for(const row of accounts){
     const {account}=row
@@ -503,14 +578,18 @@ export async function previewToday(db,body){
       const previous=await priorWork(db,account),owned=new Set(previous.map(r=>r.id))
       const free=Array.from({length:interrupted.quantity},(_,i)=>allocationSlot(prefix+row.request_id,i)).filter(id=>!owned.has(id)).length
       const left=Math.min(250,plan.needed,free)
-      const {pool,skipped,reasons}=allocationPool(source.products,previous,interrupted.size,source.filters,{scope:interrupted.scope||null,plan:interrupted.plan||null,policy:source.policy,taken,spread,account,stock:await held(interrupted.scope?.stock)})
+      const more=await outside(interrupted.scope?.stock)
+      const found=allocationPool(more?[...source.products,...more.products]:source.products,previous,interrupted.size,source.filters,{scope:interrupted.scope||null,plan:interrupted.plan||null,policy:source.policy,taken,spread,account,stock:await held(interrupted.scope?.stock)})
+      const {pool}=found,{skipped,reasons}=withNotes(found,more)
       const items=pool.slice(0,left).map(({product,size})=>{pick(account,product,size);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
       report.push({account,size:interrupted.size,quantity:left,category:interrupted.scope?.category||null,stock_only:!!interrupted.scope?.stock,resume:true,items,missing:left-items.length,skipped,reasons})
       continue
     }
     const quantity=Math.min(250,plan.needed,row.quantity??250)
     const own=accountScope(scope,plan.category,plan.stock_only)
-    const {pool,skipped,reasons}=allocationPool(catalog.products,await priorWork(db,account),size,catalog.filters,{scope:own,policy:catalog.policy,taken,spread,account,stock:await held(own?.stock)})
+    const more=await outside(own?.stock)
+    const found=allocationPool(more?[...catalog.products,...more.products]:catalog.products,await priorWork(db,account),size,catalog.filters,{scope:own,policy:catalog.policy,taken,spread,account,stock:await held(own?.stock)})
+    const {pool}=found,{skipped,reasons}=withNotes(found,more)
     const items=pool.slice(0,quantity).map(({product,size})=>{pick(account,product,size);return {product_id:product.id,sku:product.supplier_sku,title:product.title||'',size,photo:product.photo_url||null,shared:taken.get(product.id)>1}})
     report.push({account,size,quantity,category:own?.category||null,stock_only:!!own?.stock,items,missing:quantity-items.length,skipped,reasons})
   }

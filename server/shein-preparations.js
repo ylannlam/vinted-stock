@@ -16,7 +16,8 @@ import {requestedPhotoCount} from '../src/lib/photoRobot.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 import {allocationDetail,allocationPool,allocationSlot,distribute,priorWork,dailySpread,rememberRejected,forgetRejected,accountCategory,accountStockOnly,stockPieces} from './preparation-allocation.js'
-import {allocationCatalog} from './catalog-allocation-filters.js'
+import {allocationCatalog,allocationProducts} from './catalog-allocation-filters.js'
+import {markStock} from './hand-picked.js'
 export {allocatePreparations,distribute} from './preparation-allocation.js'
 
 export async function pendingQueue(db,account){
@@ -320,9 +321,11 @@ export async function movePreparation(db,{account,id,to,size}){
   const saved=check(await db.from('scalency_settings').select('value').eq('id','listing-size:'+to).maybeSingle())?.value?.size
   const target=String(size||'').trim()||saved||task.size_label
   const catalog=await allocationCatalog(db,{product_ids:[task.product_id]})
+  const [fixed,spread,stockOnly]=await Promise.all([accountCategory(db,to),dailySpread(db),accountStockOnly(db,to)])
+  // Une robe du rayon absente du Catalogue ne va que d'un compte « stock seulement » à un autre : sa fiche est lue dans la bibliothèque.
+  if(!catalog.products.length&&stockOnly)catalog.products=await allocationProducts(db,[task.product_id],catalog.filters,{sold:true})
   // The destination's fixed category applies: a top never lands on a dresses-only account.
   if(!catalog.products.length)throw new AppError('Déplacement impossible : la fiche de cet article est introuvable dans le catalogue.',409)
-  const [fixed,spread,stockOnly]=await Promise.all([accountCategory(db,to),dailySpread(db),accountStockOnly(db,to)])
   // The daily limit per dress: the article leaves the source account, so only the others count.
   for(const given of spread.values())given.delete(account)
   const {pool,skipped}=allocationPool(catalog.products,await priorWork(db,to),target,catalog.filters,{policy:catalog.policy,spread,account:to,
@@ -345,6 +348,8 @@ export async function movePreparation(db,{account,id,to,size}){
   const gone=check(await db.from('shein_preparations').delete().eq('id',id).eq('account',account).is('submitted_at',null).select('id'))
   if(!gone.length)throw new AppError('Cet article vient d’être déplacé, retiré ou déposé dans un autre onglet. Actualise la file.',409)
   const newId=allocationSlot('move:'+id+':'+to,0)
+  // Sur un compte « stock seulement », la pièce garde sa place quels que soient le prix et les tailles chez SHEIN.
+  if(stockOnly)await markStock(db,[newId])
   const inserted=await db.from('shein_preparations').insert({id:newId,account:to,owner_id:task.owner_id,product_id:task.product_id,sku:task.sku,size_label:pool[0].size})
   // 23505 is fine only if it is our own row (retry); otherwise the destination took this SKU meanwhile.
   const landed=!inserted.error||inserted.error.code==='23505'&&check(await db.from('shein_preparations').select('account').eq('id',newId).maybeSingle())?.account===to

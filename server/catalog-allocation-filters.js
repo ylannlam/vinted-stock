@@ -7,7 +7,7 @@ import {productCategory,variantForSize} from '../src/lib/library.js'
 import {norm,dressPurchaseLimit,moneyCents,priceWindows} from '../src/lib/sheinRules.js'
 import {parisDay} from '../src/lib/publications.js'
 import {readRules} from './shein-rule-store.js'
-import {liftable,readPicked} from './hand-picked.js'
+import {liftable,readLifted} from './hand-picked.js'
 
 const settingsId='catalog-allocation-filters-v1'
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -152,7 +152,7 @@ export async function priceEligibleTasks(db,rows,limits=null){
   const products=await allocationProducts(db,[...new Set(rows.map(r=>r.product_id).filter(Boolean))],filters)
   const byId=new Map(products.map(p=>[p.id,p]))
   const ready=[],blocked=[],verdicts=rows.map(row=>taskTerms(byId.get(row.product_id),row,filters,policy))
-  const picked=await readPicked(db,rows.filter((row,i)=>row.id&&liftable(verdicts[i].reason)).map(r=>r.id))
+  const picked=await readLifted(db,rows.filter((row,i)=>row.id&&liftable(verdicts[i].reason)).map(r=>r.id))
   for(const [i,row] of rows.entries()){
     const p=byId.get(row.product_id),terms=verdicts[i]
     if(terms.reason&&!(liftable(terms.reason)&&picked.has(row.id)))blocked.push({...row,title:p?.title,detail:terms.detail,reason:terms.reason})
@@ -179,7 +179,7 @@ export async function preparationTerms(db,task){
   const [filters,policy]=await Promise.all([readAllocationFilters(db),readRules(db)])
   const [product]=await allocationProducts(db,[task.product_id],filters)
   const terms=taskTerms(product,task,filters,policy)
-  return liftable(terms.reason)&&(await readPicked(db,[task.id])).has(task.id)?{reason:null,cost:terms.cost??null}:terms
+  return liftable(terms.reason)&&(await readLifted(db,[task.id])).has(task.id)?{reason:null,cost:terms.cost??null}:terms
 }
 function priceTerms(product,size,filters){
   const variant=variantForSize(product,size)
