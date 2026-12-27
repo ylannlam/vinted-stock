@@ -51,7 +51,12 @@ export function readSheinList(){
     for(const key in node){const value=node[key];if(value&&typeof value==='object')stack.push(value)}
   }
   // Aucune robe lue et la page parle de vérification : c'est SHEIN qui bloque. (Avec des robes à l'écran, un mot dans un titre ne compte pas.)
-  if(!found.size&&/vérifi(?:er|cation).{0,40}(?:humain|sécurité)|je (?:ne )?suis (?:pas )?(?:un robot|humain)|verify (that )?you are human|security verification|not a robot|captcha|accès refusé|access denied/i.test((document.body?.innerText||'')+' '+(document.title||'')))return {error:'human_check',products:[]}
+  // La fenêtre « Je suis humain » de SHEIN vit dans une partie fermée de la page (vue le 27/12/2026 : élément one-pass-custom) :
+  // son texte n'est pas dans celui de la page, il faut aller le lire dedans.
+  if(!found.size){
+    const inner=[...document.querySelectorAll('*')].filter(e=>e.shadowRoot).map(e=>e.shadowRoot.textContent||'').join(' ').slice(0,20000)
+    if(/vérifi(?:er|cation).{0,40}(?:humain|sécurité)|je (?:ne )?suis (?:pas )?(?:un robot|humain)|vous êtes humain|verify (that )?you are human|security verification|not a robot|captcha|accès refusé|access denied/i.test((document.body?.innerText||'')+' '+(document.title||'')+' '+inner))return {error:'human_check',products:[]}
+  }
   return {products:[...found.values()]}
 }
 

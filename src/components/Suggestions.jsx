@@ -27,7 +27,7 @@ export function lastPage(last){
 export function robotLine(data){
   const {robot,config,waiting}=data
   if(!config.on)return 'Recherche éteinte : le robot ne cherche plus de robes.'
-  if(robot.paused_until)return (robot.reason==='human_check'?'SHEIN a demandé une vérification « humain » au robot':'SHEIN a refusé une page au robot')+' : la recherche est en pause jusqu’à '+dayHour(robot.paused_until)+'. Le reste du robot continue.'
+  if(robot.paused_until)return (robot.reason==='human_check'?'SHEIN a demandé une vérification « humain » au robot':robot.reason==='empty'?'Une page de résultats est revenue vide (souvent une vérification SHEIN)':'SHEIN a refusé une page au robot')+' : la recherche est en pause jusqu’à '+dayHour(robot.paused_until)+'. Le reste du robot continue.'
   if(robot.full)return 'Le robot attend : trie d’abord les suggestions ci-dessous, il en cherchera d’autres ensuite.'
   if(!robot.last_at)return 'Le robot n’a pas encore cherché. Il cherche tout seul quand il est allumé et qu’il n’a aucune fiche à lire.'
   return 'Aujourd’hui : '+plural(robot.pages,'page ouverte','pages ouvertes')+' sur '+robot.daily+' au plus, '+plural(robot.found,'robe retenue','robes retenues')+'. Dernière page à '+hour(robot.last_at)+'.'

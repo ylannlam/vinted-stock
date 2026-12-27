@@ -34,6 +34,8 @@ async function run({plans,site={},turns=plans.length,between}){
         // Le renvoi se fait dans la page : un renvoi 302 serait suivi par le navigateur vers le vrai site, sans repasser par ici.
         if(site.challenge===words)return page('<html><body><script>location.replace("/risk/challenge?captcha_type=909")</script></body></html>')
         if(site.refuse===words)return page('<html><body>Trop de demandes</body></html>',429)
+        // La vraie fenêtre de vérification (27/12/2026) : par-dessus la page, dans une partie fermée dont le texte n'est pas celui de la page.
+        if(site.overlay===words)return page(`<html><body><h1>Robe longue</h1><div class="skeleton"></div><one-pass-custom></one-pass-custom><script>const root=document.querySelector("one-pass-custom").attachShadow({mode:"open"});const p=document.createElement("p");p.textContent="Veuillez cliquer pour effectuer les actions suivantes afin de vérifier que vous êtes humain";const box=document.createElement("button");box.textContent="Je suis humain";box.onclick=()=>fetch("/clic",{method:"POST"});root.append(p,box)</script></body></html>`)
         if(site.wall===words)return page('<html><body><h1>Vérification de sécurité</h1><button onclick="fetch(\'/clic\',{method:\'POST\'})">Je ne suis pas un robot</button></body></html>')
         if(site.login===words)return page('<html><body><script>location.replace("/user/auth/login")</script></body></html>')
         return page(listHtml(site.lists?.[words]||[]))
@@ -100,6 +102,10 @@ test('SHEIN affiche sa vérification : la recherche le signale, ne touche à rie
   const wall=await run({plans:[list('robe satin')],site:{wall:'robe satin'}})
   assert.deepEqual(wall.reports,[{action:'scout_report',ref:'r1',problem:'human_check'}])
   assert.deepEqual(wall.writes,[])
+  // Troisième forme, celle vue en vrai : la fenêtre « Je suis humain » par-dessus une page sans robes.
+  const overlay=await run({plans:[list('robe plissée')],site:{overlay:'robe plissée'}})
+  assert.deepEqual(overlay.reports,[{action:'scout_report',ref:'r1',problem:'human_check'}])
+  assert.deepEqual(overlay.writes,[],'la case « Je suis humain » n’est jamais cochée')
 })
 
 test('page refusée, renvoi vers la connexion, adresse hors de SHEIN : un problème est rendu, sans rien lire',{skip:!chrome},async()=>{
