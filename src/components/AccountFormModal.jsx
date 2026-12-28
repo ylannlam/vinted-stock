@@ -1,4 +1,4 @@
-import { CREATION_STAGES, localDateInput, initialCreation, vintedLogin } from '../lib/accountTracking'
+import { CREATION_STAGES, localDateInput, initialCreation, vintedLogin, hasTemporaryPhone, accountNotes, notesWithPhone } from '../lib/accountTracking'
 import { useState } from 'react'
 
 const EMPTY = {
@@ -21,8 +21,9 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
   const [form, setForm] = useState(() => {
     if (!account) return { ...EMPTY, ...initialCreation(), is_shadowbanned: false }
     const keys = [...Object.keys(EMPTY), 'id', 'created_at', 'is_ready', 'is_shadowbanned']
-    return Object.fromEntries(keys.map(key => [key, account[key]]))
+    return { ...Object.fromEntries(keys.map(key => [key, account[key]])), notes: accountNotes(account.notes) }
   })
+  const [temporaryPhone, setTemporaryPhone] = useState(() => hasTemporaryPhone(account))
   const [saving, setSaving] = useState(false)
 
   function set(key, value) {
@@ -34,7 +35,9 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
     if (!vintedLogin(form.pseudo)) return
     setSaving(true)
     try {
-      const fields = { ...form, pseudo: vintedLogin(form.pseudo) }
+      const fields = { ...form, pseudo: vintedLogin(form.pseudo), notes: notesWithPhone(form.notes, temporaryPhone) }
+      // Notes inchangées : la valeur d'origine, pour ne rien réécrire.
+      if (account && fields.notes === (account.notes || '')) fields.notes = account.notes
       if (form.telephone_type === 'onoff') {
         fields.telephone_email = (form.telephone_email || '').trim()
       } else if (!account || form.telephone_type !== account.telephone_type) {
@@ -143,6 +146,8 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
               {form.telephone_type === 'autre' && <p className="mt-1 text-xs text-gray-500">Opérateur enregistré · Autre</p>}
             </div>
           </div>
+
+          <label className="flex gap-2 items-center text-sm text-gray-700"><input id="account-temporary-phone" type="checkbox" checked={temporaryPhone} onChange={e => setTemporaryPhone(e.target.checked)} />Numéro temporaire</label>
 
           {form.telephone_type === 'onoff' && (
             <div>

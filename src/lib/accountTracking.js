@@ -2,6 +2,13 @@ import {parisDate,parisToUtc,addDays} from './publicationPlan.js'
 
 // Pseudo tel que Vinted et Scalency le donnent : sans « @ » devant, sinon la fiche ne retrouve jamais son compte.
 export const vintedLogin=value=>String(value||'').trim().replace(/^@+\s*/,'')
+// Numéro temporaire : gardé comme une ligne des notes du compte, sans nouvelle colonne dans la base.
+const TEMPORARY_PHONE='Numéro temporaire'
+const noteLines=notes=>String(notes||'').split('\n')
+const isPhoneLine=line=>line.trim()===TEMPORARY_PHONE
+export const hasTemporaryPhone=account=>noteLines(account?.notes).some(isPhoneLine)
+export const accountNotes=notes=>noteLines(notes).filter(line=>!isPhoneLine(line)).join('\n')
+export const notesWithPhone=(notes,temporary)=>[...(temporary?[TEMPORARY_PHONE]:[]),...(accountNotes(notes)?[accountNotes(notes)]:[])].join('\n')
 export const CREATION_STAGES = [
   {value:'post1', label:'Jour 1 · 1re annonce après 2 h'},
   {value:'post2', label:'Jour 2 · 2e annonce à poster'},
