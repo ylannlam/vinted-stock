@@ -29,10 +29,13 @@ async function readState(db){
   return {...v,accounts:v?.accounts&&typeof v.accounts==='object'?v.accounts:{}}
 }
 const image=value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.port&&!u.username&&/(^|\.)vinted\.net$/i.test(u.hostname)?u.href.slice(0,500):''}catch{return ''}}
+// Article sans taille (déco, tapis, bijoux…) : Vinted affiche l'état à la place de la taille.
+const conditions=/^(neuf (avec|sans) étiquettes?|(très )?bon état|satisfaisant|pas entièrement fonctionnel)$/i
+const size=v=>{const s=text(v,40);return conditions.test(s)?'':s}
 // Ce que le robot envoie est relu champ par champ : rien d'autre n'est gardé.
 function ad(v){
   if(!v||typeof v!=='object'||!isAd(v.id))return null
-  return {id:v.id,title:text(v.title,200),brand:text(v.brand,80),size:text(v.size,40),price:Number.isFinite(v.price)&&v.price>0&&v.price<100000?v.price:null,
+  return {id:v.id,title:text(v.title,200),brand:text(v.brand,80),size:size(v.size),price:Number.isFinite(v.price)&&v.price>0&&v.price<100000?v.price:null,
     image:image(v.image),likes:Number.isInteger(v.likes)&&v.likes>=0?v.likes:0,sold:v.sold===true}
 }
 
@@ -70,6 +73,10 @@ export async function rivalNext(db,device,body,now=Date.now()){
 export function compareCloset(before,reading,now){
   const at=iso(now),old=before||{},ads={...old.ads},missing={...old.missing},closed=new Map((old.closed||[]).map(c=>[c[0],c]))
   const seen=new Set(),sold=[],back=[]
+  // Mise en ligne entre les deux dernières lectures : la durée de vente sera connue. Il faut que la lecture d'avant ait été
+  // complète ; un numéro plus petit que ceux déjà vus est une vieille annonce qui revient (démasquée).
+  const top=Math.max(0,...[...Object.keys(ads),...Object.keys(missing),...closed.keys()].map(Number))
+  const posted=old.complete?[old.read_at,at]:null
   for(const {sold:gone,...item} of reading.items){
     seen.add(item.id)
     const known=ads[item.id]||missing[item.id]
@@ -81,7 +88,8 @@ export function compareCloset(before,reading,now){
     }
     if(closed.has(item.id)){back.push(closed.get(item.id));closed.delete(item.id)}
     delete missing[item.id]
-    ads[item.id]={...item,image:item.image||known?.image||''}
+    const born=known?known.posted:Number(item.id)>top?posted:null
+    ads[item.id]={...item,image:item.image||known?.image||'',...(born&&{posted:born})}
   }
   const online=reading.items.filter(i=>!i.sold).length,complete=reading.count!==null&&reading.items.length>=Math.floor(reading.count*.95)
   if(complete)for(const id of Object.keys(ads))if(!seen.has(id)){missing[id]={...ads[id],since:old.read_at||at,tries:0};delete ads[id]}
@@ -165,9 +173,15 @@ export async function rivalChecked(db,device,body,now=Date.now()){
   return {saved:true,sold:sold.length}
 }
 
+// Temps passé en ligne, en heures, du milieu d'un passage du robot au milieu de l'autre. Inconnu si l'annonce était déjà là
+// au début du suivi, ou si le robot est resté éteint trop longtemps pour que la durée veuille dire quelque chose.
+function hoursOnline({posted,since,at}){
+  const [a,b,c,d]=[posted?.[0],posted?.[1],since,at].map(v=>Date.parse(v||'')/hour),long=(c+d-a-b)/2,doubt=(b-a+d-c)/2
+  return long>=0&&(doubt<=1.5||long>=doubt*3)?Math.max(1,Math.round(long)):null
+}
 export function periodDays(period,now=Date.now()){
   const noon=Date.parse(parisDay(now)+'T12:00:00Z'),day=k=>parisDay(noon-k*24*hour)
-  return period==='yesterday'?[day(1)]:period==='week'?[0,1,2,3,4,5,6].map(day):[day(0)]
+  return period==='yesterday'?[day(1)]:period==='week'||period==='month'?Array.from({length:period==='week'?7:30},(_,k)=>day(k)):[day(0)]
 }
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
 export async function listRivals(db,period,now=Date.now()){
@@ -180,7 +194,7 @@ export async function listRivals(db,period,now=Date.now()){
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
       return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
-        sold:sold.map(i=>({...i,url:itemUrl(i.id)}))}
+        sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id)}))}
     })}
 }
 

@@ -169,9 +169,44 @@ test('périodes à l’heure de Paris, et champs du robot relus un par un',async
   assert.deepEqual(periodDays('today',Date.parse('2026-12-28T23:30:00Z')),['2026-12-29'])
   assert.deepEqual(periodDays('yesterday',Date.parse('2026-12-28T23:30:00Z')),['2026-12-28'])
   assert.equal(periodDays('week',t0).length,7)
+  assert.deepEqual([periodDays('month',t0).length,periodDays('month',t0).at(-1)],[30,'2026-11-29'])
+  assert.equal(periodDays('autre',t0).length,1)
   const {db,rows}=base();await follow(db)
   await rivalReport(db,pc,closet([ad(1,{image:'https://piege.example/x.jpg',price:'gratuit',secret:'x'}),{id:'pas-un-numero'}]),t0)
   assert.deepEqual(rows.get('rival:77').ads,{1:{id:'1',title:'Robe 1',brand:'Lyva',size:'M',price:null,image:'',likes:2}})
+})
+
+test('durée de vente : connue pour une annonce mise en ligne pendant le suivi, jamais devinée pour les autres',async()=>{
+  const {db}=base();await follow(db)
+  const hours=async(now,period='month')=>Object.fromEntries((await listRivals(db,period,now)).accounts[0].sold.map(i=>[i.id,i.hours]))
+  const sell=async(ids,now)=>rivalChecked(db,pc,{id:'77',results:ids.map(id=>({id,state:'sold'}))},now)
+  await rivalReport(db,pc,closet([100,101,102]),t0)
+  // 103 arrive pendant le suivi ; 50 est une vieille annonce démasquée : sa mise en ligne reste inconnue.
+  await rivalReport(db,pc,closet([50,100,101,102,103]),t0+h)
+  await rivalReport(db,pc,closet([50,100,101,102,103]),t0+4*h)
+  await rivalReport(db,pc,closet([101,102]),t0+5*h);await sell(['50','100','103'],t0+5*h)
+  assert.deepEqual(await hours(t0+5*h),{50:null,100:null,103:4})
+  // Robot éteint la nuit : 104 vendue une heure après l'allumage = durée trop floue ; 105, trois jours plus tard = connue.
+  await rivalReport(db,pc,closet([101,102,104,105]),t0+15*h)
+  await rivalReport(db,pc,closet([101,102,105]),t0+16*h);await sell(['104'],t0+16*h)
+  for(let k=17;k<=88;k++)await rivalReport(db,pc,closet([101,102,105]),t0+k*h)
+  await rivalReport(db,pc,closet([101,102]),t0+89*h);await sell(['105'],t0+89*h)
+  assert.deepEqual(await hours(t0+89*h),{50:null,100:null,103:4,104:null,105:79})
+  // Lecture d'avant incomplète : 106 était peut-être déjà en ligne sans avoir été lue.
+  await rivalReport(db,pc,closet([101],{count:9}),t0+90*h);await rivalReport(db,pc,closet([101,102,106]),t0+91*h)
+  await rivalReport(db,pc,closet([101,102]),t0+92*h);await sell(['106'],t0+92*h)
+  assert.equal((await hours(t0+92*h))[106],null)
+  assert.ok(!('posted' in (await listRivals(db,'month',t0+200*h)).accounts[0].sold[0]))
+  assert.equal(Object.keys(await hours(t0+200*h,'week')).length,2,'7 jours : les anciennes ventes n’y sont plus')
+})
+
+test('article sans taille : l’état de l’article n’est pas pris pour une taille, même sur une vente déjà enregistrée',async()=>{
+  const {db,rows}=base();await follow(db)
+  const list=['Très bon état','Neuf sans étiquette','Neuf avec étiquette','Bon état','Satisfaisant','45 x 45 cm','Taille unique','M'].map((size,i)=>ad(i+1,{size}))
+  await rivalReport(db,pc,closet(list),t0)
+  assert.deepEqual(Object.values(rows.get('rival:77').ads).map(i=>i.size),['','','','','','45 x 45 cm','Taille unique','M'])
+  rows.set('rival-log:77:2026-12-28',{id:'77',day:'2026-12-28',sold:[{id:'9',title:'Tapis',size:'Très bon état',price:34.99,at:'2026-12-28T08:00:00.000Z'}]})
+  assert.equal((await listRivals(db,'today',t0)).accounts[0].sold[0].size,'')
 })
 
 test('accès : la page et ses boutons pour l’administrateur seul, les trois appels du robot pour un appareil associé',async()=>{

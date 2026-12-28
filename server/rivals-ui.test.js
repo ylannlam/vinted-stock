@@ -10,7 +10,7 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
  const {window}=parseHTML('<html><body><main id="root"></main></body></html>')
  globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
  const now=Date.now(),iso=ago=>new Date(now-ago).toISOString()
- const sale=(id,price,at)=>({id:String(id),title:'Robe '+id,brand:'',size:'M',price,likes:4,image:id===3?'':'https://images1.vinted.net/t/'+id+'.jpeg',since:'2026-01-05T09:00:00.000Z',at,url:'https://www.vinted.fr/items/'+id})
+ const sale=(id,price,at)=>({hours:{1:5,3:2}[id]||null,id:String(id),title:'Robe '+id,brand:'',size:'M',price,likes:4,image:id===3?'':'https://images1.vinted.net/t/'+id+'.jpeg',since:'2026-01-05T09:00:00.000Z',at,url:'https://www.vinted.fr/items/'+id})
  const account=(id,login,more={})=>({id,login,url:'https://www.vinted.fr/member/'+id,read_at:iso(600000),since:iso(9e7),online:12,complete:true,problem:null,waiting:0,sold:[],...more})
  const data={on:true,max:20,last_at:iso(600000),paused_until:null,reason:null,accounts:[
    account('7','lea',{sold:[sale(1,40,'2026-01-05T10:00:00.000Z'),sale(3,null,'2026-01-05T08:30:00.000Z')]}),
@@ -42,7 +42,7 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
        b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const catalogRequest=globalThis.rivalRequest'}))
      }}]})
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
-   const {accountLine,statusLine,soldBetween}=mod.exports
+   const {accountLine,statusLine,soldBetween,soldIn}=mod.exports
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
    assert.deepEqual(reads,['?view=rivals&period=today'])
    assert.deepEqual(rows().map(r=>[...r.querySelectorAll('td')].slice(0,3).map(c=>c.textContent)),[['2','40,00 €','12'],['1','25,50 €','12'],['0','–','–']])
@@ -51,10 +51,28 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.deepEqual(cards().map(c=>/Robe \d/.exec(c.textContent)[0]),['Robe 2','Robe 1','Robe 3'])
    assert.match(cards()[2].textContent,/Sans photo.*Prix non lu/)
    assert.equal(cards()[0].querySelector('a').getAttribute('href'),'https://www.vinted.fr/items/2')
+   // Durée, puis tris : un critère, plusieurs ensemble, jamais aucun ; les durées inconnues passent à la fin.
+   assert.match(cards()[1].textContent,/Vendu en 5 h environ/);assert.doesNotMatch(cards()[0].textContent,/environ/)
+   const names=()=>cards().map(c=>/Robe \d/.exec(c.textContent)[0]),tri=label=>[...document.querySelectorAll('.shop-sorts button')].find(b=>b.textContent===label)
+   await click(tri('Prix'));await click(tri('Vendus récemment'))
+   assert.deepEqual(names(),['Robe 1','Robe 2','Robe 3'])
+   await click(tri('Prix'));assert.equal(tri('Prix').getAttribute('aria-pressed'),'true','il reste toujours un tri')
+   await click(tri('Vendus le plus vite'));await click(tri('Prix'))
+   assert.deepEqual(names(),['Robe 3','Robe 1','Robe 2']);assert.match(text(),/après le début du suivi/)
+   await click(tri('Vendus récemment'));await click(tri('Vendus le plus vite'))
+   assert.deepEqual(names(),['Robe 2','Robe 1','Robe 3'])
+   assert.deepEqual([1,2,3,47,48,79].map(soldIn),['Vendu en 1 h environ','Vendu en 2 h environ','Vendu en 3 h environ','Vendu en 47 h environ','Vendu en 2 jours environ','Vendu en 3 jours environ'])
+   assert.equal(soldIn(null),'')
    // Un seul compte, puis une autre période.
    await click([...document.querySelectorAll('.shop-statuses button')].find(b=>b.textContent.startsWith('lea')))
    assert.equal(cards().length,2)
    await click(button('7 jours'));assert.equal(reads.at(-1),'?view=rivals&period=week')
+   await click(button('30 jours'));assert.equal(reads.at(-1),'?view=rivals&period=month')
+   // Beaucoup de ventes : 60 par page, et changer de période revient à la première.
+   const kept=data.accounts[0].sold;data.accounts[0].sold=Array.from({length:130},(_,i)=>sale(i+10,10,'2026-01-05T10:00:00.000Z'));await click(button('Actualiser'))
+   assert.equal(cards().length,60);await click(button('Suivant'));await click(button('Suivant'));assert.equal(cards().length,10)
+   await click(button('Hier'));assert.equal(cards().length,60)
+   data.accounts[0].sold=kept;await click(button('7 jours'));assert.equal(cards().length,2)
    // « Hier » répond après « 7 jours » : la réponse en retard ne remplace pas ce qui est affiché.
    let release;slow={period:'yesterday',wait:new Promise(r=>{release=r})}
    await click(button('Hier'));await click(button('7 jours'));release();await wait()
@@ -81,8 +99,8 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.match(accountLine(account('1','a',{problem:'account_missing'})),/introuvable/)
    assert.match(statusLine({on:true,accounts:[],max:20}),/Aucun compte suivi/)
    const at=new Date(2026,0,5,10,0).toISOString()
-   assert.equal(soldBetween({since:new Date(2026,0,5,9,0).toISOString(),at},Date.parse(at)),'Vendue entre 09:00 et 10:00')
-   assert.match(soldBetween({since:new Date(2026,0,4,23,0).toISOString(),at},Date.parse(at)),/^Vendue entre le 4 .* et le 5 /)
-   assert.equal(soldBetween({since:null,at},Date.parse(at)),'Vendue avant 10:00')
+   assert.equal(soldBetween({since:new Date(2026,0,5,9,0).toISOString(),at},Date.parse(at)),'Vendu entre 09:00 et 10:00')
+   assert.match(soldBetween({since:new Date(2026,0,4,23,0).toISOString(),at},Date.parse(at)),/^Vendu entre le 4 .* et le 5 /)
+   assert.equal(soldBetween({since:null,at},Date.parse(at)),'Vendu avant 10:00')
  }finally{await act(async()=>root.unmount());delete globalThis.rivalRequest}
 })
