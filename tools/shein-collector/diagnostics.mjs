@@ -95,13 +95,24 @@ export async function pageVisibility(page){
 
 // Les dernières lignes du journal, pour le site : jamais de jeton ni d'adresse e-mail. Juste après une bascule du journal,
 // la fin de l'ancien fichier est reprise.
-export async function journalTail(dataDir,{lines=300,bytes=40000}={}){
-  const read=name=>readFile(path.join(dataDir,name),'utf8').catch(()=>'')
-  let text=await read('journal.log')
-  if(text.split('\n').length<=lines)text=await read('journal.old.log')+text
-  const out=text.split('\n').filter(l=>l.trim()).slice(-lines).map(l=>l.replace(/svpc_\S+/g,'svpc_…').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,'…@…').slice(0,300))
+const journalFile=(dataDir,name)=>readFile(path.join(dataDir,name),'utf8').catch(()=>'')
+const journalClean=(list,bytes)=>{
+  const out=list.map(l=>l.replace(/svpc_\S+/g,'svpc_…').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,'…@…').slice(0,300))
   while(out.length>1&&out.reduce((n,l)=>n+l.length+1,0)>bytes)out.shift()
   return out
+}
+export async function journalTail(dataDir,{lines=300,bytes=40000}={}){
+  let text=await journalFile(dataDir,'journal.log')
+  if(text.split('\n').length<=lines)text=await journalFile(dataDir,'journal.old.log')+text
+  return journalClean(text.split('\n').filter(l=>l.trim()).slice(-lines),bytes)
+}
+// Les faits marquants des dernières 24 h : démarrages, redémarrages, vérifications, fenêtres fermées, pannes. Ils restent
+// lisibles depuis le site bien après que les lignes ordinaires ont défilé.
+const notable=/Robot Windows|redémarre|Plantage|érification|Fenêtre du robot|ne répond plus|n’avance plus|Étape abandonnée|Connexion interrompue|Nouvelle version|Version \S+ publiée|Installation de|refuse|Pause de|planté|Fiche à vérifier|à reprendre|Réouverture|ne se ferment plus|n’a pas répondu/
+export async function journalEvents(dataDir,{now=Date.now(),hours=24,lines=200,bytes=30000}={}){
+  const text=await journalFile(dataDir,'journal.old.log')+await journalFile(dataDir,'journal.log')
+  const recent=l=>{const at=Date.parse(l.slice(0,24));return at>=now-hours*3600000&&at<=now+60000}
+  return journalClean(text.split('\n').filter(l=>notable.test(l)&&recent(l)).slice(-lines),bytes)
 }
 
 // Screenshot and short facts for each failure, in .data/echecs (the 30 most recent are kept).

@@ -58,11 +58,15 @@ async function noteRobot(db,device,patch){
 }
 // Les dernières lignes du journal du robot, pour comprendre une panne depuis le site. Lignes courtes, ni jeton ni adresse e-mail.
 const journalKey=id=>'collector-journal:'+id
+// lines : les dernières lignes. events : les faits marquants des dernières 24 h (démarrages, redémarrages, vérifications).
 export function robotJournal(input){
-  const lines=(Array.isArray(input?.lines)?input.lines:[]).filter(l=>typeof l==='string'&&l.trim()).slice(-400)
-    .map(l=>l.replace(/svpc_\S+/g,'svpc_…').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,'…@…').slice(0,300))
-  while(lines.length>1&&lines.reduce((n,l)=>n+l.length+1,0)>60000)lines.shift()
-  return {at:new Date().toISOString(),version:shortText(input?.version,20),lines}
+  const clean=(list,max)=>{
+    const lines=(Array.isArray(list)?list:[]).filter(l=>typeof l==='string'&&l.trim()).slice(-max)
+      .map(l=>l.replace(/svpc_\S+/g,'svpc_…').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,'…@…').slice(0,300))
+    while(lines.length>1&&lines.reduce((n,l)=>n+l.length+1,0)>60000)lines.shift()
+    return lines
+  }
+  return {at:new Date().toISOString(),version:shortText(input?.version,20),lines:clean(input?.lines,400),events:clean(input?.events,200)}
 }
 export function robotDiagnostic(input,job){
   const d=input&&typeof input==='object'?input:{}

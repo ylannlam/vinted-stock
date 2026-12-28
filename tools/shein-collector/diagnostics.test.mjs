@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import {journalTail,newerVersion,releaseToInstall,releaseUrl,saveFailure,startJournal} from './diagnostics.mjs'
+import {journalEvents,journalTail,newerVersion,releaseToInstall,releaseUrl,saveFailure,startJournal} from './diagnostics.mjs'
 
 test('nouvelle version publiée : le robot la demande une fois, pas en boucle si elle ne s’installe pas',async t=>{
   const dir=await mkdtemp(path.join(tmpdir(),'version-'));t.after(()=>rm(dir,{recursive:true,force:true}))
@@ -76,4 +76,15 @@ test('fin du journal pour le site : dernières lignes, sans jeton ni adresse e-m
   // Journal déjà long : l'ancien fichier n'est pas relu.
   await writeFile(path.join(dir,'journal.log'),Array.from({length:10},(_,k)=>'n'+k).join('\n')+'\n')
   assert.deepEqual(await journalTail(dir,{lines:3}),['n7','n8','n9'])
+})
+
+test('faits marquants du journal : démarrages, redémarrages et vérifications des dernières 24 h, pas les lignes ordinaires',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'journal-faits-'));t.after(()=>rm(dir,{recursive:true,force:true}))
+  const now=Date.parse('2026-12-28T19:00:00Z'),at=h=>new Date(now-h*3600000).toISOString()
+  assert.deepEqual(await journalEvents(dir,{now}),[])
+  await writeFile(path.join(dir,'journal.old.log'),[at(30)+' Robot Windows 1.12.0 prêt',at(20)+' SHEIN demande une vérification humaine.',at(20)+' Récupération : sz1'].join('\n')+'\n')
+  await writeFile(path.join(dir,'journal.log'),[at(2)+' Récupération : sz2',at(2)+' Fiche enregistrée sur le site.',at(1.5)+' La page SHEIN a planté. Le robot redémarre tout seul.',
+    'suite d’un message sans date : redémarre',at(1)+' Robot Windows 1.14.3 prêt, jeton svpc_abc.DEF',at(0.5)+' Concurrents : compte, 46 annonce(s) lue(s) sur 46.',at(0.2)+' Fenêtre du robot fermée. Elle se rouvrira dans 10 minutes'].join('\n')+'\n')
+  assert.deepEqual((await journalEvents(dir,{now})).map(l=>l.slice(25)),['SHEIN demande une vérification humaine.','La page SHEIN a planté. Le robot redémarre tout seul.','Robot Windows 1.14.3 prêt, jeton svpc_…','Fenêtre du robot fermée. Elle se rouvrira dans 10 minutes'])
+  assert.deepEqual((await journalEvents(dir,{now,lines:1})).map(l=>l.slice(25)),['Fenêtre du robot fermée. Elle se rouvrira dans 10 minutes'])
 })

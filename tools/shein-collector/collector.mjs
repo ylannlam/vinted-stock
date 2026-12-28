@@ -18,7 +18,7 @@ import {createScoutRobot} from './scout.mjs'
 import {createVintedWatch} from './vinted.mjs'
 import {createTemuSearch} from './temu.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
-import {journalTail,keepActive,keepAwake,pageVisibility,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
+import {journalEvents,journalTail,keepActive,keepAwake,pageVisibility,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
@@ -344,7 +344,7 @@ async function main() {
     await journal.flush()
     const lines=await journalTail(dataDir),mark=lines.length+'|'+lines.at(-1)
     if(!lines.length||mark===journalSent)return
-    await apiCall(connection.token,{action:'journal',version,lines})
+    await apiCall(connection.token,{action:'journal',version,lines,events:await journalEvents(dataDir).catch(()=>[])})
     journalSent=mark
   }
   sendJournal().catch(()=>{})

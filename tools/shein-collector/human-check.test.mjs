@@ -20,7 +20,7 @@ test('pendant une vérification SHEIN non faite, le panier et les commandes cont
 let given=false
 global.fetch=async(url,req)=>{
   const b=JSON.parse(req.body)
-  if(b.action!=='heartbeat')console.log('API '+b.action+' '+(b.code||''))
+  if(b.action!=='heartbeat')console.log('API '+b.action+' '+(b.code||(b.events?'faits '+b.events.length:'')))
   if(b.action==='claim'&&!given){given=true;return Response.json({paused:false,job:{id:'${id}',lease:'${id}',expected_sku:'sz1',input:'https://fr.shein.com/x-p-1.html',expected_supplier_id:'1'}})}
   return Response.json(b.action==='claim'?{paused:false,job:null}:b.action==='cart_claim'?{work:false}:b.action==='orders_context'?{enabled:true,since_date:'2026-12-01',pending_refs:[]}:b.action==='returns_claim'?{lot:null}:{saved:true})
 }
@@ -39,7 +39,7 @@ chromium.launchPersistentContext=async(dir,o)=>{
     await until(()=>/API orders_finish/.test(out.slice(cut)))
     assert.equal(child.exitCode,null)
     // Le journal est parti vers le site dès le démarrage.
-    assert.match(out,/API journal/)
+    assert.match(out,/API journal faits [1-9]/,'le démarrage du robot fait partie des faits marquants envoyés')
   }finally{
     child.kill()
     try{execFileSync('powershell',['-NoProfile','-Command',`Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${path.join(data,'navigateur').replace(/'/g,"''")}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`])}catch{}
@@ -56,7 +56,7 @@ test('mise à jour pendant une vérification SHEIN : la fenêtre reste ouverte ;
 let given=false
 global.fetch=async(url,req)=>{
   const b=JSON.parse(req.body)
-  if(b.action!=='heartbeat')console.log('API '+b.action+' '+(b.code||''))
+  if(b.action!=='heartbeat')console.log('API '+b.action+' '+(b.code||(b.events?'faits '+b.events.length:'')))
   if(b.action==='claim'&&!given){given=true;return Response.json({paused:false,job:{id:'${id}',lease:'${id}',expected_sku:'sz1',input:'https://fr.shein.com/x-p-1.html',expected_supplier_id:'1'}})}
   return Response.json(b.action==='claim'?{paused:false,job:null}:b.action==='cart_claim'?{work:false}:b.action==='orders_context'?{enabled:true,since_date:'2026-12-01',pending_refs:[]}:b.action==='returns_claim'?{lot:null}:{saved:true})
 }
