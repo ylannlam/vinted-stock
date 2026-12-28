@@ -467,12 +467,19 @@ async function main() {
           console.log('SHEIN demande une vérification humaine. Valide-la dans la fenêtre SHEIN ouverte par le robot. La lecture reprendra automatiquement.')
           // La vérification peut durer des heures : pendant ce temps, commandes, retours et panier continuent dans leurs onglets.
           let verified=false;sheetCheck=true
+          // Une mise à jour attend la fin de la vérification : la fenêtre SHEIN ne se ferme pas pendant que l'utilisateur la valide.
+          // Sans personne au bout de ce délai, la fiche retourne dans la file, puis le robot installe la nouvelle version.
+          const updateAfter=Date.now()+(Number(process.env.STOCK_SHEIN_UPDATE_WAIT_MS)||30*60000);let updateTold=false
           const gone=()=>stopping||browserClosed||page.isClosed()
           while(!verified&&!gone()){
             const slice=Date.now()+(Number(process.env.STOCK_SHEIN_HUMAN_MS)||180000)
             verified=await waitForHuman(page,()=>gone()||Date.now()>slice)
             if(verified||gone())break
-            if(updateRequested){restart('Nouvelle version disponible.');break}
+            if(updateRequested&&Date.now()>=updateAfter){
+              await within(apiCall(connection.token,{action:'resume_blocked',job_id:job.id,lease:blockedJob.lease}),10000).catch(()=>{})
+              restart('Nouvelle version disponible.');break
+            }
+            if(updateRequested&&!updateTold){updateTold=true;console.log('Nouvelle version prête : elle s’installera après la vérification SHEIN.')}
             await sideWork()
           }
           sheetCheck=false

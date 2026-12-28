@@ -87,6 +87,8 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     if(!session||session.page.isClosed()){await close();session=await open()}
     return session.page
   }
+  // Plus de retard : les fenêtres en plus se ferment, il ne reste que celle du robot.
+  const shut=async()=>{const old=more;more=[];await Promise.all(old.map(tab=>tab?.close().catch(()=>{})))}
   // La fenêtre n° k : la première est celle du robot, les suivantes s'ouvrent quand plusieurs dressings sont à lire.
   const lane=async k=>{
     const main=await page()
@@ -191,6 +193,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     if(now()<next)return false
     const plan=await api({action:'rival_next',scout:true,batch:true})
     const jobs=Array.isArray(plan?.closets)&&plan.closets.length?plan.closets.slice(0,40):plan?.closet?[plan.closet]:[]
+    if(jobs.length<2&&more.length)await shut()
     if(plan?.scout){
       const task=plan.scout,found=await safely(()=>scout(task))
       if(ended)return false

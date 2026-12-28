@@ -19,7 +19,7 @@ const list=(n,from=1)=>Array.from({length:n},(_,i)=>({id:String(from+i)}))
 
 async function run({plans,pages,turns=plans.length,single=false,broken=0}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
-  const calls=[],writes=[],visits=[],queries=[],logs=[];let opened=0,closed=0,shift=0,k=0,windows=0,busy=0,peak=0,reading=0,together=0
+  const calls=[],writes=[],visits=[],queries=[],logs=[],extras=[];let opened=0,closed=0,shift=0,k=0,windows=0,busy=0,peak=0,reading=0,together=0
   try{
     const open=async()=>{
       opened++
@@ -36,7 +36,7 @@ async function run({plans,pages,turns=plans.length,single=false,broken=0}){
         const page=pages[url.pathname]
         return route.fulfill({status:page?.status||(page?200:404),contentType:'text/html; charset=utf-8',body:page?.html||page||'<html><body><h1>Page not found</h1></body></html>'})
       })
-      return {page:await context.newPage(),...(!single&&{extra:async()=>{windows++;if(windows===broken)throw Error('fenêtre refusée');return context.newPage()}}),close:async()=>{closed++;await context.close()}}
+      return {page:await context.newPage(),...(!single&&{extra:async()=>{windows++;if(windows===broken)throw Error('fenêtre refusée');const more=await context.newPage();extras.push(more);return more}}),close:async()=>{closed++;await context.close()}}
     }
     const watch=createVintedWatch({open,log:m=>logs.push(m),now:()=>Date.now()+shift,patience:1500,settle:900,wait:ms=>ms>1000?Promise.resolve():new Promise(r=>setTimeout(r,ms)),
       api:async body=>{
@@ -46,7 +46,7 @@ async function run({plans,pages,turns=plans.length,single=false,broken=0}){
       }})
     const results=[]
     for(let i=0;i<turns;i++){results.push(await watch.turn());shift+=3600000}
-    const before={opened,closed};await watch.close()
+    const before={opened,closed,left:extras.filter(tab=>!tab.isClosed()).length};await watch.close()
     return {calls,writes,visits,queries,logs,results,...before,windows,peak,together,watch}
   }finally{await app.close()}
 }
@@ -193,6 +193,11 @@ test('plusieurs dressings à la fois : chacun dans sa fenêtre, lu en entier, et
   // Un seul dressing à lire : aucune fenêtre de plus.
   const alone=await run({plans:[batch(['71'])],pages:closets(['71'])})
   assert.deepEqual([alone.windows,reports(alone.calls).length],[0,1])
+  // Le retard est rattrapé : au tour suivant, un seul dressing, les fenêtres en plus sont fermées. Tant qu'il y a du retard, elles restent.
+  const after=await run({plans:[batch(ids),batch(['71'])],pages:closets(ids),turns:2})
+  assert.deepEqual([after.windows,after.left,after.opened,reports(after.calls).length],[3,0,1,7])
+  const still=await run({plans:[batch(ids),batch(['71','72'])],pages:closets(ids),turns:2})
+  assert.deepEqual([still.windows,still.left,reports(still.calls).length],[3,3,8])
 })
 
 test('plusieurs dressings à la fois : une fenêtre qui ne s’ouvre pas ne perd aucun dressing ; une vérification arrête toutes les fenêtres',{skip:!chrome},async()=>{
