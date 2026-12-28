@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import {newerVersion,releaseToInstall,releaseUrl,saveFailure,startJournal} from './diagnostics.mjs'
+import {journalTail,newerVersion,releaseToInstall,releaseUrl,saveFailure,startJournal} from './diagnostics.mjs'
 
 test('nouvelle version publiée : le robot la demande une fois, pas en boucle si elle ne s’installe pas',async t=>{
   const dir=await mkdtemp(path.join(tmpdir(),'version-'));t.after(()=>rm(dir,{recursive:true,force:true}))
@@ -61,4 +61,19 @@ test('chaque échec garde une capture et ses faits ; seules les plus récentes r
   assert.ok(files.every(f=>/-sz[23]\.(png|json)$/.test(f)),'le SKU est nettoyé et les deux plus récents restent')
   const facts=JSON.parse(await readFile(path.join(dir,'echecs',files.find(f=>f.endsWith('.json'))),'utf8'))
   assert.deepEqual(facts,{url:'https://fr.shein.com/x-p-1.html',code:'page_hidden',hidden:true})
+})
+
+test('fin du journal pour le site : dernières lignes, sans jeton ni adresse e-mail, avec la fin de l’ancien fichier après une bascule',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'journal-fin-'));t.after(()=>rm(dir,{recursive:true,force:true}))
+  assert.deepEqual(await journalTail(dir),[],'aucun journal')
+  await writeFile(path.join(dir,'journal.old.log'),'vieux 1\nvieux 2\n')
+  await writeFile(path.join(dir,'journal.log'),'ligne 1\n\njeton svpc_abc.DEF reçu\ncompte jean.dupont@exemple.fr\n'+'z'.repeat(900)+'\n')
+  const all=await journalTail(dir)
+  assert.deepEqual(all.slice(0,5),['vieux 1','vieux 2','ligne 1','jeton svpc_… reçu','compte …@…'])
+  assert.equal(all[5].length,300)
+  assert.deepEqual(await journalTail(dir,{lines:2}),['compte …@…','z'.repeat(300)],'les dernières lignes seulement')
+  assert.deepEqual(await journalTail(dir,{bytes:320}),['compte …@…','z'.repeat(300)],'place limitée : les plus anciennes partent')
+  // Journal déjà long : l'ancien fichier n'est pas relu.
+  await writeFile(path.join(dir,'journal.log'),Array.from({length:10},(_,k)=>'n'+k).join('\n')+'\n')
+  assert.deepEqual(await journalTail(dir,{lines:3}),['n7','n8','n9'])
 })

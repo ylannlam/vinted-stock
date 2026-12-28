@@ -56,13 +56,21 @@ async function noteRobot(db,device,patch){
   const old=(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle()).data?.value||{}
   await db.from('scalency_settings').upsert({id:key,value:{...old,...patch}},{onConflict:'id'})
 }
+// Les dernières lignes du journal du robot, pour comprendre une panne depuis le site. Lignes courtes, ni jeton ni adresse e-mail.
+const journalKey=id=>'collector-journal:'+id
+export function robotJournal(input){
+  const lines=(Array.isArray(input?.lines)?input.lines:[]).filter(l=>typeof l==='string'&&l.trim()).slice(-400)
+    .map(l=>l.replace(/svpc_\S+/g,'svpc_…').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,'…@…').slice(0,300))
+  while(lines.length>1&&lines.reduce((n,l)=>n+l.length+1,0)>60000)lines.shift()
+  return {at:new Date().toISOString(),version:shortText(input?.version,20),lines}
+}
 export function robotDiagnostic(input,job){
   const d=input&&typeof input==='object'?input:{}
   const flag=v=>typeof v==='boolean'?v:null
   return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
-const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','temu_next','temu_report'])
+const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','temu_next','temu_report'])
 
 async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -93,6 +101,10 @@ async function handler(req,res) {
         return res.json(await claimQueued(db,device.id))
       }
       const seen=await db.from('catalog_collectors').update(seenPatch(device)).eq('id',device.id);check(seen.error)
+      if(body.action==='journal'){
+        const saved=await db.from('scalency_settings').upsert({id:journalKey(device.id),value:robotJournal(body)},{onConflict:'id'});check(saved.error)
+        return res.json({saved:true})
+      }
       if(body.action==='orders_context')return res.json(await sheinSyncContext(db,device,body))
       if(body.action==='orders_report')return res.json(await reportSheinSync(db,device,body))
       if(body.action==='assistant_summary')return res.json(await assistantSummary(db,{day:body.day,include_earlier:body.include_earlier}))
@@ -208,7 +220,12 @@ async function handler(req,res) {
       ]);[devices,jobs,counts,progress].forEach(x=>check(x.error))
       const statuses=devices.data.length?await db.from('scalency_settings').select('id,value').in('id',devices.data.map(d=>statusKey(d.id))):{data:[]}
       const health=new Map((statuses.data||[]).map(r=>[r.id,r.value]))
-      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null})),jobs:[...jobs.data,...counts.data.filter(a=>!jobs.data.some(j=>j.id===a.id))],pending:counts.count,progress:progress.data})
+      // Journal du robot : seulement sur demande (?journal=1) et pour un administrateur, la page ne le charge jamais.
+      const wanted=role==='admin'&&new URL(req.url||'/','http://site').searchParams.get('journal')==='1'&&devices.data.length
+      const logs=wanted?await db.from('scalency_settings').select('id,value').in('id',devices.data.map(d=>journalKey(d.id))):{data:[]}
+      check(logs.error)
+      const journals=new Map((logs.data||[]).map(r=>[r.id,r.value]))
+      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null,...(wanted&&{journal:journals.get(journalKey(d.id))||null})})),jobs:[...jobs.data,...counts.data.filter(a=>!jobs.data.some(j=>j.id===a.id))],pending:counts.count,progress:progress.data})
     }
     if(role!=='admin')throw new AppError('Seul un administrateur peut piloter la récupération.',403)
     const body=req.body

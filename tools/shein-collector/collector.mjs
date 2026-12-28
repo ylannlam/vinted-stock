@@ -18,7 +18,7 @@ import {createScoutRobot} from './scout.mjs'
 import {createVintedWatch} from './vinted.mjs'
 import {createTemuSearch} from './temu.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
-import {keepActive,keepAwake,pageVisibility,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
+import {journalTail,keepActive,keepAwake,pageVisibility,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
@@ -337,6 +337,18 @@ async function main() {
     if(queued){console.log('Fiches remises en file après un échec de lecture de couleur : '+queued+'.');wake.notify()}
   }).catch(()=>console.log('Reprise des anciennes fiches indisponible. Tu peux recoller leurs SKU dans le catalogue.'))
   process.once('SIGINT',()=>{stop();session.close().catch(()=>{})})
+  // Le journal part vers le site au démarrage (la fin du passage précédent s'y lit), toutes les dix minutes s'il a changé,
+  // et à l'arrêt : une panne se comprend depuis le site, sans aller sur ce PC.
+  let journalSent=''
+  const sendJournal=async()=>{
+    await journal.flush()
+    const lines=await journalTail(dataDir),mark=lines.length+'|'+lines.at(-1)
+    if(!lines.length||mark===journalSent)return
+    await apiCall(connection.token,{action:'journal',version,lines})
+    journalSent=mark
+  }
+  sendJournal().catch(()=>{})
+  const journalWatch=process.argv.includes('--once')?null:setInterval(()=>sendJournal().catch(()=>{}),Number(process.env.STOCK_SHEIN_JOURNAL_MS)||600000)
   let lastBeat=0,told=null
   // Photo generation asked from a phone: this PC opens the page in the browser that holds the photo extension.
   let photoBrowser=null,photoLookup=0
@@ -550,7 +562,7 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {sleepAgain();await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});if(temu)await within(temu.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
+  } finally {sleepAgain();clearInterval(journalWatch);await within(sendJournal(),5000).catch(()=>{});await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});if(temu)await within(temu.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
     // Un navigateur figé garderait ce programme ouvert : le lanceur attend sa fin pour redémarrer.
     if(process.exitCode===75)setTimeout(()=>process.exit(75),3000).unref()}
 }

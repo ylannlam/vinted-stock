@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {robotDiagnostic} from '../api/collector.js'
+import {robotDiagnostic,robotJournal} from '../api/collector.js'
 
 test('le diagnostic du robot ne garde que des champs courts et connus',()=>{
   const d=robotDiagnostic({code:'page_hidden',version:'1.4.15',hidden:true,focused:'oui',retried:true,cookie:'secret',first_attempt_hidden:false},{expected_sku:'sz123'})
@@ -9,4 +9,18 @@ test('le diagnostic du robot ne garde que des champs courts et connus',()=>{
   assert.deepEqual(d,{code:'page_hidden',sku:'sz123',version:'1.4.15',hidden:true,focused:null,first_attempt_hidden:false,retried:true})
   assert.equal(robotDiagnostic(null,{expected_supplier_id:'42'}).sku,'42')
   assert.equal(robotDiagnostic({code:'x'.repeat(500)},{}).code.length,40)
+})
+
+test('le journal du robot : dernières lignes seulement, courtes, sans jeton ni adresse e-mail',()=>{
+  const j=robotJournal({version:'1.14.2',lines:['a',42,'  ','jeton svpc_abc.DEF123 reçu','écrire à jean.dupont@exemple.fr vite','x'.repeat(900)]})
+  assert.equal(typeof j.at,'string')
+  assert.deepEqual([j.version,j.lines.slice(0,3)],['1.14.2',['a','jeton svpc_… reçu','écrire à …@… vite']])
+  assert.equal(j.lines[3].length,300)
+  const many=robotJournal({lines:Array.from({length:900},(_,k)=>'ligne '+k)})
+  assert.deepEqual([many.lines.length,many.lines[0],many.lines.at(-1),many.version],[400,'ligne 500','ligne 899',null])
+  // 400 lignes pleines dépasseraient la place : les plus anciennes partent.
+  const heavy=robotJournal({lines:Array.from({length:400},(_,k)=>k+' '+'y'.repeat(298))})
+  assert.ok(heavy.lines.length<400&&heavy.lines.join('\n').length<=60000&&heavy.lines.at(-1).startsWith('399 '))
+  assert.deepEqual(robotJournal(null).lines,[])
+  assert.deepEqual(robotJournal({lines:'tout'}).lines,[])
 })

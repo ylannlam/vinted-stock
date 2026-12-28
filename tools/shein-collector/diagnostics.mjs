@@ -93,6 +93,17 @@ export async function pageVisibility(page){
   return page.evaluate(()=>({hidden:document.visibilityState==='hidden',focused:document.hasFocus()})).catch(()=>({hidden:null,focused:null}))
 }
 
+// Les dernières lignes du journal, pour le site : jamais de jeton ni d'adresse e-mail. Juste après une bascule du journal,
+// la fin de l'ancien fichier est reprise.
+export async function journalTail(dataDir,{lines=300,bytes=40000}={}){
+  const read=name=>readFile(path.join(dataDir,name),'utf8').catch(()=>'')
+  let text=await read('journal.log')
+  if(text.split('\n').length<=lines)text=await read('journal.old.log')+text
+  const out=text.split('\n').filter(l=>l.trim()).slice(-lines).map(l=>l.replace(/svpc_\S+/g,'svpc_…').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,'…@…').slice(0,300))
+  while(out.length>1&&out.reduce((n,l)=>n+l.length+1,0)>bytes)out.shift()
+  return out
+}
+
 // Screenshot and short facts for each failure, in .data/echecs (the 30 most recent are kept).
 export async function saveFailure(dataDir,page,job,detail,{keep=30}={}){
   const dir=path.join(dataDir,'echecs')

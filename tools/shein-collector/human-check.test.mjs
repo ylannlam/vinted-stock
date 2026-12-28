@@ -38,6 +38,8 @@ chromium.launchPersistentContext=async(dir,o)=>{
     const cut=out.length
     await until(()=>/API orders_finish/.test(out.slice(cut)))
     assert.equal(child.exitCode,null)
+    // Le journal est parti vers le site dès le démarrage.
+    assert.match(out,/API journal/)
   }finally{
     child.kill()
     try{execFileSync('powershell',['-NoProfile','-Command',`Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${path.join(data,'navigateur').replace(/'/g,"''")}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`])}catch{}
@@ -81,6 +83,8 @@ chromium.launchPersistentContext=async(dir,o)=>{
     await until(()=>/API resume_blocked/.test(out))
     await until(()=>child.exitCode!==null)
     assert.equal(child.exitCode,75)
+    // Le journal repart à l'arrêt : la raison du redémarrage se lit depuis le site.
+    await until(()=>out.lastIndexOf('API journal')>out.indexOf('Nouvelle version disponible'),5000)
     assert.ok(out.indexOf('API resume_blocked')<out.indexOf('Nouvelle version disponible'),'la fiche est remise en file avant le redémarrage')
   }finally{
     child.kill()
