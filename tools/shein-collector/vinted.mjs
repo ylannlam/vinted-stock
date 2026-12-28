@@ -5,7 +5,7 @@
 // Recherche de nouveaux comptes : entre deux dressings, le site peut demander une recherche Vinted, l'annonce d'un vendeur
 // inconnu ou le dressing de ce vendeur. C'est le site qui juge si le compte fait du drop.
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-export const closetGap=20000,itemGap=8000,scoutGap=9000,maxAds=1000
+export const closetGap=6000,itemGap=3000,scoutGap=3000,maxAds=1000
 
 export function vintedPage(value,kind){
   try{
@@ -189,7 +189,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
       }
       log('Recherche de comptes : '+(found.problem?'page illisible ('+found.problem+').':task.kind==='search'?'« '+task.text+' », '+found.items.length+' annonce(s).'
         :task.kind==='ad'?'une annonce ouverte pour connaître son vendeur.':'dressing de '+found.login+' lu, '+found.items.length+' annonce(s).'))
-      await wait(scoutGap+Math.random()*4000)
+      await wait(scoutGap+Math.random()*2000)
       return true
     }
     if(!job){

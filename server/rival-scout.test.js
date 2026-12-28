@@ -31,10 +31,10 @@ test('du début à la fin : une recherche, l’annonce d’un vendeur inconnu, s
   // Un robot d'avant (1.11) ne dit pas qu'il sait chercher : il ne reçoit jamais de recherche.
   assert.deepEqual(await rivalNext(db,pc,{},t0),{wait:600})
   assert.deepEqual(await next(db,t0),{scout:{kind:'search',text:'lampe champignon'}},'sans aucun compte suivi, une recherche de départ')
-  // Résultats : pas sous 25 €, pas les vendues ; les objets d'abord, les plus aimés en tête ; six annonces au plus.
-  const found=[lamp(1,{likes:3}),lamp(2,{likes:30}),lamp(3,{price:12}),lamp(4,{sold:true}),dress(5,{likes:99}),lamp(6),lamp(7),lamp(8),lamp(9)]
+  // Résultats : pas sous 25 €, pas les vendues ; les objets d'abord, les plus aimés en tête ; dix annonces au plus.
+  const found=[lamp(1,{likes:3}),lamp(2,{likes:30}),lamp(3,{price:12}),lamp(4,{sold:true}),dress(5,{likes:99}),lamp(6),lamp(7),lamp(8),lamp(9),lamp(10),lamp(11),lamp(12),lamp(13)]
   assert.deepEqual(await rivalScout(db,pc,{kind:'search',items:found},t0+5000),{saved:true})
-  assert.deepEqual(rows.get('rival-scout').ads.map(a=>a.id),['2','6','7','8','9','1'])
+  assert.deepEqual(rows.get('rival-scout').ads.map(a=>a.id),['2','6','7','8','9','10','11','12','13','1'])
   assert.deepEqual(await next(db,t0+10000),{scout:{kind:'ad',id:'2',url:'https://www.vinted.fr/items/2'}})
   await rivalScout(db,pc,{kind:'ad',seller:'500',text:'Envoi rapide et soigné, idée cadeau ✨'},t0+15000)
   assert.deepEqual(await next(db,t0+20000),{scout:{kind:'seller',id:'500',url:'https://www.vinted.fr/member/500',limit:scoutPace.read}},'le vendeur passe avant les autres annonces')
@@ -44,11 +44,11 @@ test('du début à la fin : une recherche, l’annonce d’un vendeur inconnu, s
   assert.deepEqual([account.id,account.login,account.url],['500','vendeur100','https://www.vinted.fr/member/500'])
   assert.deepEqual(account.found,{at:new Date(t0+25000).toISOString(),note:10,sales:5,likes:12,objects:1,q:'lampe champignon',
     why:['100 % des articles à 25 € ou plus','titres longs et détaillés','prix en ,99','description toute faite','marques inventées (12 différentes)']})
-  assert.deepEqual(page.scout,{on:true,searches:1,sellers:1,added:1,waiting:5,recent:[{id:'500',login:'vendeur100',verdict:'followed',note:10,sales:5,likes:12,at:new Date(t0+25000).toISOString()}]})
+  assert.deepEqual(page.scout,{on:true,searches:1,sellers:1,added:1,waiting:9,recent:[{id:'500',login:'vendeur100',verdict:'followed',note:10,sales:5,likes:12,at:new Date(t0+25000).toISOString()}]})
   // Le nouveau compte attend sa première lecture : elle passe avant la recherche, qui reprend juste après.
   assert.deepEqual(await next(db,t0+30000),{closet:{id:'500',url:'https://www.vinted.fr/member/500'}})
   assert.equal((await next(db,t0+35000)).scout.id,'6')
-  // La même annonce mène à un compte déjà suivi : il n'est pas relu. Trois vendeurs par recherche, les annonces restantes sont lâchées.
+  // La même annonce mène à un compte déjà suivi : il n'est pas relu. Cinq vendeurs par recherche, les annonces restantes sont lâchées.
   await rivalScout(db,pc,{kind:'ad',seller:'500',text:''},t0+36000)
   assert.equal((await next(db,t0+37000)).scout.id,'7')
   await rivalScout(db,pc,{kind:'ad',seller:'501',text:''},t0+38000)
@@ -56,8 +56,15 @@ test('du début à la fin : une recherche, l’annonce d’un vendeur inconnu, s
   await rivalScout(db,pc,{kind:'seller',login:'x',count:0,items:[],problem:'account_missing'},t0+40000)
   assert.equal((await next(db,t0+41000)).scout.id,'8')
   await rivalScout(db,pc,{kind:'ad',seller:'502',text:''},t0+42000)
-  assert.deepEqual(rows.get('rival-scout').ads,[],'trois vendeurs trouvés : les annonces 9 et 1 ne sont pas ouvertes')
-  assert.equal((await next(db,t0+43000)).scout.id,'502')
+  const missing={kind:'seller',login:'x',count:0,items:[],problem:'account_missing'}
+  assert.equal((await next(db,t0+43000)).scout.id,'502');await rivalScout(db,pc,missing,t0+44000)
+  assert.equal((await next(db,t0+45000)).scout.id,'9');await rivalScout(db,pc,{kind:'ad',seller:'503',text:''},t0+46000)
+  assert.equal((await next(db,t0+47000)).scout.id,'503');await rivalScout(db,pc,missing,t0+48000)
+  assert.equal((await next(db,t0+49000)).scout.id,'10')
+  assert.equal(rows.get('rival-scout').ads.length,4)
+  await rivalScout(db,pc,{kind:'ad',seller:'504',text:''},t0+50000)
+  assert.deepEqual(rows.get('rival-scout').ads,[],'cinq vendeurs trouvés : les annonces 11, 12, 13 et 1 ne sont pas ouvertes')
+  assert.equal((await next(db,t0+51000)).scout.id,'504')
 })
 
 test('vendeurs écartés : trop peu cher, surtout des vêtements, trop peu d’annonces ; un vendeur déjà vu n’est jamais relu',async()=>{
@@ -112,23 +119,23 @@ test('« Pas du drop » : le compte sort du suivi et la recherche ne le reprend 
   assert.deepEqual(await followed(db),['500'])
 })
 
-test('rythme : quarante pages par heure au plus ; quand des comptes attendent, une page toutes les 90 secondes ; recherche éteinte, plus rien',async()=>{
+test('rythme : trois cents pages par heure au plus ; quand des comptes attendent, une page toutes les 15 secondes ; recherche éteinte, plus rien',async()=>{
   const {db}=base();let pages=0,now=t0
   for(;;now+=1000){
     const {scout}=await next(db,now)
     if(!scout)break
     pages++
-    // Chaque recherche rend six annonces neuves, chaque annonce un vendeur illisible : il y a toujours une page à ouvrir.
-    await rivalScout(db,pc,scout.kind==='search'?{kind:'search',items:Array.from({length:6},(_,k)=>lamp(pages*10+k))}:{kind:'ad',seller:'',text:''},now)
+    // Chaque recherche rend dix annonces neuves, chaque annonce un vendeur illisible : il y a toujours une page à ouvrir.
+    await rivalScout(db,pc,scout.kind==='search'?{kind:'search',items:Array.from({length:10},(_,k)=>lamp(pages*10+k))}:{kind:'ad',seller:'',text:''},now)
   }
-  assert.equal(pages,scoutPace.hour)
+  assert.deepEqual([pages,scoutPace.hour],[300,300])
   assert.deepEqual(await next(db,now),{wait:600})
   assert.ok((await next(db,t0+h)).scout,'l’heure suivante, la recherche reprend')
   // Deux comptes suivis attendent leur lecture.
   await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77 https://www.vinted.fr/member/78'},t0)
-  assert.equal((await next(db,t0+h+30000)).closet.id,'77','moins de 90 secondes après une page de recherche')
-  assert.ok((await next(db,t0+h+100000)).scout,'une page de recherche entre deux dressings')
-  assert.equal((await next(db,t0+h+110000)).closet.id,'78')
+  assert.equal((await next(db,t0+h+5000)).closet.id,'77','moins de 15 secondes après une page de recherche')
+  assert.ok((await next(db,t0+h+20000)).scout,'une page de recherche entre deux dressings')
+  assert.equal((await next(db,t0+h+22000)).closet.id,'78')
   await saveRivals(db,{action:'rival-config',scout:false},t0)
   assert.deepEqual([(await listRivals(db,'today',t0)).scout.on,(await listRivals(db,'today',t0)).on],[false,true],'le suivi reste allumé')
   assert.deepEqual(await next(db,t0+3*h),{closet:{id:'77',url:'https://www.vinted.fr/member/77'}})

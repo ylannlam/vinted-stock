@@ -1,7 +1,30 @@
-import {appendFile,mkdir,readdir,rename,stat,unlink,writeFile} from 'node:fs/promises'
+import {appendFile,mkdir,readFile,readdir,rename,stat,unlink,writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
 import {format} from 'node:util'
+
+// Une nouvelle version est-elle publiée ? Le lanceur ne regarde que toutes les 30 minutes : le robot regarde lui-même toutes
+// les deux minutes et redémarre, le lanceur l'installe alors au démarrage. Une même version n'est demandée qu'une fois en six
+// heures : si le lanceur la refuse (elle plantait) ou n'arrive pas à la télécharger, le robot ne redémarre pas en boucle.
+export const releaseUrl='https://vinted-stock.vercel.app/downloads/shein-collector-version.json'
+const numbers=v=>typeof v==='string'&&/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v)?v.split('.').map(Number):null
+export function newerVersion(a,b){
+  const x=numbers(a),y=numbers(b)
+  if(!x||!y)return false
+  for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]>y[i]
+  return false
+}
+export async function releaseToInstall(dataDir,version,{get=fetch,now=Date.now(),again=6*3600000}={}){
+  const answer=await get(releaseUrl,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)})
+  if(!answer.ok)return null
+  const latest=JSON.parse((await answer.text()).slice(0,2048)).version
+  if(!newerVersion(latest,version))return null
+  const file=path.join(dataDir,'update-asked.json'),asked=JSON.parse(await readFile(file,'utf8').catch(()=>'null'))
+  if(asked?.version===latest&&now-asked.at<again)return null
+  await mkdir(dataDir,{recursive:true})
+  await writeFile(file,JSON.stringify({version:latest,at:now}))
+  return latest
+}
 
 // Journal written next to the robot (.data/journal.log): every console line, dated, kept across restarts.
 // Two files of 2 MB at most: journal.log and journal.old.log.

@@ -17,7 +17,7 @@ import {createCartRobot} from './cart.mjs'
 import {createScoutRobot} from './scout.mjs'
 import {createVintedWatch} from './vinted.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
-import {keepActive,keepAwake,pageVisibility,purgeOld,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
+import {keepActive,keepAwake,pageVisibility,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://vinted-stock.vercel.app/api/collector'
@@ -257,6 +257,10 @@ async function main() {
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)
+  // Lancé par son lanceur : le robot regarde lui-même toutes les deux minutes si une version est publiée.
+  const releaseWatch=process.send?setInterval(()=>{releaseToInstall(dataDir,version).then(v=>{
+    if(v&&!updateRequested){console.log('Version '+v+' publiée : le robot redémarre pour l’installer dès que la file est enregistrée.');updateRequested=true;wake.notify()}
+  }).catch(()=>{})},Number(process.env.STOCK_SHEIN_RELEASE_MS)||120000):null
   const stop=()=>{stopping=true;wake.notify()}
   // With its own Edge, a closed window is reopened after reopenDelay: the robot keeps its place in the queue.
   // Closing the robot's black window (or Ctrl+C) still stops it. With Opera GX, closing the tab stops the robot.
@@ -522,7 +526,7 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {sleepAgain();await journal.flush();clearInterval(pulse);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
+  } finally {sleepAgain();await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
     // Un navigateur figé garderait ce programme ouvert : le lanceur attend sa fin pour redémarrer.
     if(process.exitCode===75)setTimeout(()=>process.exit(75),3000).unref()}
 }

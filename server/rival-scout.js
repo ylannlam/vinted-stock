@@ -1,7 +1,7 @@
 // Recherche automatique des comptes drop. Le robot cherche sur Vinted les articles qui marchent chez les comptes suivis, ouvre
 // quelques annonces trouvées pour savoir qui les vend, puis lit le dressing et les évaluations de chaque vendeur inconnu. Le
 // site note ce vendeur (drop-score.js) et suit de lui-même les comptes drop qui vendent ou qui plaisent. Une page à la fois,
-// quarante par heure au plus, et jamais à la place de la lecture des comptes déjà suivis.
+// trois cents par heure au plus, et jamais à la place de la lecture des comptes déjà suivis.
 //   rival-scout          réglage, files d'attente, compteurs du jour, derniers vendeurs examinés
 //   rival-scout-ideas    les recherches à faire, et les mots des articles des comptes suivis
 //   rival-scout-seen     annonces et vendeurs déjà vus
@@ -16,7 +16,7 @@ const hour=3600000,day=24*hour,iso=time=>new Date(time).toISOString(),list=v=>Ar
 const isId=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
 // hour : pages par heure. gap : écart entre deux pages quand des comptes suivis attendent leur lecture. ads, sellers : annonces
 // ouvertes et vendeurs lus par recherche. added : comptes ajoutés par jour. again : délai avant de refaire une recherche.
-export const scoutPace={hour:40,gap:90000,ads:6,sellers:3,added:20,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120}
+export const scoutPace={hour:300,gap:15000,ads:10,sellers:5,added:60,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120}
 // Pour démarrer sans aucun compte suivi : des objets qu'on trouve sur Temu.
 const seeds=['lampe champignon','demi sphères disco miroir','organiseur bureau effet cuir','étagère murale acrylique','abat-jour bauhaus','tête de cerf murale résine','miroir soleil doré','tapis de couloir',
   'distributeur savon doré','dérouleur papier toilette original','miroir autocollant mural','suspension rotin','lampe de table rechargeable','horloge murale design','porte manteau mural doré','guirlande lumineuse décorative',

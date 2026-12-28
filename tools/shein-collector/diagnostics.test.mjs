@@ -1,9 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises'
+import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import {saveFailure,startJournal} from './diagnostics.mjs'
+import {newerVersion,releaseToInstall,releaseUrl,saveFailure,startJournal} from './diagnostics.mjs'
+
+test('nouvelle version publiée : le robot la demande une fois, pas en boucle si elle ne s’installe pas',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'version-'));t.after(()=>rm(dir,{recursive:true,force:true}))
+  const asked=[];let published='1.12.1',ok=true
+  const get=async(url,o)=>{asked.push([url,o.cache,o.redirect]);return {ok,text:async()=>JSON.stringify({version:published,sha256:'a'.repeat(64)})}}
+  const t0=Date.parse('2026-12-28T14:00:00Z'),ask=(version,now)=>releaseToInstall(path.join(dir,'data'),version,{get,now})
+  assert.equal(await ask('1.12.1',t0),null,'déjà à jour')
+  assert.equal(await ask('1.13.0',t0),null,'plus récent que la version publiée')
+  assert.deepEqual(asked[0],[releaseUrl,'no-store','error'])
+  published='1.12.2'
+  assert.equal(await ask('1.12.1',t0),'1.12.2')
+  // Le lanceur ne l'a pas installée (refusée, ou téléchargement raté) : le robot reparti en 1.12.1 ne la redemande pas tout de suite.
+  assert.equal(await ask('1.12.1',t0+60000),null)
+  assert.equal(await ask('1.12.1',t0+6*3600000),'1.12.2','six heures plus tard, un nouvel essai')
+  published='1.12.3';assert.equal(await ask('1.12.1',t0+6*3600000+1),'1.12.3','une autre version est demandée sans attendre')
+  // Site injoignable, réponse abîmée, numéro bizarre : jamais de redémarrage.
+  ok=false;published='2.0.0';assert.equal(await ask('1.12.1',t0),null)
+  ok=true;published='9.9.9; rm';assert.equal(await ask('1.12.1',t0),null)
+  await assert.rejects(releaseToInstall(dir,'1.12.1',{get:async()=>({ok:true,text:async()=>'<html>'})}))
+  await writeFile(path.join(dir,'data','update-asked.json'),'abîmé');published='1.12.4'
+  await assert.rejects(ask('1.12.1',t0),'un fichier abîmé ne fait pas redémarrer')
+  assert.deepEqual([['1.12.10','1.12.9'],['1.12.9','1.12.10'],['2.0.0','1.99.99'],['1.12.1','1.12.1'],['x','1.0.0'],['1.0.0',undefined]].map(([a,b])=>newerVersion(a,b)),[true,false,true,false,false,false])
+})
 
 test('le journal date chaque ligne de la console et bascule au-delà de sa taille',async t=>{
   const dir=await mkdtemp(path.join(tmpdir(),'robot-journal-'))
