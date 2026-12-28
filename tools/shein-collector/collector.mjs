@@ -16,6 +16,7 @@ import {createReturnsRobot} from './returns.mjs'
 import {createCartRobot} from './cart.mjs'
 import {createScoutRobot} from './scout.mjs'
 import {createVintedWatch} from './vinted.mjs'
+import {createTemuSearch} from './temu.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {keepActive,keepAwake,pageVisibility,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
@@ -240,19 +241,22 @@ async function main() {
   const scout=process.argv.includes('--once')?null:createScoutRobot({context:()=>page.context(),allowed:allowedPage,api:body=>apiCall(connection.token,body)})
   // Concurrents : une fenêtre à part, avec son propre profil, ouverte le temps de la lecture. L'onglet SHEIN reste au premier
   // plan dans la sienne : caché derrière un autre onglet, SHEIN ne réagit plus aux clics.
-  const openVinted=async again=>{
+  const openSide=(profile,name)=>async function again(retry){
     for(const channel of ['msedge','chrome']) {
       try {
-        const context=await chromium.launchPersistentContext(path.join(dataDir,'vinted'),{channel,headless:false,locale:'fr-FR',viewport:{width:1100,height:800}})
+        const context=await chromium.launchPersistentContext(path.join(dataDir,profile),{channel,headless:false,locale:'fr-FR',viewport:{width:1100,height:800}})
         const tab=context.pages()[0]||await context.newPage()
         await keepActive(tab)
         return {page:tab,close:()=>within(context.close(),10000)}
       }catch{}
     }
-    if(!again){await closeLeftovers('vinted');return openVinted(true)}
-    throw Error('la fenêtre Vinted ne s’ouvre pas.')
+    if(!retry){await closeLeftovers(profile);return again(true)}
+    throw Error('la fenêtre '+name+' ne s’ouvre pas.')
   }
-  const rivals=process.argv.includes('--once')?null:createVintedWatch({open:openVinted,api:body=>apiCall(connection.token,body)})
+  const rivals=process.argv.includes('--once')?null:createVintedWatch({open:openSide('vinted','Vinted'),api:body=>apiCall(connection.token,body)})
+  // Recherche Temu des articles vendus par les concurrents : encore une fenêtre à part, avec son profil (la connexion à Temu,
+  // faite une fois par l'utilisateur, y reste). Une page toutes les 35 secondes au plus.
+  const temu=process.argv.includes('--once')?null:createTemuSearch({open:openSide('temu','Temu'),api:body=>apiCall(connection.token,body)})
   const wake=queueWake(()=>{returns?.soon();cart?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
@@ -355,6 +359,7 @@ async function main() {
   },30000)
   console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. '+(browserMode==='opera'?'Ferme l’onglet du robot pour arrêter.':'Si tu fermes sa fenêtre Edge, il la rouvre 10 minutes plus tard. Pour l’arrêter, ferme cette fenêtre-ci.'))
   rivals?.run(()=>stopping)
+  temu?.run(()=>stopping)
   try {
     while(!stopping) {
       alive();connectWake()
@@ -526,7 +531,7 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {sleepAgain();await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
+  } finally {sleepAgain();await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});if(temu)await within(temu.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
     // Un navigateur figé garderait ce programme ouvert : le lanceur attend sa fin pour redémarrer.
     if(process.exitCode===75)setTimeout(()=>process.exit(75),3000).unref()}
 }

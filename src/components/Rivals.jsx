@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {rankSort,toggleSort} from '../lib/shopView'
 import {groupSales} from '../lib/rivalGroups'
+import {temuLine,temuMargin,temuNote} from '../lib/rivalTemu'
 import {FilterTabs,PageBar} from './ShopControls'
 import SmallPhoto from './SmallPhoto'
 import './ShopBoard.css'
@@ -14,7 +15,7 @@ const hour=value=>new Date(value).toLocaleTimeString('fr-FR',{hour:'2-digit',min
 const dayHour=value=>new Date(value).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
 const sameDay=(a,b)=>new Date(a).toDateString()===new Date(b).toDateString()
 const periods={today:'Aujourd’hui',yesterday:'Hier',week:'7 jours',month:'30 jours'}
-const sorts={recent:'Vendus récemment',fast:'Vendus le plus vite',price:'Prix',likes:'Favoris'}
+const sorts={recent:'Vendus récemment',fast:'Vendus le plus vite',price:'Prix',likes:'Favoris',margin:'Marge Temu'}
 const size=60,top=10,tabs=12
 // Le robot passe une fois par heure : la vente a eu lieu entre deux lectures.
 export const soldBetween=(item,now=Date.now())=>!item.since?'Vendu avant '+(sameDay(item.at,now)?hour(item.at):dayHour(item.at))
@@ -22,7 +23,7 @@ export const soldBetween=(item,now=Date.now())=>!item.since?'Vendu avant '+(same
   :'Vendu entre le '+dayHour(item.since)+' et le '+dayHour(item.at)
 // Le robot passe chaque heure : la durée est connue à une heure près.
 export const soldIn=hours=>!hours?'':hours<48?'Vendu en '+hours+' h environ':'Vendu en '+Math.round(hours/24)+' jours environ'
-const values={recent:i=>Date.parse(i.at)||0,fast:i=>i.hours?-i.hours:-Infinity,price:i=>i.price||0,likes:i=>i.likes||0}
+const values={recent:i=>Date.parse(i.at)||0,fast:i=>i.hours?-i.hours:-Infinity,price:i=>i.price||0,likes:i=>i.likes||0,margin:i=>temuMargin(i)??-Infinity}
 const problems={account_missing:'Compte introuvable sur Vinted (fermé ou bloqué).',empty:'Dressing vide à la dernière lecture (vacances ou compte bloqué).',page_unavailable:'Page illisible à la dernière lecture. Nouvel essai dans l’heure.'}
 export function accountLine(a,now=Date.now()){
   if(a.problem)return problems[a.problem]||problems.page_unavailable
@@ -54,6 +55,13 @@ export function scoutLine(scout,on=true){
 export const foundLine=found=>!found?'':'Trouvé par le robot le '+new Date(found.at).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})+' : '+numbers(found)
   +(found.objects>=0?' · '+Math.round(found.objects*100)+' % d’objets':'')+'.'
 
+// Sous le prix : le même produit sur Temu, son prix et la marge. Le titre Temu dit si c'est un lot.
+function TemuNote({item}){
+  const note=temuNote(item)
+  if(!note)return null
+  return <p className="shop-card-date">{note.href?<><a className="shop-link" href={note.href} target="_blank" rel="noreferrer">{note.link} ↗</a>{note.text&&<strong>{' · '+note.text}</strong>}
+    {note.title&&<span style={{display:'block'}}>{note.title.length>70?note.title.slice(0,70)+'…':note.title}</span>}</>:note.text}</p>
+}
 function Card({item,login}){
   return <article className="shop-card">
     <a className="shop-photo" style={{display:'block'}} href={item.url} target="_blank" rel="noreferrer" aria-label={'Ouvrir l’annonce : '+item.title}>
@@ -63,6 +71,7 @@ function Card({item,login}){
     <div className="shop-card-body">
       <p className="shop-card-title">{item.title||'Annonce sans titre'}</p>
       <div className="shop-card-price"><strong>{item.price?euros(item.price):'Prix non lu'}</strong><span>{[item.size,item.likes?item.likes+' ♥':''].filter(Boolean).join(' · ')}</span></div>
+      <TemuNote item={item}/>
       {item.hours&&<p className="shop-card-date"><strong>{soldIn(item.hours)}</strong></p>}
       <p className="shop-card-date">{soldBetween(item)}</p>
       <p className="shop-card-date">{login}</p>
@@ -81,6 +90,7 @@ function GroupCard({group}){
     <div className="shop-card-body">
       <p className="shop-card-title">{first.title||'Annonce sans titre'}</p>
       <div className="shop-card-price"><strong>{!group.max?'Prix non lu':group.min===group.max?euros(group.max):euros(group.min)+' à '+euros(group.max)}</strong><span>{plural(group.accounts.length,'compte','comptes')}</span></div>
+      <TemuNote item={group.items.find(i=>i.temu?.price)||first}/>
       {group.fastest&&<p className="shop-card-date"><strong>Au plus vite : {soldIn(group.fastest).toLowerCase()}</strong></p>}
       <p className="shop-card-date">{names(group.accounts)}</p>
     </div>
@@ -123,12 +133,15 @@ export default function Rivals(){
         {data.scout.recent.length>0&&<> <button type="button" className="shop-link" aria-expanded={seen} onClick={()=>setSeen(!seen)}>{seen?'Masquer les vendeurs examinés':'Voir les '+plural(data.scout.recent.length,'dernier vendeur examiné','derniers vendeurs examinés')}</button></>}</p>}
       {data.scout&&seen&&<ul className="shop-hidden-intro" aria-label="Derniers vendeurs examinés" style={{paddingLeft:18,listStyle:'disc'}}>
         {data.scout.recent.map(v=><li key={v.id}><a className="shop-link" href={'https://www.vinted.fr/member/'+v.id} target="_blank" rel="noreferrer">{v.login||v.id} ↗</a> — <strong>{verdicts[v.verdict]||verdicts.no}</strong> · {numbers(v)}</li>)}</ul>}
+      {data.temu&&<p className="shop-hidden-intro" role="status">{temuLine(data.temu,dayHour)}
+        {data.temu.on&&data.temu.paused_until&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',temu_resume:true},'temu-resume')}>Réessayer maintenant</button></>}</p>}
       <form className="shop-filterbar" onSubmit={add} style={{marginBottom:14}}>
         <label className="shop-search"><span>Compte à suivre (lien du profil Vinted, un ou plusieurs)</span>
           <input value={links} onChange={e=>setLinks(e.target.value)} placeholder="https://www.vinted.fr/member/…"/></label>
         <button className="shop-primary" disabled={!links.trim()||!!working}>{working==='add'?'Ajout…':'Suivre'}</button>
         <label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.on} disabled={!!working} onChange={e=>send({action:'rival-config',on:e.target.checked},'on')}/><span>Suivi allumé</span></label>
         {data.scout&&<label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.scout.on} disabled={!!working||!data.on} onChange={e=>send({action:'rival-config',scout:e.target.checked},'scout')}/><span>Recherche automatique</span></label>}
+        {data.temu&&<label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.temu.on} disabled={!!working} onChange={e=>send({action:'rival-config',temu:e.target.checked},'temu')}/><span>Recherche Temu</span></label>}
       </form>
       {notice&&<p className="shop-sku-notice" role="status">{notice}</p>}
       {accounts.length>0&&<>
@@ -152,6 +165,7 @@ export default function Rivals(){
         {view==='articles'&&sales.length>0&&<p className="shop-sort-note" role="status">Le même article vendu plusieurs fois est regroupé, même quand des comptes différents l’ont vendu. Les plus vendus sont en premier.</p>}
         {view==='sales'&&sales.length>1&&<div className="shop-filterbar" style={{marginTop:14}}><div className="shop-sorts" role="group" aria-label="Trier par"><span>Trier par <small>· plusieurs choix possibles</small></span>
           <div>{Object.entries(sorts).map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>{setSort(toggleSort(sort,key));setPage(0)}}>{label}</button>)}</div></div></div>}
+        {view==='sales'&&sort.includes('margin')&&sales.some(i=>temuMargin(i)===null)&&<p className="shop-sort-note" role="status">La marge est connue quand l’article a été trouvé sur Temu avec son prix. Les autres passent à la fin. Attention aux lots : le titre Temu dit combien de pièces sont vendues.</p>}
         {view==='sales'&&sort.includes('fast')&&sales.some(i=>!i.hours)&&<p className="shop-sort-note" role="status">La durée est connue pour les articles mis en ligne après le début du suivi. Les autres passent à la fin.</p>}
         {sales.length?<><div className="shop-grid" style={{marginTop:14}}>{ordered.slice(shown*size,(shown+1)*size).map(i=>view==='articles'?<GroupCard key={i.key} group={i}/>:<Card key={i.login+i.id+i.at} item={i} login={i.login}/>)}</div><PageBar page={shown} setPage={setPage} total={ordered.length} size={size}/></>
           :<p className="shop-empty" style={{marginTop:14}}>Aucune vente vue {period==='month'?'sur 30 jours':period==='week'?'sur 7 jours':period==='yesterday'?'hier':'aujourd’hui'}.</p>}

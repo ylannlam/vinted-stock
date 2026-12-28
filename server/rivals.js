@@ -10,6 +10,7 @@ import {AppError} from './dotb.js'
 import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
 import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
+import {setTemu,temuJob,temuResult,temuView} from './rival-temu.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
@@ -229,19 +230,34 @@ export function periodDays(period,now=Date.now()){
   const noon=Date.parse(parisDay(now)+'T12:00:00Z'),day=k=>parisDay(noon-k*24*hour)
   return period==='yesterday'?[day(1)]:period==='week'||period==='month'?Array.from({length:period==='week'?7:30},(_,k)=>day(k)):[day(0)]
 }
-// L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
-export async function listRivals(db,period,now=Date.now()){
-  const [config,state,scout]=await Promise.all([readConfig(db),readState(db),scoutView(db,now)]),days=periodDays(period,now)
+// Les journaux de vente des comptes suivis pour ces jours-là.
+async function readLogs(db,config,state,days){
   // Un compte suivi avant ce repère des jours de vente n'en a pas encore : tous ses jours sont lus, comme avant.
   const keys=config.accounts.flatMap(a=>days.filter(d=>state.accounts[a.id]?.days?.includes(d)??true).map(d=>logKey(a.id,d)))
-  const logs=keys.length?(await readParts(keys,async part=>check(await db.from('scalency_settings').select('id,value').in('id',part)))).flat().map(r=>r.value):[]
+  return keys.length?(await readParts(keys,async part=>check(await db.from('scalency_settings').select('id,value').in('id',part)))).flat().map(r=>r.value):[]
+}
+// Recherche Temu : le robot demande quel article vendu chercher. Les ventes d'hier et d'aujourd'hui alimentent la file.
+// tools : l'IA et le téléchargement des photos, remplacés dans les tests.
+export async function temuNext(db,device,body,now=Date.now(),tools={}){
+  if(!device?.enabled)return {wait:1800}
+  return temuJob(db,{...tools,now,sales:async()=>{
+    const [config,state]=await Promise.all([readConfig(db),readState(db)]),days=[...periodDays('today',now),...periodDays('yesterday',now)]
+    return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at})))
+  }})
+}
+export const temuReport=async(db,device,body,now=Date.now(),tools={})=>device?.enabled?temuResult(db,body,now,tools):{saved:false}
+
+// L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
+export async function listRivals(db,period,now=Date.now()){
+  const days=periodDays(period,now),[config,state,scout,temu]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now)])
+  const logs=await readLogs(db,config,state,days)
   const paused=Date.parse(state.paused_until||'')>now
-  return {on:config.on,scout,max:pace.accounts,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
+  return {on:config.on,scout,temu:temu.status,max:pace.accounts,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
     accounts:config.accounts.map(a=>{
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
       return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),found:a.found||null,every:readEvery(s,now)/hour,read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
-        sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id)}))}
+        sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id),temu:temu.results.get(i.id)||null}))}
     })}
 }
 
@@ -272,6 +288,10 @@ export async function saveRivals(db,body,now=Date.now()){
   if(body?.scout!==undefined){
     if(typeof body.scout!=='boolean')throw new AppError('Réglage invalide.')
     await setScout(db,body.scout)
+  }
+  if(body?.temu!==undefined||body?.temu_resume!==undefined){
+    if(body.temu!==undefined&&typeof body.temu!=='boolean'||body.temu_resume!==undefined&&body.temu_resume!==true)throw new AppError('Réglage invalide.')
+    await setTemu(db,{on:body.temu,resume:body.temu_resume})
   }
   if(body?.on!==undefined&&typeof body.on!=='boolean')throw new AppError('Réglage invalide.')
   if(body?.on!==undefined)await saveSetting(db,configKey,{...config,on:body.on})

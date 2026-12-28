@@ -62,7 +62,7 @@ export function robotDiagnostic(input,job){
   return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
-const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout'])
+const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','temu_next','temu_report'])
 
 async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -103,6 +103,11 @@ async function handler(req,res) {
         return res.json(await (body.action==='scout_next'?scout.scoutNext:scout.scoutReport)(db,device,body))
       }
       // Concurrents : le site dit quel dressing Vinted lire, puis en tire les ventes.
+      // Recherche Temu des articles vendus : le site dit quels mots chercher, puis compare les photos.
+      if(body.action.startsWith('temu_')){
+        const rivals=await import('../server/rivals.js')
+        return res.json(await (body.action==='temu_next'?rivals.temuNext:rivals.temuReport)(db,device,body))
+      }
       if(body.action.startsWith('rival_')){
         const rivals=await import('../server/rivals.js')
         return res.json(await ({rival_next:rivals.rivalNext,rival_report:rivals.rivalReport,rival_checked:rivals.rivalChecked,rival_scout:rivals.rivalScout})[body.action](db,device,body))
