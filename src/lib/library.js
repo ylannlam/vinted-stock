@@ -155,13 +155,18 @@ export function sizeChart(product){
   const rows=[],details=Array.isArray(product?.details)?product.details:[]
   const garment=/^(?:(?:mesures?|mensurations?|dimensions?) (?:du |des |de l['’])?(?:vêtements?|produits?|articles?)|(?:product|garment|item) measurements?)$/i
   const body=/(?:corps|corporel|mannequin|\bbody\b|\bmodel\b)/i
-  let unit=null
+  // Les fiches lues avant décembre 2026 disent seulement « Unité des mesures », sans préciser vêtement ou corps. Leur tableau
+  // ne compte que s'il a une colonne « Longueur » : un guide des mesures du corps n'en a pas.
+  const older=/^unités? des mesures$/i,length=/^longueur(?:\s*\((?:cm|in|inch|inches|pouces?)\))?$/i
+  let unit=null,olderUnit=null
   for(const d of details){
     const title=d?.name?.trim()
+    if(older.test(title)){olderUnit=String(d.value).trim().toLowerCase();continue}
     if(garment.test(title)){unit=String(d.value).trim().toLowerCase();continue}
-    if(!title?.includes(' · ')&&body.test(title)){unit=null;continue}
-    if(!garmentUnit.test(unit))continue
+    if(!title?.includes(' · ')&&body.test(title)){unit=olderUnit=null;continue}
     const head=String(d?.name||'').split(/\s+·\s+/),values=String(d?.value||'').split(/\s+·\s+/)
+    const measured=unit||(head.some(h=>length.test(h.trim()))?olderUnit:null)
+    if(!garmentUnit.test(measured))continue
     if(head.length<2||values.length<head.length||!head.some(h=>/^(?:tailles?|sizes?)(?:\s*\(.*\))?$/i.test(h)))continue
     const usable=head.length<values.length?head.slice(0,-1):head,labels={},measures=[]
     usable.forEach((h,i)=>{
@@ -171,7 +176,7 @@ export function sizeChart(product){
         const key=h.toLowerCase().replace(/^(?:tailles?|sizes?)\s*\((\w+)\)$/,'$1')
         labels[key==='tailles'?'taille':key==='sizes'?'size':key]=values[i].trim()
       }else{
-        const value=measuredValue(values[i],unit)
+        const value=measuredValue(values[i],measured)
         if(value)measures.push({name:h.replace(/\s*\((?:cm|in|inches|pouces?)\)$/i,''),value})
       }
     })

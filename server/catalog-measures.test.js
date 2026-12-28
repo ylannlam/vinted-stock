@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {listingFacts,measurementAssessment,reconcileCatalogMeasures} from '../src/lib/library.js'
+import {listingFacts,measurementAssessment,reconcileCatalogMeasures,withMeasures} from '../src/lib/library.js'
+import {hasSizeMeasures} from '../src/lib/sizeMeasures.js'
 import {preserveSizeReadings} from './collector.js'
 import {collectionReceipt} from '../src/lib/collectionReceipt.js'
 
@@ -41,4 +42,27 @@ test('un nouveau guide lisible remplace une mesure écartée, sans relancer la p
   const isolated=reconcileCatalogMeasures(mixed)
   assert.deepEqual(listingFacts(isolated,'L').measures,safe)
   assert.equal(measurementAssessment(isolated,'L').conflicts.length,0)
+})
+// Fiche réelle lue le 06/11/2026 (sz25060935163319771), hors Catalogue, donc jamais relue : son annonce restait « À compléter ».
+const older=(names,rows,unit='CM')=>({sizes:['34 (XS)','36 (S)','40/42 (L)'].map(size=>({size})),
+  details:[{name:'Tour de taille',value:'Taille haute'},{name:'Unité des mesures',value:unit},...rows.map(value=>({name:names,value}))]})
+test('ancienne fiche sans « vêtement » ni « corps » : son tableau compte s’il a une colonne « Longueur »',()=>{
+  const dress=older('FR · Taille · Tour de poitrine · Tour de taille · Longueur',['34 · XS · 88 · 70 · 121','36 · S · 92 · 74 · 122','40/42 · L · 102 · 84 · 124'])
+  assert.deepEqual(listingFacts(dress,'S').measures,[m(chest,92),m('Tour de taille',74),m('Longueur',122)])
+  assert.deepEqual(listingFacts(dress,'L').measures,[m(chest,102),m('Tour de taille',84),m('Longueur',124)])
+  assert.deepEqual(listingFacts(dress,'M').measures,[],'jamais les chiffres d’une autre taille')
+  const bio=withMeasures('Robe de soirée.\n\nTaille : S | État : Neuf \n\n#robe #midi #jacquard #dosnu #tailleS',listingFacts(dress,'S'))
+  assert.equal(hasSizeMeasures(bio,'S'),true);assert.match(bio,/Mesures \(taille S\) :\n– Tour de poitrine : 92 cm\n– Tour de taille : 74 cm\n– Longueur : 122 cm/)
+})
+test('ancienne fiche : un tableau qui peut être celui du corps reste refusé',()=>{
+  const none=(p,why)=>assert.deepEqual(measurementAssessment(p,'S').measures,[],why)
+  none(older('FR · Taille · Tour de poitrine · Tour de taille · Hanches',['36 · S · 84 · 66 · 92']),'pas de longueur')
+  none(older('FR · Taille · Tour de poitrine · Longueur de jambe',['36 · S · 84 · 76']),'une longueur de jambe se prend sur le corps')
+  none(older('FR · Taille · Tour de poitrine · Longueur',['36 · S · 92 · 122'],'tailles'),'unité inconnue')
+  const body=older('FR · Taille · Tour de poitrine · Longueur',['36 · S · 92 · 122'])
+  body.details.splice(2,0,{name:'Mesures du corps',value:'cm'});none(body,'annoncé comme mesures du corps')
+  // Les deux tableaux dans la même fiche : seul celui du vêtement compte.
+  const both=older('FR · Taille · Tour de poitrine · Longueur',['36 · S · 92 · 122'])
+  both.details.push({name:'FR · Taille · Tour de poitrine · Hanches',value:'36 · S · 84 · 92'})
+  assert.deepEqual(measurementAssessment(both,'S').measures,[m(chest,92),m('Longueur',122)])
 })
