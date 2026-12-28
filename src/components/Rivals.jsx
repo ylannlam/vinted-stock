@@ -1,11 +1,12 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {rankSort,toggleSort} from '../lib/shopView'
+import {groupSales} from '../lib/rivalGroups'
 import {FilterTabs,PageBar} from './ShopControls'
 import SmallPhoto from './SmallPhoto'
 import './ShopBoard.css'
 
-// Concurrents Vinted : le robot lit leurs dressings chaque heure, cette page montre ce qu'ils ont vendu.
+// Concurrents Vinted : le robot lit leurs dressings, cette page montre ce qu'ils ont vendu, vente par vente ou article par article.
 const euros=value=>Number(value).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €'
 const plural=(n,one,many)=>n+' '+(n>1?many:one)
 const hour=value=>new Date(value).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})
@@ -13,7 +14,7 @@ const dayHour=value=>new Date(value).toLocaleString('fr-FR',{day:'numeric',month
 const sameDay=(a,b)=>new Date(a).toDateString()===new Date(b).toDateString()
 const periods={today:'Aujourd’hui',yesterday:'Hier',week:'7 jours',month:'30 jours'}
 const sorts={recent:'Vendus récemment',fast:'Vendus le plus vite',price:'Prix',likes:'Favoris'}
-const size=60
+const size=60,top=10,tabs=12
 // Le robot passe une fois par heure : la vente a eu lieu entre deux lectures.
 export const soldBetween=(item,now=Date.now())=>!item.since?'Vendu avant '+(sameDay(item.at,now)?hour(item.at):dayHour(item.at))
   :sameDay(item.since,item.at)?'Vendu '+(sameDay(item.at,now)?'':'le '+new Date(item.at).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})+' ')+'entre '+hour(item.since)+' et '+hour(item.at)
@@ -24,9 +25,11 @@ const values={recent:i=>Date.parse(i.at)||0,fast:i=>i.hours?-i.hours:-Infinity,p
 const problems={account_missing:'Compte introuvable sur Vinted (fermé ou bloqué).',empty:'Dressing vide à la dernière lecture (vacances ou compte bloqué).',page_unavailable:'Page illisible à la dernière lecture. Nouvel essai dans l’heure.'}
 export function accountLine(a,now=Date.now()){
   if(a.problem)return problems[a.problem]||problems.page_unavailable
-  if(!a.read_at)return 'Pas encore lu : le robot passe dans les dix minutes s’il est allumé.'
-  const late=now-Date.parse(a.read_at)>3*3600000
-  return (late?'Pas relu depuis le '+dayHour(a.read_at)+' : vérifie que le robot est allumé.':'Lu à '+hour(a.read_at)+'.')
+  if(!a.read_at)return 'Pas encore lu : le robot y passe dès que possible, s’il est allumé.'
+  // Un compte sans vente récente est relu moins souvent : il n'est en retard qu'au-delà de deux de ses passages.
+  const every=a.every||1,late=now-Date.parse(a.read_at)>(2*every+1)*3600000
+  return (late?'Pas relu depuis le '+dayHour(a.read_at)+' : vérifie que le robot est allumé.':'Lu '+(sameDay(a.read_at,now)?'à '+hour(a.read_at):'le '+dayHour(a.read_at))+'.')
+    +(every>1?' Sans vente récente : relu toutes les '+every+' h.':'')
     +(a.complete?'':' Dressing pas lu en entier : ses ventes ne sont pas toutes vues.')
 }
 export function statusLine(data){
@@ -34,7 +37,7 @@ export function statusLine(data){
   if(data.paused_until)return (data.reason==='human_check'?'Vinted demande une vérification au robot':'Vinted a refusé une page au robot')+' : le suivi est en pause jusqu’au '+dayHour(data.paused_until)+'. SHEIN continue.'
     +(data.reason==='human_check'?' Tu peux faire la vérification dans la fenêtre Vinted du robot, puis reprendre ici.':'')
   if(!data.accounts.length)return 'Aucun compte suivi pour l’instant. Colle un lien de profil ci-dessous.'
-  return plural(data.accounts.length,'compte suivi','comptes suivis')+' sur '+data.max+' possibles. Le robot les lit une fois par heure, quand il est allumé.'
+  return plural(data.accounts.length,'compte suivi','comptes suivis')+'. Quand il est allumé, le robot lit chaque heure ceux qui vendent, et les autres moins souvent.'
 }
 const total=items=>items.reduce((sum,i)=>sum+(i.price||0),0)
 
@@ -54,9 +57,26 @@ function Card({item,login}){
   </article>
 }
 
+const names=list=>list.slice(0,3).join(', ')+(list.length>3?' et '+plural(list.length-3,'autre','autres'):'')
+function GroupCard({group}){
+  const [first]=group.items
+  return <article className="shop-card">
+    <a className="shop-photo" style={{display:'block'}} href={first.url} target="_blank" rel="noreferrer" aria-label={'Ouvrir la dernière annonce vendue : '+first.title}>
+      {group.image?<SmallPhoto src={group.image} alt="" referrerPolicy="no-referrer"/>:<span className="shop-placeholder">Sans photo</span>}
+      <span className="shop-badge sold">{group.items.length>1?'Vendu '+group.items.length+' fois':'Vendu 1 fois'}</span>
+    </a>
+    <div className="shop-card-body">
+      <p className="shop-card-title">{first.title||'Annonce sans titre'}</p>
+      <div className="shop-card-price"><strong>{!group.max?'Prix non lu':group.min===group.max?euros(group.max):euros(group.min)+' à '+euros(group.max)}</strong><span>{plural(group.accounts.length,'compte','comptes')}</span></div>
+      {group.fastest&&<p className="shop-card-date"><strong>Au plus vite : {soldIn(group.fastest).toLowerCase()}</strong></p>}
+      <p className="shop-card-date">{names(group.accounts)}</p>
+    </div>
+  </article>
+}
+
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0)
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false)
   const asked=useRef(0)
   const load=useCallback(async()=>{
     // Changer vite de période : seule la dernière réponse demandée s'affiche.
@@ -72,9 +92,11 @@ export default function Rivals(){
     try{const result=await catalogRequest('POST',body);done?.(result);await load()}catch(e){setError(e.message)}finally{setWorking('')}
   }
   const add=e=>{e.preventDefault();if(links.trim())send({action:'rival-add',links},'add',r=>{setLinks('');setNotice(plural(r.added,'compte ajouté','comptes ajoutés')+'. La première lecture sert de repère : les ventes sont comptées à partir de la suivante.')})}
-  const accounts=data?.accounts||[],chosen=accounts.some(a=>a.id===only)?only:''
+  // Les comptes qui vendent le plus sur la période d'abord : avec des centaines de comptes, ce sont eux qu'on veut voir.
+  const accounts=[...data?.accounts||[]].sort((a,b)=>b.sold.length-a.sold.length),chosen=accounts.some(a=>a.id===only)?only:''
+  const sellers=accounts.filter(a=>a.sold.length||a.id===chosen).slice(0,tabs)
   const sales=accounts.filter(a=>!chosen||a.id===chosen).flatMap(a=>a.sold.map(i=>({...i,login:a.login})))
-  const ordered=rankSort(sales,sort,values,(a,b)=>a.at<b.at?1:a.at>b.at?-1:0,'recent'),shown=Math.min(page,Math.max(0,Math.ceil(ordered.length/size)-1))
+  const ordered=view==='articles'?groupSales(sales):rankSort(sales,sort,values,(a,b)=>a.at<b.at?1:a.at>b.at?-1:0,'recent'),shown=Math.min(page,Math.max(0,Math.ceil(ordered.length/size)-1))
   return <main className="shop-work">
     <header className="shop-header"><div><h1>Concurrents</h1>
       <p>Ce que d’autres comptes Vinted ont vendu, avec la photo, le prix affiché et la taille.</p></div>
@@ -92,21 +114,26 @@ export default function Rivals(){
       </form>
       {notice&&<p className="shop-sku-notice" role="status">{notice}</p>}
       {accounts.length>0&&<>
-        <div className="shop-rank-toolbar"><div className="shop-view-switch" role="group" aria-label="Période">
-          {Object.entries(periods).map(([key,label])=><button type="button" key={key} aria-pressed={period===key} onClick={()=>{setPeriod(key);setPage(0)}}>{label}</button>)}</div></div>
+        {/* Deux groupes de boutons : sur téléphone, le second passe à la ligne au lieu de déborder. */}
+        <div className="shop-rank-toolbar" style={{flexWrap:'wrap'}}><div className="shop-view-switch" role="group" aria-label="Période">
+          {Object.entries(periods).map(([key,label])=><button type="button" key={key} aria-pressed={period===key} onClick={()=>{setPeriod(key);setPage(0)}}>{label}</button>)}</div>
+          <div className="shop-view-switch" role="group" aria-label="Affichage">
+            {Object.entries({sales:'Vente par vente',articles:'Par article'}).map(([key,label])=><button type="button" key={key} aria-pressed={view===key} onClick={()=>{setView(key);setPage(0)}}>{label}</button>)}</div></div>
         <div className="shop-rank-scroll"><table className="shop-rank">
           <thead><tr><th scope="col">Compte</th><th scope="col">Vendus</th><th scope="col">Total affiché</th><th scope="col">En ligne</th><th scope="col" aria-label="Actions"/></tr></thead>
-          <tbody>{accounts.map(a=><tr key={a.id}>
+          <tbody>{accounts.slice(0,all?accounts.length:top).map(a=><tr key={a.id}>
             <th scope="row"><a className="shop-vinted" style={{marginTop:0,fontSize:'.9rem',fontWeight:650}} href={a.url} target="_blank" rel="noreferrer">{a.login} ↗</a><small>{accountLine(a)}</small></th>
             <td><strong>{a.sold.length}</strong></td><td>{a.sold.length?euros(total(a.sold)):'–'}</td><td>{a.online??'–'}</td>
             <td><button type="button" className="shop-link" disabled={!!working} aria-label={'Ne plus suivre '+a.login} onClick={()=>send({action:'rival-remove',id:a.id},'remove',()=>setNotice(a.login+' n’est plus suivi. Ses ventes déjà vues sont gardées : remets son lien pour les retrouver.'))}>Ne plus suivre</button></td>
           </tr>)}</tbody></table></div>
-        {accounts.length>1&&<FilterTabs label="Compte" options={{'':'Tous',...Object.fromEntries(accounts.map(a=>['c'+a.id,a.login]))}} value={chosen&&'c'+chosen}
-          counts={{'':accounts.reduce((n,a)=>n+a.sold.length,0),...Object.fromEntries(accounts.map(a=>['c'+a.id,a.sold.length]))}} onChange={k=>{setOnly(k.slice(1));setPage(0)}}/>}
-        {sales.length>1&&<div className="shop-filterbar" style={{marginTop:14}}><div className="shop-sorts" role="group" aria-label="Trier par"><span>Trier par <small>· plusieurs choix possibles</small></span>
+        {accounts.length>top&&<p style={{margin:'8px 0 0'}}><button type="button" className="shop-link" aria-expanded={all} onClick={()=>setAll(!all)}>{all?'Voir seulement les '+top+' premiers':'Voir les '+accounts.length+' comptes'}</button></p>}
+        {sellers.length>1&&<FilterTabs label="Compte" options={{'':'Tous',...Object.fromEntries(sellers.map(a=>['c'+a.id,a.login]))}} value={chosen&&'c'+chosen}
+          counts={{'':accounts.reduce((n,a)=>n+a.sold.length,0),...Object.fromEntries(sellers.map(a=>['c'+a.id,a.sold.length]))}} onChange={k=>{setOnly(k.slice(1));setPage(0)}}/>}
+        {view==='articles'&&sales.length>0&&<p className="shop-sort-note" role="status">Le même article vendu plusieurs fois est regroupé, même quand des comptes différents l’ont vendu. Les plus vendus sont en premier.</p>}
+        {view==='sales'&&sales.length>1&&<div className="shop-filterbar" style={{marginTop:14}}><div className="shop-sorts" role="group" aria-label="Trier par"><span>Trier par <small>· plusieurs choix possibles</small></span>
           <div>{Object.entries(sorts).map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>{setSort(toggleSort(sort,key));setPage(0)}}>{label}</button>)}</div></div></div>}
-        {sort.includes('fast')&&sales.some(i=>!i.hours)&&<p className="shop-sort-note" role="status">La durée est connue pour les articles mis en ligne après le début du suivi. Les autres passent à la fin.</p>}
-        {sales.length?<><div className="shop-grid" style={{marginTop:14}}>{ordered.slice(shown*size,(shown+1)*size).map(i=><Card key={i.login+i.id+i.at} item={i} login={i.login}/>)}</div><PageBar page={shown} setPage={setPage} total={ordered.length} size={size}/></>
+        {view==='sales'&&sort.includes('fast')&&sales.some(i=>!i.hours)&&<p className="shop-sort-note" role="status">La durée est connue pour les articles mis en ligne après le début du suivi. Les autres passent à la fin.</p>}
+        {sales.length?<><div className="shop-grid" style={{marginTop:14}}>{ordered.slice(shown*size,(shown+1)*size).map(i=>view==='articles'?<GroupCard key={i.key} group={i}/>:<Card key={i.login+i.id+i.at} item={i} login={i.login}/>)}</div><PageBar page={shown} setPage={setPage} total={ordered.length} size={size}/></>
           :<p className="shop-empty" style={{marginTop:14}}>Aucune vente vue {period==='month'?'sur 30 jours':period==='week'?'sur 7 jours':period==='yesterday'?'hier':'aujourd’hui'}.</p>}
       </>}
     </>}

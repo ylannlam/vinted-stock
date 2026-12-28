@@ -1,4 +1,5 @@
-// Suivi des concurrents : le robot lit chaque heure des dressings Vinted publics, le site en tire les ventes.
+// Suivi des concurrents : le robot lit des dressings Vinted publics, le site en tire les ventes. Les comptes qui vendent sont
+// lus chaque heure, les autres moins souvent : le robot passe son temps là où ça se vend.
 // Tout tient dans scalency_settings (aucune migration) :
 //   rival-config                 comptes suivis, suivi allumé ou non
 //   rival-state                  rythme du robot et résumé par compte (dernière lecture, annonces en ligne)
@@ -11,8 +12,8 @@ import {parisDay} from './allocation-performance.js'
 const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
 const rowKey=id=>'rival:'+id,logKey=(id,day)=>'rival-log:'+id+':'+day
-const hour=3600000
-export const pace={every:hour,accounts:20,checks:12,ads:1000,closed:800}
+const hour=3600000,day=24*hour
+export const pace={every:hour,accounts:400,checks:12,ads:1000,closed:800}
 const iso=time=>new Date(time).toISOString(),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
 const isAd=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
@@ -50,17 +51,32 @@ export function rivalLinks(value){
   return {accounts:[...found.values()]}
 }
 
-// Le robot demande quel dressing lire. Chaque compte une fois par heure, le plus ancien d'abord.
+// Rythme d'un compte : chaque heure pendant ses trois premiers jours et tant qu'il a vendu ces deux derniers jours, puis
+// toutes les 2, 4 ou 8 heures à mesure que sa dernière vente s'éloigne.
+export function readEvery(s,now){
+  const ago=t=>now-(Date.parse(t||'')||0)
+  if(!s?.since||ago(s.since)<3*day||ago(s.sold_at)<2*day)return pace.every
+  return (ago(s.sold_at)<7*day?2:ago(s.sold_at)<21*day?4:8)*pace.every
+}
+// Les jours où le compte a vendu : la page ne lit que ces jours-là, même avec des centaines de comptes.
+const lastDays=(from,now)=>{const out=[];for(let t=Math.max(from,now-39*day);out.length<41&&parisDay(t)<=parisDay(now);t+=day)out.push(parisDay(t));return [...new Set([...out,parisDay(now)])].sort()}
+function mark(s,sold,now){
+  const days=s?.days||(s?.since?lastDays(Date.parse(s.since),now):[])
+  return sold?{...s,days:[...new Set([...days,parisDay(now)])].slice(-40),sold_at:iso(now)}:{...s,days}
+}
+
+// Le robot demande quel dressing lire : un compte à la fois, le plus en retard sur son propre rythme d'abord.
 export async function rivalNext(db,device,body,now=Date.now()){
   if(!device?.enabled)return {wait:1800}
   const [config,state]=await Promise.all([readConfig(db),readState(db)])
   if(!config.on||!config.accounts.length)return {wait:600}
   const until=Date.parse(state.paused_until||'')
   if(until>now)return {wait:Math.min(600,seconds(until-now)),paused:true}
-  const tried=a=>Date.parse(state.accounts[a.id]?.tried_at||'')||0
-  const [first]=[...config.accounts].sort((a,b)=>tried(a)-tried(b)||(a.id<b.id?-1:1)),left=tried(first)+pace.every-now
+  const tried=a=>Date.parse(state.accounts[a.id]?.tried_at||'')||0,every=a=>readEvery(state.accounts[a.id],now)
+  const late=a=>(now-tried(a))/every(a),left=a=>tried(a)+every(a)-now
+  const [first]=[...config.accounts].sort((a,b)=>late(b)-late(a)||(a.id<b.id?-1:1))
   // Dix minutes au plus : un compte ajouté sur le site est lu sans attendre l'heure suivante.
-  if(left>0)return {wait:Math.min(600,seconds(left))}
+  if(left(first)>0)return {wait:Math.min(600,seconds(Math.min(...config.accounts.map(left))))}
   state.accounts[first.id]={...state.accounts[first.id],tried_at:iso(now)}
   await saveSetting(db,stateKey,{...state,paused_until:null,reason:null,last_at:iso(now)})
   return {closet:{id:first.id,url:closetUrl(first.id)}}
@@ -139,10 +155,12 @@ export async function rivalReport(db,device,body,now=Date.now()){
   }
   const {row,sold,back}=compareCloset(before,{login:text(body.login,80),count,items},now)
   if(back.length)await undo(db,id,back)
-  // Les ventes d'abord : si l'écriture suivante échoue, la prochaine lecture les retrouve sans les compter deux fois.
+  // Le jour de vente d'abord, puis les ventes : si une écriture échoue ensuite, la vente reste visible, et la prochaine
+  // lecture la retrouve sans la compter deux fois.
+  if(sold.length){state.accounts[id]=mark(state.accounts[id],true,now);await saveSetting(db,stateKey,state)}
   await addSales(db,id,now,sold)
   await saveSetting(db,rowKey(id),row)
-  state.accounts[id]={...state.accounts[id],login:row.login,read_at:row.read_at,online:row.online,complete:row.complete,problem:null,
+  state.accounts[id]={...mark(state.accounts[id],false,now),login:row.login,read_at:row.read_at,online:row.online,complete:row.complete,problem:null,
     since:state.accounts[id]?.since||row.read_at,waiting:Object.keys(row.missing).length}
   await saveSetting(db,stateKey,state)
   const list=Object.values(row.missing).sort((a,b)=>a.tries-b.tries||(a.since<b.since?-1:a.since>b.since?1:0)).slice(0,pace.checks)
@@ -164,9 +182,10 @@ export async function rivalChecked(db,device,body,now=Date.now()){
     if(r.state==='sold'||r.state==='gone'||again>=(r.state==='reserved'?24:6))delete missing[r.id]
     else missing[r.id]={...item,tries:again}
   }
+  const state=await readState(db)
+  if(sold.length&&state.accounts[id]){state.accounts[id]=mark(state.accounts[id],true,now);await saveSetting(db,stateKey,state)}
   await addSales(db,id,now,sold)
   await saveSetting(db,rowKey(id),{...row,missing,closed:closed.slice(-pace.closed)})
-  const state=await readState(db)
   if(state.accounts[id])state.accounts[id]={...state.accounts[id],waiting:Object.keys(missing).length}
   if(blocked(body.problem))return stop(db,state,body.problem,now)
   await saveSetting(db,stateKey,state)
@@ -186,14 +205,15 @@ export function periodDays(period,now=Date.now()){
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
 export async function listRivals(db,period,now=Date.now()){
   const [config,state]=await Promise.all([readConfig(db),readState(db)]),days=periodDays(period,now)
-  const keys=config.accounts.flatMap(a=>days.map(d=>logKey(a.id,d)))
+  // Un compte suivi avant ce repère des jours de vente n'en a pas encore : tous ses jours sont lus, comme avant.
+  const keys=config.accounts.flatMap(a=>days.filter(d=>state.accounts[a.id]?.days?.includes(d)??true).map(d=>logKey(a.id,d)))
   const logs=keys.length?(await readParts(keys,async part=>check(await db.from('scalency_settings').select('id,value').in('id',part)))).flat().map(r=>r.value):[]
   const paused=Date.parse(state.paused_until||'')>now
   return {on:config.on,max:pace.accounts,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
     accounts:config.accounts.map(a=>{
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
-      return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
+      return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),every:readEvery(s,now)/hour,read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
         sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id)}))}
     })}
 }

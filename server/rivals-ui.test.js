@@ -63,6 +63,24 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.deepEqual(names(),['Robe 2','Robe 1','Robe 3'])
    assert.deepEqual([1,2,3,47,48,79].map(soldIn),['Vendu en 1 h environ','Vendu en 2 h environ','Vendu en 3 h environ','Vendu en 47 h environ','Vendu en 2 jours environ','Vendu en 3 jours environ'])
    assert.equal(soldIn(null),'')
+   // Par article : la même lampe vendue par deux comptes ne fait qu'une carte, la plus vendue d'abord ; les tris n'ont plus lieu d'être.
+   const usual=structuredClone(data.accounts),lamp=(id,title,price,hours,at)=>({...sale(id,price,at),title,hours})
+   data.accounts[0].sold=[lamp(21,'Lampe champignon chromée rechargeable',32.99,30,'2026-01-05T08:00:00.000Z'),sale(1,40,'2026-01-05T10:00:00.000Z')]
+   data.accounts[1].sold=[lamp(22,'Lampe champignon orange - pied chromé',41,5,'2026-01-05T09:00:00.000Z')]
+   await click(button('Actualiser'));await click(button('Par article'))
+   assert.deepEqual(cards().map(c=>c.querySelector('.shop-badge').textContent),['Vendu 2 fois','Vendu 1 fois'])
+   assert.match(cards()[0].textContent,/Lampe champignon orange.*32,99.€ à 41,00.€2 comptes.*Au plus vite : vendu en 5 h environ.*nina, lea/)
+   assert.equal(cards()[0].querySelector('a').getAttribute('href'),'https://www.vinted.fr/items/22')
+   assert.match(cards()[1].textContent,/Robe 1.*40,00.€1 compte/);assert.equal(tri('Prix'),undefined);assert.match(text(),/est regroupé/)
+   await click(button('Vente par vente'));assert.equal(cards().length,3);assert.ok(tri('Prix'))
+   // Beaucoup de comptes : les dix qui vendent le plus, le reste sur demande ; les onglets ne gardent que ceux qui ont vendu.
+   data.accounts=[...structuredClone(usual),...Array.from({length:11},(_,i)=>account(String(50+i),'c'+i,i===10?{sold:[90,91,92].map(id=>sale(id,5,'2026-01-05T07:00:00.000Z'))}:{}))]
+   await click(button('Actualiser'))
+   assert.equal(rows().length,10);assert.match(rows()[0].textContent,/^c10 /,'celui qui vend le plus passe en tête')
+   assert.deepEqual([...document.querySelectorAll('.shop-statuses button')].map(b=>b.textContent),['Tous6','c103','lea2','nina1'])
+   await click(button('Voir les 14 comptes'));assert.equal(rows().length,14)
+   await click(button('Voir seulement les 10 premiers'));assert.equal(rows().length,10)
+   data.accounts=usual;await click(button('Actualiser'));assert.ok(!button('Voir les'))
    // Un seul compte, puis une autre période.
    await click([...document.querySelectorAll('.shop-statuses button')].find(b=>b.textContent.startsWith('lea')))
    assert.equal(cards().length,2)
@@ -98,6 +116,12 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.match(accountLine(account('1','a',{read_at:iso(4*3600000)})),/vérifie que le robot est allumé/)
    assert.match(accountLine(account('1','a',{problem:'account_missing'})),/introuvable/)
    assert.match(statusLine({on:true,accounts:[],max:20}),/Aucun compte suivi/)
+   assert.equal(statusLine({on:true,accounts:[{},{}],max:400}),'2 comptes suivis. Quand il est allumé, le robot lit chaque heure ceux qui vendent, et les autres moins souvent.')
+   // Un compte sans vente récente est relu toutes les huit heures : il n'est pas « en retard » au bout de quatre.
+   assert.match(accountLine(account('1','a',{every:8,read_at:iso(10*3600000)})),/^Lu .*Sans vente récente : relu toutes les 8 h\.$/)
+   assert.match(accountLine(account('1','a',{every:8,read_at:iso(18*3600000)})),/vérifie que le robot est allumé/)
+   assert.match(accountLine(account('1','a',{read_at:new Date(2026,0,4,23,0).toISOString()}),new Date(2026,0,5,0,30).getTime()),/^Lu le 4 /)
+   assert.doesNotMatch(accountLine(account('1','a')),/relu toutes/)
    const at=new Date(2026,0,5,10,0).toISOString()
    assert.equal(soldBetween({since:new Date(2026,0,5,9,0).toISOString(),at},Date.parse(at)),'Vendu entre 09:00 et 10:00')
    assert.match(soldBetween({since:new Date(2026,0,4,23,0).toISOString(),at},Date.parse(at)),/^Vendu entre le 4 .* et le 5 /)
