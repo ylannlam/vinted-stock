@@ -12,11 +12,13 @@ function sign(owner,lot,created){
 }
 
 export async function scheduleLotTransfer(owner,lot){
-  const created=Date.now()
-  await queue.send(topic,{owner,lot,created,signature:sign(owner,lot,created)},{retentionSeconds:604800})
+  const created=Date.now(),message={owner,lot,created,signature:sign(owner,lot,created)}
+  // Site servi par le PC : sa propre file, gardée sur le disque.
+  if(process.env.STOCK_VINTED_PC){const {localQueue}=await import('./local-queue.js');return localQueue().send(message)}
+  await queue.send(topic,message,{retentionSeconds:604800})
 }
 
-export const receiveLotTransfer=queue.handleNodeCallback(async({owner,lot,created,signature})=>{
+export async function deliverLotTransfer({owner,lot,created,signature}){
   if(typeof signature!=='string'||!/^[a-f0-9]{64}$/.test(signature)||
      !timingSafeEqual(Buffer.from(signature),Buffer.from(sign(owner,lot,created))))throw new Error('Invalid transfer signature')
   const db=createClient(process.env.VITE_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})
@@ -29,4 +31,5 @@ export const receiveLotTransfer=queue.handleNodeCallback(async({owner,lot,create
     throw error
   }
   if(progress.retryAfterSeconds)throw Object.assign(new Error('Transfer pending'),{afterSeconds:progress.retryAfterSeconds})
-},{retry:error=>({afterSeconds:error.afterSeconds||20})})
+}
+export const receiveLotTransfer=queue.handleNodeCallback(deliverLotTransfer,{retry:error=>({afterSeconds:error.afterSeconds||20})})

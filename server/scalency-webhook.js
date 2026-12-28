@@ -2,7 +2,7 @@ import {createHmac,timingSafeEqual,randomUUID} from 'node:crypto'
 import {remote,remoteId,ScalencyError} from './scalency-api.js'
 import {notifyCollector} from './collector-wake.js'
 
-const url='https://vinted-stock.vercel.app/api/dotb-webhook?provider=scalency'
+const url=(process.env.STOCK_VINTED_SITE||'https://vinted-stock.vercel.app')+'/api/dotb-webhook?provider=scalency'
 // `job.published` double `job.done` : chaque publication arrivait deux fois. `job.cancelled` libère une place du jour.
 export const webhookEvents=['sale.created','job.done','job.failed','job.skipped','job.cancelled','message.new']
 const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -20,6 +20,8 @@ export async function webhookState(db,request=remote){
   if(!value?.id)return {webhook:false}
   try{
     const hook=(await request('webhooks')).data?.find(h=>String(h.id)===String(value.id))
+    // Le site a changé d'adresse : les notifications partent encore vers l'ancienne, à renouveler comme une adresse coupée.
+    if(process.env.STOCK_VINTED_SITE&&hook?.url&&!hook.url.startsWith(url))return {webhook:false,cut:true,since:null,reason:'adresse'}
     if(hook&&hook.active!==false)return {webhook:true}
     return {webhook:false,cut:true,since:hook?.disabled_at||null,reason:hook?.disabled_reason||null}
   }catch{return {webhook:true,unchecked:true}}
