@@ -1,13 +1,18 @@
 // Suivi des concurrents : le robot lit des dressings Vinted publics, sans compte, dans sa propre fenêtre (l'onglet SHEIN
 // reste au premier plan dans la sienne). Il ne se connecte pas, n'écrit à personne et n'achète rien ; il ne clique que
-// sur « Cookies requis uniquement ». Le site compare les lectures d'une heure à l'autre et en tire les ventes.
+// sur « Cookies requis uniquement » et sur l'onglet « Évaluations » d'un profil. Le site compare les lectures d'une heure à
+// l'autre et en tire les ventes.
+// Recherche de nouveaux comptes : entre deux dressings, le site peut demander une recherche Vinted, l'annonce d'un vendeur
+// inconnu ou le dressing de ce vendeur. C'est le site qui juge si le compte fait du drop.
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-export const closetGap=20000,itemGap=8000,maxAds=1000
+export const closetGap=20000,itemGap=8000,scoutGap=9000,maxAds=1000
 
 export function vintedPage(value,kind){
   try{
     const u=new URL(value)
-    return u.protocol==='https:'&&u.hostname==='www.vinted.fr'&&!u.port&&!u.username&&!u.password&&(kind==='closet'?/^\/member\/\d{1,15}(-[^/]*)?\/?$/:/^\/items\/\d{1,15}(-[^/]*)?\/?$/).test(u.pathname)
+    if(u.protocol!=='https:'||u.hostname!=='www.vinted.fr'||u.port||u.username||u.password)return false
+    if(kind==='search')return u.pathname==='/catalog'&&[...u.searchParams.keys()].join()==='search_text'
+    return (kind==='closet'?/^\/member\/\d{1,15}(-[^/]*)?\/?$/:/^\/items\/\d{1,15}(-[^/]*)?\/?$/).test(u.pathname)
   }catch{return false}
 }
 
@@ -46,6 +51,28 @@ export function readItemState(){
   const says=word=>leaves.some(e=>e.textContent.trim().toLowerCase()===word)
   return says('vendu')?'sold':says('réservé')?'reserved':null
 }
+// Page d'une annonce : qui la vend, et le texte de l'annonce (une description toute faite est un signe de drop).
+export function readSeller(){
+  const seller=[...document.querySelectorAll('a[href*="/member/"]')].map(a=>a.pathname.match(/^\/member\/(\d{1,15})/)?.[1]).find(Boolean)||''
+  return {seller,text:(document.querySelector('[itemprop="description"]')?.innerText||'').slice(0,1200)}
+}
+// Profil d'un vendeur : l'onglet « Évaluations » liste ses ventes passées, avec leur date.
+export function openReviews(){
+  window.scrollTo(0,0)
+  const tab=[...document.querySelectorAll('a,button,li')].find(e=>/^\s*Évaluations\s*$/.test(e.textContent))
+  tab?.click()
+  return !!tab
+}
+// Seules les dates partent vers le site, et si la vente a abouti : ni pseudo, ni commentaire.
+export function readReviews(){
+  const lines=(document.querySelector('main')||document.body).innerText.split(/Évaluations\n/).pop().split('\n').map(s=>s.trim()).filter(Boolean),out=[]
+  lines.forEach((line,k)=>{
+    if(!/^il y a /i.test(line))return
+    out.push(line.slice(0,40))
+    if(/n['’]a pas abouti/i.test(lines[k+1]||''))out.push('la vente n’a pas abouti')
+  })
+  return out.slice(0,160)
+}
 
 // open : ouvre la fenêtre Vinted et rend {page, close}. api : parle au site.
 export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),wait=pause,patience=15000,settle=6000}){
@@ -69,7 +96,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     if(status>=500)return {problem:'page_unavailable'}
     return {tab}
   }
-  async function closet(job){
+  async function closet(job,limit=maxAds){
     const seen=await visit(job.url,'closet')
     if(seen.gone)return {problem:'account_missing'}
     if(seen.problem)return seen
@@ -84,7 +111,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     await tab.evaluate(()=>document.getElementById('onetrust-reject-all-handler')?.click()).catch(()=>{})
     // La liste se charge en descendant. On s'arrête au nombre d'articles annoncé, ou quand plus rien n'arrive.
     const all=new Map(first.items.map(i=>[i.id,i]));let count=first.count,still=0
-    while(all.size<Math.min(count??maxAds,maxAds)&&still<2){
+    while(all.size<Math.min(count??limit,limit)&&still<2){
       const before=all.size
       await tab.evaluate(()=>window.scrollTo(0,document.body.scrollHeight))
       await until(async()=>{
@@ -97,7 +124,42 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
       await wait(700)
     }
     if(!vintedPage(tab.url(),'closet')||await tab.evaluate(vintedCheck))return {problem:'human_check'}
-    return {login:first.login,count,items:[...all.values()].slice(0,maxAds)}
+    return {login:first.login,count,items:[...all.values()].slice(0,limit)}
+  }
+  // Recherche de nouveaux comptes : une page de résultats, l'annonce d'un vendeur inconnu, ou le dressing de ce vendeur.
+  async function scout(job){
+    if(job.kind==='seller'){
+      const read=await closet(job,Math.min(maxAds,Number(job.limit)||120))
+      if(read.problem)return read
+      const tab=await page();let reviews=[]
+      if(await tab.evaluate(openReviews).catch(()=>false)){
+        await until(()=>tab.evaluate(()=>/Évaluations (automatiques|des membres)|Comment fonctionnent/.test(document.body.innerText)),settle)
+        await wait(600)
+        if(await tab.evaluate(vintedCheck).catch(()=>false))return {problem:'human_check'}
+        reviews=await tab.evaluate(readReviews).catch(()=>[])
+      }
+      return {...read,reviews}
+    }
+    if(job.kind==='ad'){
+      const seen=await visit(job.url,'item')
+      if(seen.gone)return {problem:'gone'}
+      if(seen.problem)return seen
+      const {tab}=seen
+      const value=await until(async()=>await tab.evaluate(vintedCheck)?{check:true}:await tab.evaluate(()=>!!document.querySelector('[data-testid="item-page-summary-plugin"]'))?tab.evaluate(readSeller):null,patience)
+      if(value?.check)return {problem:'human_check'}
+      return value&&vintedPage(tab.url(),'item')?value:{problem:'page_unavailable'}
+    }
+    const seen=await visit('https://www.vinted.fr/catalog?search_text='+encodeURIComponent(String(job.text||'').slice(0,80)),'search')
+    if(seen.gone||seen.problem)return {problem:seen.problem||'page_unavailable'}
+    const {tab}=seen
+    const value=await until(async()=>{
+      if(await tab.evaluate(vintedCheck))return {check:true}
+      const v=await tab.evaluate(readCloset);return v.items.length?v:null
+    },patience)
+    if(value?.check)return {problem:'human_check'}
+    await tab.evaluate(()=>document.getElementById('onetrust-reject-all-handler')?.click()).catch(()=>{})
+    // Aucun résultat : c'est une réponse, pas une panne.
+    return {items:(value?.items||[]).slice(0,120)}
   }
   async function state(url){
     const seen=await visit(url,'item')
@@ -115,7 +177,21 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
   // Un dressing, puis les annonces qui en ont disparu. Rend true tant qu'il reste un compte à lire.
   async function turn(){
     if(now()<next)return false
-    const plan=await api({action:'rival_next'}),job=plan?.closet
+    const plan=await api({action:'rival_next',scout:true}),job=plan?.closet
+    if(plan?.scout){
+      const task=plan.scout,found=await safely(()=>scout(task))
+      if(ended)return false
+      await api({action:'rival_scout',kind:task.kind,...found})
+      if(blocked(found.problem)){
+        log('Recherche de comptes : Vinted '+(found.problem==='human_check'?'demande une vérification':'refuse la page')+'. Vinted se met en pause ; SHEIN continue.')
+        next=now()+600000
+        return false
+      }
+      log('Recherche de comptes : '+(found.problem?'page illisible ('+found.problem+').':task.kind==='search'?'« '+task.text+' », '+found.items.length+' annonce(s).'
+        :task.kind==='ad'?'une annonce ouverte pour connaître son vendeur.':'dressing de '+found.login+' lu, '+found.items.length+' annonce(s).'))
+      await wait(scoutGap+Math.random()*4000)
+      return true
+    }
     if(!job){
       next=now()+Math.min(3600000,Math.max(60000,(Number(plan?.wait)||600)*1000))
       if(!plan?.paused)await close()

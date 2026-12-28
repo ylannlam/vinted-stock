@@ -5,9 +5,11 @@
 //   rival-state                  rythme du robot et résumé par compte (dernière lecture, annonces en ligne)
 //   rival:<compte>               les annonces connues, celles à vérifier, celles déjà vendues
 //   rival-log:<compte>:<jour>    les ventes vues ce jour-là (heure de Paris)
+// La recherche automatique de nouveaux comptes drop est dans rival-scout.js.
 import {AppError} from './dotb.js'
 import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
+import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
@@ -23,7 +25,8 @@ const readSetting=async(db,id)=>check(await db.from('scalency_settings').select(
 const saveSetting=async(db,id,value)=>{check(await db.from('scalency_settings').upsert({id,value},{onConflict:'id'}))}
 async function readConfig(db){
   const v=await readSetting(db,configKey)
-  return {on:v?.on!==false,accounts:(Array.isArray(v?.accounts)?v.accounts:[]).filter(a=>isAd(a?.id)).slice(0,pace.accounts)}
+  // rejected : les comptes marqués « Pas du drop ». La recherche automatique ne les reprend jamais.
+  return {on:v?.on!==false,accounts:(Array.isArray(v?.accounts)?v.accounts:[]).filter(a=>isAd(a?.id)).slice(0,pace.accounts),rejected:(Array.isArray(v?.rejected)?v.rejected:[]).filter(isAd).slice(-3000)}
 }
 async function readState(db){
   const v=await readSetting(db,stateKey)
@@ -69,14 +72,20 @@ function mark(s,sold,now){
 export async function rivalNext(db,device,body,now=Date.now()){
   if(!device?.enabled)return {wait:1800}
   const [config,state]=await Promise.all([readConfig(db),readState(db)])
-  if(!config.on||!config.accounts.length)return {wait:600}
+  if(!config.on)return {wait:600}
   const until=Date.parse(state.paused_until||'')
   if(until>now)return {wait:Math.min(600,seconds(until-now)),paused:true}
   const tried=a=>Date.parse(state.accounts[a.id]?.tried_at||'')||0,every=a=>readEvery(state.accounts[a.id],now)
   const late=a=>(now-tried(a))/every(a),left=a=>tried(a)+every(a)-now
-  const [first]=[...config.accounts].sort((a,b)=>late(b)-late(a)||(a.id<b.id?-1:1))
+  const [first]=[...config.accounts].sort((a,b)=>late(b)-late(a)||(a.id<b.id?-1:1)),due=!!first&&left(first)<=0
+  // Un robot qui sait chercher (version 1.12) le dit : entre deux dressings, il reçoit une recherche de nouveaux comptes.
+  if(body?.scout===true){
+    const job=await scoutJob(db,{busy:due,now,closetUrl,itemUrl})
+    if(job)return {scout:job}
+  }
+  if(!first)return {wait:600}
   // Dix minutes au plus : un compte ajouté sur le site est lu sans attendre l'heure suivante.
-  if(left(first)>0)return {wait:Math.min(600,seconds(Math.min(...config.accounts.map(left))))}
+  if(!due)return {wait:Math.min(600,seconds(Math.min(...config.accounts.map(left))))}
   state.accounts[first.id]={...state.accounts[first.id],tried_at:iso(now)}
   await saveSetting(db,stateKey,{...state,paused_until:null,reason:null,last_at:iso(now)})
   return {closet:{id:first.id,url:closetUrl(first.id)}}
@@ -163,8 +172,24 @@ export async function rivalReport(db,device,body,now=Date.now()){
   state.accounts[id]={...mark(state.accounts[id],false,now),login:row.login,read_at:row.read_at,online:row.online,complete:row.complete,problem:null,
     since:state.accounts[id]?.since||row.read_at,waiting:Object.keys(row.missing).length}
   await saveSetting(db,stateKey,state)
+  // Tout est enregistré : une panne de la recherche de nouveaux comptes ne coûte jamais une vente.
+  await scoutIdeas(db,Object.values(row.ads),sold).catch(()=>{})
   const list=Object.values(row.missing).sort((a,b)=>a.tries-b.tries||(a.since<b.since?-1:a.since>b.since?1:0)).slice(0,pace.checks)
   return {saved:true,check:list.map(i=>({id:i.id,url:itemUrl(i.id)}))}
+}
+
+// Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
+export async function rivalScout(db,device,body,now=Date.now()){
+  const [config,state]=await Promise.all([readConfig(db),readState(db)]),problem=text(body?.problem,40)
+  const items=[...new Map((Array.isArray(body?.items)?body.items.slice(0,300):[]).map(ad).filter(Boolean).map(i=>[i.id,i])).values()]
+  const {saved,follow}=await scoutReport(db,{config,body:{...body,problem},items,login:text(body?.login,80),max:pace.accounts,now})
+  if(blocked(problem))return stop(db,state,problem,now)
+  if(follow){
+    // Relu juste avant d'écrire : un compte ajouté à la main pendant la lecture n'est pas perdu.
+    const fresh=await readConfig(db)
+    if(!fresh.accounts.some(a=>a.id===follow.id)&&!fresh.rejected.includes(follow.id)&&fresh.accounts.length<pace.accounts)await saveSetting(db,configKey,{...fresh,accounts:[...fresh.accounts,follow]})
+  }
+  return {saved}
 }
 
 // Ce que disent les pages des annonces disparues. Vendue : elle compte. Introuvable (masquée ou supprimée) : on l'oublie.
@@ -189,6 +214,8 @@ export async function rivalChecked(db,device,body,now=Date.now()){
   if(state.accounts[id])state.accounts[id]={...state.accounts[id],waiting:Object.keys(missing).length}
   if(blocked(body.problem))return stop(db,state,body.problem,now)
   await saveSetting(db,stateKey,state)
+  // Un article qui vient de se vendre : la recherche de nouveaux comptes ira voir qui d'autre le vend.
+  await scoutIdeas(db,[],sold).catch(()=>{})
   return {saved:true,sold:sold.length}
 }
 
@@ -204,16 +231,16 @@ export function periodDays(period,now=Date.now()){
 }
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
 export async function listRivals(db,period,now=Date.now()){
-  const [config,state]=await Promise.all([readConfig(db),readState(db)]),days=periodDays(period,now)
+  const [config,state,scout]=await Promise.all([readConfig(db),readState(db),scoutView(db,now)]),days=periodDays(period,now)
   // Un compte suivi avant ce repère des jours de vente n'en a pas encore : tous ses jours sont lus, comme avant.
   const keys=config.accounts.flatMap(a=>days.filter(d=>state.accounts[a.id]?.days?.includes(d)??true).map(d=>logKey(a.id,d)))
   const logs=keys.length?(await readParts(keys,async part=>check(await db.from('scalency_settings').select('id,value').in('id',part)))).flat().map(r=>r.value):[]
   const paused=Date.parse(state.paused_until||'')>now
-  return {on:config.on,max:pace.accounts,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
+  return {on:config.on,scout,max:pace.accounts,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
     accounts:config.accounts.map(a=>{
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
-      return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),every:readEvery(s,now)/hour,read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
+      return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),found:a.found||null,every:readEvery(s,now)/hour,read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
         sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id)}))}
     })}
 }
@@ -235,6 +262,16 @@ export async function saveRivals(db,body,now=Date.now()){
     if(!config.accounts.some(a=>a.id===body.id))throw new AppError('Ce compte n’est plus suivi.',409)
     await saveSetting(db,configKey,{...config,accounts:config.accounts.filter(a=>a.id!==body.id)})
     return {removed:1}
+  }
+  if(body?.action==='rival-reject'){
+    // « Pas du drop » : le compte sort du suivi et la recherche automatique ne le reprendra pas.
+    if(!config.accounts.some(a=>a.id===body.id))throw new AppError('Ce compte n’est plus suivi.',409)
+    await saveSetting(db,configKey,{...config,accounts:config.accounts.filter(a=>a.id!==body.id),rejected:[...config.rejected.filter(id=>id!==body.id),body.id]})
+    return {removed:1}
+  }
+  if(body?.scout!==undefined){
+    if(typeof body.scout!=='boolean')throw new AppError('Réglage invalide.')
+    await setScout(db,body.scout)
   }
   if(body?.on!==undefined&&typeof body.on!=='boolean')throw new AppError('Réglage invalide.')
   if(body?.on!==undefined)await saveSetting(db,configKey,{...config,on:body.on})

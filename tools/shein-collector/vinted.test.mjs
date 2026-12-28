@@ -19,7 +19,7 @@ const list=(n,from=1)=>Array.from({length:n},(_,i)=>({id:String(from+i)}))
 
 async function run({plans,pages,turns=plans.length}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
-  const calls=[],writes=[],visits=[],logs=[];let opened=0,closed=0,shift=0,k=0
+  const calls=[],writes=[],visits=[],queries=[],logs=[];let opened=0,closed=0,shift=0,k=0
   try{
     const open=async()=>{
       opened++
@@ -30,6 +30,7 @@ async function run({plans,pages,turns=plans.length}){
         if(route.request().method()!=='GET'){writes.push(url.pathname);return route.fulfill({body:'ok'})}
         if(url.pathname==='/favicon.ico')return route.fulfill({status:404,body:''})
         visits.push(url.pathname)
+        if(url.pathname==='/catalog')queries.push(url.search)
         const page=pages[url.pathname]
         return route.fulfill({status:page?.status||(page?200:404),contentType:'text/html; charset=utf-8',body:page?.html||page||'<html><body><h1>Page not found</h1></body></html>'})
       })
@@ -40,7 +41,7 @@ async function run({plans,pages,turns=plans.length}){
     const results=[]
     for(let i=0;i<turns;i++){results.push(await watch.turn());shift+=3600000}
     const before={opened,closed};await watch.close()
-    return {calls,writes,visits,logs,results,...before,watch}
+    return {calls,writes,visits,queries,logs,results,...before,watch}
   }finally{await app.close()}
 }
 const job=(answer)=>({closet:{id:'77',url:'https://www.vinted.fr/member/77'},answer})
@@ -48,6 +49,9 @@ const check=ids=>({saved:true,check:ids.map(id=>({id,url:'https://www.vinted.fr/
 const reports=calls=>calls.filter(c=>c.action==='rival_report')
 
 test('adresses : seulement un dressing ou une annonce sur www.vinted.fr',()=>{
+  // Recherche : la page du catalogue avec le texte cherché, et rien d'autre.
+  assert.ok(vintedPage('https://www.vinted.fr/catalog?search_text=lampe%20champignon','search'))
+  for(const u of ['https://www.vinted.fr/catalog?search_text=a&order=newest_first','https://www.vinted.fr/catalog','https://www.vinted.fr/member/77','https://www.vinted.fr/catalog/12-robes?search_text=a','https://vinted.fr.piege.com/catalog?search_text=a'])assert.equal(vintedPage(u,'search'),false,u)
   assert.ok(vintedPage('https://www.vinted.fr/member/77','closet')&&vintedPage('https://www.vinted.fr/items/9-robe','item'))
   for(const [u,k] of [['https://www.vinted.fr/items/9','closet'],['https://www.vinted.fr/member/77','item'],['http://www.vinted.fr/member/77','closet'],['https://www.vinted.fr/member/77/edit','closet'],['https://vinted.fr.piege.com/member/77','closet'],['https://www.vinted.fr/checkout','item']])assert.equal(vintedPage(u,k),false,u)
 })
@@ -114,4 +118,54 @@ test('une panne ne sort jamais de la boucle : le reste du robot continue',async(
   stop=false;let turns=0
   await watch.run(()=>++turns>3)
   assert.equal(asked,1,'cinq minutes de pause après une panne')
+})
+
+// ——— Recherche de nouveaux comptes. ———
+const reviews=`<h2>Évaluations</h2><p>(36)</p><p>Évaluations automatiques (26)</p><p>julia28</p><p>il y a 3 jours</p><p>Super vendeuse, colis soigné</p><p>Vinted</p><p>il y a 2 mois</p>
+ <p>Évaluation automatique : la vente n'a pas abouti.</p><p>Vinted</p><p>il y a 1 semaine</p><p>Évaluation automatique : vente réalisée avec succès</p>`
+// Profil avec ses onglets : les évaluations n'arrivent qu'après un clic sur « Évaluations », un instant plus tard.
+const profileHtml=(items,options,tab=true)=>closetHtml(items,options).replace('<main>',`<main><ul><li>Dressing</li>${tab?`<li onclick="setTimeout(()=>document.querySelector('main').append(document.getElementById('rv').content.cloneNode(true)),300)">Évaluations</li>`:''}</ul><template id="rv">${reviews}</template>`)
+// Comme sur la vraie page (28/12/2026) : des liens d'inscription « /member/signup » passent avant celui du vendeur.
+const adHtml='<html><body><main><h1>Lampe champignon</h1><a href="/member/signup/select_type">S’inscrire</a><a href="/member/4242-bob"><span data-testid="profile-username">bob</span></a><div data-testid="item-page-summary-plugin">Lampe champignon dorée</div><div itemprop="description">Envoi rapide ✨ idéal pour le salon</div><button>Acheter</button><p>Protection acheteurs</p></main></body></html>'
+const scouts=calls=>calls.filter(c=>c.action==='rival_scout')
+const seek=scout=>({scout})
+
+test('recherche de comptes : une page de résultats, le vendeur d’une annonce, puis son dressing et les dates de ses ventes',{skip:!chrome},async()=>{
+  const r=await run({plans:[seek({kind:'search',text:'lampe champignon dorée'}),seek({kind:'ad',id:'9',url:'https://www.vinted.fr/items/9'}),seek({kind:'seller',id:'4242',url:'https://www.vinted.fr/member/4242',limit:25})],
+    pages:{'/catalog':closetHtml(list(5)).replace(/<h1.*?<\/h1>/,''),'/items/9':adHtml,'/member/4242':profileHtml(list(60),{count:60})}})
+  // Le robot dit qu'il sait chercher : un site d'avant l'ignore, celui d'aujourd'hui lui donne des recherches.
+  assert.deepEqual(r.calls[0],{action:'rival_next',scout:true})
+  assert.deepEqual(r.queries,['?search_text=lampe%20champignon%20dor%C3%A9e'])
+  const [search,ad,seller]=scouts(r.calls)
+  assert.deepEqual([search.kind,search.items.length,search.items[0].id,search.items[0].price],['search',5,'1',1046])
+  assert.deepEqual([ad.kind,ad.seller],['ad','4242'])
+  assert.equal(ad.text,'Envoi rapide ✨ idéal pour le salon')
+  // 25 annonces demandées : le dressing de 60 n'est pas lu en entier.
+  assert.deepEqual([seller.kind,seller.login,seller.count,seller.items.length],['seller','vendeuse',60,25])
+  assert.deepEqual(seller.reviews,['il y a 3 jours','il y a 2 mois','la vente n’a pas abouti','il y a 1 semaine'])
+  // Ni pseudo ni commentaire d'acheteur ne partent vers le site.
+  assert.ok(!/julia28|colis soigné/.test(JSON.stringify(seller)))
+  // Les seuls clics : les cookies facultatifs refusés et l'onglet « Évaluations ». Jamais « Acheter ».
+  assert.deepEqual([...new Set(r.writes)],['/requis'])
+  assert.deepEqual(r.results,[true,true,true])
+  assert.deepEqual(r.logs,['Recherche de comptes : « lampe champignon dorée », 5 annonce(s).','Recherche de comptes : une annonce ouverte pour connaître son vendeur.','Recherche de comptes : dressing de vendeuse lu, 25 annonce(s).'])
+})
+
+test('recherche de comptes : aucun résultat, annonce retirée, adresse étrangère, profil sans évaluations ; une vérification arrête tout',{skip:!chrome},async()=>{
+  const wall='<html><head><title>Un instant…</title></head><body><button onclick="fetch(\'/clic\',{method:\'POST\'})">Je suis humain</button> Vérification de sécurité</body></html>'
+  const r=await run({plans:[seek({kind:'search',text:'rien du tout'}),seek({kind:'ad',id:'8',url:'https://www.vinted.fr/items/8'}),seek({kind:'ad',id:'7',url:'https://ailleurs.example/items/7'}),seek({kind:'seller',id:'4242',url:'https://www.vinted.fr/member/4242'})],
+    pages:{'/catalog':'<html><body><main><p>Aucun article trouvé</p></main></body></html>','/member/4242':profileHtml(list(3),{},false)}})
+  const [none,gone,foreign,plain]=scouts(r.calls)
+  assert.deepEqual(none,{action:'rival_scout',kind:'search',items:[]})
+  assert.deepEqual(gone,{action:'rival_scout',kind:'ad',problem:'gone'})
+  assert.deepEqual(foreign,{action:'rival_scout',kind:'ad',problem:'page_unavailable'})
+  assert.ok(!r.visits.includes('/items/7'),'une adresse hors de www.vinted.fr n’est jamais ouverte')
+  assert.deepEqual([plain.items.length,plain.reviews],[3,[]])
+  assert.deepEqual(r.results,[true,true,true,true])
+  const human=await run({plans:[seek({kind:'ad',id:'9',url:'https://www.vinted.fr/items/9'}),{wait:600,paused:true}],pages:{'/items/9':{status:403,html:wall}}})
+  assert.deepEqual(scouts(human.calls),[{action:'rival_scout',kind:'ad',problem:'human_check'}])
+  assert.deepEqual([human.writes,human.results,human.closed],[[],[false,false],0])
+  assert.match(human.logs[0],/demande une vérification/)
+  const inSearch=await run({plans:[seek({kind:'search',text:'lampe'})],pages:{'/catalog':wall}})
+  assert.equal(scouts(inSearch.calls)[0].problem,'human_check')
 })

@@ -22,7 +22,8 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    calls.push(structuredClone(body))
    if(fail)throw new Error(fail)
    if(body.action==='rival-add'){data.accounts.push(account('10','mia',{read_at:null}));return {added:1}}
-   if(body.action==='rival-remove'){data.accounts=data.accounts.filter(a=>a.id!==body.id);return {removed:1}}
+   if(body.action==='rival-remove'||body.action==='rival-reject'){data.accounts=data.accounts.filter(a=>a.id!==body.id);return {removed:1}}
+   if(body.scout!==undefined)data.scout.on=body.scout
    if(body.resume)Object.assign(data,{paused_until:null,reason:null})
    if(body.on!==undefined)data.on=body.on
    return {on:data.on}
@@ -42,7 +43,7 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
        b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const catalogRequest=globalThis.rivalRequest'}))
      }}]})
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
-   const {accountLine,statusLine,soldBetween,soldIn}=mod.exports
+   const {accountLine,statusLine,scoutLine,soldBetween,soldIn}=mod.exports
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
    assert.deepEqual(reads,['?view=rivals&period=today'])
    assert.deepEqual(rows().map(r=>[...r.querySelectorAll('td')].slice(0,3).map(c=>c.textContent)),[['2','40,00 €','12'],['1','25,50 €','12'],['0','–','–']])
@@ -106,6 +107,30 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    // Retirer le compte affiché : on revient à tous les comptes.
    await click(rows()[0].querySelector('button'));assert.deepEqual(calls.at(-1),{action:'rival-remove',id:'7'})
    assert.deepEqual(cards().map(c=>/Robe \d/.exec(c.textContent)[0]),['Robe 2'])
+   // Recherche automatique : ce que le robot a examiné aujourd'hui, le compte qu'il a ajouté, et « Pas du drop ».
+   const seen=(id,login,verdict,sales,likes)=>({id,login,verdict,note:9,sales,likes,at:iso(0)})
+   data.scout={on:true,searches:3,sellers:5,added:1,waiting:2,recent:[seen('60','trouve','followed',14,12.5),seen('61','melange','mixed',20,2),seen('62','','cheap',1,0)]}
+   data.accounts.push(account('60','trouve',{found:{at:new Date(2026,0,4,12).toISOString(),note:10,sales:14,likes:12.5,objects:.87,why:[]}}))
+   await click(button('Actualiser'))
+   assert.match(text(),/Recherche automatique : le robot cherche de nouveaux comptes drop entre deux lectures\. Aujourd’hui : 5 vendeurs examinés, 1 compte ajouté\./)
+   const found=()=>rows().find(r=>/trouve/.test(r.textContent))
+   assert.match(found().textContent,/Trouvé par le robot le 4 janv\. : 14 ventes en 30 jours · 12,5 ♥ par annonce · 87 % d’objets\./)
+   assert.deepEqual([found().querySelector('button').textContent,rows()[0].querySelector('button').textContent],['Pas du drop','Ne plus suivre'])
+   assert.equal(document.querySelector('ul[aria-label]'),null,'la liste des vendeurs examinés reste fermée tant qu’on ne la demande pas')
+   await click(button('Voir les 3 derniers vendeurs examinés'))
+   assert.deepEqual([...document.querySelectorAll('ul[aria-label] li')].map(l=>l.textContent),['trouve ↗ — Ajouté au suivi · 14 ventes en 30 jours · 12,5 ♥ par annonce',
+     'melange ↗ — Écarté : compte mélangé (vraies marques ou objets anciens) · 20 ventes en 30 jours · 2 ♥ par annonce','62 ↗ — Écarté : trop d’articles sous 25 € · 1 vente en 30 jours · 0 ♥ par annonce'])
+   assert.equal(document.querySelector('ul[aria-label] a').getAttribute('href'),'https://www.vinted.fr/member/60')
+   await click(button('Masquer les vendeurs examinés'));assert.equal(document.querySelector('ul[aria-label]'),null)
+   await click(found().querySelector('button'));assert.deepEqual(calls.at(-1),{action:'rival-reject',id:'60'})
+   assert.match(text(),/trouve est retiré\. La recherche automatique ne le reprendra plus\./);assert.equal(found(),undefined)
+   await click(document.querySelectorAll('input[type=checkbox]')[1]);assert.deepEqual(calls.at(-1),{action:'rival-config',scout:false})
+   assert.match(text(),/Recherche automatique éteinte : le robot ne cherche pas de nouveaux comptes\./)
+   assert.match(scoutLine({on:true,sellers:0,added:0}),/Aujourd’hui : aucun vendeur examiné pour l’instant\.$/)
+   assert.match(scoutLine({on:true,sellers:1,added:0}),/Aujourd’hui : 1 vendeur examiné, aucun compte ajouté\.$/)
+   assert.match(scoutLine({on:true,sellers:9,added:2},false),/éteinte/,'suivi éteint : la recherche l’est aussi')
+   assert.equal(scoutLine(undefined),'')
+   delete data.scout;await click(button('Actualiser'));assert.equal(document.querySelectorAll('input[type=checkbox]').length,1)
    // Pause demandée par Vinted : elle se voit, et se reprend.
    Object.assign(data,{paused_until:iso(-3600000),reason:'human_check'});await click(button('Actualiser'))
    assert.match(text(),/Vinted demande une vérification au robot.*SHEIN continue/)

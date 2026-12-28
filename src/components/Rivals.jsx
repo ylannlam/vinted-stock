@@ -7,6 +7,7 @@ import SmallPhoto from './SmallPhoto'
 import './ShopBoard.css'
 
 // Concurrents Vinted : le robot lit leurs dressings, cette page montre ce qu'ils ont vendu, vente par vente ou article par article.
+// Il cherche aussi de lui-même de nouveaux comptes drop : ceux qu'il ajoute sont marqués, avec un bouton « Pas du drop ».
 const euros=value=>Number(value).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €'
 const plural=(n,one,many)=>n+' '+(n>1?many:one)
 const hour=value=>new Date(value).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})
@@ -40,6 +41,18 @@ export function statusLine(data){
   return plural(data.accounts.length,'compte suivi','comptes suivis')+'. Quand il est allumé, le robot lit chaque heure ceux qui vendent, et les autres moins souvent.'
 }
 const total=items=>items.reduce((sum,i)=>sum+(i.price||0),0)
+// Recherche automatique : ce que le robot a examiné aujourd'hui, et pourquoi un vendeur a été gardé ou écarté.
+const verdicts={followed:'Ajouté au suivi',later:'Compte drop : ajouté demain, la limite du jour est atteinte',cheap:'Écarté : trop d’articles sous 25 €',mixed:'Écarté : compte mélangé (vraies marques ou objets anciens)',
+  dead:'Écarté : il ne vend pas et ses annonces ne plaisent pas',clothes:'Écarté : surtout des vêtements',small:'Écarté : trop peu d’annonces',doubt:'Écarté : pas assez de signes de drop',no:'Écarté : pas du drop'}
+const numbers=v=>[plural(v.sales||0,'vente','ventes')+' en 30 jours',String(v.likes||0).replace('.',',')+' ♥ par annonce'].join(' · ')
+export function scoutLine(scout,on=true){
+  if(!scout)return ''
+  if(!scout.on||!on)return 'Recherche automatique éteinte : le robot ne cherche pas de nouveaux comptes.'
+  return 'Recherche automatique : le robot cherche de nouveaux comptes drop entre deux lectures. Aujourd’hui : '
+    +(scout.sellers?plural(scout.sellers,'vendeur examiné','vendeurs examinés')+', '+(scout.added?plural(scout.added,'compte ajouté','comptes ajoutés'):'aucun compte ajouté')+'.':'aucun vendeur examiné pour l’instant.')
+}
+export const foundLine=found=>!found?'':'Trouvé par le robot le '+new Date(found.at).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})+' : '+numbers(found)
+  +(found.objects>=0?' · '+Math.round(found.objects*100)+' % d’objets':'')+'.'
 
 function Card({item,login}){
   return <article className="shop-card">
@@ -76,7 +89,7 @@ function GroupCard({group}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false)
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[seen,setSeen]=useState(false)
   const asked=useRef(0)
   const load=useCallback(async()=>{
     // Changer vite de période : seule la dernière réponse demandée s'affiche.
@@ -106,11 +119,16 @@ export default function Rivals(){
     {data&&<>
       <p className="shop-hidden-intro" role="status">{statusLine(data)}
         {data.on&&data.paused_until&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',resume:true},'resume')}>Reprendre maintenant</button></>}</p>
+      {data.scout&&<p className="shop-hidden-intro" role="status">{scoutLine(data.scout,data.on)}
+        {data.scout.recent.length>0&&<> <button type="button" className="shop-link" aria-expanded={seen} onClick={()=>setSeen(!seen)}>{seen?'Masquer les vendeurs examinés':'Voir les '+plural(data.scout.recent.length,'dernier vendeur examiné','derniers vendeurs examinés')}</button></>}</p>}
+      {data.scout&&seen&&<ul className="shop-hidden-intro" aria-label="Derniers vendeurs examinés" style={{paddingLeft:18,listStyle:'disc'}}>
+        {data.scout.recent.map(v=><li key={v.id}><a className="shop-link" href={'https://www.vinted.fr/member/'+v.id} target="_blank" rel="noreferrer">{v.login||v.id} ↗</a> — <strong>{verdicts[v.verdict]||verdicts.no}</strong> · {numbers(v)}</li>)}</ul>}
       <form className="shop-filterbar" onSubmit={add} style={{marginBottom:14}}>
         <label className="shop-search"><span>Compte à suivre (lien du profil Vinted, un ou plusieurs)</span>
           <input value={links} onChange={e=>setLinks(e.target.value)} placeholder="https://www.vinted.fr/member/…"/></label>
         <button className="shop-primary" disabled={!links.trim()||!!working}>{working==='add'?'Ajout…':'Suivre'}</button>
         <label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.on} disabled={!!working} onChange={e=>send({action:'rival-config',on:e.target.checked},'on')}/><span>Suivi allumé</span></label>
+        {data.scout&&<label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.scout.on} disabled={!!working||!data.on} onChange={e=>send({action:'rival-config',scout:e.target.checked},'scout')}/><span>Recherche automatique</span></label>}
       </form>
       {notice&&<p className="shop-sku-notice" role="status">{notice}</p>}
       {accounts.length>0&&<>
@@ -122,9 +140,11 @@ export default function Rivals(){
         <div className="shop-rank-scroll"><table className="shop-rank">
           <thead><tr><th scope="col">Compte</th><th scope="col">Vendus</th><th scope="col">Total affiché</th><th scope="col">En ligne</th><th scope="col" aria-label="Actions"/></tr></thead>
           <tbody>{accounts.slice(0,all?accounts.length:top).map(a=><tr key={a.id}>
-            <th scope="row"><a className="shop-vinted" style={{marginTop:0,fontSize:'.9rem',fontWeight:650}} href={a.url} target="_blank" rel="noreferrer">{a.login} ↗</a><small>{accountLine(a)}</small></th>
+            <th scope="row"><a className="shop-vinted" style={{marginTop:0,fontSize:'.9rem',fontWeight:650}} href={a.url} target="_blank" rel="noreferrer">{a.login} ↗</a><small>{accountLine(a)}</small>{a.found&&<small>{foundLine(a.found)}</small>}</th>
             <td><strong>{a.sold.length}</strong></td><td>{a.sold.length?euros(total(a.sold)):'–'}</td><td>{a.online??'–'}</td>
-            <td><button type="button" className="shop-link" disabled={!!working} aria-label={'Ne plus suivre '+a.login} onClick={()=>send({action:'rival-remove',id:a.id},'remove',()=>setNotice(a.login+' n’est plus suivi. Ses ventes déjà vues sont gardées : remets son lien pour les retrouver.'))}>Ne plus suivre</button></td>
+            <td>{a.found
+              ?<button type="button" className="shop-link" disabled={!!working} aria-label={a.login+' n’est pas un compte drop : le retirer'} onClick={()=>send({action:'rival-reject',id:a.id},'reject',()=>setNotice(a.login+' est retiré. La recherche automatique ne le reprendra plus.'))}>Pas du drop</button>
+              :<button type="button" className="shop-link" disabled={!!working} aria-label={'Ne plus suivre '+a.login} onClick={()=>send({action:'rival-remove',id:a.id},'remove',()=>setNotice(a.login+' n’est plus suivi. Ses ventes déjà vues sont gardées : remets son lien pour les retrouver.'))}>Ne plus suivre</button>}</td>
           </tr>)}</tbody></table></div>
         {accounts.length>top&&<p style={{margin:'8px 0 0'}}><button type="button" className="shop-link" aria-expanded={all} onClick={()=>setAll(!all)}>{all?'Voir seulement les '+top+' premiers':'Voir les '+accounts.length+' comptes'}</button></p>}
         {sellers.length>1&&<FilterTabs label="Compte" options={{'':'Tous',...Object.fromEntries(sellers.map(a=>['c'+a.id,a.login]))}} value={chosen&&'c'+chosen}

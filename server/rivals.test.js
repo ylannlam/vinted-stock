@@ -210,12 +210,12 @@ test('article sans taille : l’état de l’article n’est pas pris pour une t
   assert.equal((await listRivals(db,'today',t0)).accounts[0].sold[0].size,'')
 })
 
-test('accès : la page et ses boutons pour l’administrateur seul, les trois appels du robot pour un appareil associé',async()=>{
+test('accès : la page et ses boutons pour l’administrateur seul, les appels du robot pour un appareil associé',async()=>{
   const [catalog,collector]=await Promise.all(['../api/catalog.js','../api/collector.js'].map(p=>readFile(new URL(p,import.meta.url),'utf8')))
   const route=catalog.slice(catalog.indexOf("query?.view==='rivals'")),allowed=/deviceActions=new Set\(\[(.*?)\]\)/.exec(collector)[1]
   assert.ok(route.indexOf("if(role!=='admin')throw")<route.indexOf('rivals.listRivals'))
-  for(const action of ['rival-add','rival-remove','rival-config'])assert.ok(route.slice(0,300).includes("'"+action+"'"),action)
-  for(const action of ['rival_next','rival_report','rival_checked'])assert.ok(allowed.includes("'"+action+"'")&&collector.includes(action+':rivals.'),action)
+  for(const action of ['rival-add','rival-remove','rival-reject','rival-config'])assert.ok(route.slice(0,300).includes("'"+action+"'"),action)
+  for(const action of ['rival_next','rival_report','rival_checked','rival_scout'])assert.ok(allowed.includes("'"+action+"'")&&collector.includes(action+':rivals.'),action)
 })
 
 test('des centaines de comptes : 400 au plus, et la page ne lit que les jours où un compte a vendu',async()=>{
