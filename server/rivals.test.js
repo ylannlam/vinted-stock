@@ -66,6 +66,47 @@ test('seules les ventes comptent : la première lecture sert de repère, une ann
   assert.deepEqual(await sold(db,t0+5*h),['6','3'])
 })
 
+test('annonce vendue : sa fiche (rubrique, description, couleur, état, photos) est gardée avec la vente, relue champ par champ',async()=>{
+  const {db}=base();await follow(db)
+  await rivalReport(db,pc,closet([1,2,3,4]),t0)
+  await rivalReport(db,pc,closet([3,4]),t0+h)
+  const details={category:['Maison','Décoration',' Luminaires ',7,''],category_id:'1960',description:'Lampe  champignon.\r\nNeuve. \n\n\n\nEnvoi rapide',color:' Argenté ',condition:'Neuf sans étiquette',material:'',
+    photos:['https://images1.vinted.net/t/1/f800/a.webp?s=1','https://images1.vinted.net/t/1/f800/a.webp?s=1','https://ailleurs.example/x.jpg','javascript:alert(1)',5],likes:12,secret:'x',title:'Autre titre',id:'999',at:'2020-01-01'}
+  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold',details},{id:'2',state:'sold',details:{description:'',photos:'x',likes:-1,category:'Maison',category_id:'12 ou 13',color:7}}]},t0+h)
+  const [two,one]=(await listRivals(db,'today',t0+h)).accounts[0].sold
+  assert.deepEqual([one.id,one.title,one.at,one.category,one.category_id,one.description,one.color,one.condition,one.photos,one.likes],
+    ['1','Robe 1','2026-12-28T09:00:00.000Z',['Maison','Décoration','Luminaires'],'1960','Lampe champignon.\nNeuve.\n\nEnvoi rapide','Argenté','Neuf sans étiquette',['https://images1.vinted.net/t/1/f800/a.webp?s=1'],12])
+  assert.equal('secret' in one||'material' in one,false)
+  // Fiche illisible : la vente compte quand même, avec ce que la liste du dressing avait donné.
+  assert.deepEqual([two.id,two.likes,'category' in two,'description' in two,'photos' in two,'category_id' in two,'color' in two],['2',2,false,false,false,false,false])
+  // Trop long : coupé. Trop de photos : douze au plus.
+  await rivalReport(db,pc,closet([4]),t0+2*h)
+  await rivalChecked(db,pc,{id:'77',results:[{id:'3',state:'sold',details:{description:'a'.repeat(5000),category:Array(30).fill('Rayon'),photos:Array.from({length:30},(_,k)=>'https://images1.vinted.net/t/'+k+'.webp')}}]},t0+2*h)
+  const [three]=(await listRivals(db,'today',t0+2*h)).accounts[0].sold
+  assert.deepEqual([three.id,three.description.length,three.category.length,three.photos.length],['3',1500,8,12])
+})
+
+test('vendue dans la liste : sa page est ouverte quand même, et sa fiche complète la vente sans la recompter',async()=>{
+  const {db}=base();await follow(db)
+  await rivalReport(db,pc,closet([1,2,3]),t0)
+  const r=await rivalReport(db,pc,closet([ad(1,{sold:true}),2]),t0+h)
+  // 1 porte « Vendu » dans la liste (déjà comptée), 3 a disparu (à vérifier) : les deux pages sont à ouvrir.
+  assert.deepEqual(r.check.map(c=>c.url),['https://www.vinted.fr/items/1','https://www.vinted.fr/items/3'])
+  assert.deepEqual(await sold(db,t0+h),['1'])
+  // La fiche ne vaut que pour une annonce dite « Vendu » ; une annonce encore en vente (2) ou inconnue (555) ne reçoit rien.
+  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'online',details:{color:'Rose'}},{id:'2',state:'sold',details:{color:'Rose'}},{id:'555',state:'sold',details:{color:'Bleu'}}]},t0+h)
+  assert.deepEqual(await sold(db,t0+h),['1'])
+  assert.equal('color' in (await listRivals(db,'today',t0+h)).accounts[0].sold[0],false)
+  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold',details:{color:'Noir',category:['Maison'],likes:9}}]},t0+h+60000)
+  const [one]=(await listRivals(db,'today',t0+2*h)).accounts[0].sold
+  assert.deepEqual([one.id,one.color,one.category,one.likes,one.at,one.title],['1','Noir',['Maison'],9,'2026-12-28T09:00:00.000Z','Robe 1'])
+  assert.deepEqual(await sold(db,t0+2*h),['1'],'jamais comptée deux fois')
+  // Vendue à 23h54, fiche lue à 0h12 : elle complète la vente de la veille.
+  await rivalReport(db,pc,closet([ad(2,{sold:true})]),t0+14.9*h)
+  await rivalChecked(db,pc,{id:'77',results:[{id:'2',state:'sold',details:{color:'Vert'}}]},t0+15.2*h)
+  assert.deepEqual((await listRivals(db,'yesterday',t0+15.2*h)).accounts[0].sold.map(i=>[i.id,i.color]),[['2','Vert'],['1','Noir']])
+})
+
 test('panne juste après l’enregistrement d’une vente : au passage suivant elle n’est pas comptée deux fois',async()=>{
   const {db,broken}=base();await follow(db)
   await rivalReport(db,pc,closet([1,2,3]),t0);await rivalReport(db,pc,closet([2,3]),t0+h)

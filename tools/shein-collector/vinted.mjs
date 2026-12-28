@@ -53,6 +53,21 @@ export function readItemState(){
   const says=word=>leaves.some(e=>e.textContent.trim().toLowerCase()===word)
   return says('vendu')?'sold':says('réservé')?'reserved':null
 }
+// Fiche d'une annonce vendue : sa rubrique Vinted, sa description, sa couleur, son état et ses photos. Lue sur la page déjà
+// ouverte, sans rien cliquer. Elle sert de modèle pour préparer notre propre annonce.
+export function readItemDetails(){
+  const clean=(v,max)=>String(v||'').replace(/\s+/g,' ').trim().slice(0,max)
+  const own=e=>!e.closest('[data-testid^="item-page-other_user_items"],[data-testid^="other_user_items"],[data-testid="grid-item"]')
+  // Le dernier lien du fil d'Ariane mêle marque et rubrique (« Lyva Robes longues ») : il ne compte pas.
+  const crumbs=[...document.querySelectorAll('a[href*="referrer=item-crumbs"]')].filter(a=>/^\/catalog\/\d/.test(a.pathname)&&!a.pathname.includes('/brand/'))
+  const value=name=>{const box=document.querySelector('[data-testid="item-attributes-'+name+'"]');return clean(box?.querySelector('[itemprop="'+name+'"]')?.textContent||box?.children[1]?.textContent,60)}
+  const likes=([...document.querySelectorAll('[data-testid="favourite-button"]')].find(own)?.getAttribute('aria-label')||'').match(/(\d+) utilisateur/)
+  return {category:crumbs.map(a=>clean(a.textContent,60)).filter(Boolean).slice(0,8),category_id:crumbs.at(-1)?.pathname.match(/^\/catalog\/(\d{1,9})/)?.[1]||'',
+    description:String(document.querySelector('[itemprop="description"]')?.innerText||'').replace(/\r/g,'').replace(/[ \t]+/g,' ').replace(/ ?\n ?/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(0,1500),
+    color:value('color'),condition:value('status'),material:value('material'),
+    photos:[...new Set([...document.querySelectorAll('[data-testid^="item-photo-"] img')].filter(own).map(i=>i.currentSrc||i.src||'').filter(s=>/^https:\/\//.test(s)).map(s=>s.slice(0,500)))].slice(0,12),
+    ...(likes&&{likes:Number(likes[1])})}
+}
 // Page d'une annonce : qui la vend, et le texte de l'annonce (une description toute faite est un signe de drop).
 export function readSeller(){
   const seller=[...document.querySelectorAll('a[href*="/member/"]')].map(a=>a.pathname.match(/^\/member\/(\d{1,15})/)?.[1]).find(Boolean)||''
@@ -182,7 +197,12 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     const value=await until(async()=>await tab.evaluate(vintedCheck)?'check':await tab.evaluate(readItemState),patience)
     if(value==='check')return {problem:'human_check'}
     // Vinted a renvoyé ailleurs (accueil, connexion) : on ne conclut rien.
-    return {state:value&&vintedPage(tab.url(),'item')?value:'unknown'}
+    const here=value&&vintedPage(tab.url(),'item')
+    // Vendue : la fiche de l'annonce part avec le relevé (rubrique, description, couleur, état, photos).
+    const details=here&&value==='sold'?await tab.evaluate(readItemDetails).catch(()=>null):null
+    // Fiche vide (page à moitié chargée) : rien n'est envoyé.
+    const read=details&&(details.category.length||details.description||details.photos.length)
+    return {state:here?value:'unknown',...(read&&{details})}
   }
   const safely=work=>work().catch(()=>({problem:'page_unavailable'}))
   const blocked=problem=>problem==='human_check'||problem==='refused'
@@ -231,7 +251,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
         const found=await safely(()=>state(item.url,tab))
         if(ended)return
         if(blocked(found.problem)){problem=found.problem;break}
-        results.push({id:item.id,state:found.state||'unknown'})
+        results.push({id:item.id,state:found.state||'unknown',...(found.details&&{details:found.details})})
       }
       if(results.length||problem)await tell({action:'rival_checked',id:job.id,results,...(problem&&{problem})})
       if(problem)halted=problem

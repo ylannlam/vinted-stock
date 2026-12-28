@@ -89,6 +89,17 @@ const image=value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.
 // Article sans taille (déco, tapis, bijoux…) : Vinted affiche l'état à la place de la taille.
 const conditions=/^(neuf (avec|sans) étiquettes?|(très )?bon état|satisfaisant|pas entièrement fonctionnel)$/i
 const size=v=>{const s=text(v,40);return conditions.test(s)?'':s}
+// Fiche d'une annonce vendue (rubrique Vinted, description, couleur, état, photos), relue champ par champ. Ce qui est vide
+// n'est pas gardé : une fiche illisible n'efface jamais ce que la liste du dressing a déjà donné.
+const lines=(v,max)=>typeof v==='string'?v.replace(/\r/g,'').replace(/[ \t]+/g,' ').replace(/ ?\n ?/g,'\n').replace(/\n{3,}/g,'\n\n').trim().slice(0,max):''
+export function adSheet(v){
+  if(!v||typeof v!=='object')return {}
+  const list=a=>Array.isArray(a)?a.slice(0,40):[]
+  const sheet={category:list(v.category).map(c=>text(c,60)).filter(Boolean).slice(0,8),category_id:typeof v.category_id==='string'&&/^\d{1,9}$/.test(v.category_id)?v.category_id:'',
+    description:lines(v.description,1500),color:text(v.color,60),condition:text(v.condition,60),material:text(v.material,60),
+    photos:[...new Set(list(v.photos).map(image).filter(Boolean))].slice(0,12),likes:Number.isInteger(v.likes)&&v.likes>=0?v.likes:null}
+  return Object.fromEntries(Object.entries(sheet).filter(([,x])=>Array.isArray(x)?x.length:x!==''&&x!==null))
+}
 // Ce que le robot envoie est relu champ par champ : rien d'autre n'est gardé.
 function ad(v){
   if(!v||typeof v!=='object'||!isAd(v.id))return null
@@ -212,6 +223,16 @@ async function addSales(db,id,now,sold){
   for(const item of sold)if(!log.sold.some(i=>i.id===item.id))log.sold.push({...item,at:iso(now)})
   await saveSetting(db,logKey(id,day),log)
 }
+// La fiche d'une annonce déjà comptée comme vendue (bandeau « Vendu » dans la liste) : elle complète la vente d'aujourd'hui
+// ou d'hier, sans la compter une deuxième fois.
+async function addSheets(db,id,now,sheets){
+  for(const day of sheets.size?[parisDay(now),parisDay(now-24*hour)]:[]){
+    const log=await readLog(db,id,day)
+    if(!log.sold.some(i=>sheets.has(i.id)))continue
+    await saveSetting(db,logKey(id,day),{...log,sold:log.sold.map(i=>sheets.has(i.id)?{...i,...sheets.get(i.id)}:i)})
+    for(const i of log.sold)sheets.delete(i.id)
+  }
+}
 // Une annonce vendue qui revient en ligne (vente annulée) : elle sort des ventes de ce jour-là.
 async function undo(db,id,back){
   for(const day of new Set(back.map(b=>b[1]))){
@@ -254,7 +275,8 @@ export async function rivalReport(db,device,body,now=Date.now()){
   // Tout est enregistré : une panne de la recherche de nouveaux comptes ne coûte jamais une vente.
   await scoutIdeas(db,Object.values(row.ads),sold).catch(()=>{})
   const list=Object.values(row.missing).sort((a,b)=>a.tries-b.tries||(a.since<b.since?-1:a.since>b.since?1:0)).slice(0,pace.checks)
-  return {saved:true,check:list.map(i=>({id:i.id,url:itemUrl(i.id)}))}
+  // Vendue directement dans la liste : sa page est ouverte quand même, pour garder la fiche de l'annonce.
+  return {saved:true,check:[...sold.slice(0,pace.checks),...list].map(i=>({id:i.id,url:itemUrl(i.id)}))}
 }
 
 // Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
@@ -292,12 +314,17 @@ export async function rivalScout(db,device,body,now=Date.now()){
 export async function rivalChecked(db,device,body,now=Date.now()){
   const id=isAd(body?.id)?body.id:'',row=id?await readSetting(db,rowKey(id)):null
   if(!row)return {saved:false}
-  const sold=[],missing={...row.missing},closed=[...(row.closed||[])]
+  const sold=[],sheets=new Map(),missing={...row.missing},closed=[...(row.closed||[])]
   for(const r of Array.isArray(body.results)?body.results.slice(0,50):[]){
     const item=isAd(r?.id)?missing[r.id]:null
-    if(!item)continue
+    if(!item){
+      // Pas une annonce disparue : c'est la fiche d'une vente déjà comptée, ou rien.
+      const sheet=isAd(r?.id)&&r.state==='sold'?adSheet(r.details):{}
+      if(Object.keys(sheet).length)sheets.set(r.id,sheet)
+      continue
+    }
     const {tries,...kept}=item,again=(tries||0)+1
-    if(r.state==='sold'){sold.push(kept);closed.push([r.id,parisDay(now)])}
+    if(r.state==='sold'){sold.push({...kept,...adSheet(r.details)});closed.push([r.id,parisDay(now)])}
     // Réservée : l'achat est souvent en cours, on lui laisse une journée.
     if(r.state==='sold'||r.state==='gone'||again>=(r.state==='reserved'?24:6))delete missing[r.id]
     else missing[r.id]={...item,tries:again}
@@ -305,6 +332,7 @@ export async function rivalChecked(db,device,body,now=Date.now()){
   const state=await readState(db,[id])
   if(sold.length&&state.accounts[id]){state.accounts[id]=mark(state.accounts[id],true,now);await saveState(db,state,now)}
   await addSales(db,id,now,sold)
+  await addSheets(db,id,now,sheets)
   await saveSetting(db,rowKey(id),{...row,missing,closed:closed.slice(-pace.closed)})
   if(state.accounts[id])state.accounts[id]={...state.accounts[id],waiting:Object.keys(missing).length}
   if(blocked(body.problem))return stop(db,state,body.problem,now)

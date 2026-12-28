@@ -14,7 +14,7 @@ const closetHtml=(items,{count=items.length,lazy=20}={})=>`<html><head><title>ve
  <div id="onetrust"><button onclick="fetch('/tout-accepter',{method:'POST'})">Accepter tout</button><button id="onetrust-reject-all-handler" onclick="fetch('/requis',{method:'POST'});this.parentNode.remove()">Cookies requis uniquement</button></div>
  <script>const rest=${JSON.stringify(items.slice(lazy).map(card))};let busy=false;addEventListener('scroll',()=>{if(busy||innerHeight+scrollY<document.body.scrollHeight-50)return;busy=true;setTimeout(()=>{document.getElementById('g').insertAdjacentHTML('beforeend',rest.splice(0,20).join(''));busy=false},120)})</script></body></html>`
 const others='<div data-testid="item-page-other_user_items-plugin"><div data-testid="other_user_items-5--summary"><p>Vendu</p></div></div>'
-const itemHtml=state=>`<html><body><main><h1>Robe</h1><div data-testid="item-page-summary-plugin">Robe longue, presque vendue</div>${state==='sold'?'<div><div>Vendu</div></div>':state==='reserved'?'<div>Réservé</div>':state==='online'?'<button data-testid="item-buy-button" onclick="fetch(\'/achat\',{method:\'POST\'})">Acheter</button>':''}${others}</main></body></html>`
+const itemHtml=(state,extra='')=>`<html><body><main><h1>Robe</h1><div data-testid="item-page-summary-plugin">Robe longue, presque vendue</div>${state==='sold'?'<div><div>Vendu</div></div>':state==='reserved'?'<div>Réservé</div>':state==='online'?'<button data-testid="item-buy-button" onclick="fetch(\'/achat\',{method:\'POST\'})">Acheter</button>':''}${extra}${others}</main></body></html>`
 const list=(n,from=1)=>Array.from({length:n},(_,i)=>({id:String(from+i)}))
 
 async function run({plans,pages,turns=plans.length,single=false,broken=0}){
@@ -74,6 +74,23 @@ test('dressing lu en entier en descendant, puis chaque annonce disparue : vendue
   // Le seul clic : refuser les cookies facultatifs. Jamais « Acheter ».
   assert.deepEqual(r.writes,['/requis'])
   assert.equal(r.results[0],true)
+})
+
+// Fiche d'une vraie annonce (28/12/2026) : fil d'Ariane, attributs « item-attributes-… », description, photos « item-photo-N ».
+// Le dernier lien du fil mêle marque et rubrique ; les autres annonces du vendeur ont aussi un cœur et une photo.
+const sheet=`<div data-testid="grid-item"><button data-testid="favourite-button" aria-label="Ajouter aux favoris, ajouté aux favoris par 99 utilisateurs"></button><div data-testid="item-photo-9"><img src="https://images1.vinted.net/t/9/f800/z.webp?s=9"></div></div>
+ <button data-testid="favourite-button" aria-label="Ajouter aux favoris, ajouté aux favoris par 12 utilisateurs"></button>
+ <div data-testid="item-photo-1"><img data-testid="item-photo-1--img" src="https://images1.vinted.net/t/1/f800/a.webp?s=1"></div><div data-testid="item-photo-2"><img src="https://images1.vinted.net/t/2/f800/b.webp?s=2"></div><div data-testid="item-photo-3"><img src="https://images1.vinted.net/t/1/f800/a.webp?s=1"></div>
+ <a data-testid="breadcrumb" href="/catalog/1918-home?referrer=item-crumbs"><span>Maison</span></a><a data-testid="breadcrumb" href="/catalog/1934-decor?referrer=item-crumbs"><span> Décoration </span></a><a data-testid="breadcrumb" href="/catalog/1960-lighting?referrer=item-crumbs">Luminaires</a><a data-testid="breadcrumb" href="/catalog/1960-lighting/brand/9-lyva?referrer=item-crumbs">Lyva Luminaires</a><a href="/member/77?referrer=item-crumbs">Vendeuse</a>
+ <div data-testid="item-attributes-status"><div>État</div><div><span itemprop="status">Neuf sans étiquette</span><a data-testid="item-attributes-status-faq-link" href="/aide">?</a></div></div>
+ <div data-testid="item-attributes-color"><div>Couleur</div><div>Argenté</div></div><div data-testid="item-attributes-upload_date"><div>Ajouté</div><div>Il y a un jour</div></div>
+ <div itemprop="description">Lampe   champignon.<br>Neuve, jamais servie.<br><br><br><br>Envoi rapide</div>`
+test('annonce vendue : sa fiche part avec le relevé (rubrique, description, couleur, état, photos) ; rien pour une annonce encore en ligne ni pour une fiche vide',{skip:!chrome},async()=>{
+  const r=await run({plans:[job(check(['101','102','103']))],pages:{'/member/77':closetHtml(list(3)),'/items/101':itemHtml('sold',sheet),'/items/102':itemHtml('online',sheet),'/items/103':itemHtml('sold')}})
+  assert.deepEqual(r.calls.at(-1),{action:'rival_checked',id:'77',results:[{id:'101',state:'sold',details:{category:['Maison','Décoration','Luminaires'],category_id:'1960',
+    description:'Lampe champignon.\nNeuve, jamais servie.\n\nEnvoi rapide',color:'Argenté',condition:'Neuf sans étiquette',material:'',
+    photos:['https://images1.vinted.net/t/1/f800/a.webp?s=1','https://images1.vinted.net/t/2/f800/b.webp?s=2'],likes:12}},{id:'102',state:'online'},{id:'103',state:'sold'}]})
+  assert.deepEqual(r.writes,['/requis'])
 })
 
 test('annonce sans marque : le titre est propre et la marque reste vide ; un dressing de 250 annonces est lu en entier',{skip:!chrome},async()=>{

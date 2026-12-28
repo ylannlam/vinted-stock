@@ -11,9 +11,11 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
  globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
  const now=Date.now(),iso=ago=>new Date(now-ago).toISOString()
  const sale=(id,price,at)=>({hours:{1:5,3:2}[id]||null,id:String(id),title:'Robe '+id,brand:'',size:'M',price,likes:4,image:id===3?'':'https://images1.vinted.net/t/'+id+'.jpeg',since:'2026-01-05T09:00:00.000Z',at,url:'https://www.vinted.fr/items/'+id})
+ // La vente 1 porte la fiche de l'annonce ; les autres n'en ont pas.
+ const sheet={category:['Maison','Décoration','Luminaires'],category_id:'1960',color:'Argenté',condition:'Neuf sans étiquette',description:'Lampe champignon.\nEnvoi rapide',photos:['https://images1.vinted.net/t/1/f800/a.webp?s=1','https://images1.vinted.net/t/2/f800/b.webp?s=2']}
  const account=(id,login,more={})=>({id,login,url:'https://www.vinted.fr/member/'+id,read_at:iso(600000),since:iso(9e7),online:12,complete:true,problem:null,waiting:0,sold:[],...more})
  const data={on:true,max:20,last_at:iso(600000),paused_until:null,reason:null,accounts:[
-   account('7','lea',{sold:[sale(1,40,'2026-01-05T10:00:00.000Z'),sale(3,null,'2026-01-05T08:30:00.000Z')]}),
+   account('7','lea',{sold:[{...sale(1,40,'2026-01-05T10:00:00.000Z'),...sheet},sale(3,null,'2026-01-05T08:30:00.000Z')]}),
    account('8','nina',{complete:false,sold:[sale(2,25.5,'2026-01-05T11:00:00.000Z')]}),
    account('9','zoe',{read_at:null,online:null})]}
  const calls=[],reads=[];let fail='',slow=null
@@ -50,6 +52,12 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.match(rows()[1].textContent,/ses ventes ne sont pas toutes vues/);assert.match(rows()[2].textContent,/Pas encore lu/)
    // La plus récente d'abord, tous comptes confondus.
    assert.deepEqual(cards().map(c=>/Robe \d/.exec(c.textContent)[0]),['Robe 2','Robe 1','Robe 3'])
+   // Fiche de l'annonce vendue : rubrique, couleur, état, description et photos, seulement quand le robot l'a lue.
+   assert.deepEqual(cards().map(c=>!!c.querySelector('details')),[false,true,false])
+   const fiche=cards()[1].querySelector('details')
+   assert.equal(fiche.querySelector('summary').textContent,'Fiche de l’annonce')
+   assert.match(fiche.textContent,/Rubrique : Maison › Décoration › Luminaires/);assert.match(fiche.textContent,/Argenté · Neuf sans étiquette/);assert.match(fiche.textContent,/Lampe champignon\.\nEnvoi rapide/)
+   assert.deepEqual([...fiche.querySelectorAll('a')].map(a=>[a.getAttribute('href'),a.getAttribute('aria-label'),/no-referrer/.test(a.querySelector('img').outerHTML)]),sheet.photos.map((p,k)=>[p,'Ouvrir la photo '+(k+1),true]))
    assert.match(cards()[2].textContent,/Sans photo.*Prix non lu/)
    assert.equal(cards()[0].querySelector('a').getAttribute('href'),'https://www.vinted.fr/items/2')
    // Durée, puis tris : un critère, plusieurs ensemble, jamais aucun ; les durées inconnues passent à la fin.

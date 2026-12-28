@@ -64,6 +64,20 @@ function TemuNote({item}){
   return <p className="shop-card-date">{note.href?<><a className="shop-link" href={note.href} target="_blank" rel="noreferrer">{note.link} ↗</a>{note.text&&<strong>{' · '+note.text}</strong>}
     {note.title&&<span style={{display:'block'}}>{note.title.length>70?note.title.slice(0,70)+'…':note.title}</span>}</>:note.text}</p>
 }
+// La fiche de l'annonce vendue, telle que Vinted l'affichait : rubrique, couleur, état, description, photos. C'est le modèle
+// pour préparer notre annonce.
+export function Sheet({item}){
+  const facts=[item.color,item.condition,item.material].filter(Boolean).join(' · '),photos=item.photos||[]
+  if(!item.category?.length&&!facts&&!item.description&&photos.length<2)return null
+  return <details className="shop-card-date">
+    <summary className="shop-link" style={{cursor:'pointer'}}>Fiche de l’annonce</summary>
+    {item.category?.length>0&&<p><strong>Rubrique :</strong> {item.category.join(' › ')}</p>}
+    {facts&&<p>{facts}</p>}
+    {item.description&&<p style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}}>{item.description}</p>}
+    {photos.length>1&&<p style={{display:'flex',flexWrap:'wrap',gap:4}}>{photos.map((src,k)=><a key={src} href={src} target="_blank" rel="noreferrer" aria-label={'Ouvrir la photo '+(k+1)}>
+      <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" width="44" height="58" style={{objectFit:'cover',borderRadius:6,display:'block'}}/></a>)}</p>}
+  </details>
+}
 function Card({item,login}){
   return <article className="shop-card">
     <a className="shop-photo" style={{display:'block'}} href={item.url} target="_blank" rel="noreferrer" aria-label={'Ouvrir l’annonce : '+item.title}>
@@ -77,6 +91,7 @@ function Card({item,login}){
       {item.hours&&<p className="shop-card-date"><strong>{soldIn(item.hours)}</strong></p>}
       <p className="shop-card-date">{soldBetween(item)}</p>
       <p className="shop-card-date">{login}</p>
+      <Sheet item={item}/>
     </div>
   </article>
 }
