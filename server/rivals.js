@@ -23,7 +23,9 @@ const hour=3600000,day=24*hour
 // idle, quiet : un compte trouvé par le robot, suivi depuis « idle » et sans vente depuis « quiet », laisse sa place à un
 // nouveau si ce garde-fou est atteint.
 // sync : le calendrier est refait depuis la liste des comptes à cet intervalle (un écart éventuel se répare tout seul).
-export const pace={every:hour,accounts:5000,batch:8,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
+// rush : nombre de comptes à lire au même moment à partir duquel le robot en reçoit plusieurs d'un coup (et ouvre des fenêtres
+// en plus). En dessous, il lit un compte à la fois dans sa seule fenêtre, comme avant.
+export const pace={every:hour,accounts:5000,batch:8,rush:6,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
 const iso=time=>new Date(time).toISOString(),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
 const isAd=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
@@ -161,7 +163,7 @@ export async function rivalNext(db,device,body,now=Date.now()){
   // Dix minutes au plus : un compte ajouté sur le site est lu sans attendre l'heure suivante.
   if(!due.length)return {wait:Math.min(600,seconds(list.reduce((m,[,v])=>Math.min(m,v[0]),Infinity)*1000-now))}
   // Seuls les paquets des comptes donnés au robot sont relus et réécrits.
-  const ids=due.slice(0,body?.batch===true?pace.batch:1),next=await readState(db,ids),batch=ids.filter(id=>followed(next.accounts[id])).map(id=>({id}))
+  const ids=due.slice(0,body?.batch===true&&due.length>=pace.rush?pace.batch:1),next=await readState(db,ids),batch=ids.filter(id=>followed(next.accounts[id])).map(id=>({id}))
   for(const a of batch)next.accounts[a.id]={...next.accounts[a.id],tried_at:iso(now)}
   await saveState(db,{...next,paused_until:null,reason:null,last_at:iso(now)},now)
   if(!batch.length)return {wait:60}

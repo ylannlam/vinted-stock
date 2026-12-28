@@ -343,7 +343,10 @@ test('lecture par lots : le robot qui le demande reçoit jusqu’à huit dressin
   assert.deepEqual(plan.closets.map(c=>c.id),['70','71','72','73','74','76','77','78'])
   assert.deepEqual([plan.closet,plan.closets[0]],[{id:'70',url:url(70)},{id:'70',url:url(70)}])
   assert.equal(acc(rows,78).tried_at,iso(t0));assert.equal(acc(rows,79).tried_at,undefined)
-  assert.deepEqual((await rivalNext(db,pc,{batch:true},t0+1000)).closets.map(c=>c.id),['79','80'])
+  // Il ne reste que deux comptes à lire : pas de retard, un seul à la fois, dans la seule fenêtre du robot.
+  assert.equal(pace.rush,6)
+  assert.deepEqual((await rivalNext(db,pc,{batch:true},t0+1000)).closets.map(c=>c.id),['79'])
+  assert.deepEqual((await rivalNext(db,pc,{batch:true},t0+1500)).closets.map(c=>c.id),['80'])
   assert.deepEqual(await rivalNext(db,pc,{batch:true},t0+2000),{wait:600})
   assert.deepEqual(await rivalNext(db,pc,{},t0+h+2000),{closet:{id:'75',url:url(75)}})
   assert.equal((await rivalNext(db,pc,{},t0+h+3000)).closet.id,'70','un seul compte a été pris, pas huit')
