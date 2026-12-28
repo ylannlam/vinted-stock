@@ -40,6 +40,7 @@ export function statusLine(data){
     +(data.reason==='human_check'?' Tu peux faire la vérification dans la fenêtre Vinted du robot, puis reprendre ici.':'')
   if(!data.accounts.length)return 'Aucun compte suivi pour l’instant. Colle un lien de profil ci-dessous.'
   return plural(data.accounts.length,'compte suivi','comptes suivis')+'. Quand il est allumé, le robot lit chaque heure ceux qui vendent, et les autres moins souvent.'
+    +(data.late>=3?' Le robot a du retard sur '+data.late+' comptes : il lit d’abord ceux qui vendent.':'')
 }
 const total=items=>items.reduce((sum,i)=>sum+(i.price||0),0)
 // Recherche automatique : ce que le robot a examiné aujourd'hui, et pourquoi un vendeur a été gardé ou écarté.
@@ -50,7 +51,8 @@ export function scoutLine(scout,on=true){
   if(!scout)return ''
   if(!scout.on||!on)return 'Recherche automatique éteinte : le robot ne cherche pas de nouveaux comptes.'
   return 'Recherche automatique : le robot cherche de nouveaux comptes drop entre deux lectures. Aujourd’hui : '
-    +(scout.sellers?plural(scout.sellers,'vendeur examiné','vendeurs examinés')+', '+(scout.added?plural(scout.added,'compte ajouté','comptes ajoutés'):'aucun compte ajouté')+'.':'aucun vendeur examiné pour l’instant.')
+    +(scout.sellers?plural(scout.sellers,'vendeur examiné','vendeurs examinés')+', '+(scout.added?plural(scout.added,'compte ajouté','comptes ajoutés'):'aucun compte ajouté')
+      +(scout.retired?', '+plural(scout.retired,'compte sans vente retiré','comptes sans vente retirés')+' pour faire de la place':'')+'.':'aucun vendeur examiné pour l’instant.')
 }
 export const foundLine=found=>!found?'':'Trouvé par le robot le '+new Date(found.at).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})+' : '+numbers(found)
   +(found.objects>=0?' · '+Math.round(found.objects*100)+' % d’objets':'')+'.'

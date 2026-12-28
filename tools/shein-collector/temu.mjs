@@ -87,15 +87,37 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
       // seulement si la page a changé : l'utilisateur peut le faire lui-même sur ce PC.
       const asked=seen
       await api({action:'temu_report',id:job.id,waiting:asked}).catch(()=>{})
-      log('Temu '+(asked==='login'?'demande une connexion':'demande une vérification')+'. Le robot n’y touche pas : la fenêtre Temu reste ouverte '+Math.round(hold/60000)+' minutes pour que tu le fasses toi-même. SHEIN et Vinted continuent.')
-      // Fenêtre fermée à la main : on n'attend pas pour rien.
-      const freed=await until(async()=>{if(tab.isClosed())return 'closed';const s=await tab.evaluate(temuState);return s==='login'||s==='check'?null:'ok'},hold,look)
-      if(freed!=='ok')return {problem:asked==='login'?'login':'human_check'}
-      log('Temu : c’est débloqué, la recherche reprend.')
-      await rest(gap)
-      if(ended)return {problem:'page_unavailable'}
-      seen=here(tab)?await state(tab):await load(tab,url)
-      if(seen==='login'||seen==='check'||seen==='refused')return {problem:seen==='login'?'login':'human_check'}
+      log('Temu '+(asked==='login'?'demande une connexion':'demande une vérification')+'. Le robot n’y touche pas : la fenêtre Temu reste ouverte '+Math.round(hold/60000)+' minutes pour que tu le fasses toi-même (ne la ferme pas). SHEIN et Vinted continuent.')
+      const stuck={problem:asked==='login'?'login':'human_check'},stop=now()+hold
+      // Où en est l'utilisateur. « ok » : la page de recherche est revenue (Temu y renvoie après la connexion). « home » :
+      // l'accueil de Temu. Tout le reste (code reçu par e-mail, page d'un autre site, page qui charge) fait partie de la
+      // connexion : le robot attend et ne recharge rien par-dessus.
+      const place=async()=>{
+        if(tab.isClosed())return 'closed'
+        const u=new URL(tab.url())
+        if(u.hostname!=='www.temu.com')return null
+        const s=await tab.evaluate(temuState)
+        return s==='ready'||s==='empty'?'ok':s===null&&/^\/(?:fr\/?)?$/.test(u.pathname)?'home':null
+      }
+      for(;;){
+        let freed=await until(place,Math.max(0,stop-now()),look)
+        // Fenêtre fermée à la main : on n'attend pas pour rien.
+        if(freed==='closed'||ended)return stuck
+        const last=!freed
+        if(last){
+          // Délai écoulé. Encore devant la connexion, ou sur un autre site : on s'arrête sans toucher à la page. Ailleurs
+          // sur Temu, l'utilisateur est peut-être connecté : un seul essai de la recherche.
+          const where=await (async()=>tab.isClosed()||new URL(tab.url()).hostname!=='www.temu.com'?'away':await tab.evaluate(temuState))().catch(()=>'away')
+          if(where==='away'||where==='login'||where==='check')return stuck
+        }
+        await rest(gap)
+        if(ended)return {problem:'page_unavailable'}
+        seen=here(tab)?await state(tab):await load(tab,url)
+        if(seen==='refused')return {problem:'human_check'}
+        if(seen!=='login'&&seen!=='check'){log('Temu : c’est débloqué, la recherche reprend.');break}
+        // De nouveau la connexion ou la vérification : l'attente continue jusqu'à la fin du délai.
+        if(last||now()>=stop)return {problem:seen==='login'?'login':'human_check'}
+      }
     }
     if(seen==='empty')return {items:[]}
     if(seen!=='ready'||!here(tab))return {problem:'page_unavailable'}

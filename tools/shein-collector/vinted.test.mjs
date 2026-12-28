@@ -17,9 +17,9 @@ const others='<div data-testid="item-page-other_user_items-plugin"><div data-tes
 const itemHtml=state=>`<html><body><main><h1>Robe</h1><div data-testid="item-page-summary-plugin">Robe longue, presque vendue</div>${state==='sold'?'<div><div>Vendu</div></div>':state==='reserved'?'<div>Réservé</div>':state==='online'?'<button data-testid="item-buy-button" onclick="fetch(\'/achat\',{method:\'POST\'})">Acheter</button>':''}${others}</main></body></html>`
 const list=(n,from=1)=>Array.from({length:n},(_,i)=>({id:String(from+i)}))
 
-async function run({plans,pages,turns=plans.length}){
+async function run({plans,pages,turns=plans.length,single=false,broken=0}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
-  const calls=[],writes=[],visits=[],queries=[],logs=[];let opened=0,closed=0,shift=0,k=0
+  const calls=[],writes=[],visits=[],queries=[],logs=[];let opened=0,closed=0,shift=0,k=0,windows=0,busy=0,peak=0,reading=0,together=0
   try{
     const open=async()=>{
       opened++
@@ -30,18 +30,24 @@ async function run({plans,pages,turns=plans.length}){
         if(route.request().method()!=='GET'){writes.push(url.pathname);return route.fulfill({body:'ok'})}
         if(url.pathname==='/favicon.ico')return route.fulfill({status:404,body:''})
         visits.push(url.pathname)
+        // Dressings ouverts au même moment, dans des fenêtres différentes.
+        if(url.pathname.startsWith('/member/')){reading++;together=Math.max(together,reading);setTimeout(()=>reading--,400)}
         if(url.pathname==='/catalog')queries.push(url.search)
         const page=pages[url.pathname]
         return route.fulfill({status:page?.status||(page?200:404),contentType:'text/html; charset=utf-8',body:page?.html||page||'<html><body><h1>Page not found</h1></body></html>'})
       })
-      return {page:await context.newPage(),close:async()=>{closed++;await context.close()}}
+      return {page:await context.newPage(),...(!single&&{extra:async()=>{windows++;if(windows===broken)throw Error('fenêtre refusée');return context.newPage()}}),close:async()=>{closed++;await context.close()}}
     }
-    const watch=createVintedWatch({open,log:m=>logs.push(m),now:()=>Date.now()+shift,patience:1500,settle:900,wait:ms=>ms>2000?Promise.resolve():new Promise(r=>setTimeout(r,ms)),
-      api:async body=>{calls.push(structuredClone(body));return body.action==='rival_next'?plans[k++]||{wait:600}:body.action==='rival_report'?plans[k-1].answer||{saved:true,check:[]}:{saved:true}}})
+    const watch=createVintedWatch({open,log:m=>logs.push(m),now:()=>Date.now()+shift,patience:1500,settle:900,wait:ms=>ms>1000?Promise.resolve():new Promise(r=>setTimeout(r,ms)),
+      api:async body=>{
+        calls.push(structuredClone(body));busy++;peak=Math.max(peak,busy)
+        await new Promise(r=>setTimeout(r,25));busy--
+        return body.action==='rival_next'?plans[k++]||{wait:600}:body.action==='rival_report'?plans[k-1].answers?.[body.id]||plans[k-1].answer||{saved:true,check:[]}:{saved:true}
+      }})
     const results=[]
     for(let i=0;i<turns;i++){results.push(await watch.turn());shift+=3600000}
     const before={opened,closed};await watch.close()
-    return {calls,writes,visits,queries,logs,results,...before,watch}
+    return {calls,writes,visits,queries,logs,results,...before,windows,peak,together,watch}
   }finally{await app.close()}
 }
 const job=(answer)=>({closet:{id:'77',url:'https://www.vinted.fr/member/77'},answer})
@@ -134,7 +140,7 @@ test('recherche de comptes : une page de résultats, le vendeur d’une annonce,
   const r=await run({plans:[seek({kind:'search',text:'lampe champignon dorée'}),seek({kind:'ad',id:'9',url:'https://www.vinted.fr/items/9'}),seek({kind:'seller',id:'4242',url:'https://www.vinted.fr/member/4242',limit:25})],
     pages:{'/catalog':closetHtml(list(5)).replace(/<h1.*?<\/h1>/,''),'/items/9':adHtml,'/member/4242':profileHtml(list(60),{count:60})}})
   // Le robot dit qu'il sait chercher : un site d'avant l'ignore, celui d'aujourd'hui lui donne des recherches.
-  assert.deepEqual(r.calls[0],{action:'rival_next',scout:true})
+  assert.deepEqual(r.calls[0],{action:'rival_next',scout:true,batch:true})
   assert.deepEqual(r.queries,['?search_text=lampe%20champignon%20dor%C3%A9e'])
   const [search,ad,seller]=scouts(r.calls)
   assert.deepEqual([search.kind,search.items.length,search.items[0].id,search.items[0].price],['search',5,'1',1046])
@@ -168,4 +174,37 @@ test('recherche de comptes : aucun résultat, annonce retirée, adresse étrang�
   assert.match(human.logs[0],/demande une vérification/)
   const inSearch=await run({plans:[seek({kind:'search',text:'lampe'})],pages:{'/catalog':wall}})
   assert.equal(scouts(inSearch.calls)[0].problem,'human_check')
+})
+
+const batch=(ids,answers)=>({closets:ids.map(id=>({id,url:'https://www.vinted.fr/member/'+id})),closet:{id:ids[0],url:'https://www.vinted.fr/member/'+ids[0]},answers})
+const closets=(ids,n=46)=>Object.fromEntries(ids.map((id,k)=>['/member/'+id,closetHtml(list(n,1000*(k+1)))]))
+
+test('plusieurs dressings à la fois : chacun dans sa fenêtre, lu en entier, et les comptes rendus partent un par un',{skip:!chrome},async()=>{
+  const ids=['71','72','73','74','75','76']
+  const r=await run({plans:[batch(ids,{72:check(['101','102']),75:check(['103'])})],pages:{...closets(ids),'/items/101':itemHtml('sold'),'/items/102':itemHtml('online'),'/items/103':itemHtml('sold')}})
+  assert.deepEqual(reports(r.calls).map(c=>c.id).sort(),ids,'chaque dressing une fois')
+  for(const c of reports(r.calls))assert.deepEqual([c.items.length,c.count,c.problem],[46,46,undefined],c.id)
+  // Les annonces de chaque dressing restent les siennes : rien ne se mélange entre deux fenêtres.
+  assert.deepEqual(reports(r.calls).map(c=>[c.id,c.items[0].id]).sort(),ids.map((id,k)=>[id,String(1000*(k+1))]))
+  assert.deepEqual(r.calls.filter(c=>c.action==='rival_checked').sort((a,b)=>a.id-b.id),[{action:'rival_checked',id:'72',results:[{id:'101',state:'sold'},{id:'102',state:'online'}]},{action:'rival_checked',id:'75',results:[{id:'103',state:'sold'}]}])
+  assert.deepEqual([r.windows,r.opened,r.peak,r.results],[3,1,1,[true]],'trois fenêtres de plus, un seul navigateur, un compte rendu à la fois')
+  assert.ok(r.together>=3,'au moins trois dressings ouverts au même moment : '+r.together)
+  assert.deepEqual(r.calls[0],{action:'rival_next',scout:true,batch:true})
+  // Un seul dressing à lire : aucune fenêtre de plus.
+  const alone=await run({plans:[batch(['71'])],pages:closets(['71'])})
+  assert.deepEqual([alone.windows,reports(alone.calls).length],[0,1])
+})
+
+test('plusieurs dressings à la fois : une fenêtre qui ne s’ouvre pas ne perd aucun dressing ; une vérification arrête toutes les fenêtres',{skip:!chrome},async()=>{
+  const ids=['71','72','73','74','75','76'],wall='<html><head><title>Un instant…</title></head><body><button onclick="fetch(\'/clic\',{method:\'POST\'})">Je suis humain</button> Vérification de sécurité</body></html>'
+  // La deuxième fenêtre en plus est refusée ; un robot sans fenêtre en plus lit tout dans la sienne.
+  for(const more of [{broken:2},{single:true}]){
+    const r=await run({plans:[batch(ids)],pages:closets(ids,8),...more})
+    assert.deepEqual([reports(r.calls).map(c=>c.id).sort(),r.results],[ids,[true]],JSON.stringify(more))
+  }
+  // 71 demande une vérification : les dressings déjà ouverts sont rendus, aucun autre n'est ouvert, le suivi se met en pause.
+  const r=await run({plans:[batch(ids),{wait:600,paused:true}],pages:{...closets(ids,60),'/member/71':{status:403,html:wall}}})
+  assert.deepEqual(reports(r.calls).find(c=>c.id==='71'),{action:'rival_report',id:'71',problem:'human_check'})
+  assert.ok(!r.visits.includes('/member/75')&&!r.visits.includes('/member/76'),r.visits.join(' '))
+  assert.deepEqual([r.writes.filter(w=>w==='/clic'),r.results,r.closed],[[],[false,false],0],'aucun clic sur la vérification, la fenêtre reste ouverte')
 })

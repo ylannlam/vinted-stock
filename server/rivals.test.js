@@ -24,6 +24,9 @@ function base(){
   return {db:createClient('https://fixture.test','fixture',{global:{fetch}}),rows,broken,asked}
 }
 const pc={id:'pc',enabled:true},h=3600000,t0=Date.parse('2026-12-28T08:00:00Z')
+// Le résumé d'un compte, dans son paquet (rival-state:<0 à 63>).
+const part=id=>'rival-state:'+Number(id)%64,acc=(rows,id)=>rows.get(part(id)).accounts[id]
+const put=(rows,id,v)=>rows.set(part(id),{accounts:{...rows.get(part(id))?.accounts,[id]:v}})
 const ad=(id,more={})=>({id:String(id),title:'Robe '+id,brand:'Lyva',size:'M',price:40,image:'https://images1.vinted.net/t/'+id+'.jpeg?s=1',likes:2,sold:false,...more})
 const closet=(ids,more={})=>({id:'77',login:'vendeuse',count:ids.length,items:ids.map(i=>typeof i==='object'?i:ad(i)),...more})
 const follow=async db=>saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},t0)
@@ -131,7 +134,10 @@ test('rythme : un compte par demande, une fois par heure chacun ; un compte ajou
   assert.deepEqual(await rivalNext(db,pc,{},t0+h-120000),{wait:120})
   assert.equal((await rivalNext(db,pc,{},t0+h)).closet.id,'77')
   await saveRivals(db,{action:'rival-config',on:false},t0)
+  assert.deepEqual(await rivalNext(db,pc,{},t0+2*h),{wait:600},'suivi éteint : le robot n’est plus servi, tout de suite')
   assert.equal((await rivalNext(db,pc,{},t0+9*h)).closet,undefined,'suivi éteint')
+  await saveRivals(db,{action:'rival-config',on:true},t0+9*h)
+  assert.equal((await rivalNext(db,pc,{},t0+9*h+1000)).closet.id,'78','rallumé : il repart')
 })
 
 test('Vinted demande une vérification : tout s’arrête six heures, les ventes déjà vues sont gardées, l’utilisateur peut reprendre',async()=>{
@@ -206,7 +212,7 @@ test('article sans taille : l’état de l’article n’est pas pris pour une t
   await rivalReport(db,pc,closet(list),t0)
   assert.deepEqual(Object.values(rows.get('rival:77').ads).map(i=>i.size),['','','','','','45 x 45 cm','Taille unique','M'])
   rows.set('rival-log:77:2026-12-28',{id:'77',day:'2026-12-28',sold:[{id:'9',title:'Tapis',size:'Très bon état',price:34.99,at:'2026-12-28T08:00:00.000Z'}]})
-  rows.get('rival-state').accounts[77].days=['2026-12-28']
+  acc(rows,77).days=['2026-12-28']
   assert.equal((await listRivals(db,'today',t0)).accounts[0].sold[0].size,'')
 })
 
@@ -218,33 +224,33 @@ test('accès : la page et ses boutons pour l’administrateur seul, les appels d
   for(const action of ['rival_next','rival_report','rival_checked','rival_scout'])assert.ok(allowed.includes("'"+action+"'")&&collector.includes(action+':rivals.'),action)
 })
 
-test('des centaines de comptes : 400 au plus, et la page ne lit que les jours où un compte a vendu',async()=>{
+test('des milliers de comptes : le garde-fou est à 5000, et la page ne lit que les jours où un compte a vendu',async()=>{
   const {db,rows,asked}=base(),many=n=>Array.from({length:n},(_,i)=>({id:String(1000+i),login:'c'+i}))
-  rows.set('rival-config',{on:true,accounts:many(399)})
+  rows.set('rival-config',{on:true,accounts:many(pace.accounts-1)})
   assert.deepEqual(await saveRivals(db,{action:'rival-add',links:'vinted.fr/member/77'},t0),{added:1})
-  await assert.rejects(saveRivals(db,{action:'rival-add',links:'vinted.fr/member/78'},t0),/400 comptes au plus/)
+  await assert.rejects(saveRivals(db,{action:'rival-add',links:'vinted.fr/member/78'},t0),/5000 comptes au plus/)
   await rivalReport(db,pc,closet([1,2]),t0);await rivalReport(db,pc,closet([2]),t0+h)
   await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold'}]},t0+h)
-  // Les 399 autres n'ont jamais été lus : on ne sait rien de leurs jours, ils sont demandés comme avant. Une fois lus, plus rien.
-  const state=rows.get('rival-state');for(const a of many(399))state.accounts[a.id]={since:new Date(t0).toISOString(),days:[]}
+  // Les autres n'ont jamais été lus : on ne sait rien de leurs jours, ils sont demandés comme avant. Une fois lus, plus rien.
+  for(const a of many(pace.accounts-1))put(rows,a.id,{since:new Date(t0).toISOString(),days:[]})
   asked.length=0
   const list=await listRivals(db,'month',t0+h)
-  assert.equal(list.accounts.length,400);assert.equal(list.max,400)
+  assert.equal(list.accounts.length,5000);assert.equal(list.max,5000)
   assert.deepEqual(asked.filter(k=>k.startsWith('rival-log:')),['rival-log:77:2026-12-28'])
   assert.deepEqual(list.accounts.find(a=>a.id==='77').sold.map(i=>i.id),['1'])
   // Un compte suivi avant ce repère : ses anciennes ventes restent visibles, avant et après sa lecture suivante.
-  rows.set('rival-state',{...state,accounts:{...state.accounts,77:{since:'2026-12-20T08:00:00.000Z',read_at:'2026-12-28T09:00:00.000Z'}}})
+  put(rows,77,{since:'2026-12-20T08:00:00.000Z',read_at:'2026-12-28T09:00:00.000Z'})
   rows.set('rival-log:77:2026-12-22',{id:'77',day:'2026-12-22',sold:[{...ad(9),at:'2026-12-22T10:00:00.000Z'}]})
   const mine=async now=>(await listRivals(db,'month',now)).accounts.find(a=>a.id==='77').sold.map(i=>i.id)
   assert.deepEqual(await mine(t0+h),['1','9'])
   await rivalReport(db,pc,closet([2]),t0+2*h)
-  assert.deepEqual(rows.get('rival-state').accounts[77].days,['2026-12-20','2026-12-21','2026-12-22','2026-12-23','2026-12-24','2026-12-25','2026-12-26','2026-12-27','2026-12-28'])
+  assert.deepEqual(acc(rows,77).days,['2026-12-20','2026-12-21','2026-12-22','2026-12-23','2026-12-24','2026-12-25','2026-12-26','2026-12-27','2026-12-28'])
   assert.deepEqual(await mine(t0+2*h),['1','9'])
 })
 
-test('rythme selon les ventes : chaque heure les trois premiers jours et tant que le compte vend, puis toutes les 2, 4 ou 8 heures',async()=>{
+test('rythme selon les ventes : chaque heure tant que le compte vend, toutes les 2 heures les trois premiers jours, puis toutes les 6 ou 12 heures',async()=>{
   const d=24*h,iso=t=>new Date(t).toISOString(),s=(since,sold)=>({since:iso(t0-since),...(sold&&{sold_at:iso(t0-sold)})})
-  assert.deepEqual([undefined,s(2*d),s(9*d,d),s(9*d,3*d),s(30*d,8*d),s(30*d,22*d),s(4*d)].map(v=>readEvery(v,t0)/h),[1,1,1,2,4,8,8])
+  assert.deepEqual([undefined,s(2*d),s(9*d,d),s(9*d,3*d),s(30*d,8*d),s(30*d,22*d),s(4*d)].map(v=>readEvery(v,t0)/h),[1,2,1,2,6,12,12])
   // 77 a vendu hier, 78 n'a rien vendu depuis dix jours : le robot retourne chez 77 six fois avant de repasser chez 78.
   const {db,rows}=base();await saveRivals(db,{action:'rival-add',links:'vinted.fr/member/77 vinted.fr/member/78'},t0)
   rows.set('rival-state',{accounts:{77:{...s(10*d,d),tried_at:iso(t0-h)},78:{...s(10*d),tried_at:iso(t0-2*h)}}})
@@ -253,12 +259,24 @@ test('rythme selon les ventes : chaque heure les trois premiers jours et tant qu
   assert.deepEqual(await rivalNext(db,pc,{},t0+h-30000),{wait:60},'la plus proche des deux attentes')
   assert.equal((await rivalNext(db,pc,{},t0+4*h+480000)).closet.id,'77')
   assert.deepEqual(await rivalNext(db,pc,{},t0+5*h),{wait:480},'78 est le plus en retard sur son rythme, mais 77 sera prêt avant lui')
-  assert.deepEqual([(await rivalNext(db,pc,{},t0+6*h)).closet.id,(await rivalNext(db,pc,{},t0+6*h+1000)).closet.id],['77','78'],'autant en retard l’un que l’autre : chacun son tour')
-  assert.deepEqual((await listRivals(db,'today',t0)).accounts.map(a=>a.every),[1,8])
+  assert.deepEqual([(await rivalNext(db,pc,{},t0+10*h)).closet.id,(await rivalNext(db,pc,{},t0+10*h+1000)).closet.id],['77','78'],'tous deux en retard : celui qui vend d’abord, puis l’autre')
+  assert.deepEqual((await listRivals(db,'today',t0)).accounts.map(a=>a.every),[1,12])
   // Une vente vue : le compte repasse à une lecture par heure.
-  await rivalReport(db,pc,closet([1,2],{id:'78'}),t0+6*h);await rivalReport(db,pc,closet([ad(1,{sold:true}),2],{id:'78'}),t0+7*h)
-  assert.equal(rows.get('rival-state').accounts[78].sold_at,iso(t0+7*h))
-  assert.equal((await listRivals(db,'today',t0+7*h)).accounts[1].every,1)
+  await rivalReport(db,pc,closet([1,2],{id:'78'}),t0+10*h);await rivalReport(db,pc,closet([ad(1,{sold:true}),2],{id:'78'}),t0+11*h)
+  assert.equal(acc(rows,78).sold_at,iso(t0+11*h))
+  assert.equal((await listRivals(db,'today',t0+11*h)).accounts[1].every,1)
+})
+
+test('retard du robot : la page dit combien de comptes n’ont pas été relus depuis plus de deux fois leur rythme',async()=>{
+  const {db,rows}=base(),iso=t=>new Date(t).toISOString(),d=24*h
+  await saveRivals(db,{action:'rival-add',links:'vinted.fr/member/77 vinted.fr/member/78 vinted.fr/member/79 vinted.fr/member/80 vinted.fr/member/81'},t0-10*h)
+  // 77 vend et a été lu il y a 4 h (rythme 1 h) : en retard. 78, sans vente, lu il y a 20 h (rythme 12 h) : à l'heure.
+  // 79, sans vente, lu il y a 30 h : en retard. 80 a un dressing illisible : ce n'est pas un retard. 81 jamais lu, ajouté il y a 10 h.
+  put(rows,77,{since:iso(t0-9*d),sold_at:iso(t0-d),read_at:iso(t0-4*h)});put(rows,78,{since:iso(t0-9*d),read_at:iso(t0-20*h)})
+  put(rows,79,{since:iso(t0-9*d),read_at:iso(t0-30*h)});put(rows,80,{since:iso(t0-9*d),read_at:iso(t0-30*h),problem:'empty'})
+  assert.equal((await listRivals(db,'today',t0)).late,3)
+  acc(rows,77).read_at=iso(t0-2*h)
+  assert.equal((await listRivals(db,'today',t0)).late,2)
 })
 
 test('panne juste après une vente vue sur sa page : la vente reste visible',async()=>{
@@ -267,4 +285,66 @@ test('panne juste après une vente vue sur sa page : la vente reste visible',asy
   broken.add('rival:77')
   await assert.rejects(rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold'}]},t0+h))
   assert.deepEqual(await sold(db,t0+h),['1'])
+})
+
+test('des milliers de comptes sans ralentir : chaque compte est rangé dans son paquet, une lecture ne relit et ne réécrit que le sien',async()=>{
+  const {db,rows,asked}=base()
+  await saveRivals(db,{action:'rival-add',links:Array.from({length:200},(_,i)=>'vinted.fr/member/'+(77+i)).join(' ')},t0)
+  assert.deepEqual(Object.keys(rows.get(part(77)).accounts),['77','141','205','269'])
+  const written=[],set=rows.set.bind(rows);rows.set=(k,v)=>{written.push(k);return set(k,v)}
+  // Le robot demande un dressing : tous les comptes sont relus, un seul paquet est réécrit.
+  const {closet:job}=await rivalNext(db,pc,{},t0)
+  assert.deepEqual([...new Set(written.filter(k=>k.startsWith('rival-state:')))],[part(job.id)])
+  // Le calendrier : une ligne par compte suivi, dans la seule fiche que le robot fait lire à chaque demande.
+  assert.equal(Object.keys(rows.get('rival-state').due).length,200)
+  asked.length=0
+  assert.equal((await rivalNext(db,pc,{},t0+1000)).closet.id,'101')
+  assert.deepEqual([...new Set(asked.filter(k=>k.startsWith('rival')))].sort(),['rival-state',part(101)].sort(),'ni la liste des comptes, ni les autres paquets')
+  written.length=0;asked.length=0
+  await rivalReport(db,pc,closet([1,2],{id:job.id}),t0)
+  assert.deepEqual([...new Set(written.filter(k=>k.startsWith('rival-state:')))],[part(job.id)],'un seul paquet réécrit')
+  assert.deepEqual([...new Set(asked.filter(k=>k.startsWith('rival-state')))].sort(),['rival-state',part(job.id)].sort())
+  assert.equal(acc(rows,job.id).online,2)
+  // Un compte qui n'est pas suivi : son compte rendu est refusé, rien n'est écrit.
+  written.length=0
+  assert.deepEqual(await rivalReport(db,pc,closet([1],{id:'9999'}),t0),{saved:false,check:[]})
+  assert.deepEqual(written,[])
+})
+
+test('passage au rangement par paquets : l’ancienne fiche unique est reprise sans rien perdre ; un compte retiré puis remis retrouve ses ventes',async()=>{
+  const {db,rows}=base(),d=24*h,iso=t=>new Date(t).toISOString()
+  rows.set('rival-config',{on:true,accounts:[{id:'77',login:'a',added_at:iso(t0-5*d)},{id:'78',login:'b',added_at:iso(t0-5*d)}],rejected:['90']})
+  rows.set('rival-state',{last_at:iso(t0-h),accounts:{77:{login:'a',since:iso(t0-5*d),sold_at:iso(t0-d),days:['2026-12-27'],tried_at:iso(t0-h/2)},78:{since:iso(t0-5*d),tried_at:iso(t0-3*h)}}})
+  assert.deepEqual(await rivalNext(db,pc,{},t0),{wait:600})
+  assert.deepEqual(rows.get('rival-state'),{last_at:iso(t0-h),v:3,on:true,synced_at:iso(t0),due:{77:[(t0+h/2)/1000,1],78:[(t0+9*h)/1000,12]}})
+  assert.deepEqual([acc(rows,77).days,acc(rows,77).sold_at,acc(rows,78).since],[['2026-12-27'],iso(t0-d),iso(t0-5*d)])
+  assert.deepEqual(acc(rows,90),{off:true,rejected:true},'« Pas du drop » reste connu de la recherche')
+  assert.deepEqual((await listRivals(db,'today',t0)).accounts.map(a=>a.every),[1,12])
+  await saveRivals(db,{action:'rival-remove',id:'77'},t0)
+  assert.deepEqual([acc(rows,77).off,Object.keys(rows.get('rival-state').due)],[true,['78']])
+  assert.deepEqual(await rivalReport(db,pc,closet([1],{id:'77'}),t0),{saved:false,check:[]})
+  await saveRivals(db,{action:'rival-add',links:'vinted.fr/member/77'},t0+h)
+  assert.deepEqual([acc(rows,77).off,acc(rows,77).days,Object.keys(rows.get('rival-state').due)],[undefined,['2026-12-27'],['77','78']])
+  // Une ligne perdue dans le calendrier : il est refait tout seul depuis la liste des comptes, six heures après.
+  delete rows.get('rival-state').due[78]
+  assert.deepEqual((await rivalNext(db,pc,{batch:true},t0+5*h)).closets.map(c=>c.id),['77'])
+  assert.deepEqual(Object.keys(rows.get('rival-state').due),['77'])
+  await rivalNext(db,pc,{batch:true},t0+6*h+1000)
+  assert.deepEqual(Object.keys(rows.get('rival-state').due),['77','78'])
+})
+
+test('lecture par lots : le robot qui le demande reçoit jusqu’à huit dressings d’un coup, les plus en retard d’abord ; un ancien robot, un seul',async()=>{
+  const {db,rows}=base(),iso=t=>new Date(t).toISOString(),url=id=>'https://www.vinted.fr/member/'+id
+  await saveRivals(db,{action:'rival-add',links:Array.from({length:11},(_,i)=>'vinted.fr/member/'+(70+i)).join(' ')},t0)
+  // 75 vient d'être lu : il n'est pas dû.
+  put(rows,75,{added_at:iso(t0),tried_at:iso(t0-600000)})
+  const plan=await rivalNext(db,pc,{batch:true},t0)
+  assert.equal(pace.batch,8)
+  assert.deepEqual(plan.closets.map(c=>c.id),['70','71','72','73','74','76','77','78'])
+  assert.deepEqual([plan.closet,plan.closets[0]],[{id:'70',url:url(70)},{id:'70',url:url(70)}])
+  assert.equal(acc(rows,78).tried_at,iso(t0));assert.equal(acc(rows,79).tried_at,undefined)
+  assert.deepEqual((await rivalNext(db,pc,{batch:true},t0+1000)).closets.map(c=>c.id),['79','80'])
+  assert.deepEqual(await rivalNext(db,pc,{batch:true},t0+2000),{wait:600})
+  assert.deepEqual(await rivalNext(db,pc,{},t0+h+2000),{closet:{id:'75',url:url(75)}})
+  assert.equal((await rivalNext(db,pc,{},t0+h+3000)).closet.id,'70','un seul compte a été pris, pas huit')
 })

@@ -1,7 +1,7 @@
 // Recherche automatique des comptes drop. Le robot cherche sur Vinted les articles qui marchent chez les comptes suivis, ouvre
 // quelques annonces trouvées pour savoir qui les vend, puis lit le dressing et les évaluations de chaque vendeur inconnu. Le
 // site note ce vendeur (drop-score.js) et suit de lui-même les comptes drop qui vendent ou qui plaisent. Une page à la fois,
-// trois cents par heure au plus, et jamais à la place de la lecture des comptes déjà suivis.
+// sans limite que la vitesse du robot (le compteur d'une heure n'est qu'un garde-fou), et jamais à la place de la lecture des comptes déjà suivis.
 //   rival-scout          réglage, files d'attente, compteurs du jour, derniers vendeurs examinés
 //   rival-scout-ideas    les recherches à faire, et les mots des articles des comptes suivis
 //   rival-scout-seen     annonces et vendeurs déjà vus
@@ -15,8 +15,9 @@ const scoutKey='rival-scout',ideasKey='rival-scout-ideas',seenKey='rival-scout-s
 const hour=3600000,day=24*hour,iso=time=>new Date(time).toISOString(),list=v=>Array.isArray(v)?v:[]
 const isId=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
 // hour : pages par heure. gap : écart entre deux pages quand des comptes suivis attendent leur lecture. ads, sellers : annonces
-// ouvertes et vendeurs lus par recherche. added : comptes ajoutés par jour. again : délai avant de refaire une recherche.
-export const scoutPace={hour:300,gap:15000,ads:10,sellers:5,added:60,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120}
+// ouvertes et vendeurs lus par recherche. added : comptes ajoutés par jour (garde-fou, jamais atteint). again : délai avant
+// de refaire une recherche.
+export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120}
 // Pour démarrer sans aucun compte suivi : des objets qu'on trouve sur Temu.
 const seeds=['lampe champignon','demi sphères disco miroir','organiseur bureau effet cuir','étagère murale acrylique','abat-jour bauhaus','tête de cerf murale résine','miroir soleil doré','tapis de couloir',
   'distributeur savon doré','dérouleur papier toilette original','miroir autocollant mural','suspension rotin','lampe de table rechargeable','horloge murale design','porte manteau mural doré','guirlande lumineuse décorative',
@@ -92,11 +93,12 @@ export async function scoutJob(db,{busy,now,closetUrl,itemUrl}){
 
 // Ce que le robot a lu. config : comptes suivis et comptes refusés. items : les annonces lues, déjà nettoyées. Rend le compte à
 // suivre quand le vendeur est un compte drop qui vaut le coup.
-export async function scoutReport(db,{config,body,items,login,max,now}){
+// taken(id) : ce vendeur est déjà suivi, ou refusé pour de bon. room : il reste une place dans le suivi, ou un compte sans
+// vente peut laisser la sienne (swap).
+export async function scoutReport(db,{taken,room=true,swap=false,body,items,login,now}){
   const scout=await readScout(db),job=scout.job
   if(!job||body?.kind!==job.kind)return {saved:false}
   scout.job=null
-  const taken=id=>config.accounts.some(a=>a.id===id)||config.rejected.includes(id)
   let follow=null,seen=null
   if(body.problem){
     // Vinted bloque : le vendeur ou l'annonce reprend sa place, pour après la pause. Page illisible : on passe à la suite.
@@ -115,7 +117,7 @@ export async function scoutReport(db,{config,body,items,login,max,now}){
   }else if(job.kind==='ad'){
     seen=await readSeen(db)
     const id=isId(body.seller)?body.seller:''
-    if(id&&!taken(id)&&!seen.sellers.some(s=>s[0]===id)&&!scout.sellers.some(s=>s.id===id)){
+    if(id&&!seen.sellers.some(s=>s[0]===id)&&!scout.sellers.some(s=>s.id===id)&&!await taken(id)){
       scout.sellers.push({id,q:job.q,ready:readyMade(body.text)})
       // Assez de vendeurs pour cette recherche : ses autres annonces ne sont pas ouvertes.
       if(scout.query?.q===job.q&&++scout.query.sellers>=scoutPace.sellers)scout.ads=scout.ads.filter(a=>a.q!==job.q)
@@ -125,17 +127,18 @@ export async function scoutReport(db,{config,body,items,login,max,now}){
     seen=await readSeen(db)
     const doc=await readIdeas(db),r=dropScore({items,reviews:body.reviews,ready:job.ready},doc.known.map(k=>k.split(' ')))
     const verdict=items.length<scoutPace.min?'small':r.verdict==='drop'&&r.objects<scoutPace.objects?'clothes':r.verdict
-    const full=(scout.today.day===parisDay(now)?scout.today.added||0:0)>=scoutPace.added||config.accounts.length>=max
+    const full=(scout.today.day===parisDay(now)?scout.today.added||0:0)>=scoutPace.added||!room,mine=await taken(job.id)
     tick(scout,now,'sellers')
-    if(verdict==='drop'&&!taken(job.id)&&!full){
+    if(verdict==='drop'&&!mine&&!full){
       follow={id:job.id,login,added_at:iso(now),found:{at:iso(now),note:r.note,sales:r.sales,likes:r.likes,objects:r.objects,why:r.why.slice(0,5),q:job.q||''}}
       tick(scout,now,'added')
+      if(swap)tick(scout,now,'retired')
     }
     // Compte drop trouvé un jour où la limite est atteinte : il n'est pas noté comme vu, une autre recherche le retrouvera.
     if(verdict!=='drop'||follow)seen.sellers.push([job.id,follow?'followed':verdict])
     else seen=null
     // Compte déjà suivi ou refusé entre-temps : il n'a rien à faire dans la liste des vendeurs examinés.
-    if(!taken(job.id))scout.recent=[{id:job.id,login,verdict:follow?'followed':verdict==='drop'?'later':verdict,note:r.note,sales:r.sales,likes:r.likes,at:iso(now)},...scout.recent.filter(x=>x.id!==job.id)].slice(0,scoutPace.recent)
+    if(!mine)scout.recent=[{id:job.id,login,verdict:follow?'followed':verdict==='drop'?'later':verdict,note:r.note,sales:r.sales,likes:r.likes,at:iso(now)},...scout.recent.filter(x=>x.id!==job.id)].slice(0,scoutPace.recent)
   }
   if(seen)await save(db,seenKey,{ads:seen.ads.slice(-scoutPace.seenAds),sellers:seen.sellers.slice(-scoutPace.seenSellers)})
   await save(db,scoutKey,scout)
@@ -144,6 +147,6 @@ export async function scoutReport(db,{config,body,items,login,max,now}){
 
 export async function scoutView(db,now){
   const s=await readScout(db),t=s.today.day===parisDay(now)?s.today:{}
-  return {on:s.on,searches:t.searches||0,sellers:t.sellers||0,added:t.added||0,waiting:s.ads.length+s.sellers.length,recent:s.recent}
+  return {on:s.on,searches:t.searches||0,sellers:t.sellers||0,added:t.added||0,retired:t.retired||0,waiting:s.ads.length+s.sellers.length,recent:s.recent}
 }
 export async function setScout(db,on){await save(db,scoutKey,{...await readScout(db),on})}

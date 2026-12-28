@@ -247,7 +247,19 @@ async function main() {
         const context=await chromium.launchPersistentContext(path.join(dataDir,profile),{channel,headless:false,locale:'fr-FR',viewport:{width:1100,height:800}})
         const tab=context.pages()[0]||await context.newPage()
         await keepActive(tab)
-        return {page:tab,close:()=>within(context.close(),10000)}
+        // Une fenêtre de plus dans le même profil (même session, mêmes cookies) : elle reste active même derrière les autres.
+        const extra=async()=>{
+          const opened=context.waitForEvent('page',{timeout:15000})
+          // Si la fenêtre ne s'ouvre pas, l'attente échoue plus tard : cette erreur ne doit jamais arrêter le robot.
+          opened.catch(()=>{})
+          const cdp=await context.newCDPSession(tab)
+          await cdp.send('Target.createTarget',{url:'about:blank',newWindow:true})
+          const more=await opened
+          await cdp.detach().catch(()=>{})
+          await keepActive(more)
+          return more
+        }
+        return {page:tab,extra,close:()=>within(context.close(),10000)}
       }catch{}
     }
     if(!retry){await closeLeftovers(profile);return again(true)}

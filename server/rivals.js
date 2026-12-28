@@ -2,7 +2,10 @@
 // lus chaque heure, les autres moins souvent : le robot passe son temps là où ça se vend.
 // Tout tient dans scalency_settings (aucune migration) :
 //   rival-config                 comptes suivis, suivi allumé ou non
-//   rival-state                  rythme du robot et résumé par compte (dernière lecture, annonces en ligne)
+//   rival-state                  rythme du robot (pause, dernier passage) et calendrier : pour chaque compte suivi, l'heure
+//                                de sa prochaine lecture et son rythme. C'est la seule fiche lue quand le robot demande son travail
+//   rival-state:<0 à 63>         le résumé de chaque compte (dernière lecture, annonces en ligne, jours de vente), rangé par
+//                                paquets : lire ou écrire un compte ne touche que son paquet, même avec des milliers de comptes
 //   rival:<compte>               les annonces connues, celles à vérifier, celles déjà vendues
 //   rival-log:<compte>:<jour>    les ventes vues ce jour-là (heure de Paris)
 // La recherche automatique de nouveaux comptes drop est dans rival-scout.js.
@@ -16,7 +19,11 @@ const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
 const rowKey=id=>'rival:'+id,logKey=(id,day)=>'rival-log:'+id+':'+day
 const hour=3600000,day=24*hour
-export const pace={every:hour,accounts:400,checks:12,ads:1000,closed:800}
+// accounts : garde-fou technique, bien au-dessus de ce qu'un robot peut lire. batch : dressings donnés au robot d'un coup.
+// idle, quiet : un compte trouvé par le robot, suivi depuis « idle » et sans vente depuis « quiet », laisse sa place à un
+// nouveau si ce garde-fou est atteint.
+// sync : le calendrier est refait depuis la liste des comptes à cet intervalle (un écart éventuel se répare tout seul).
+export const pace={every:hour,accounts:5000,batch:8,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
 const iso=time=>new Date(time).toISOString(),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
 const isAd=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
@@ -27,12 +34,55 @@ const saveSetting=async(db,id,value)=>{check(await db.from('scalency_settings').
 async function readConfig(db){
   const v=await readSetting(db,configKey)
   // rejected : les comptes marqués « Pas du drop ». La recherche automatique ne les reprend jamais.
-  return {on:v?.on!==false,accounts:(Array.isArray(v?.accounts)?v.accounts:[]).filter(a=>isAd(a?.id)).slice(0,pace.accounts),rejected:(Array.isArray(v?.rejected)?v.rejected:[]).filter(isAd).slice(-3000)}
+  return {on:v?.on!==false,accounts:(Array.isArray(v?.accounts)?v.accounts:[]).filter(a=>isAd(a?.id)).slice(0,pace.accounts),rejected:(Array.isArray(v?.rejected)?v.rejected:[]).filter(isAd).slice(-3000),
+    // retired : comptes sans vente sortis du suivi par le robot pour faire de la place.
+    retired:(Array.isArray(v?.retired)?v.retired:[]).filter(isAd).slice(-3000)}
 }
-async function readState(db){
-  const v=await readSetting(db,stateKey)
-  return {...v,accounts:v?.accounts&&typeof v.accounts==='object'?v.accounts:{}}
+// Le résumé des comptes est rangé en 64 paquets. ids : ne lire que les paquets de ces comptes (sinon tous). Seuls les paquets
+// qui ont changé sont réécrits.
+const parts=64,partKey=n=>stateKey+':'+n,partOf=id=>partKey(Number(id)%parts),obj=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{}
+const loaded=new WeakMap()
+async function readState(db,ids){
+  const keys=ids?[...new Set(ids.filter(isAd).map(partOf))]:Array.from({length:parts},(_,n)=>partKey(n))
+  const rows=check(await db.from('scalency_settings').select('id,value').in('id',[stateKey,...keys]))
+  const {accounts:old,...main}=obj(rows.find(r=>r.id===stateKey)?.value),before=obj(old)
+  // Avant la version 1.14 du robot, tous les comptes tenaient dans une seule fiche : elle est reprise en entier, puis rangée
+  // par paquets à la première écriture.
+  if(ids&&Object.keys(before).length)return readState(db)
+  const accounts={},snap=new Map(keys.map(k=>[k,'{}']))
+  for(const r of rows)if(r.id!==stateKey){Object.assign(accounts,obj(r.value?.accounts));snap.set(r.id,JSON.stringify(obj(r.value?.accounts)))}
+  Object.assign(accounts,before)
+  loaded.set(accounts,{snap,main:Object.keys(before).length?'':JSON.stringify(main)})
+  return {...main,accounts}
 }
+// now : le calendrier (state.due) suit les comptes relus ici : chacun y a [heure de sa prochaine lecture en secondes, rythme
+// en heures], et un compte sorti du suivi en est retiré.
+async function saveState(db,state,now){
+  const {accounts,...main}=state,known=loaded.get(accounts)
+  if(!known)throw Error('Résumé des comptes non lu.')
+  if(main.due){
+    const due={...main.due}
+    for(const id of Object.keys(due))if(known.snap.has(partOf(id))&&!followed(accounts[id]))delete due[id]
+    for(const [id,entry] of Object.entries(accounts))if(followed(entry)){
+      const every=readEvery(entry,now)
+      due[id]=[Math.round(((Date.parse(entry.tried_at||'')||0)+every)/1000),every/hour]
+    }
+    main.due=state.due=due
+  }
+  const groups=new Map([...known.snap.keys()].map(k=>[k,{}]))
+  for(const [id,v] of Object.entries(accounts)){
+    if(!groups.has(partOf(id)))throw Error('Paquet du compte '+id+' non lu.')
+    groups.get(partOf(id))[id]=v
+  }
+  const rows=[...groups].map(([id,part])=>({id,value:{accounts:part},json:JSON.stringify(part)})).filter(r=>r.json!==known.snap.get(r.id))
+  if(rows.length)check(await db.from('scalency_settings').upsert(rows.map(({id,value})=>({id,value})),{onConflict:'id'}))
+  for(const r of rows)known.snap.set(r.id,r.json)
+  const json=JSON.stringify(main)
+  if(json!==known.main){await saveSetting(db,stateKey,main);known.main=json}
+}
+// Un compte est suivi : il a un résumé, et il n'est pas marqué « sorti ». taken : suivi, ou refusé pour de bon (« Pas du drop »).
+function followed(entry){return !!entry&&!entry.off}
+const taken=entry=>!!entry&&(!entry.off||entry.rejected===true)
 const image=value=>{try{const u=new URL(value);return u.protocol==='https:'&&!u.port&&!u.username&&/(^|\.)vinted\.net$/i.test(u.hostname)?u.href.slice(0,500):''}catch{return ''}}
 // Article sans taille (déco, tapis, bijoux…) : Vinted affiche l'état à la place de la taille.
 const conditions=/^(neuf (avec|sans) étiquettes?|(très )?bon état|satisfaisant|pas entièrement fonctionnel)$/i
@@ -47,7 +97,7 @@ function ad(v){
 // Les liens collés par l'utilisateur : « https://www.vinted.fr/member/3152003743-pseudo », un par ligne ou à la suite.
 export function rivalLinks(value){
   const found=new Map()
-  for(const part of String(value||'').split(/[\s,;]+/).filter(Boolean).slice(0,60)){
+  for(const part of String(value||'').split(/[\s,;]+/).filter(Boolean).slice(0,2000)){
     const m=part.match(/^(?:https?:\/\/)?(?:www\.)?vinted\.(?:[a-z]{2,3}|co\.uk)\/member\/(\d{1,15})(?:-([^/?#]{1,80}))?(?:[/?#]|$)/i)
     if(!m)return {error:part.slice(0,80)}
     if(!found.has(m[1]))found.set(m[1],{id:m[1],login:text(m[2]||'',80)})
@@ -55,12 +105,32 @@ export function rivalLinks(value){
   return {accounts:[...found.values()]}
 }
 
-// Rythme d'un compte : chaque heure pendant ses trois premiers jours et tant qu'il a vendu ces deux derniers jours, puis
-// toutes les 2, 4 ou 8 heures à mesure que sa dernière vente s'éloigne.
+// Rythme d'un compte : chaque heure tant qu'il a vendu ces deux derniers jours ; toutes les 2 heures pendant ses trois
+// premiers jours ou s'il a vendu cette semaine ; puis toutes les 6 ou 12 heures à mesure que sa dernière vente s'éloigne.
+// Avec des centaines de comptes, le temps du robot va là où ça se vend : une vente est vue de toute façon, seulement plus tard.
 export function readEvery(s,now){
   const ago=t=>now-(Date.parse(t||'')||0)
-  if(!s?.since||ago(s.since)<3*day||ago(s.sold_at)<2*day)return pace.every
-  return (ago(s.sold_at)<7*day?2:ago(s.sold_at)<21*day?4:8)*pace.every
+  if(!s?.since||ago(s.sold_at)<2*day)return pace.every
+  if(ago(s.since)<3*day||ago(s.sold_at)<7*day)return 2*pace.every
+  return (ago(s.sold_at)<21*day?6:12)*pace.every
+}
+// Le calendrier est refait depuis la liste des comptes suivis : à la première fois (les comptes tenaient alors dans une seule
+// fiche), puis de temps en temps. Les comptes refusés (« Pas du drop ») gardent leur marque : la recherche ne les reprend pas.
+async function sync(db,now){
+  const [config,state]=await Promise.all([readConfig(db),readState(db)]),mine=new Set(config.accounts.map(a=>a.id))
+  for(const a of config.accounts){const {off,rejected,...kept}=state.accounts[a.id]||{};state.accounts[a.id]=kept}
+  for(const id of config.rejected)if(!mine.has(id))state.accounts[id]={...state.accounts[id],off:true,rejected:true}
+  for(const [id,entry] of Object.entries(state.accounts))if(!mine.has(id)&&!entry.off)state.accounts[id]={...entry,off:true}
+  const next={...state,v:3,on:config.on,synced_at:iso(now),due:{}}
+  await saveState(db,next,now)
+  return next
+}
+// Le compte qui laisse sa place quand le suivi est plein : trouvé par le robot (jamais un compte ajouté à la main), suivi
+// depuis deux semaines, sans vente depuis un mois. Celui qui n'a jamais vendu part d'abord.
+function idleAccount(config,state,now){
+  const ago=t=>now-(Date.parse(t||'')||0),of=a=>state.accounts[a.id]||{}
+  return config.accounts.filter(a=>a.found&&of(a).since&&ago(of(a).since)>=pace.idle&&ago(of(a).sold_at)>=pace.quiet)
+    .sort((a,b)=>(of(a).sold_at||'')<(of(b).sold_at||'')?-1:(of(a).sold_at||'')>(of(b).sold_at||'')?1:of(a).since<of(b).since?-1:1)[0]||null
 }
 // Les jours où le compte a vendu : la page ne lit que ces jours-là, même avec des centaines de comptes.
 const lastDays=(from,now)=>{const out=[];for(let t=Math.max(from,now-39*day);out.length<41&&parisDay(t)<=parisDay(now);t+=day)out.push(parisDay(t));return [...new Set([...out,parisDay(now)])].sort()}
@@ -69,27 +139,34 @@ function mark(s,sold,now){
   return sold?{...s,days:[...new Set([...days,parisDay(now)])].slice(-40),sold_at:iso(now)}:{...s,days}
 }
 
-// Le robot demande quel dressing lire : un compte à la fois, le plus en retard sur son propre rythme d'abord.
+// Le robot demande quels dressings lire : les plus en retard sur leur propre rythme d'abord. Un robot qui sait lire par lots
+// (version 1.14) le dit et en reçoit plusieurs d'un coup : le site n'est appelé qu'une fois par lot.
 export async function rivalNext(db,device,body,now=Date.now()){
   if(!device?.enabled)return {wait:1800}
-  const [config,state]=await Promise.all([readConfig(db),readState(db)])
-  if(!config.on)return {wait:600}
+  // Seule la petite fiche du calendrier est lue : le robot peut demander son travail à chaque page sans que le site relise
+  // des milliers de comptes.
+  let state=await readState(db,[])
+  if(state.v!==3||now-(Date.parse(state.synced_at||'')||0)>pace.sync)state=await sync(db,now)
+  if(!state.on)return {wait:600}
   const until=Date.parse(state.paused_until||'')
   if(until>now)return {wait:Math.min(600,seconds(until-now)),paused:true}
-  const tried=a=>Date.parse(state.accounts[a.id]?.tried_at||'')||0,every=a=>readEvery(state.accounts[a.id],now)
-  const late=a=>(now-tried(a))/every(a),left=a=>tried(a)+every(a)-now
-  const [first]=[...config.accounts].sort((a,b)=>late(b)-late(a)||(a.id<b.id?-1:1)),due=!!first&&left(first)<=0
+  const list=Object.entries(state.due),at=now/1000
+  const due=list.filter(([,v])=>v[0]<=at).map(([id,v])=>[(at-v[0])/(v[1]*3600),id]).sort((x,y)=>y[0]-x[0]||(x[1]<y[1]?-1:1)).map(x=>x[1])
   // Un robot qui sait chercher (version 1.12) le dit : entre deux dressings, il reçoit une recherche de nouveaux comptes.
   if(body?.scout===true){
-    const job=await scoutJob(db,{busy:due,now,closetUrl,itemUrl})
+    const job=await scoutJob(db,{busy:due.length>0,now,closetUrl,itemUrl})
     if(job)return {scout:job}
   }
-  if(!first)return {wait:600}
+  if(!list.length)return {wait:600}
   // Dix minutes au plus : un compte ajouté sur le site est lu sans attendre l'heure suivante.
-  if(!due)return {wait:Math.min(600,seconds(Math.min(...config.accounts.map(left))))}
-  state.accounts[first.id]={...state.accounts[first.id],tried_at:iso(now)}
-  await saveSetting(db,stateKey,{...state,paused_until:null,reason:null,last_at:iso(now)})
-  return {closet:{id:first.id,url:closetUrl(first.id)}}
+  if(!due.length)return {wait:Math.min(600,seconds(list.reduce((m,[,v])=>Math.min(m,v[0]),Infinity)*1000-now))}
+  // Seuls les paquets des comptes donnés au robot sont relus et réécrits.
+  const ids=due.slice(0,body?.batch===true?pace.batch:1),next=await readState(db,ids),batch=ids.filter(id=>followed(next.accounts[id])).map(id=>({id}))
+  for(const a of batch)next.accounts[a.id]={...next.accounts[a.id],tried_at:iso(now)}
+  await saveState(db,{...next,paused_until:null,reason:null,last_at:iso(now)},now)
+  if(!batch.length)return {wait:60}
+  const closets=batch.map(a=>({id:a.id,url:closetUrl(a.id)}))
+  return {closet:closets[0],...(body?.batch===true&&{closets})}
 }
 
 // La lecture d'un dressing comparée à la précédente. Seules les ventes comptent : une annonce qui a quitté le dressing est
@@ -141,16 +218,15 @@ async function undo(db,id,back){
   }
 }
 async function stop(db,state,problem,now){
-  await saveSetting(db,stateKey,{...state,paused_until:iso(now+(problem==='human_check'?6:2)*hour),reason:problem})
+  await saveState(db,{...state,paused_until:iso(now+(problem==='human_check'?6:2)*hour),reason:problem},now)
   return {saved:true,paused:true,check:[]}
 }
 const blocked=problem=>problem==='human_check'||problem==='refused'
 
 // Le robot rend un dressing lu ; le site répond avec les annonces disparues à aller vérifier une par une.
 export async function rivalReport(db,device,body,now=Date.now()){
-  const id=isAd(body?.id)?body.id:''
-  const [config,state]=await Promise.all([readConfig(db),readState(db)])
-  if(!config.accounts.some(a=>a.id===id))return {saved:false,check:[]}
+  const id=isAd(body?.id)?body.id:'',state=id?await readState(db,[id]):null
+  if(!followed(state?.accounts[id]))return {saved:false,check:[]}
   const problem=text(body.problem,40)
   if(blocked(problem))return stop(db,state,problem,now)
   const before=problem?null:await readSetting(db,rowKey(id))
@@ -160,19 +236,19 @@ export async function rivalReport(db,device,body,now=Date.now()){
   const failed=problem||(!items.length&&Object.keys(before?.ads||{}).length>=3?'empty':'')
   if(failed){
     state.accounts[id]={...state.accounts[id],problem:failed}
-    await saveSetting(db,stateKey,state)
+    await saveState(db,state,now)
     return {saved:true,check:[]}
   }
   const {row,sold,back}=compareCloset(before,{login:text(body.login,80),count,items},now)
   if(back.length)await undo(db,id,back)
   // Le jour de vente d'abord, puis les ventes : si une écriture échoue ensuite, la vente reste visible, et la prochaine
   // lecture la retrouve sans la compter deux fois.
-  if(sold.length){state.accounts[id]=mark(state.accounts[id],true,now);await saveSetting(db,stateKey,state)}
+  if(sold.length){state.accounts[id]=mark(state.accounts[id],true,now);await saveState(db,state,now)}
   await addSales(db,id,now,sold)
   await saveSetting(db,rowKey(id),row)
   state.accounts[id]={...mark(state.accounts[id],false,now),login:row.login,read_at:row.read_at,online:row.online,complete:row.complete,problem:null,
     since:state.accounts[id]?.since||row.read_at,waiting:Object.keys(row.missing).length}
-  await saveSetting(db,stateKey,state)
+  await saveState(db,state,now)
   // Tout est enregistré : une panne de la recherche de nouveaux comptes ne coûte jamais une vente.
   await scoutIdeas(db,Object.values(row.ads),sold).catch(()=>{})
   const list=Object.values(row.missing).sort((a,b)=>a.tries-b.tries||(a.since<b.since?-1:a.since>b.since?1:0)).slice(0,pace.checks)
@@ -181,14 +257,30 @@ export async function rivalReport(db,device,body,now=Date.now()){
 
 // Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
 export async function rivalScout(db,device,body,now=Date.now()){
-  const [config,state]=await Promise.all([readConfig(db),readState(db)]),problem=text(body?.problem,40)
+  const problem=text(body?.problem,40),head=await readState(db,[])
   const items=[...new Map((Array.isArray(body?.items)?body.items.slice(0,300):[]).map(ad).filter(Boolean).map(i=>[i.id,i])).values()]
-  const {saved,follow}=await scoutReport(db,{config,body:{...body,problem},items,login:text(body?.login,80),max:pace.accounts,now})
-  if(blocked(problem))return stop(db,state,problem,now)
+  // Garde-fou atteint : un nouveau compte drop n'entre que si un compte sans vente peut lui laisser sa place. C'est le seul cas
+  // où toute la liste est relue ; sinon une page de recherche ne lit que le paquet du vendeur concerné.
+  const count=head.v===3?Object.keys(head.due).length:(await readConfig(db)).accounts.length
+  const full=count>=pace.accounts,idle=full?idleAccount(await readConfig(db),await readState(db),now):null
+  const known=async id=>taken((await readState(db,[id])).accounts[id])
+  const {saved,follow}=await scoutReport(db,{taken:known,room:!full||!!idle,swap:full,body:{...body,problem},items,login:text(body?.login,80),now})
+  if(blocked(problem))return stop(db,head,problem,now)
   if(follow){
     // Relu juste avant d'écrire : un compte ajouté à la main pendant la lecture n'est pas perdu.
     const fresh=await readConfig(db)
-    if(!fresh.accounts.some(a=>a.id===follow.id)&&!fresh.rejected.includes(follow.id)&&fresh.accounts.length<pace.accounts)await saveSetting(db,configKey,{...fresh,accounts:[...fresh.accounts,follow]})
+    if(!fresh.accounts.some(a=>a.id===follow.id)&&!fresh.rejected.includes(follow.id)){
+      const out=fresh.accounts.length>=pace.accounts&&idle&&fresh.accounts.some(a=>a.id===idle.id)?idle.id:''
+      const accounts=fresh.accounts.filter(a=>a.id!==out)
+      if(accounts.length<pace.accounts){
+        await saveSetting(db,configKey,{...fresh,accounts:[...accounts,follow],retired:out?[...fresh.retired.filter(id=>id!==out),out]:fresh.retired})
+        // Le nouveau compte reçoit son résumé ; celui du compte sorti ne sert plus. Ses ventes passées restent enregistrées.
+        const state=await readState(db,[follow.id,...(out?[out]:[])]),{off,rejected,...kept}=state.accounts[follow.id]||{}
+        if(out)delete state.accounts[out]
+        state.accounts[follow.id]={...kept,added_at:follow.added_at}
+        await saveState(db,state,now)
+      }
+    }
   }
   return {saved}
 }
@@ -208,13 +300,13 @@ export async function rivalChecked(db,device,body,now=Date.now()){
     if(r.state==='sold'||r.state==='gone'||again>=(r.state==='reserved'?24:6))delete missing[r.id]
     else missing[r.id]={...item,tries:again}
   }
-  const state=await readState(db)
-  if(sold.length&&state.accounts[id]){state.accounts[id]=mark(state.accounts[id],true,now);await saveSetting(db,stateKey,state)}
+  const state=await readState(db,[id])
+  if(sold.length&&state.accounts[id]){state.accounts[id]=mark(state.accounts[id],true,now);await saveState(db,state,now)}
   await addSales(db,id,now,sold)
   await saveSetting(db,rowKey(id),{...row,missing,closed:closed.slice(-pace.closed)})
   if(state.accounts[id])state.accounts[id]={...state.accounts[id],waiting:Object.keys(missing).length}
   if(blocked(body.problem))return stop(db,state,body.problem,now)
-  await saveSetting(db,stateKey,state)
+  await saveState(db,state,now)
   // Un article qui vient de se vendre : la recherche de nouveaux comptes ira voir qui d'autre le vend.
   await scoutIdeas(db,[],sold).catch(()=>{})
   return {saved:true,sold:sold.length}
@@ -252,7 +344,9 @@ export async function listRivals(db,period,now=Date.now()){
   const days=periodDays(period,now),[config,state,scout,temu]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now)])
   const logs=await readLogs(db,config,state,days)
   const paused=Date.parse(state.paused_until||'')>now
-  return {on:config.on,scout,temu:temu.status,max:pace.accounts,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
+  // En retard : pas relu depuis plus de deux fois son rythme. Avec beaucoup de comptes, le robot lit d'abord ceux qui vendent.
+  const late=config.accounts.filter(a=>{const s=state.accounts[a.id]||{},last=Date.parse(s.read_at||a.added_at||'')||0;return !s.problem&&last&&now-last>2*readEvery(s,now)+hour}).length
+  return {on:config.on,scout,temu:temu.status,max:pace.accounts,late,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
     accounts:config.accounts.map(a=>{
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
@@ -261,6 +355,12 @@ export async function listRivals(db,period,now=Date.now()){
     })}
 }
 
+// Le compte sort du suivi : son résumé est gardé (remettre le compte retrouve ses ventes), marqué « sorti ».
+async function leave(db,id,rejected,now){
+  const state=await readState(db,[id])
+  state.accounts[id]={...state.accounts[id],off:true,...(rejected&&{rejected:true})}
+  await saveState(db,state,now)
+}
 export async function saveRivals(db,body,now=Date.now()){
   const config=await readConfig(db)
   if(body?.action==='rival-add'){
@@ -271,18 +371,24 @@ export async function saveRivals(db,body,now=Date.now()){
     if(!added.length)throw new AppError(accounts.length>1?'Ces comptes sont déjà suivis.':'Ce compte est déjà suivi.',409)
     if(config.accounts.length+added.length>pace.accounts)throw new AppError('Tu peux suivre '+pace.accounts+' comptes au plus.')
     await saveSetting(db,configKey,{...config,accounts:[...config.accounts,...added.map(a=>({...a,added_at:iso(now)}))]})
+    // Chaque compte reçoit son résumé : c'est lui qui dit au robot que le compte est suivi.
+    const state=await readState(db,added.map(a=>a.id))
+    for(const a of added){const {off,rejected,...kept}=state.accounts[a.id]||{};state.accounts[a.id]={...kept,added_at:iso(now)}}
+    await saveState(db,state,now)
     return {added:added.length}
   }
   if(body?.action==='rival-remove'){
     // L'historique reste : remettre le compte le retrouve.
     if(!config.accounts.some(a=>a.id===body.id))throw new AppError('Ce compte n’est plus suivi.',409)
     await saveSetting(db,configKey,{...config,accounts:config.accounts.filter(a=>a.id!==body.id)})
+    await leave(db,body.id,false,now)
     return {removed:1}
   }
   if(body?.action==='rival-reject'){
     // « Pas du drop » : le compte sort du suivi et la recherche automatique ne le reprendra pas.
     if(!config.accounts.some(a=>a.id===body.id))throw new AppError('Ce compte n’est plus suivi.',409)
     await saveSetting(db,configKey,{...config,accounts:config.accounts.filter(a=>a.id!==body.id),rejected:[...config.rejected.filter(id=>id!==body.id),body.id]})
+    await leave(db,body.id,true,now)
     return {removed:1}
   }
   if(body?.scout!==undefined){
@@ -295,6 +401,7 @@ export async function saveRivals(db,body,now=Date.now()){
   }
   if(body?.on!==undefined&&typeof body.on!=='boolean')throw new AppError('Réglage invalide.')
   if(body?.on!==undefined)await saveSetting(db,configKey,{...config,on:body.on})
-  if(body?.resume===true)await saveSetting(db,stateKey,{...await readState(db),paused_until:null,reason:null})
+  // Le calendrier porte aussi l'interrupteur du suivi : le robot n'a que cette fiche à lire.
+  if(body?.on!==undefined||body?.resume===true)await saveState(db,{...await readState(db,[]),...(body.on!==undefined&&{on:body.on}),...(body.resume===true&&{paused_until:null,reason:null})},now)
   return {on:body?.on??config.on}
 }

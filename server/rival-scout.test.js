@@ -1,22 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {rivalNext,rivalReport,rivalChecked,rivalScout,listRivals,saveRivals} from './rivals.js'
+import {rivalNext,rivalReport,rivalChecked,rivalScout,listRivals,saveRivals,pace} from './rivals.js'
 import {scoutPace,queryOf} from './rival-scout.js'
 
 // Fausse base : une seule table, avec les filtres « eq » et « in » de la vraie.
 function base(){
-  const rows=new Map()
+  const rows=new Map(),asked=[]
   const fetch=async(url,init={})=>{
     const u=new URL(url),headers=new Headers(init.headers),answer=(data,status=200)=>new Response(data===null?null:JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
     assert.match(u.pathname,/scalency_settings$/)
     if((init.method||'GET')==='POST'){for(const r of [].concat(JSON.parse(init.body)))rows.set(r.id,r.value);return answer(null,201)}
     const filter=u.searchParams.get('id'),ids=filter.startsWith('eq.')?[filter.slice(3)]:filter.slice(4,-1).split(',').map(s=>s.replace(/^"|"$/g,''))
+    asked.push(...ids)
     const found=ids.filter(id=>rows.has(id)).map(id=>({id,value:structuredClone(rows.get(id))}))
     if((headers.get('accept')||'').includes('vnd.pgrst.object'))return found.length?answer(found[0]):answer({code:'PGRST116',details:'The result contains 0 rows',message:'no row'},406)
     return answer(found)
   }
-  return {db:createClient('https://fixture.test','fixture',{global:{fetch}}),rows}
+  return {db:createClient('https://fixture.test','fixture',{global:{fetch}}),rows,asked}
 }
 const pc={id:'pc',enabled:true},h=3600000,t0=Date.parse('2026-12-28T08:00:00Z'),can={scout:true}
 // Annonce d'objet comme Vinted l'affiche : l'état à la place de la taille.
@@ -44,9 +45,9 @@ test('du début à la fin : une recherche, l’annonce d’un vendeur inconnu, s
   assert.deepEqual([account.id,account.login,account.url],['500','vendeur100','https://www.vinted.fr/member/500'])
   assert.deepEqual(account.found,{at:new Date(t0+25000).toISOString(),note:10,sales:5,likes:12,objects:1,q:'lampe champignon',
     why:['100 % des articles à 25 € ou plus','titres longs et détaillés','prix en ,99','description toute faite','marques inventées (12 différentes)']})
-  assert.deepEqual(page.scout,{on:true,searches:1,sellers:1,added:1,waiting:9,recent:[{id:'500',login:'vendeur100',verdict:'followed',note:10,sales:5,likes:12,at:new Date(t0+25000).toISOString()}]})
+  assert.deepEqual(page.scout,{on:true,searches:1,sellers:1,added:1,retired:0,waiting:9,recent:[{id:'500',login:'vendeur100',verdict:'followed',note:10,sales:5,likes:12,at:new Date(t0+25000).toISOString()}]})
   // Le nouveau compte attend sa première lecture : elle passe avant la recherche, qui reprend juste après.
-  assert.deepEqual(await next(db,t0+30000),{closet:{id:'500',url:'https://www.vinted.fr/member/500'}})
+  assert.deepEqual(await next(db,t0+28000),{closet:{id:'500',url:'https://www.vinted.fr/member/500'}})
   assert.equal((await next(db,t0+35000)).scout.id,'6')
   // La même annonce mène à un compte déjà suivi : il n'est pas relu. Cinq vendeurs par recherche, les annonces restantes sont lâchées.
   await rivalScout(db,pc,{kind:'ad',seller:'500',text:''},t0+36000)
@@ -119,8 +120,10 @@ test('« Pas du drop » : le compte sort du suivi et la recherche ne le reprend 
   assert.deepEqual(await followed(db),['500'])
 })
 
-test('rythme : trois cents pages par heure au plus ; quand des comptes attendent, une page toutes les 15 secondes ; recherche éteinte, plus rien',async()=>{
-  const {db}=base();let pages=0,now=t0
+test('rythme : pas d’autre limite que le garde-fou d’une heure ; quand des comptes attendent, une page toutes les 10 secondes ; recherche éteinte, plus rien',async()=>{
+  const {db,rows}=base();let pages=0,now=t0
+  // Assez de recherches en réserve pour remplir l'heure.
+  rows.set('rival-scout-ideas',{ideas:Array.from({length:150},(_,k)=>({q:'objet déco modèle'+k,key:'deco modele'+k+' objet'})),known:[]})
   for(;;now+=1000){
     const {scout}=await next(db,now)
     if(!scout)break
@@ -128,14 +131,14 @@ test('rythme : trois cents pages par heure au plus ; quand des comptes attendent
     // Chaque recherche rend dix annonces neuves, chaque annonce un vendeur illisible : il y a toujours une page à ouvrir.
     await rivalScout(db,pc,scout.kind==='search'?{kind:'search',items:Array.from({length:10},(_,k)=>lamp(pages*10+k))}:{kind:'ad',seller:'',text:''},now)
   }
-  assert.deepEqual([pages,scoutPace.hour],[300,300])
+  assert.deepEqual([pages,scoutPace.hour],[1500,1500])
   assert.deepEqual(await next(db,now),{wait:600})
   assert.ok((await next(db,t0+h)).scout,'l’heure suivante, la recherche reprend')
   // Deux comptes suivis attendent leur lecture.
   await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77 https://www.vinted.fr/member/78'},t0)
-  assert.equal((await next(db,t0+h+5000)).closet.id,'77','moins de 15 secondes après une page de recherche')
-  assert.ok((await next(db,t0+h+20000)).scout,'une page de recherche entre deux dressings')
-  assert.equal((await next(db,t0+h+22000)).closet.id,'78')
+  assert.equal((await next(db,t0+h+5000)).closet.id,'77','moins de 10 secondes après une page de recherche')
+  assert.ok((await next(db,t0+h+11000)).scout,'une page de recherche entre deux dressings')
+  assert.equal((await next(db,t0+h+13000)).closet.id,'78')
   await saveRivals(db,{action:'rival-config',scout:false},t0)
   assert.deepEqual([(await listRivals(db,'today',t0)).scout.on,(await listRivals(db,'today',t0)).on],[false,true],'le suivi reste allumé')
   assert.deepEqual(await next(db,t0+3*h),{closet:{id:'77',url:'https://www.vinted.fr/member/77'}})
@@ -185,7 +188,7 @@ test('Vinted demande une vérification pendant une recherche : tout Vinted s’a
   assert.deepEqual(await followed(db),['500'])
 })
 
-test('vingt comptes ajoutés par jour au plus : le suivant attend le lendemain, il n’est pas perdu',async()=>{
+test('garde-fou du nombre de comptes ajoutés en un jour : le suivant attend le lendemain, il n’est pas perdu',async()=>{
   const {db,rows}=base()
   rows.set('rival-scout',{today:{day:'2026-12-28',added:scoutPace.added},job:{kind:'seller',id:'500',q:'lampe'}})
   await rivalScout(db,pc,drop(1),t0)
@@ -194,4 +197,47 @@ test('vingt comptes ajoutés par jour au plus : le suivant attend le lendemain, 
   await rivalScout(db,pc,drop(1),t0+24*h)
   assert.deepEqual(await followed(db,t0+24*h),['500'])
   assert.equal((await listRivals(db,'today',t0+24*h)).scout.added,1)
+  assert.ok(scoutPace.added>=100000,'aucune limite en pratique')
+})
+
+test('suivi plein : un compte trouvé par le robot et sans vente laisse sa place au nouveau ; jamais un compte ajouté à la main',async()=>{
+  const {db,rows}=base(),d=24*h,iso=t=>new Date(t).toISOString(),found={at:iso(t0-40*d),note:8}
+  // Le garde-fou est atteint : 600 est ajouté à la main, 601 vend, 602 a vendu il y a 40 jours, 603 n'a jamais vendu, 604 est trop récent.
+  const hand=Array.from({length:pace.accounts-5},(_,k)=>({id:String(20000+k),login:'m'+k}))
+  const config=()=>rows.get('rival-config'),ids=()=>config().accounts.map(a=>a.id)
+  rows.set('rival-config',{on:true,accounts:[{id:'600',login:'main'},{id:'601',login:'vend',found},{id:'602',login:'ancien',found},{id:'603',login:'jamais',found},{id:'604',login:'recent',found},...hand],rejected:['9']})
+  rows.set('rival-state',{accounts:{600:{since:iso(t0-40*d)},601:{since:iso(t0-40*d),sold_at:iso(t0-d)},602:{since:iso(t0-60*d),sold_at:iso(t0-40*d)},603:{since:iso(t0-20*d),read_at:iso(t0-h)},604:{since:iso(t0-5*d)}}})
+  const seller=id=>rows.set('rival-scout',{...rows.get('rival-scout'),job:{kind:'seller',id,q:'lampe'}})
+  seller('500');await rivalScout(db,pc,drop(1),t0)
+  assert.equal(ids().length,pace.accounts);assert.ok(ids().includes('500'),'le nouveau compte drop est suivi')
+  assert.ok(!ids().includes('603'),'celui qui n’a jamais vendu sort le premier')
+  assert.deepEqual([config().retired,config().rejected],[['603'],['9']])
+  assert.equal(rows.get('rival-state:'+603%64)?.accounts[603],undefined,'son résumé ne pèse plus dans le repère du robot')
+  assert.equal(rows.get('rival-state').accounts,undefined,'l’ancienne fiche unique est rangée par paquets')
+  assert.equal(rows.get('rival-state:'+500%64).accounts[500].added_at,new Date(t0).toISOString())
+  assert.equal(rows.get('rival-state:'+601%64).accounts[601].sold_at,iso(t0-d),'les autres résumés sont gardés')
+  assert.equal((await listRivals(db,'today',t0)).scout.retired,1)
+  // Le suivant fait sortir 602 (dernière vente il y a 40 jours).
+  seller('501');await rivalScout(db,pc,drop(20),t0+1000)
+  assert.deepEqual([ids().includes('501'),ids().includes('602'),config().retired],[true,false,['603','602']])
+  // Plus aucun compte à sortir : 600 (ajouté à la main), 601 (vend) et 604 (suivi depuis 5 jours) restent. Le nouveau attend.
+  seller('502');await rivalScout(db,pc,drop(40),t0+2000)
+  assert.deepEqual([ids().includes('502'),ids().includes('600'),ids().includes('601'),ids().includes('604'),ids().length],[false,true,true,true,pace.accounts])
+  assert.equal(rows.get('rival-scout').recent[0].verdict,'later')
+  assert.equal((await listRivals(db,'today',t0)).scout.added,2)
+})
+
+test('une page de recherche ne relit pas tous les comptes : seulement le paquet du vendeur de l’annonce',async()=>{
+  const {db,rows,asked}=base()
+  await saveRivals(db,{action:'rival-add',links:Array.from({length:150},(_,i)=>'https://www.vinted.fr/member/'+(1000+i)).join(' ')},t0)
+  const state=()=>[...new Set(asked.filter(k=>k.startsWith('rival-state')))].sort()
+  rows.set('rival-scout',{job:{kind:'ad',id:'6',q:'lampe'}});asked.length=0
+  await rivalScout(db,pc,{kind:'ad',seller:'500',text:''},t0)
+  assert.deepEqual(state(),['rival-state','rival-state:'+500%64])
+  assert.deepEqual(rows.get('rival-scout').sellers.map(s=>s.id),['500'],'vendeur inconnu : son dressing sera lu')
+  // Le vendeur de l'annonce suivante est déjà suivi : son dressing n'est pas relu.
+  rows.set('rival-scout',{...rows.get('rival-scout'),job:{kind:'ad',id:'7',q:'lampe'}});asked.length=0
+  await rivalScout(db,pc,{kind:'ad',seller:'1042',text:''},t0+1000)
+  assert.deepEqual(state(),['rival-state','rival-state:'+1042%64])
+  assert.deepEqual(rows.get('rival-scout').sellers.map(s=>s.id),['500'])
 })

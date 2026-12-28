@@ -129,6 +129,7 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.match(scoutLine({on:true,sellers:0,added:0}),/Aujourd’hui : aucun vendeur examiné pour l’instant\.$/)
    assert.match(scoutLine({on:true,sellers:1,added:0}),/Aujourd’hui : 1 vendeur examiné, aucun compte ajouté\.$/)
    assert.match(scoutLine({on:true,sellers:9,added:2},false),/éteinte/,'suivi éteint : la recherche l’est aussi')
+   assert.match(scoutLine({on:true,sellers:9,added:2,retired:2}),/2 comptes ajoutés, 2 comptes sans vente retirés pour faire de la place\.$/)
    assert.equal(scoutLine(undefined),'')
    delete data.scout;await click(button('Actualiser'));assert.equal(document.querySelectorAll('input[type=checkbox]').length,1)
    // Pause demandée par Vinted : elle se voit, et se reprend.
@@ -141,7 +142,8 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.match(accountLine(account('1','a',{read_at:iso(4*3600000)})),/vérifie que le robot est allumé/)
    assert.match(accountLine(account('1','a',{problem:'account_missing'})),/introuvable/)
    assert.match(statusLine({on:true,accounts:[],max:20}),/Aucun compte suivi/)
-   assert.equal(statusLine({on:true,accounts:[{},{}],max:400}),'2 comptes suivis. Quand il est allumé, le robot lit chaque heure ceux qui vendent, et les autres moins souvent.')
+   assert.equal(statusLine({on:true,accounts:[{},{}],max:1000,late:2}),'2 comptes suivis. Quand il est allumé, le robot lit chaque heure ceux qui vendent, et les autres moins souvent.')
+   assert.match(statusLine({on:true,accounts:[{},{}],max:1000,late:38}),/moins souvent\. Le robot a du retard sur 38 comptes : il lit d’abord ceux qui vendent\.$/)
    // Un compte sans vente récente est relu toutes les huit heures : il n'est pas « en retard » au bout de quatre.
    assert.match(accountLine(account('1','a',{every:8,read_at:iso(10*3600000)})),/^Lu .*Sans vente récente : relu toutes les 8 h\.$/)
    assert.match(accountLine(account('1','a',{every:8,read_at:iso(18*3600000)})),/vérifie que le robot est allumé/)

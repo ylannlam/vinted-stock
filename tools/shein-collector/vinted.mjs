@@ -5,7 +5,9 @@
 // Recherche de nouveaux comptes : entre deux dressings, le site peut demander une recherche Vinted, l'annonce d'un vendeur
 // inconnu ou le dressing de ce vendeur. C'est le site qui juge si le compte fait du drop.
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-export const closetGap=6000,itemGap=3000,scoutGap=3000,maxAds=1000
+// Écarts entre deux pages. Vinted ne bloque pas ce rythme (réglage du 28/12/2026) ; à la moindre vérification, tout s'arrête.
+// lanes : dressings lus en même temps, chacun dans sa fenêtre (un onglet en arrière-plan ne charge pas la suite de la liste).
+export const closetGap=2000,itemGap=1500,scoutGap=1500,maxAds=1000,lanes=4
 
 export function vintedPage(value,kind){
   try{
@@ -74,10 +76,10 @@ export function readReviews(){
   return out.slice(0,160)
 }
 
-// open : ouvre la fenêtre Vinted et rend {page, close}. api : parle au site.
+// open : ouvre la fenêtre Vinted et rend {page, close, extra}. extra ouvre une fenêtre de plus. api : parle au site.
 export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),wait=pause,patience=15000,settle=6000}){
-  let next=0,session=null,ended=false
-  const close=async()=>{const old=session;session=null;await old?.close().catch(()=>{})}
+  let next=0,session=null,ended=false,more=[]
+  const close=async()=>{const old=session;session=null;more=[];await old?.close().catch(()=>{})}
   // Le robot s'arrête : la fenêtre ne se rouvre plus.
   const end=async()=>{ended=true;await close()}
   const page=async()=>{
@@ -85,19 +87,26 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     if(!session||session.page.isClosed()){await close();session=await open()}
     return session.page
   }
+  // La fenêtre n° k : la première est celle du robot, les suivantes s'ouvrent quand plusieurs dressings sont à lire.
+  const lane=async k=>{
+    const main=await page()
+    if(!k)return main
+    if(!more[k]||more[k].isClosed())more[k]=await session.extra()
+    return more[k]
+  }
   async function until(read,ms){
     for(const end=now()+ms;;){const value=await read().catch(()=>null);if(value)return value;if(now()>=end)return null;await wait(300)}
   }
-  async function visit(url,kind){
+  async function visit(url,kind,given){
     if(!vintedPage(url,kind))return {problem:'page_unavailable'}
-    const tab=await page(),response=await tab.goto(url,{waitUntil:'domcontentloaded',timeout:45000}),status=response?.status()||0
+    const tab=given||await page(),response=await tab.goto(url,{waitUntil:'domcontentloaded',timeout:45000}),status=response?.status()||0
     if([403,429].includes(status))return {problem:await tab.evaluate(vintedCheck).catch(()=>false)?'human_check':'refused'}
     if(status===404||status===410)return {gone:true}
     if(status>=500)return {problem:'page_unavailable'}
     return {tab}
   }
-  async function closet(job,limit=maxAds){
-    const seen=await visit(job.url,'closet')
+  async function closet(job,limit=maxAds,given){
+    const seen=await visit(job.url,'closet',given)
     if(seen.gone)return {problem:'account_missing'}
     if(seen.problem)return seen
     const {tab}=seen
@@ -111,7 +120,9 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     await tab.evaluate(()=>document.getElementById('onetrust-reject-all-handler')?.click()).catch(()=>{})
     // La liste se charge en descendant. On s'arrête au nombre d'articles annoncé, ou quand plus rien n'arrive.
     const all=new Map(first.items.map(i=>[i.id,i]));let count=first.count,still=0
-    while(all.size<Math.min(count??limit,limit)&&still<2){
+    // Presque tout est lu (Vinted annonce parfois une annonce de plus que la liste) : un seul essai de plus, et court.
+    const enough=()=>count!==null&&all.size>=Math.floor(count*.95)
+    while(all.size<Math.min(count??limit,limit)&&still<(enough()?1:2)){
       const before=all.size
       await tab.evaluate(()=>window.scrollTo(0,document.body.scrollHeight))
       await until(async()=>{
@@ -119,9 +130,9 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
         for(const i of v.items)all.set(i.id,{...i,image:i.image||all.get(i.id)?.image||''})
         count=v.count??count
         return all.size>before
-      },settle)
+      },enough()?Math.min(settle,2500):settle)
       still=all.size>before?0:still+1
-      await wait(700)
+      await wait(400)
     }
     if(!vintedPage(tab.url(),'closet')||await tab.evaluate(vintedCheck))return {problem:'human_check'}
     return {login:first.login,count,items:[...all.values()].slice(0,limit)}
@@ -161,8 +172,8 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     // Aucun résultat : c'est une réponse, pas une panne.
     return {items:(value?.items||[]).slice(0,120)}
   }
-  async function state(url){
-    const seen=await visit(url,'item')
+  async function state(url,given){
+    const seen=await visit(url,'item',given)
     if(seen.gone)return {state:'gone'}
     if(seen.problem)return seen
     const {tab}=seen
@@ -174,10 +185,12 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
   const safely=work=>work().catch(()=>({problem:'page_unavailable'}))
   const blocked=problem=>problem==='human_check'||problem==='refused'
 
-  // Un dressing, puis les annonces qui en ont disparu. Rend true tant qu'il reste un compte à lire.
+  // Un lot de dressings, lus à plusieurs en même temps, et pour chacun les annonces qui en ont disparu. Rend true tant qu'il
+  // reste un compte à lire.
   async function turn(){
     if(now()<next)return false
-    const plan=await api({action:'rival_next',scout:true}),job=plan?.closet
+    const plan=await api({action:'rival_next',scout:true,batch:true})
+    const jobs=Array.isArray(plan?.closets)&&plan.closets.length?plan.closets.slice(0,40):plan?.closet?[plan.closet]:[]
     if(plan?.scout){
       const task=plan.scout,found=await safely(()=>scout(task))
       if(ended)return false
@@ -189,31 +202,50 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
       }
       log('Recherche de comptes : '+(found.problem?'page illisible ('+found.problem+').':task.kind==='search'?'« '+task.text+' », '+found.items.length+' annonce(s).'
         :task.kind==='ad'?'une annonce ouverte pour connaître son vendeur.':'dressing de '+found.login+' lu, '+found.items.length+' annonce(s).'))
-      await wait(scoutGap+Math.random()*2000)
+      await wait(scoutGap+Math.random()*1000)
       return true
     }
-    if(!job){
+    if(!jobs.length){
       next=now()+Math.min(3600000,Math.max(60000,(Number(plan?.wait)||600)*1000))
       if(!plan?.paused)await close()
       return false
     }
-    const read=await safely(()=>closet(job))
-    if(ended)return false
-    const answer=await api({action:'rival_report',id:job.id,...read})
-    if(read.problem)log('Concurrents : '+(blocked(read.problem)?'Vinted '+(read.problem==='human_check'?'demande une vérification':'refuse la page')+'. Le suivi se met en pause ; SHEIN continue.':'dressing illisible ('+read.problem+').'))
-    else log('Concurrents : '+read.login+', '+read.items.length+' annonce(s) lue(s) sur '+(read.count??'?')+'.')
-    if(blocked(read.problem)){next=now()+600000;return false}
-    const results=[];let problem=null
-    for(const item of Array.isArray(answer?.check)?answer.check:[]){
-      await wait(itemGap)
-      const found=await safely(()=>state(item.url))
-      if(ended)return false
-      if(blocked(found.problem)){problem=found.problem;break}
-      results.push({id:item.id,state:found.state||'unknown'})
+    // halted : Vinted demande une vérification ou refuse une page. Plus aucun dressing n'est ouvert, dans aucune fenêtre.
+    let halted=null,line=Promise.resolve()
+    // Les comptes rendus partent un par un, dans l'ordre : le site n'en reçoit jamais deux à la fois.
+    const tell=body=>{const sent=line.then(()=>api(body));line=sent.catch(()=>{});return sent}
+    const one=async(job,tab)=>{
+      const read=await safely(()=>closet(job,maxAds,tab))
+      if(ended)return
+      const answer=await tell({action:'rival_report',id:job.id,...read})
+      if(read.problem)log('Concurrents : '+(blocked(read.problem)?'Vinted '+(read.problem==='human_check'?'demande une vérification':'refuse la page')+'. Le suivi se met en pause ; SHEIN continue.':'dressing illisible ('+read.problem+').'))
+      else log('Concurrents : '+read.login+', '+read.items.length+' annonce(s) lue(s) sur '+(read.count??'?')+'.')
+      if(blocked(read.problem)){halted=read.problem;return}
+      const results=[];let problem=null
+      for(const item of Array.isArray(answer?.check)?answer.check:[]){
+        if(halted)break
+        await wait(itemGap)
+        const found=await safely(()=>state(item.url,tab))
+        if(ended)return
+        if(blocked(found.problem)){problem=found.problem;break}
+        results.push({id:item.id,state:found.state||'unknown'})
+      }
+      if(results.length||problem)await tell({action:'rival_checked',id:job.id,results,...(problem&&{problem})})
+      if(problem)halted=problem
     }
-    if(results.length||problem)await api({action:'rival_checked',id:job.id,results,...(problem&&{problem})})
-    if(problem){next=now()+600000;return false}
-    await wait(closetGap)
+    // La fenêtre du robot d'abord ; les autres s'ouvrent ensuite, une par dressing lu en même temps.
+    if(ended)return false
+    const queue=[...jobs],first=await lane(0)
+    const done=await Promise.allSettled(Array.from({length:Math.min(lanes,queue.length)},async(_,k)=>{
+      // Une fenêtre de plus qui ne s'ouvre pas n'arrête rien : les autres lisent ses dressings.
+      const tab=k?await lane(k).catch(()=>null):first
+      if(!tab)return
+      for(let job;!halted&&!ended&&(job=queue.shift());){await one(job,tab);await wait(closetGap)}
+    }))
+    if(ended)return false
+    const failed=done.find(d=>d.status==='rejected')
+    if(failed)throw failed.reason
+    if(halted){next=now()+600000;return false}
     return true
   }
   // Tourne à côté de SHEIN. Une erreur n'arrête jamais le reste du robot.

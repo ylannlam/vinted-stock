@@ -97,6 +97,40 @@ test('Temu demande une connexion : le robot prévient, ne tape rien, et reprend 
   assert.match(r.logs[0],/demande une connexion\. Le robot n’y touche pas/);assert.equal(r.results[0],true)
 })
 
+// Une étape de la connexion qui n'est plus la page « login » (code reçu par e-mail…) : elle dure, puis mène ailleurs.
+const step=(next,after)=>`<html><head><title>Temu</title></head><body><h1>Entre le code reçu par e-mail</h1><input oninput="fetch('/saisie',{method:'POST'})">
+ ${next?`<script>setTimeout(()=>{location.href='${next}'},${after})</script>`:''}</body></html>`
+const toLogin='<html><body><script>location.replace("/login.html?from=recherche")</script></body></html>'
+
+test('connexion en plusieurs étapes : tant que l’utilisateur n’a pas fini, le robot ne recharge rien et ne le dérange pas',{skip:!chrome},async()=>{
+  let logged=false
+  // Délai large : sur une machine chargée, les fausses pages mettent plus longtemps à s'enchaîner.
+  const r=await run({plans:[job(5,'miroir')],hold:20000,pages:{[search]:(n,url)=>{if(url.searchParams.get('connecte'))logged=true;return logged?results(many(3)):toLogin},
+    '/login.html':step('/code.html',300),'/code.html':step('/fr/search_result.html?search_key=miroir&connecte=1',900)}})
+  // La page du code n'est pas la page de connexion : le robot attend quand même, sans rouvrir la recherche par-dessus.
+  assert.deepEqual(r.visits.map(v=>v.path),[search,'/login.html','/code.html',search])
+  assert.deepEqual(r.calls.map(c=>c.waiting||c.problem||(c.items&&c.items.length)||c.action),['temu_next','login',3])
+  assert.deepEqual(r.writes,[]);assert.equal(r.results[0],true)
+})
+
+test('connexion finie sur l’accueil de Temu : le robot rouvre sa recherche tout seul',{skip:!chrome},async()=>{
+  let logged=false
+  const home=()=>{logged=true;return '<html><head><title>Temu France</title></head><body><h1>Accueil</h1></body></html>'}
+  const r=await run({plans:[job(5,'miroir')],hold:20000,pages:{[search]:()=>logged?results(many(2)):toLogin,'/login.html':step('/',300),'/':home}})
+  assert.deepEqual(r.visits.map(v=>v.path),[search,'/login.html','/',search])
+  assert.ok(r.visits[3].at-r.visits[2].at>=pageGap,'35 secondes avant de rouvrir la recherche')
+  assert.deepEqual(reports(r.calls).at(-1).items.length,2);assert.deepEqual(r.writes,[])
+})
+
+test('connexion jamais finie : à la fin du délai, un seul essai, puis le robot s’arrête',{skip:!chrome},async()=>{
+  const r=await run({plans:[job(5,'miroir')],hold:7000,pages:{[search]:toLogin,'/login.html':step('/code.html',300),'/code.html':step('',0)}})
+  assert.deepEqual(r.visits.map(v=>v.path),[search,'/login.html','/code.html',search,'/login.html'])
+  assert.deepEqual(reports(r.calls).map(c=>c.waiting||c.problem),['login','login']);assert.deepEqual(r.writes,[])
+  // Resté sur une page d'un autre site (connexion Google…) : le robot ne navigue pas par-dessus, il s'arrête seulement.
+  const away=await run({plans:[job(5,'miroir')],hold:7000,pages:{[search]:toLogin,'/login.html':'<html><body><script>setTimeout(()=>{location.href="about:blank"},300)</script></body></html>'}})
+  assert.deepEqual(away.visits.map(v=>v.path),[search,'/login.html']);assert.equal(reports(away.calls).at(-1).problem,'login')
+})
+
 test('personne ne se connecte : le robot le dit au site, ferme la fenêtre et n’insiste pas',{skip:!chrome},async()=>{
   const r=await run({plans:[job(5,'miroir'),job(6,'vase')],turns:2,pages:{[search]:'<html><body><script>location.replace("/login.html")</script></body></html>','/login.html':login(0)}})
   assert.deepEqual(reports(r.calls),[{action:'temu_report',id:'5',waiting:'login'},{action:'temu_report',id:'5',text:'miroir',problem:'login'}])
