@@ -125,6 +125,13 @@ async function handler(req, res) {
       if(req.method==='GET')return res.json(await suggestions.listSuggestions(db))
       return res.json(req.body.action==='suggestion-decide'?await suggestions.decideSuggestions(db,user,req.body):await suggestions.saveSuggestionConfig(db,req.body))
     }
+    // Bouton « Poster » d'une vente d'un concurrent : notre texte, la mise en scène en mots, puis une photo payée (Muse).
+    if(req.method==='POST'&&['rival-text','rival-stage','rival-photo'].includes(req.body?.action)){
+      if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
+      const post=await import('../server/rival-post.js')
+      res.setHeader('Cache-Control','private, no-store')
+      return res.json(req.body.action==='rival-text'?await post.rivalText(req.body):req.body.action==='rival-stage'?await post.rivalStage(req.body):await post.rivalPhoto(db,req,req.body))
+    }
     // Concurrents suivis sur Vinted : leurs ventes, et la liste des comptes à suivre.
     if(req.method==='GET'&&req.query?.view==='rivals'||req.method==='POST'&&['rival-add','rival-remove','rival-reject','rival-config'].includes(req.body?.action)){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)

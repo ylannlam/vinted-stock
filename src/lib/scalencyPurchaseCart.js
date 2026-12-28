@@ -2,7 +2,7 @@ import {purchaseDay,purchaseSize} from './dailyPurchases.js'
 import {sheinProduct,sheinSearchUrl} from './catalog.js'
 import {saleBucket} from './shopView.js'
 import {stockMatch} from './parcelLogistics.js'
-import {isRealSku} from './realArticles.js'
+import {isRealSku,isDropSku} from './realArticles.js'
 import {closedLine} from './scalencyOrderStatus.js'
 import {stalledSale} from './packing.js'
 
@@ -25,9 +25,10 @@ export function scalencyPurchaseCart(sales,day,{only=false,packed=false,today=da
     if(isPacked(sale)!==packed||saleBucket(sale)!=='dispatch')continue
     // Payée depuis plus d'une semaine sans bordereau ni date limite : rien à acheter tant que Vinted ne l'a pas fait avancer.
     if(stalledSale(sale,today)){stalled.push(sale);continue}
-    // Un article réel est déjà chez l'utilisateur : jamais au panier SHEIN.
-    if(sale.lines.length&&sale.lines.every(line=>isRealSku(line.sku)))continue
-    const lines=sale.lines.filter(line=>(packed?!closedLine(line):pending(line.state||sale.state))&&!isRealSku(line.sku))
+    // Un article réel est déjà chez l'utilisateur, un article Temu se commande sur Temu : jamais au panier SHEIN.
+    const off=line=>isRealSku(line.sku)||isDropSku(line.sku)
+    if(sale.lines.length&&sale.lines.every(off))continue
+    const lines=sale.lines.filter(line=>(packed?!closedLine(line):pending(line.state||sale.state))&&!off(line))
     if(!lines.length){
       if(!packed&&!sale.lines.length&&pending(sale.state))incomplete.push(sale)
       continue

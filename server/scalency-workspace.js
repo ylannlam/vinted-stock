@@ -482,13 +482,14 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='account-start'){const {saveStart}=await import('./account-start.js');return res.json(await saveStart(db,b))}
   if(action==='account-retire'){const {retireAccount}=await import('./account-retire.js');return res.json(await retireAccount(db,user,b))}
   if(action==='account-steps'){const {followSteps}=await import('./account-steps.js');return res.json(await followSteps(db))}
-  if(['real-photo','real-create','real-save','real-send','real-move','real-check','real-return','real-delete'].includes(action)){
+  if(['real-photo','real-create','real-save','real-send','real-move','real-check','real-return','real-delete','drop-create'].includes(action)){
     const real=await import('./real-articles.js')
     if(action==='real-photo')return res.json(await real.checkPhoto(db,user,b))
     if(action==='real-return')return res.json(await real.returnReal(db,user,b,{saveRecords,sentKey:id=>requestId('publish',id)}))
     if(action==='real-check')return res.json(await real.checkReal(db,user,b,{saveRecords,sentKey:id=>requestId('publish',id)}))
     if(action==='real-move')return res.json(await real.moveReal(db,user,b,{saveRecords}))
     if(action==='real-create')return res.json(await real.createReal(db,user,b))
+    if(action==='drop-create')return res.json(await real.createDrop(db,user,b))
     if(action==='real-save')return res.json(await real.saveReal(db,user,b))
     if(action==='real-delete')return res.json(await real.removeReal(db,user,b))
     return res.json(await real.sendReal(db,user,b,{photosFor,queueListing}))

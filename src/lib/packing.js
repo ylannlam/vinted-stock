@@ -1,6 +1,6 @@
 import {closedLine} from './scalencyOrderStatus.js'
 import {purchaseDay} from './dailyPurchases.js'
-import {isRealSku} from './realArticles.js'
+import {isRealSku,isDropSku} from './realArticles.js'
 
 // Emballage : une vente est « à emballer » (bordereau prêt), « emballée » (à déposer) ou « en attente » de son bordereau.
 export const packStages={pack:'À emballer',packed:'Emballées',waiting:'Sans bordereau'}
@@ -54,6 +54,8 @@ export function arrivalInfo(row,arrivals){
   if(!arrivals)return null
   const lines=parcelLines(row),own=lines.filter(line=>isRealSku(line.sku)).length
   if(own&&own===lines.length)return {state:'arrived',label:'Article réel, déjà chez toi'}
+  // Article repris d'un concurrent : il n'est ni chez l'utilisateur ni chez SHEIN.
+  if(lines.length&&lines.every(line=>isDropSku(line.sku))&&!lines.some(line=>arrivals.get(row.id+'|'+line.id)))return {state:'unknown',label:'Article Temu : à commander sur Temu'}
   const found=lines.map(line=>isRealSku(line.sku)?{state:'arrived'}:arrivals.get(row.id+'|'+line.id)).filter(Boolean)
   if(!lines.length)return null
   if(!found.length)return lines.some(l=>!l.sku)?{state:'unknown',label:'SKU manquant : achat non retrouvé'}:{state:'unknown',label:'Achat SHEIN non retrouvé'}

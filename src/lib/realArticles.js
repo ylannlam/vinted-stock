@@ -9,6 +9,16 @@ export const realConditions=['Neuf avec étiquette','Neuf sans étiquette','Trè
 // Toujours le petit colis. Une catégorie qui ne l'accepte pas (gros objets : 5, 10, 20 kg) est une catégorie mal choisie.
 export const realParcel='Petit'
 export const smallParcel=options=>options?.package_sizes?.find(p=>String(p.title||p.name).trim().toLowerCase()==='petit')?.id??null
+// Un article « Temu » reprend un article vendu par un concurrent : il n'est pas chez l'utilisateur, qui le commande sur Temu
+// une fois vendu. Sa référence commence par TEMU- : jamais au panier SHEIN. Il part sur n'importe quel compte normal.
+export const dropPrefix='TEMU-'
+export const isDropSku=sku=>/^TEMU-/i.test(String(sku||'').trim())
+export const dropSku=id=>dropPrefix+String(id).replace(/-/g,'').slice(0,10).toUpperCase()
+// Son colis : le plus petit que la catégorie accepte (un objet n'entre pas toujours dans un petit colis). Il reste modifiable.
+export function dropParcel(options){
+  const sizes=options?.package_sizes||[],name=p=>String(p.title||p.name).trim().toLowerCase()
+  return (['petit','moyen','grand'].map(t=>sizes.find(p=>name(p)===t)).find(Boolean)||sizes[0])?.id??null
+}
 
 const line=v=>String(v||'').replace(/\s+/g,' ').trim()
 const has=(text,word)=>!word||text.toLocaleLowerCase('fr').includes(word.toLocaleLowerCase('fr'))
@@ -36,7 +46,8 @@ export function realIssues(fields,options,photos=1){
   if(sizes.length&&!sizes.some(s=>s.id===fields.size_id))missing.push('Taille Vinted')
   else if(!vintedSizeMatches(sizes,fields.size_id,fields.size_text))missing.push(WRONG_VINTED_SIZE)
   if(!fields.color_ids?.length)missing.push('Couleur')
-  if(options.package_sizes?.length&&!smallParcel(options))missing.push('Autre catégorie Vinted (« '+(options.catalog.title||'celle-ci')+' » n’accepte pas le petit colis)')
+  if(fields.drop){if(options.package_sizes?.length&&!options.package_sizes.some(p=>p.id===fields.package_size_id))missing.push('Format du colis')}
+  else if(options.package_sizes?.length&&!smallParcel(options))missing.push('Autre catégorie Vinted (« '+(options.catalog.title||'celle-ci')+' » n’accepte pas le petit colis)')
   for(const a of options.attributes||[])if(a.required&&!fields.item_attributes?.some(x=>x.code===a.code&&x.ids?.length))missing.push(a.title||a.code)
   return missing
 }

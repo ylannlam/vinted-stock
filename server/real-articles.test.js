@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import {readAccountHealth,requireListingAccount} from './scalency-account-health.js'
 import {readStarts,saveStart} from './account-start.js'
 import {draftPayload} from './scalency-api.js'
-import {createReal,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
+import {createDrop,createReal,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
 import {claimPhotos,lookOf,photoUsed,sameLook} from './real-photos.js'
-import {isRealSku,realIssues,realSku,realText,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
+import {dropParcel,isDropSku,isRealSku,realIssues,realSku,realText,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
 import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
 import {arrivalInfo} from '../src/lib/packing.js'
 
@@ -290,4 +290,91 @@ test('article réel jamais confirmé : retrouvé il reprend son suivi, jamais re
   assert.deepEqual([away.tables.listing_drafts[0].state,away.tables.listing_drafts[0].fields.account_id,away.tables.scalency_commands.length],['draft','',0])
   await assert.rejects(checkReal(db([{...lost(),updated_at:new Date().toISOString()}]),user,{id:uuid(4)},deps([])),/trop récent/)
   await assert.rejects(checkReal(db([waiting('attention')]),user,{id:uuid(4)},deps([])),{status:409})
+})
+
+// Bouton « Poster » des Concurrents : un article Temu arrive dans la même réserve, mais ce n'est pas un article réel.
+const lamp={catalog:{id:1960,title:'Luminaires'},conditions:[{id:6,title:'Neuf sans étiquette'},{id:1,title:'Neuf avec étiquette'}],package_sizes:[{id:3,title:'Grand'},{id:2,title:'Moyen'}],size_groups:[],attributes:[]}
+async function dropDb(){
+  const owner='22222222-2222-4222-8222-222222222222',path=owner+'/55555555-5555-4555-8555-555555555555.jpg',at=new Date().toISOString()
+  const db=withPhotos({listing_drafts:[]},{[path]:await picture(21)})
+  db.tables.scalency_settings.push({id:'category-options-fr:1960',value:{at,options:lamp}},{id:'listing-catalogs-fr',value:{at,rows:[{id:1960,title:'Luminaires',parent_id:null}]}})
+  const base=db.from;db.from=name=>{const q=base(name);if(name==='listing_drafts')q.insert=row=>{db.tables.listing_drafts.push({version:1,...structuredClone(row)});return db.from(name).eq('id',row.id)};return q}
+  return {db,me:{id:owner},path}
+}
+const sheet={sale:'8123456789',title:'Lampe de chevet champignon',description:'Petite lampe d’ambiance.\nElle se pose sur une table de nuit.',price:'24,90',condition:'Neuf sans étiquette',catalog_id:'1960',color:'Blanc, Argenté',
+  temu:'https://www.temu.com/fr/lampe-g-601099.html',cost:7.456}
+test('article Temu : rubrique, couleur et état de l’annonce vendue, référence TEMU-, colis le plus petit de la rubrique',async()=>{
+  const {db,me,path}=await dropDb()
+  const row=await createDrop(db,me,{id:uuid(31),...sheet,photos:[{path}]})
+  const f=row.fields
+  assert.ok(isDropSku(f.sku)&&!isRealSku(f.sku));assert.match(f.sku,/^TEMU-[0-9A-F]{10}$/)
+  assert.deepEqual(f.drop,{sale:'8123456789',temu:sheet.temu,cost:7.46})
+  assert.deepEqual([f.catalog_id,f.status_id,f.package_size_id,f.price,f.account_id],[1960,6,2,'24.90',''])
+  assert.deepEqual(f.color_ids,[12,13]);assert.equal(f.title,sheet.title);assert.equal(f.description,sheet.description)
+  assert.deepEqual(row.missing,[]);assert.equal(row.ready,true);assert.equal(row.category,'Luminaires')
+  assert.equal(db.tables.scalency_settings.filter(r=>r.id.startsWith('real-photo:')).length,1,'la photo générée ne servira qu’une fois')
+  // Clic répété : la même fiche, jamais une deuxième.
+  assert.equal((await createDrop(db,me,{id:uuid(31)})).id,uuid(31));assert.equal(db.tables.listing_drafts.length,1)
+  // À Scalency : « Sans marque », jamais la marque ni les réglages d'un article réel.
+  const sent=draftPayload(db.tables.listing_drafts[0],['https://stock.example/a.jpg'],'ancien')
+  assert.equal(sent.brand,'Sans marque');assert.ok(!('forge2' in sent)&&!('location' in sent));assert.equal(sent.package_size_id,2)
+})
+test('article Temu : un colis choisi est gardé, un colis hors rubrique est signalé, et la fiche reste un article Temu après correction',async()=>{
+  const {db,me,path}=await dropDb()
+  await createDrop(db,me,{id:uuid(32),...sheet,photos:[{path}]})
+  const old=db.tables.listing_drafts[0].fields
+  const saved=await saveReal(db,me,{id:uuid(32),version:1,fields:{...old,package_size_id:3,price:'30'}})
+  assert.equal(saved.fields.package_size_id,3);assert.equal(saved.fields.drop.sale,'8123456789');assert.deepEqual(saved.missing,[])
+  assert.deepEqual([dropParcel(lamp),dropParcel({package_sizes:[{id:8,title:'5 kg'},{id:9,title:'10 kg'}]}),dropParcel({})],[2,8,null])
+  assert.deepEqual(realIssues({...saved.fields,package_size_id:99},lamp),['Format du colis'])
+  // Un article réel garde sa règle : petit colis ou autre rubrique.
+  assert.match(realIssues({...saved.fields,drop:undefined,package_size_id:2},lamp).join(),/n’accepte pas le petit colis/)
+})
+test('article Temu : sans photo il attend dans la réserve ; lien, coût, prix ou vente invalides ne passent pas',async()=>{
+  const {db,me}=await dropDb()
+  const row=await createDrop(db,me,{id:uuid(33),...sheet,temu:'https://www.temu.com.faux.fr/x',cost:-3,color:'Fluo',condition:'Comme neuf'})
+  assert.deepEqual(row.fields.drop,{sale:'8123456789'});assert.equal(row.fields.real.condition,'Neuf sans étiquette');assert.deepEqual(row.fields.color_ids,[])
+  assert.deepEqual(row.missing,['Photos','Couleur']);assert.equal(row.ready,false)
+  // Rubrique de l'annonce vendue illisible et rien à deviner : elle reste à choisir.
+  const lost=await createDrop(db,me,{id:uuid(36),...sheet,catalog_id:'abc'})
+  assert.equal(lost.fields.catalog_id,null);assert.ok(lost.missing.includes('Catégorie Vinted'))
+  for(const [bad,message] of [[{price:'0'},/prix positif/],[{sale:'12 OR 1'},/Vente introuvable/],[{title:'abc'},/titre/],[{description:''},/description/]])
+    await assert.rejects(createDrop(db,me,{id:uuid(34),...sheet,...bad}),message)
+  assert.equal(db.tables.listing_drafts.length,2)
+})
+test('article Temu : il part sur un compte normal sans objectif à respecter, jamais sur un compte neuf',async()=>{
+  const fill=db=>{db.tables.scalency_settings.push({id:'category-options-fr:1960',value:{at:new Date().toISOString(),options:lamp}},{id:'real-photo:x',value:{draft:uuid(35)}})
+  db.tables.listing_drafts=[{id:uuid(35),version:1,state:'draft',owner_id:'u',photos:[{path:'p'}],payload:{},
+    fields:{account_id:'',sku:'TEMU-ABCDEF0123',real:{what:'Lampe',brand:'',condition:'Neuf sans étiquette',parcel:'Petit',notes:'',location:''},drop:{sale:'8123456789'},title:'Lampe de chevet',description:'Petite lampe.',price:'24.90',catalog_id:1960,status_id:6,package_size_id:2,color_ids:[12],item_attributes:[]}}];return db}
+  // Le même compte : d'abord compte neuf, puis passé en normal.
+  const starter=fill(starterDb()),normal=fill(starterDb({mode:'normal'}))
+  const before=globalThis.fetch,key=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='essai'
+  const posted=[],queued=[]
+  globalThis.fetch=async(url,o={})=>{
+    if(o.method==='POST'){posted.push(JSON.parse(o.body));return new Response(JSON.stringify({dry_run:true,would_queue:true}),{headers:{'content-type':'application/json'}})}
+    return new Response(JSON.stringify({data:[{id:'neuf',login:'neuf',linked:true,agent}],has_more:false}),{headers:{'content-type':'application/json'}})
+  }
+  const deps={photosFor:async()=>['https://stock.example/a.jpg'],queueListing:async(_db,_user,row,payload)=>{queued.push({row,payload});return {job:{id:'9'}}}}
+  try{
+    await assert.rejects(sendReal(starter,user,{id:uuid(35),version:1,account:'neuf'},deps),e=>e.status===423&&/compte neuf/.test(e.message))
+    assert.equal(queued.length,0);assert.equal(posted.length,0)
+    await sendReal(normal,user,{id:uuid(35),version:1,account:'neuf'},deps)
+  }finally{globalThis.fetch=before;if(key===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=key}
+  assert.equal(queued.length,1);assert.equal(queued[0].row.fields.account_id,'neuf');assert.equal(queued[0].row.fields.drop.sale,'8123456789')
+  assert.deepEqual([queued[0].payload.account_id,queued[0].payload.brand,queued[0].payload.sku,queued[0].payload.package_size_id],['neuf','Sans marque','TEMU-ABCDEF0123',2])
+  assert.equal(posted[0].dry_run,true)
+})
+test('vendu, un article Temu ne va jamais au panier SHEIN et dit qu’il se commande sur Temu',()=>{
+  const sale=(id,sku)=>({id,account:'a',accountId:'a',date:'2026-12-22T08:00:00Z',state:'to_order',status:'',lines:[{id:'l',sku,size:'',title:'Lampe',state:'to_order'}]})
+  const {groups,incomplete}=scalencyPurchaseCart([sale('1','TEMU-ABCDEF0123'),sale('2','sz25082280073064422')],'2026-12-22')
+  assert.deepEqual(groups.map(g=>g.sku),['sz25082280073064422']);assert.equal(incomplete.length,0)
+  assert.deepEqual(arrivalInfo(sale('1','TEMU-ABCDEF0123'),new Map()),{state:'unknown',label:'Article Temu : à commander sur Temu'})
+  assert.equal(arrivalInfo(sale('2','sz1'),new Map()).label,'Achat SHEIN non retrouvé')
+})
+test('résumé de l’accueil et réserve : un article Temu ne compte pas dans les articles réels prêts',async()=>{
+  const db=starterDb();db.tables.scalency_records=[]
+  db.tables.listing_drafts=[{...draft(41,'draft',{account_id:''}),payload:{missing:[]}},{...draft(42,'draft',{account_id:'',sku:'TEMU-ABCDEF0123',drop:{sale:'1'}}),payload:{missing:[]}}]
+  const {starterSummary}=await import('./real-articles.js')
+  const summary=await starterSummary(db,user,Date.now(),async()=>({accounts:[{id:'neuf',login:'neuf',linked:true,start:{target:2},block:{kind:'starter'}}]}))
+  assert.equal(summary.ready,1)
 })

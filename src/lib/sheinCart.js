@@ -1,4 +1,4 @@
-import {isRealSku} from './realArticles.js'
+import {isRealSku,isDropSku} from './realArticles.js'
 // Même identifiant de ligne de vente à l'écran et côté robot.
 export const cartLineKey=(sale,line)=>JSON.stringify([String(sale.accountId||sale.account),String(sale.id),String(line)])
 export const sheinCartUrl='https://fr.shein.com/cart'
@@ -34,7 +34,7 @@ export function saleCartNotes(row,lines,cart,arrivals){
   if(!cart||cart.paused)return []
   const notes=new Map(),seen=Date.parse(cart.seen_at||'')
   for(const line of lines){
-    if(line.id==null||!line.sku||isRealSku(line.sku))continue
+    if(line.id==null||!line.sku||isRealSku(line.sku)||isDropSku(line.sku))continue
     const arrival=arrivals?.get(row.id+'|'+line.id)
     if(arrival&&arrival.state!=='returned')continue
     const id=cartLineKey(row,line.id)

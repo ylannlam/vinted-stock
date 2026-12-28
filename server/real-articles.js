@@ -8,14 +8,14 @@ import {cadenceReport} from './scalency-cadence.js'
 import {listingFields,verifiedPhotos,generateListingText} from './listing-studio-core.js'
 import {listingCatalogs,workspaceCategoryOptions,CatalogTemporarilyUnavailable} from './scalency-catalogs.js'
 import {listingCovers} from './listing-covers.js'
-import {applyListingPresets} from '../src/lib/listingSettings.js'
+import {applyListingPresets,tidyListingTitle} from '../src/lib/listingSettings.js'
 import {listingSizeLabel} from '../src/lib/library.js'
 import {listingColors} from '../src/lib/scalencyQuick.js'
 import {MAX_LISTING_PHOTOS} from '../src/lib/listingStudio.js'
 import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
-import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount} from '../src/lib/realArticles.js'
+import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,dropSku,dropParcel} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const fail=(message,status=400)=>{throw new ScalencyError(message,status)}
@@ -41,7 +41,9 @@ async function optionsOf(db,category){
 function complete(fields,options){
   if(!options)return fields
   const status=(options.conditions||[]).find(c=>(c.title||c.name)===fields.real.condition)?.id??null
-  return {...applyListingPresets(fields,options,{condition:fields.real.condition,package:realParcel}),status_id:status,package_size_id:smallParcel(options)}
+  // Article Temu : le colis choisi s'il existe dans la catégorie, sinon le plus petit qu'elle accepte.
+  const parcel=fields.drop?((options.package_sizes||[]).some(p=>p.id===fields.package_size_id)?fields.package_size_id:dropParcel(options)):smallParcel(options)
+  return {...applyListingPresets(fields,options,{condition:fields.real.condition,package:realParcel}),status_id:status,package_size_id:parcel}
 }
 function guessCategory(what,catalogs){
   try{return generateListingText({fields:{title:what}},[],catalogs,listingColors,{quick:true}).catalog_id}catch{return null}
@@ -99,7 +101,7 @@ export async function starterSummary(db,user,at=Date.now(),read=readStoredHealth
     const own=drafts.filter(d=>d.fields.account_id===a.id),{sent,online,ready,next}=startProgress([...own,...otherPosts(posts.filter(p=>p.account===a.id),own)],a.start.target,at)
     return {id:a.id,login:a.login||a.id,target:a.start.target,sent,online,ready,next}
   })
-  const stock=drafts.map(d=>view(d)).filter(d=>d.ready).length,left=accounts.reduce((n,a)=>n+Math.max(0,a.target-a.sent),0)
+  const stock=drafts.filter(d=>!d.fields.drop).map(d=>view(d)).filter(d=>d.ready).length,left=accounts.reduce((n,a)=>n+Math.max(0,a.target-a.sent),0)
   return {accounts,ready:stock,missing:Math.max(0,left-stock)}
 }
 export async function realArticle(db,user,id,photosFor){
@@ -141,7 +143,7 @@ export async function saveReal(db,user,b){
   const row=await ownReal(db,user,b.id),old=row.fields
   if(row.state!=='draft'||row.version!==b.version)fail('Cet article a changé. Rouvre-le avant de continuer.',409)
   const f=b.fields||{},real=realFacts({...old.real,...f.real})
-  let fields={...listingFields({...f,account_id:old.account_id,sku:old.sku,notes:'',item_attributes:f.item_attributes||[]},{scalency:true}),real,brand_title:real.brand||'Sans marque'}
+  let fields={...listingFields({...f,account_id:old.account_id,sku:old.sku,notes:'',item_attributes:f.item_attributes||[]},{scalency:true}),real,brand_title:real.brand||'Sans marque',...(old.drop?{drop:old.drop}:{})}
   // Texte jamais retouché : il suit la marque, l'état, la taille et la couleur. Retouché, il reste celui de l'utilisateur.
   const before=written(old),after=written(fields)
   for(const key of ['title','description'])if(fields[key]===before[key])fields[key]=after[key]
@@ -163,17 +165,51 @@ export async function saveReal(db,user,b){
   return view(saved,null)
 }
 
-// L'article quitte la réserve pour un compte neuf : le compte n'est choisi qu'ici.
+// Article repris d'une vente vue chez un concurrent : même rubrique, même couleur et même état que l'annonce vendue, textes
+// réécrits, photos faites à partir de la photo du fournisseur. Il arrive dans la réserve ; le compte est choisi à l'envoi.
+const colorIds=value=>String(value||'').split(/,| et |\//).map(part=>listingColors.find(c=>c.title.toLocaleLowerCase('fr')===part.trim().toLocaleLowerCase('fr'))?.id).filter(Boolean).filter((id,i,all)=>all.indexOf(id)===i).slice(0,2)
+const temuLink=value=>{try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='www.temu.com'&&!u.port&&!u.username?u.href.slice(0,600):''}catch{return ''}}
+export async function createDrop(db,user,b){
+  if(!isId(b.id))fail('Article invalide.')
+  const known=checked(await db.from('listing_drafts').select(columns).eq('id',b.id).eq('owner_id',user.id).maybeSingle())
+  if(known)return view(known,null)
+  if(!/^\d{1,20}$/.test(String(b.sale??'')))fail('Vente introuvable.')
+  const title=tidyListingTitle(text(b.title,100,'Titre')),description=text(b.description,2000,'Description')
+  if(title.length<5)fail('Écris un titre d’au moins 5 caractères.')
+  if(description.length<5)fail('Écris une description.')
+  if(!/^\d{1,5}(?:[.,]\d{1,2})?$/.test(String(b.price??''))||!(Number(String(b.price).replace(',','.'))>0))fail('Indique un prix positif.')
+  const real=realFacts({what:title.slice(0,80),brand:'',condition:realConditions.includes(b.condition)?b.condition:'Neuf sans étiquette',notes:'',location:''})
+  // Sans photo, l'article attend dans la réserve : elles s'ajoutent à la relecture.
+  const photos=await verifiedPhotos(db,user.id,b.photos||[])
+  const catalogs=await listingCatalogs(db),wanted=Number(b.catalog_id),cost=Number(b.cost),temu=temuLink(b.temu)
+  let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:'',color_ids:colorIds(b.color),title,description,notes:'',item_attributes:[]},{scalency:true})
+  fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{})},
+    catalog_id:Number.isSafeInteger(wanted)&&wanted>0?wanted:guessCategory(title,catalogs)}
+  let options=await optionsOf(db,fields.catalog_id)
+  // Rubrique de l'annonce vendue inconnue ici : celle que le titre laisse deviner, sinon elle reste à choisir.
+  if(!options){fields.catalog_id=guessCategory(title,catalogs);options=await optionsOf(db,fields.catalog_id)}
+  fields=complete(fields,options)
+  if(photos.length)await claimPhotos(db,b.id,fields.title,photos)
+  const saved=await db.from('listing_drafts').insert({id:b.id,owner_id:user.id,state:'draft',fields,photos,payload:{scalency_source:'stock-vinted',...noted(fields,options,photos.length)}}).select(columns).single()
+  if(saved.error?.code==='23505')return createDrop(db,user,b)
+  if(saved.error)await releasePhotos(db,b.id).catch(()=>{})
+  return view(checked(saved),null)
+}
+
+// L'article quitte la réserve : le compte n'est choisi qu'ici. Un article réel va sur un compte neuf ; un article Temu, sur
+// un compte normal (un compte neuf ne reçoit que des articles réels).
 export async function sendReal(db,user,b,{photosFor,queueListing}){
   const row=await ownReal(db,user,b.id)
   if(row.state!=='draft'||row.version!==b.version)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
-  const account=remoteId(b.account)
-  const {start}=await requireWorkspaceAccount(db,account,{real:true})
-  if(!start)fail('Ce compte n’est plus un compte neuf. Remets-le en « compte neuf » pour lui donner un article réel.',409)
-  const own=checked(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',user.id).eq('fields->>account_id',account).not('fields->>real','is',null))
-  const gone=[...own.filter(d=>sentStates.includes(d.state)),...otherPosts(await readPosts(db,[account]),own)]
-  const target=start.target||defaultTarget
-  if(gone.length>=target)fail('Objectif atteint : '+gone.length+' annonce'+(gone.length>1?'s':'')+' sur '+target+' pour ce compte neuf.'+(target<3?' Passe l’objectif à 3 pour en ajouter une.':''),409)
+  const account=remoteId(b.account),drop=!!row.fields.drop
+  const {start}=await requireWorkspaceAccount(db,account,{real:!drop})
+  if(!drop){
+    if(!start)fail('Ce compte n’est plus un compte neuf. Remets-le en « compte neuf » pour lui donner un article réel.',409)
+    const own=checked(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',user.id).eq('fields->>account_id',account).not('fields->>real','is',null))
+    const gone=[...own.filter(d=>sentStates.includes(d.state)),...otherPosts(await readPosts(db,[account]),own)]
+    const target=start.target||defaultTarget
+    if(gone.length>=target)fail('Objectif atteint : '+gone.length+' annonce'+(gone.length>1?'s':'')+' sur '+target+' pour ce compte neuf.'+(target<3?' Passe l’objectif à 3 pour en ajouter une.':''),409)
+  }
   const at=b.schedule?new Date(b.schedule):null
   if(at&&(!Number.isFinite(at.getTime())||at<=new Date()||at.getTime()-Date.now()>30*86400000))fail('Choisis une date future dans les 30 prochains jours.')
   const options=await workspaceCategoryOptions(db,row.fields.catalog_id)
