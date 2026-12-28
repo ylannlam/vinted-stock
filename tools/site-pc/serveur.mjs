@@ -156,7 +156,9 @@ async function start(){
   const {deliverLotTransfer}=await import('../../server/scalency-delivery.js')
   const transfers=startTransfers(deliverLotTransfer)
   let morning=null
+  // Tant que l'ancien site sert encore, c'est lui qui envoie le résumé : l'adresse publique n'est posée qu'à la bascule.
   const clock=setInterval(async()=>{
+    if(!process.env.STOCK_VINTED_SITE)return
     const day=morningDue(Date.now(),morning)
     if(!day)return
     morning=day
