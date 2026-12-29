@@ -23,10 +23,11 @@ test('Articles réels : un bouton répartit la réserve sur tous les comptes neu
   const article=(n,more)=>({id:'r'+n,version:n,state:'draft',ready:true,updated_at:'2026-12-0'+n,fields:{title:'Article '+n,price:5,real:{condition:'Bon état'}},...more})
   const state={accounts:[account('lea'),account('zoe'),account('ines'),account('perdu',{blocked:'Pause Vinted'}),account('fini',{sent:2})],
     articles:[1,2,3,4,5].map(n=>article(n)).concat(article(6,{ready:false}),article(7,{fields:{title:'Temu',price:5,drop:{sale:'1'},real:{condition:'Bon état'}}}))}
-  const calls=[];let refuse=new Set(['zoe'])
-  globalThis.spreadQuery=async()=>structuredClone({...state,retired:[],others:[]})
+  const calls=[];let refuse=new Set(['zoe']),busy=0
+  globalThis.spreadQuery=async(view,q)=>view==='real-article'?{version:q.id==='r2'?12:Number(q.id.slice(1))}:structuredClone({...state,retired:[],others:[]})
   globalThis.spreadAct=async(action,body)=>{
     calls.push([action,body.account,body.id,body.version]);assert.ok(Date.parse(body.schedule)>Date.now())
+    if(busy>0){busy--;throw Object.assign(new Error('Limite de 10 écritures par minute atteinte.'),{status:429,retryAfterSeconds:.01})}
     if(refuse.has(body.account))throw new Error('Refus Scalency.')
     state.articles.find(a=>a.id===body.id).state='scheduled';state.accounts.find(a=>a.id===body.account).sent++
   }
@@ -51,9 +52,12 @@ test('Articles réels : un bouton répartit la réserve sur tous les comptes neu
   assert.match(document.querySelector('.ra-form [role=alert]').textContent,/^3 annonces déjà chez Scalency sur 2 comptes\. Refusé pour zoe\.$/)
   assert.equal(document.querySelector('.ra-why').textContent,'Refus Scalency.')
   // Nouvel essai : seules les annonces de zoe repartent, aucune en double.
-  refuse=new Set();calls.length=0
+  // Scalency demande une pause : l'envoi attend puis reprend la même annonce, avec sa version à jour, sans rien compter comme refusé.
+  refuse=new Set();calls.length=0;busy=1
   await click(button('Programmer 2 annonces sur 1 compte'))
-  assert.deepEqual(calls,[['real-send','zoe','r2',2],['real-send','zoe','r5',5]])
+  assert.match(text(),/3 sur 5 · Scalency demande une pause, reprise dans \d s/)
+  await React.act(async()=>{await new Promise(r=>setTimeout(r,1200))});await wait()
+  assert.deepEqual(calls,[['real-send','zoe','r2',2],['real-send','zoe','r2',12],['real-send','zoe','r5',5]])
   assert.ok(text().includes('5 annonces programmées sur 3 comptes.'));assert.equal(document.querySelector('.ra-form'),null);assert.deepEqual(kept,{})
   assert.equal(button('Aucun article prêt à répartir').disabled,true)
 })

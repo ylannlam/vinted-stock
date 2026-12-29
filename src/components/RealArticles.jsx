@@ -34,6 +34,13 @@ function Launch({onDone,onClose,...opened}){
   const article=id=>ready.find(a=>a.id===id),todo=rows.filter(r=>!r.sent&&r.id)
   const groups=accounts.map(account=>({account,rows:rows.filter(r=>r.account.id===account.id)})),served=groups.filter(g=>g.rows.length),short=accounts.reduce((n,a)=>n+a.target-a.sent,0)-rows.length
   const on=list=>all?' sur '+plural(new Set(list.map(r=>r.account.id)).size,'compte'):' pour '+first.login
+  async function hold(seconds,progress){
+    const until=Date.now()+(Math.min(75,seconds)+1)*1000
+    for(let left;(left=until-Date.now())>0;){
+      setBusy(progress+' · Scalency demande une pause, reprise dans '+Math.ceil(left/1000)+' s')
+      await new Promise(resolve=>setTimeout(resolve,Math.min(1000,left)))
+    }
+  }
   async function launch(){
     if(gate.current)return
     gate.current=true;setError('');setRows(list=>list.map(r=>({...r,error:''})))
@@ -46,12 +53,22 @@ function Launch({onDone,onClose,...opened}){
         if(refused>=3)break
         setBusy('Annonce '+(gone.length+1)+' sur '+total+'…')
         // Formulaire resté ouvert : le départ proposé est repoussé pour rester dans les 5 à 30 min.
-        const at=row.soon&&new Date(row.at)-Date.now()<4*60000?local(soonAt()):row.at
-        if(at!==row.at)change(row.key,{at})
-        try{
-          await act('real-send',{id:row.id,version:article(row.id).version,account:row.account.id,schedule:at?new Date(at).toISOString():null})
-          gone.push(row);refused=0;change(row.key,{sent:true})
-        }catch(e){stuck.set(row.account.id,e.message);refused++;change(row.key,{error:e.message})}
+        let at=row.at,version=article(row.id).version
+        for(let pauses=0;;){
+          if(row.soon&&new Date(at)-Date.now()<4*60000){at=local(soonAt());change(row.key,{at})}
+          try{
+            await act('real-send',{id:row.id,version,account:row.account.id,schedule:at?new Date(at).toISOString():null})
+            gone.push(row);refused=0;change(row.key,{sent:true});break
+          }catch(e){
+            // Scalency limite les écritures par minute : rien n'est parti, l'article est intact. On attend le délai demandé, puis on reprend.
+            if(e.retryAfterSeconds>0&&pauses<5){
+              pauses++;await hold(e.retryAfterSeconds,gone.length+' sur '+total)
+              version=await query('real-article',{id:row.id}).then(r=>r.version,()=>version)
+              continue
+            }
+            stuck.set(row.account.id,e.message);refused++;change(row.key,{error:e.message});break
+          }
+        }
       }
       if(stuck.size){
         setError((gone.length?plural(gone.length,'annonce')+' déjà chez Scalency'+(all?on(gone):'')+'. ':'')+(all?'Refusé pour '+accounts.filter(a=>stuck.has(a.id)).map(a=>a.login).join(', ')+'.'+(refused>=3?' Envoi arrêté après 3 refus de suite.':''):[...stuck.values()][0]))
@@ -72,6 +89,7 @@ function Launch({onDone,onClose,...opened}){
       {short>0&&<p className="ra-note">Il manque {plural(short,'article')} prêt{short>1?'s':''} pour finir {all?'tous les comptes':'ce compte'}.{all&&served.length<groups.length&&' Rien pour l’instant pour '+groups.filter(g=>!g.rows.length).map(g=>g.account.login).join(', ')+'.'} <a href="#comptes/ajout">Ajouter un article</a></p>}
       {error&&<p className="sc-error" role="alert">{error}</p>}
       <button type="button" className="sc-primary" disabled={!todo.length} onClick={launch}>{busy||(todo.length?'Programmer '+plural(todo.length,'annonce')+(all?on(todo):''):'Aucun article choisi')}</button>
+      {todo.length>5&&<p className="ra-note">Scalency accepte environ 5 annonces par minute : l’envoi fait des pauses et reprend tout seul. Garde cette page ouverte.</p>}
       <p className="ra-note">Scalency doit être ouvert sur ton PC à ces heures.</p></fieldset></section>
 }
 

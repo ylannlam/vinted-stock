@@ -507,6 +507,7 @@ test('figurine : « Taille unique » est choisie d’office, à l’ajout comme 
   assert.deepEqual([first.find(a=>a.id===old.id).ready,first.find(a=>a.id===old.id).fields.size_id,old.version],[true,620,6])
   assert.deepEqual([first.find(a=>a.id===uuid(30)).ready,first.find(a=>a.id===uuid(30)).fields.size_id],[false,null])
   await page();assert.equal(old.version,6)
+  const ugly=await saveReal(db,{id:owner},{id:old.id,version:6,fields:{...old.fields,size_text:'Taille unique',title:'Figurine pop taille Taille unique'}});assert.equal(ugly.fields.title,'Figurine pop')
   // Par le rayon même sans le mot « figurine » ; jamais pour un déguisement d'enfant, rangé lui aussi dans « Jeux et jouets ».
   assert.equal(oneSize({real:{what:'Dark Vador'}},{...toy,catalog:{id:9002,title:'Personnages'}}),620)
   assert.equal(oneSize({real:{what:'Princesse'}},{...toy,catalog:{id:3329,title:'Déguisements et jeux de rôle'},ancestors:[{id:1499},{id:3329}]}),null)

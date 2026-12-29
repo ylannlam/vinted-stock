@@ -44,6 +44,8 @@ function complete(fields,options){
   const status=(options.conditions||[]).find(c=>(c.title||c.name)===fields.real.condition)?.id??null
   // Article Temu : le colis choisi s'il existe dans la catégorie, sinon le plus petit qu'elle accepte.
   const parcel=fields.drop?((options.package_sizes||[]).some(p=>p.id===fields.package_size_id)?fields.package_size_id:dropParcel(options)):smallParcel(options)
+  // Titres écrits avant que « Taille unique » en soit retirée.
+  fields={...fields,title:String(fields.title||'').replace(/ taille taille unique(?![\p{L}])/iu,'')}
   const next={...applyListingPresets(fields,options,{condition:fields.real.condition,package:realParcel}),status_id:status,package_size_id:parcel}
   const unique=next.size_id?null:oneSize(next,options)
   if(!unique)return next
