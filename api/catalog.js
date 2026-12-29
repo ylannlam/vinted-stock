@@ -137,11 +137,11 @@ async function handler(req, res) {
       return res.status(200).send(image.data)
     }
     // Concurrents suivis sur Vinted : leurs ventes, et la liste des comptes à suivre.
-    if(req.method==='GET'&&req.query?.view==='rivals'||req.method==='POST'&&['rival-add','rival-remove','rival-reject','rival-config'].includes(req.body?.action)){
+    if(req.method==='GET'&&(req.query?.view==='rivals'||req.query?.view==='rival-reviews')||req.method==='POST'&&['rival-add','rival-remove','rival-reject','rival-config'].includes(req.body?.action)){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       const rivals=await import('../server/rivals.js')
       res.setHeader('Cache-Control','private, no-store')
-      return res.json(req.method==='GET'?await rivals.listRivals(db,req.query.period):await rivals.saveRivals(db,req.body))
+      return res.json(req.query?.view==='rival-reviews'&&req.method==='GET'?await rivals.listReviews(db):req.method==='GET'?await rivals.listRivals(db,req.query.period):await rivals.saveRivals(db,req.body))
     }
     if(req.method==='GET'&&req.query?.view==='pick-choices'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)

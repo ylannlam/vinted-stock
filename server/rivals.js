@@ -15,6 +15,7 @@ import {parisDay} from './allocation-performance.js'
 import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
 import {phoneJob,phoneResult} from './rival-phone.js'
+import {readReviews,reviewNext} from './rival-review.js'
 import {notifyCollector} from './collector-wake.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -276,9 +277,23 @@ export async function rivalReport(db,device,body,now=Date.now()){
   await saveState(db,state,now)
   // Tout est enregistré : une panne de la recherche de nouveaux comptes ne coûte jamais une vente.
   await scoutIdeas(db,Object.values(row.ads),sold).catch(()=>{})
+  // Le regard sur les photos se fait à côté : le robot n'attend pas l'IA.
+  void rivalReview(db,now).catch(e=>console.warn('rival_review_failed',e.message))
   const list=Object.values(row.missing).sort((a,b)=>a.tries-b.tries||(a.since<b.since?-1:a.since>b.since?1:0)).slice(0,pace.checks)
   // Vendue directement dans la liste : sa page est ouverte quand même, pour garder la fiche de l'annonce.
   return {saved:true,check:[...sold.slice(0,pace.checks),...list].map(i=>({id:i.id,url:itemUrl(i.id)}))}
+}
+
+// Un compte pas encore regardé : quelques photos de son dressing passent devant l'IA (rival-review.js).
+export async function rivalReview(db,now=Date.now(),tools){
+  if(!tools&&!process.env.gemini_vinted)return null
+  return reviewNext(db,{accounts:(await readConfig(db)).accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools})
+}
+// Les avis, avec les annonces montrées à l'IA.
+export async function listReviews(db){
+  const [config,state,reviews]=await Promise.all([readConfig(db),readState(db),readReviews(db)])
+  return {until:reviews.until,left:config.accounts.filter(a=>!reviews.accounts[a.id]).length,
+    accounts:config.accounts.filter(a=>reviews.accounts[a.id]).map(a=>({id:a.id,login:state.accounts[a.id]?.login||a.login||a.id,url:closetUrl(a.id),note:a.found?.note??null,...reviews.accounts[a.id]}))}
 }
 
 // Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
