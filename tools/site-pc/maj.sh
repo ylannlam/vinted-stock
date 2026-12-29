@@ -18,5 +18,8 @@ trap - ERR
 # Les morceaux de la version d'avant restent servis : une page déjà ouverte continue de marcher.
 [ -d dist/assets ] && cp -n dist/assets/* dist-nouveau/assets/ 2>/dev/null || true
 rm -rf dist-ancien; [ -d dist ] && mv dist dist-ancien; mv dist-nouveau dist
+# Les archives à télécharger (robot photo, extension) s'ajoutent au dossier en service. scalency-connect.mjs n'est pas lancé ici :
+# il renouvelle les notifications Scalency, ce que l'utilisateur fait lui-même dans Comptes.
+node scripts/package-chat-robot.mjs >/dev/null && node scripts/package-photo-extension.mjs >/dev/null || echo "Archives à télécharger non construites."
 [ -f "$D/site.pid" ] && kill "$(cat "$D/site.pid")" 2>/dev/null || true
 echo "Version $(git rev-parse --short HEAD) installée."
