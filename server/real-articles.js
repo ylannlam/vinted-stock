@@ -15,7 +15,7 @@ import {MAX_LISTING_PHOTOS} from '../src/lib/listingStudio.js'
 import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos,distinctPhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
-import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,dropSku,dropParcel,dropSource} from '../src/lib/realArticles.js'
+import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,isOneSize,oneSize,dropSku,dropParcel,dropSource} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const fail=(message,status=400)=>{throw new ScalencyError(message,status)}
@@ -31,7 +31,8 @@ export function realFacts(b){
   return {what,brand:text(b.brand,50,'Marque').replace(/\s+/g,' '),condition:b.condition,parcel:realParcel,
     notes:text(b.notes,600,'Détails'),location:text(b.location,120,'Emplacement')}
 }
-const written=fields=>realText(fields.real,{size:fields.size_text,color:listingColors.filter(c=>fields.color_ids?.includes(c.id)).map(c=>c.title).join(', ')})
+// « Taille unique » ne s'écrit pas dans le titre : elle n'apprend rien à l'acheteur.
+const written=fields=>realText(fields.real,{size:isOneSize(fields.size_text)?'':fields.size_text,color:listingColors.filter(c=>fields.color_ids?.includes(c.id)).map(c=>c.title).join(', ')})
 async function optionsOf(db,category){
   if(!category)return null
   try{return await workspaceCategoryOptions(db,category)}
@@ -43,7 +44,34 @@ function complete(fields,options){
   const status=(options.conditions||[]).find(c=>(c.title||c.name)===fields.real.condition)?.id??null
   // Article Temu : le colis choisi s'il existe dans la catégorie, sinon le plus petit qu'elle accepte.
   const parcel=fields.drop?((options.package_sizes||[]).some(p=>p.id===fields.package_size_id)?fields.package_size_id:dropParcel(options)):smallParcel(options)
-  return {...applyListingPresets(fields,options,{condition:fields.real.condition,package:realParcel}),status_id:status,package_size_id:parcel}
+  const next={...applyListingPresets(fields,options,{condition:fields.real.condition,package:realParcel}),status_id:status,package_size_id:parcel}
+  const unique=next.size_id?null:oneSize(next,options)
+  if(!unique)return next
+  // Une hauteur tapée dans « Taille » (« 16 cm ») n'est pas une taille Vinted : elle passe dans les détails de l'annonce.
+  const said=isOneSize(next.size_text)?'':next.size_text,notes=[next.real.notes,said&&'Dimensions : '+said].filter(Boolean).join('\n').slice(0,600)
+  return {...next,size_id:unique,size_text:'',real:{...next.real,notes}}
+}
+// Texte jamais retouché : il suit la marque, l'état, la taille et la couleur. Retouché, il reste celui de l'utilisateur.
+function follow(old,fields){
+  const before=written(old),after=written(fields),next={...fields}
+  for(const key of ['title','description'])if(next[key]===before[key])next[key]=after[key]
+  return next
+}
+// Figurines ajoutées avant cette règle : elles attendaient « Taille Vinted ». La copie gardée des catégories suffit.
+async function settleSizes(db,user,drafts){
+  const waiting=drafts.filter(d=>d.state==='draft'&&d.fields.catalog_id&&d.payload?.missing?.includes('Taille Vinted'))
+  if(!waiting.length)return drafts
+  const saved=checked(await db.from('scalency_settings').select('id,value').in('id',[...new Set(waiting.map(d=>'category-options-fr:'+d.fields.catalog_id))]))
+  const known=new Map(saved.map(r=>[r.id,r.value?.options])),done=new Map()
+  await Promise.all(waiting.map(async d=>{
+    const options=known.get('category-options-fr:'+d.fields.catalog_id)
+    if(Number(options?.catalog?.id)!==d.fields.catalog_id||!oneSize(d.fields,options))return
+    const fields=follow(d.fields,complete(d.fields,options))
+    const row=checked(await db.from('listing_drafts').update({fields,payload:{...d.payload,...noted(fields,options,d.photos?.length||0)},version:d.version+1}).eq('id',d.id).eq('owner_id',user.id)
+      .eq('state','draft').eq('version',d.version).select(columns).maybeSingle())
+    if(row)done.set(d.id,row)
+  }))
+  return drafts.map(d=>done.get(d.id)||d)
 }
 function guessCategory(what,catalogs){
   try{return generateListingText({fields:{title:what}},[],catalogs,listingColors,{quick:true}).catalog_id}catch{return null}
@@ -63,9 +91,10 @@ async function ownReal(db,user,id){
 }
 
 export async function realArticles(db,user){
-  const [health,drafts,cadence]=await Promise.all([readAccountHealth(db),
+  const [health,found,cadence]=await Promise.all([readAccountHealth(db),
     db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>real','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
     cadenceReport(db,user.id).catch(()=>[])])
+  const drafts=await settleSizes(db,user,found).catch(()=>found)
   const covers=await listingCovers(db,user.id,drafts.map(d=>d.photos?.[0]?.path)).catch(()=>new Map())
   const cover=d=>{const c=covers.get(d.photos?.[0]?.path);return c?.preview||c?.original||null}
   const of=id=>drafts.filter(d=>d.fields.account_id===id)
@@ -131,7 +160,8 @@ export async function createReal(db,user,b){
   let options=await optionsOf(db,fields.catalog_id)
   // « Boîte GTA » n'est pas une « boîte à rythmes » : une catégorie devinée sans petit colis est fausse, elle reste à choisir.
   if(options?.package_sizes?.length&&!smallParcel(options)){fields.catalog_id=null;options=null}
-  fields={...complete(fields,options),...written(fields)}
+  fields=complete(fields,options)
+  fields={...fields,...written(fields)}
   await claimPhotos(db,b.id,fields.title,photos)
   const saved=await db.from('listing_drafts').insert({id:b.id,owner_id:user.id,state:'draft',fields,photos,payload:{scalency_source:'stock-vinted',...noted(fields,options,photos.length)}}).select(columns).single()
   if(saved.error?.code==='23505')return createReal(db,user,b)
@@ -144,11 +174,8 @@ export async function saveReal(db,user,b){
   if(row.state!=='draft'||row.version!==b.version)fail('Cet article a changé. Rouvre-le avant de continuer.',409)
   const f=b.fields||{},real=realFacts({...old.real,...f.real})
   let fields={...listingFields({...f,account_id:old.account_id,sku:old.sku,notes:'',item_attributes:f.item_attributes||[]},{scalency:true}),real,brand_title:real.brand||'Sans marque',...(old.drop?{drop:old.drop}:{})}
-  // Texte jamais retouché : il suit la marque, l'état, la taille et la couleur. Retouché, il reste celui de l'utilisateur.
-  const before=written(old),after=written(fields)
-  for(const key of ['title','description'])if(fields[key]===before[key])fields[key]=after[key]
   const options=await optionsOf(db,fields.catalog_id)
-  fields=complete(fields,options)
+  fields=follow(old,complete(fields,options))
   let photos=row.photos,claimed=null
   if(b.photos!==undefined){
     if(!Array.isArray(b.photos)||!b.photos.length)fail('Garde au moins une photo.')

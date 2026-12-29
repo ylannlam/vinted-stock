@@ -5,7 +5,7 @@ import {readStarts,saveStart} from './account-start.js'
 import {draftPayload} from './scalency-api.js'
 import {createDrop,createReal,dropArticles,dropPhotos,saveDropSource,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
 import {claimPhotos,lookOf,photoUsed,sameLook} from './real-photos.js'
-import {dropParcel,isDropSku,isRealSku,realIssues,realSku,realText,spread,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
+import {dropParcel,isDropSku,isRealSku,oneSize,realIssues,realSku,realText,spread,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
 import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
 import {arrivalInfo} from '../src/lib/packing.js'
 
@@ -480,4 +480,34 @@ test('tous les comptes neufs d’un coup : chacun reçoit sa première annonce a
   assert.deepEqual(plan(all,1),['un:','deux:a','trois:'])
   assert.deepEqual(plan(all,0),['un:','deux:','trois:'])
   assert.deepEqual(spread([],ready),[])
+})
+
+const toy={catalog:{id:9001,title:'Figurines'},ancestors:[{id:1193,title:'Enfants'},{id:1499,title:'Jeux et jouets'},{id:1730,title:'Figurines et accessoires'},{id:9001,title:'Figurines'}],conditions:[{id:3,title:'Bon état'}],package_sizes:[{id:1,title:'Petit'}],
+  size_groups:[{title:'Taille',sizes:[{id:616,title:'6-9 mois / 68 cm'},{id:620,title:'Taille unique'},{id:1569,title:'S'}]}],attributes:[]}
+test('figurine : « Taille unique » est choisie d’office, à l’ajout comme pour celles qui attendaient ; une robe sans taille reste à compléter',async()=>{
+  const owner='22222222-2222-4222-8222-222222222222',path=n=>owner+'/'+String(n).repeat(8)+'-4444-4444-8444-444444444444.jpg',at=new Date().toISOString()
+  const dress={...options,size_groups:[{sizes:[{id:9,title:'M / 38 / 10'},{id:1226,title:'Taille unique'}]}]}
+  const db=withPhotos({listing_drafts:[]},{[path(1)]:await picture(21),[path(2)]:await picture(22),[path(3)]:await picture(23)})
+  db.tables.scalency_settings.push({id:'category-options-fr:9001',value:{at,options:toy}},{id:'category-options-fr:1',value:{at,options:dress}},
+    {id:'listing-catalogs-fr',value:{at,rows:[{id:9001,title:'Figurines',parent_id:null}]}})
+  const base=db.from;db.from=name=>{const q=base(name);if(name==='listing_drafts')q.insert=row=>{db.tables.listing_drafts.push({version:1,...structuredClone(row)});return db.from(name).eq('id',row.id)};return q}
+  const add=(n,size)=>createReal(db,{id:owner},{id:uuid(20+n),what:'Figurine Luke',condition:'Bon état',price:'8',size,color_ids:[1],photos:[{path:path(n)}]})
+  const plain=await add(1,'')
+  assert.deepEqual([plain.fields.catalog_id,plain.fields.size_id,plain.fields.title,plain.missing,plain.ready],[9001,620,'Figurine Luke',[],true])
+  // Une hauteur tapée n'est pas perdue ; « Taille unique » tapée ne s'écrit pas dans le titre ; une vraie taille Vinted est gardée.
+  const tall=await add(2,'16 cm');assert.deepEqual([tall.fields.size_id,tall.fields.title,tall.ready],[620,'Figurine Luke',true]);assert.match(tall.fields.description,/Dimensions : 16 cm/)
+  const typed=await add(3,'Taille unique');assert.deepEqual([typed.fields.size_id,typed.fields.title,typed.ready],[620,'Figurine Luke',true]);assert.ok(!/taille/i.test(typed.fields.description))
+  const kept=await saveReal(db,{id:owner},{id:uuid(21),version:1,fields:{...plain.fields,size_id:1569,size_text:'S'}});assert.equal(kept.fields.size_id,1569)
+  // Fiche ajoutée avant la règle : l'ouverture de la page la complète, une seule fois, sans toucher à la robe.
+  const rows=db.tables.listing_drafts,[old]=rows
+  Object.assign(old,{version:5,updated_at:at,fields:{...old.fields,size_id:null,size_text:''},payload:{missing:['Taille Vinted'],category:'Figurines'}})
+  rows.push({...structuredClone(old),id:uuid(30),fields:{...old.fields,catalog_id:1,real:{...old.fields.real,what:'Robe longue'}},payload:{missing:['Taille Vinted'],category:'Robes'}})
+  db.tables.scalency_records=[]
+  const page=async()=>(await realArticles(db,{id:owner})).articles,first=await page()
+  assert.deepEqual([first.find(a=>a.id===old.id).ready,first.find(a=>a.id===old.id).fields.size_id,old.version],[true,620,6])
+  assert.deepEqual([first.find(a=>a.id===uuid(30)).ready,first.find(a=>a.id===uuid(30)).fields.size_id],[false,null])
+  await page();assert.equal(old.version,6)
+  // Par le rayon même sans le mot « figurine » ; jamais pour un déguisement d'enfant, rangé lui aussi dans « Jeux et jouets ».
+  assert.equal(oneSize({real:{what:'Dark Vador'}},{...toy,catalog:{id:9002,title:'Personnages'}}),620)
+  assert.equal(oneSize({real:{what:'Princesse'}},{...toy,catalog:{id:3329,title:'Déguisements et jeux de rôle'},ancestors:[{id:1499},{id:3329}]}),null)
 })

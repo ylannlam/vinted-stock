@@ -30,6 +30,16 @@ export function dropSource(value){
   return {...(temu?{temu}:{}),sold}
 }
 
+// Figurines : Vinted demande une taille dans ces catégories (la liste des tailles d'enfant), alors qu'elles n'en ont pas.
+// « Taille unique » est choisie d'office. Ailleurs (robe, déguisement d'enfant), la taille reste à indiquer.
+const figurines=1730
+export const isOneSize=value=>/^taille unique$/i.test(String(value||'').trim())
+export function oneSize(fields,options){
+  const unique=(options?.size_groups||[]).flatMap(g=>g.sizes||[]).find(s=>isOneSize(s.title))
+  const figurine=options?.ancestors?.some(a=>Number(a.id)===figurines)||/(?:^|[^\p{L}])figurines?(?![\p{L}])/iu.test((fields.real?.what||'')+' '+(options?.catalog?.title||''))
+  return unique&&figurine?unique.id:null
+}
+
 const line=v=>String(v||'').replace(/\s+/g,' ').trim()
 const has=(text,word)=>!word||text.toLocaleLowerCase('fr').includes(word.toLocaleLowerCase('fr'))
 export function realText({what,brand,condition,notes},{size,color}){
