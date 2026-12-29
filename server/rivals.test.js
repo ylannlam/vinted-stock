@@ -181,20 +181,31 @@ test('rythme : un compte par demande, une fois par heure chacun ; un compte ajou
   assert.equal((await rivalNext(db,pc,{},t0+9*h+1000)).closet.id,'78','rallumé : il repart')
 })
 
-test('Vinted demande une vérification : tout s’arrête six heures, les ventes déjà vues sont gardées, l’utilisateur peut reprendre',async()=>{
-  const {db}=base();await follow(db)
+test('Vinted demande une vérification : tout s’arrête, les ventes déjà vues sont gardées, et le robot réessaie toutes les dix minutes',async()=>{
+  const {db,rows}=base();await follow(db)
   await rivalNext(db,pc,{},t0);await rivalReport(db,pc,closet([1,2,3]),t0)
   await rivalReport(db,pc,closet([3]),t0+h)
   assert.equal((await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold'}],problem:'human_check'},t0+h)).paused,true)
   assert.deepEqual(await sold(db,t0+h),['1'])
   const view=await listRivals(db,'today',t0+h)
-  assert.deepEqual([view.reason,view.paused_until],['human_check','2026-12-28T15:00:00.000Z'])
-  assert.equal((await rivalNext(db,pc,{},t0+6*h)).paused,true)
-  await saveRivals(db,{action:'rival-config',resume:true},t0)
-  assert.equal((await rivalNext(db,pc,{},t0+6*h)).closet.id,'77')
-  assert.equal((await rivalReport(db,pc,{id:'77',problem:'refused'},t0+6*h)).paused,true)
-  assert.equal((await rivalNext(db,pc,{},t0+7.9*h)).paused,true)
-  assert.equal((await rivalNext(db,pc,{},t0+8*h)).closet.id,'77')
+  assert.deepEqual([view.reason,view.paused_until],['human_check','2026-12-28T09:10:00.000Z'])
+  const m=60000
+  assert.deepEqual(await rivalNext(db,pc,{},t0+h+4*m),{wait:360,paused:true})
+  await saveRivals(db,{action:'rival-config',resume:true},t0+h+4*m)
+  assert.equal((await rivalNext(db,pc,{},t0+2*h)).closet.id,'77','reprise à la main, sans attendre')
+  // Deux comptes à lire, Vinted refuse encore : une seule page essayée toutes les dix minutes, chaque fois un autre compte.
+  await saveRivals(db,{action:'rival-add',links:'vinted.fr/member/78 vinted.fr/member/79'},t0+2*h)
+  assert.equal((await rivalReport(db,pc,{id:'77',problem:'refused'},t0+2*h)).paused,true)
+  for(const [k,id] of ['78','79'].entries()){
+    const at=t0+2*h+10*m*(k+1)
+    assert.equal((await rivalNext(db,pc,{scout:true},at-1000)).paused,true)
+    assert.deepEqual(await rivalNext(db,pc,{scout:true},at),{closet:{id,url:'https://www.vinted.fr/member/'+id}},'un compte suivi passe avant la recherche de comptes')
+    assert.equal((await rivalReport(db,pc,{id,problem:'refused'},at)).paused,true)
+  }
+  assert.equal((await listRivals(db,'today',t0+2*h+20*m)).paused_until,'2026-12-28T10:30:00.000Z')
+  // Une pause de six heures posée avant ce réglage ne tient plus.
+  rows.set('rival-state',{...rows.get('rival-state'),paused_until:'2026-12-28T18:00:00.000Z'})
+  assert.equal((await rivalNext(db,pc,{},t0+4*h)).closet.id,'77')
 })
 
 test('ajout et retrait : doublon et lien faux refusés ; un compte retiré n’est plus lu, son historique revient avec lui',async()=>{
@@ -368,29 +379,24 @@ test('passage au rangement par paquets : l’ancienne fiche unique est reprise s
   assert.deepEqual([acc(rows,77).off,acc(rows,77).days,Object.keys(rows.get('rival-state').due)],[undefined,['2026-12-27'],['77','78']])
   // Une ligne perdue dans le calendrier : il est refait tout seul depuis la liste des comptes, six heures après.
   delete rows.get('rival-state').due[78]
-  assert.deepEqual((await rivalNext(db,pc,{batch:true},t0+5*h)).closets.map(c=>c.id),['77'])
+  assert.equal((await rivalNext(db,pc,{},t0+5*h)).closet.id,'77')
   assert.deepEqual(Object.keys(rows.get('rival-state').due),['77'])
-  await rivalNext(db,pc,{batch:true},t0+6*h+1000)
+  await rivalNext(db,pc,{},t0+6*h+1000)
   assert.deepEqual(Object.keys(rows.get('rival-state').due),['77','78'])
 })
 
-test('lecture par lots : le robot qui le demande reçoit jusqu’à huit dressings d’un coup, les plus en retard d’abord ; un ancien robot, un seul',async()=>{
+test('un seul dressing à la fois, le plus en retard d’abord, même pour un robot qui demande encore un lot',async()=>{
   const {db,rows}=base(),iso=t=>new Date(t).toISOString(),url=id=>'https://www.vinted.fr/member/'+id
   await saveRivals(db,{action:'rival-add',links:Array.from({length:11},(_,i)=>'vinted.fr/member/'+(70+i)).join(' ')},t0)
   // 75 vient d'être lu : il n'est pas dû.
   put(rows,75,{added_at:iso(t0),tried_at:iso(t0-600000)})
-  const plan=await rivalNext(db,pc,{batch:true},t0)
-  assert.equal(pace.batch,8)
-  assert.deepEqual(plan.closets.map(c=>c.id),['70','71','72','73','74','76','77','78'])
-  assert.deepEqual([plan.closet,plan.closets[0]],[{id:'70',url:url(70)},{id:'70',url:url(70)}])
-  assert.equal(acc(rows,78).tried_at,iso(t0));assert.equal(acc(rows,79).tried_at,undefined)
-  // Il ne reste que deux comptes à lire : pas de retard, un seul à la fois, dans la seule fenêtre du robot.
-  assert.equal(pace.rush,6)
-  assert.deepEqual((await rivalNext(db,pc,{batch:true},t0+1000)).closets.map(c=>c.id),['79'])
-  assert.deepEqual((await rivalNext(db,pc,{batch:true},t0+1500)).closets.map(c=>c.id),['80'])
-  assert.deepEqual(await rivalNext(db,pc,{batch:true},t0+2000),{wait:600})
+  assert.deepEqual(await rivalNext(db,pc,{batch:true},t0),{closet:{id:'70',url:url(70)}})
+  assert.equal(acc(rows,70).tried_at,iso(t0));assert.equal(acc(rows,71).tried_at,undefined,'les autres gardent leur tour')
+  const got=[]
+  for(let k=1;k<=9;k++)got.push((await rivalNext(db,pc,{},t0+k*1000)).closet.id)
+  assert.deepEqual(got,['71','72','73','74','76','77','78','79','80'])
+  assert.deepEqual(await rivalNext(db,pc,{},t0+10000),{wait:600})
   assert.deepEqual(await rivalNext(db,pc,{},t0+h+2000),{closet:{id:'75',url:url(75)}})
-  assert.equal((await rivalNext(db,pc,{},t0+h+3000)).closet.id,'70','un seul compte a été pris, pas huit')
 })
 
 test('reprise ou allumage : le robot est prévenu tout de suite ; un autre réglage ne le réveille pas, et un réveil raté ne bloque rien',async()=>{

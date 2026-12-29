@@ -148,7 +148,7 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    delete data.scout;await click(button('Actualiser'));assert.equal(document.querySelectorAll('input[type=checkbox]').length,1)
    // Pause demandée par Vinted : elle se voit, et se reprend.
    Object.assign(data,{paused_until:iso(-3600000),reason:'human_check'});await click(button('Actualiser'))
-   assert.match(text(),/Vinted demande une vérification au robot.*SHEIN continue/)
+   assert.match(text(),/Vinted demande une vérification au robot : il réessaie tout seul à \d+.*puis toutes les 10 minutes\. SHEIN continue/)
    await click(button('Reprendre maintenant'));assert.deepEqual(calls.at(-1),{action:'rival-config',resume:true});assert.ok(!button('Reprendre maintenant'))
    await click(document.querySelector('input[type=checkbox]'));assert.deepEqual(calls.at(-1),{action:'rival-config',on:false})
    assert.match(text(),/Suivi éteint/)

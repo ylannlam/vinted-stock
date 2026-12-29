@@ -268,7 +268,7 @@ async function main() {
     failed:(tab,item,code,detail)=>saveFailure(dataDir,tab,{expected_sku:item.sku},{code,detail,size:item.size}).catch(()=>null)})
   // Recherche de nouvelles robes : seulement quand il n'y a aucune fiche à lire, une page toutes les cinq minutes au plus.
   const scout=process.argv.includes('--once')?null:createScoutRobot({context:()=>page.context(),allowed:allowedPage,api:body=>apiCall(connection.token,body)})
-  // Concurrents : une fenêtre à part, avec son propre profil, ouverte le temps de la lecture. L'onglet SHEIN reste au premier
+  // Concurrents : une fenêtre à part, avec son propre profil, ouverte tant que le robot tourne. L'onglet SHEIN reste au premier
   // plan dans la sienne : caché derrière un autre onglet, SHEIN ne réagit plus aux clics.
   const openSide=(profile,name)=>async function again(retry){
     for(const channel of ['msedge','chrome']) {
@@ -276,12 +276,11 @@ async function main() {
         const context=await chromium.launchPersistentContext(path.join(dataDir,profile),{channel,headless:false,locale:'fr-FR',viewport:{width:1100,height:800}})
         const tab=context.pages()[0]||await context.newPage()
         await keepActive(tab)
-        // Une fenêtre de plus dans le même profil (même session, mêmes cookies) : elle reste active même derrière les autres.
-        const extra=windowOpener(context,tab,keepActive)
         // Les fenêtres rouvertes par Edge après un arrêt brutal se referment tout de suite, puis celles arrivées en retard.
-        await extra.tidy()
-        setTimeout(()=>extra.tidy().catch(()=>{}),3000).unref()
-        return {page:tab,extra,close:()=>within(context.close(),10000)}
+        const windows=windowOpener(context,tab,keepActive)
+        await windows.tidy()
+        setTimeout(()=>windows.tidy().catch(()=>{}),3000).unref()
+        return {page:tab,close:()=>within(context.close(),10000)}
       }catch{}
     }
     if(!retry){await closeLeftovers(profile);return again(true)}

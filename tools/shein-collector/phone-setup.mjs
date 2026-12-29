@@ -21,6 +21,27 @@ $files=@(
   @{url=$google+'emulator-windows_x64-16970787.zip';sha1='7599293267e61ce67423f87848ff8219da09258b';to=$sdk;test=$emulator},
   @{url=$google+'sys-img/google_apis_playstore/x86_64-35_r09.zip';sha1='2f0054868e6aab3c098acd3decba17a82aed4176';to=(Join-Path $sdk 'system-images\android-35\google_apis_playstore');test=(Join-Path $sdk 'system-images\android-35\google_apis_playstore\x86_64\system.img')}
 )
+# La fenetre du telephone s'ouvre parfois trop haut ou plus grande que l'ecran, sans barre de titre : elle est ramenee dedans.
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -Namespace Robot -Name Fenetre -MemberDefinition @"
+[StructLayout(LayoutKind.Sequential)] public struct Cadre{public int Left,Top,Right,Bottom;}
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Cadre c);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr z,int x,int y,int w,int t,uint f);
+"@
+function Show-Phone{
+  $q=Get-Process 'qemu-system*' -ErrorAction SilentlyContinue|Where-Object{$_.Path -like ($sdk+'*') -and $_.MainWindowHandle -ne 0}|Select-Object -First 1
+  if(-not $q -or [Robot.Fenetre]::IsIconic($q.MainWindowHandle)){return}
+  $c=New-Object Robot.Fenetre+Cadre
+  if(-not [Robot.Fenetre]::GetWindowRect($q.MainWindowHandle,[ref]$c)){return}
+  $w=$c.Right-$c.Left; $t=$c.Bottom-$c.Top
+  if($w -lt 50 -or $t -lt 50){return}
+  $e=[System.Windows.Forms.Screen]::FromHandle($q.MainWindowHandle).WorkingArea
+  if($c.Top -ge $e.Top -and $c.Bottom -le $e.Bottom -and $c.Left -ge $e.Left -and $c.Right -le $e.Right){return}
+  $k=[math]::Min(1.0,($e.Height-20)/$t); $w=[int]($w*$k); $t=[int]($t*$k)
+  $x=[math]::Max($e.Left+10,[math]::Min($c.Left,$e.Right-$w-10)); $y=[math]::Max($e.Top+10,[math]::Min($c.Top,$e.Bottom-$t-10))
+  [Robot.Fenetre]::SetWindowPos($q.MainWindowHandle,[IntPtr]::Zero,$x,$y,$w,$t,0x14)|Out-Null
+}
 function Stop-Here($text){Write-Host '';Write-Host $text -ForegroundColor Yellow;exit 1}
 
 try{
@@ -104,11 +125,14 @@ target=android-35
   $ErrorActionPreference=$old
   Write-Host ''
   Write-Host 'Le telephone s''ouvre (une a deux minutes la premiere fois). Dans sa fenetre :' -ForegroundColor Cyan
+  Write-Host 'L''ecran reste noir pendant ce temps : c''est normal.'
   Write-Host '  1. Ouvre Play Store, connecte-toi, installe Temu et SHEIN.'
   Write-Host '  2. Ouvre Temu, connecte-toi. Ouvre SHEIN, connecte-toi (pays : France).'
   Write-Host '  3. Eteins le telephone en fermant sa fenetre. Le robot prend la suite tout seul.'
   $ErrorActionPreference='Continue'
-  & $emulator -avd robot-temu -no-audio -no-boot-anim -no-metrics -gpu host -port 5580 -no-snapshot -crash-report-mode disabled 2>&1|Out-Null
+  $run=Start-Process $emulator -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $settings 'sortie.txt') -RedirectStandardError (Join-Path $settings 'erreurs.txt') -ArgumentList '-avd robot-temu -no-audio -no-boot-anim -no-metrics -gpu host -port 5580 -no-snapshot -crash-report-mode disabled'
+  # Trois minutes seulement : ensuite, la fenetre reste ou l'utilisateur la met.
+  for($i=0;-not $run.HasExited;$i++){if($i -lt 90){try{Show-Phone}catch{}};Start-Sleep 2}
   Write-Host 'C''est fait : le robot utilisera ce telephone a son prochain passage.' -ForegroundColor Green
 }
 finally{Remove-Item $busy -ErrorAction SilentlyContinue}

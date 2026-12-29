@@ -39,7 +39,7 @@ export function accountLine(a,now=Date.now()){
 }
 export function statusLine(data){
   if(!data.on)return 'Suivi éteint : le robot ne lit plus les dressings.'
-  if(data.paused_until)return (data.reason==='human_check'?'Vinted demande une vérification au robot':'Vinted a refusé une page au robot')+' : le suivi est en pause jusqu’au '+dayHour(data.paused_until)+'. SHEIN continue.'
+  if(data.paused_until)return (data.reason==='human_check'?'Vinted demande une vérification au robot':'Vinted a refusé une page au robot')+' : il réessaie tout seul à '+hour(data.paused_until)+', puis toutes les 10 minutes. SHEIN continue.'
     +(data.reason==='human_check'?' Tu peux faire la vérification dans la fenêtre Vinted du robot, puis reprendre ici.':'')
   if(!data.accounts.length)return 'Aucun compte suivi pour l’instant. Colle un lien de profil ci-dessous.'
   return plural(data.accounts.length,'compte suivi','comptes suivis')+'. Quand il est allumé, le robot lit chaque heure ceux qui vendent, et les autres moins souvent.'

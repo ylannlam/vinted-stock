@@ -101,10 +101,11 @@ export async function scoutReport(db,{taken,room=true,swap=false,body,items,logi
   scout.job=null
   let follow=null,seen=null
   if(body.problem){
-    // Vinted bloque : le vendeur ou l'annonce reprend sa place, pour après la pause. Page illisible : on passe à la suite.
+    // Vinted bloque : le vendeur ou l'annonce repart en fin de file, pour après la pause (en tête, une page
+    // refusée à chaque fois bloquerait tout le reste). Page illisible : on passe à la suite.
     if(body.problem==='human_check'||body.problem==='refused'){
-      if(job.kind==='seller')scout.sellers.unshift({id:job.id,q:job.q,ready:job.ready})
-      if(job.kind==='ad')scout.ads.unshift({id:job.id,q:job.q})
+      if(job.kind==='seller')scout.sellers.push({id:job.id,q:job.q,ready:job.ready})
+      if(job.kind==='ad')scout.ads.push({id:job.id,q:job.q})
     }
   }
   else if(job.kind==='search'){

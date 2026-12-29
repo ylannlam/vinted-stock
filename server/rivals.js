@@ -21,13 +21,14 @@ const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
 const rowKey=id=>'rival:'+id,logKey=(id,day)=>'rival-log:'+id+':'+day
 const hour=3600000,day=24*hour
-// accounts : garde-fou technique, bien au-dessus de ce qu'un robot peut lire. batch : dressings donnés au robot d'un coup.
+// accounts : garde-fou technique, bien au-dessus de ce qu'un robot peut lire. pause : Vinted demande une vérification ou refuse
+// une page, le robot s'arrête, puis réessaie une seule page au bout de ce délai.
 // idle, quiet : un compte trouvé par le robot, suivi depuis « idle » et sans vente depuis « quiet », laisse sa place à un
 // nouveau si ce garde-fou est atteint.
 // sync : le calendrier est refait depuis la liste des comptes à cet intervalle (un écart éventuel se répare tout seul).
-// rush : nombre de comptes à lire au même moment à partir duquel le robot en reçoit plusieurs d'un coup (et ouvre des fenêtres
-// en plus). En dessous, il lit un compte à la fois dans sa seule fenêtre, comme avant.
-export const pace={every:hour,accounts:5000,batch:8,rush:6,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
+// Un seul dressing est donné à la fois : le robot les lit l'un après l'autre, dans une seule fenêtre. À quatre fenêtres
+// (décembre 2026), les listes arrivaient incomplètes et Vinted refusait vite les pages.
+export const pace={every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
 const iso=time=>new Date(time).toISOString(),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
 const isAd=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
@@ -154,8 +155,7 @@ function mark(s,sold,now){
   return sold?{...s,days:[...new Set([...days,parisDay(now)])].slice(-40),sold_at:iso(now)}:{...s,days}
 }
 
-// Le robot demande quels dressings lire : les plus en retard sur leur propre rythme d'abord. Un robot qui sait lire par lots
-// (version 1.14) le dit et en reçoit plusieurs d'un coup : le site n'est appelé qu'une fois par lot.
+// Le robot demande quels dressings lire : les plus en retard sur leur propre rythme d'abord.
 export async function rivalNext(db,device,body,now=Date.now()){
   if(!device?.enabled)return {wait:1800}
   // Seule la petite fiche du calendrier est lue : le robot peut demander son travail à chaque page sans que le site relise
@@ -164,24 +164,24 @@ export async function rivalNext(db,device,body,now=Date.now()){
   if(state.v!==3||now-(Date.parse(state.synced_at||'')||0)>pace.sync)state=await sync(db,now)
   if(!state.on)return {wait:600}
   const until=Date.parse(state.paused_until||'')
-  if(until>now)return {wait:Math.min(600,seconds(until-now)),paused:true}
+  // Une pause plus longue vient d'avant ce réglage (deux ou six heures) : elle ne compte plus.
+  if(until>now&&until-now<=pace.pause)return {wait:seconds(until-now),paused:true}
   const list=Object.entries(state.due),at=now/1000
   const due=list.filter(([,v])=>v[0]<=at).map(([id,v])=>[(at-v[0])/(v[1]*3600),id]).sort((x,y)=>y[0]-x[0]||(x[1]<y[1]?-1:1)).map(x=>x[1])
   // Un robot qui sait chercher (version 1.12) le dit : entre deux dressings, il reçoit une recherche de nouveaux comptes.
-  if(body?.scout===true){
+  // Après un blocage, un compte suivi passe d'abord : c'est lui qui dit si Vinted laisse de nouveau lire.
+  if(body?.scout===true&&!(state.reason&&due.length)){
     const job=await scoutJob(db,{busy:due.length>0,now,closetUrl,itemUrl})
     if(job)return {scout:job}
   }
   if(!list.length)return {wait:600}
   // Dix minutes au plus : un compte ajouté sur le site est lu sans attendre l'heure suivante.
   if(!due.length)return {wait:Math.min(600,seconds(list.reduce((m,[,v])=>Math.min(m,v[0]),Infinity)*1000-now))}
-  // Seuls les paquets des comptes donnés au robot sont relus et réécrits.
-  const ids=due.slice(0,body?.batch===true&&due.length>=pace.rush?pace.batch:1),next=await readState(db,ids),batch=ids.filter(id=>followed(next.accounts[id])).map(id=>({id}))
-  for(const a of batch)next.accounts[a.id]={...next.accounts[a.id],tried_at:iso(now)}
+  // Seul le paquet du compte donné au robot est relu et réécrit.
+  const id=due[0],next=await readState(db,[id]),known=followed(next.accounts[id])
+  if(known)next.accounts[id]={...next.accounts[id],tried_at:iso(now)}
   await saveState(db,{...next,paused_until:null,reason:null,last_at:iso(now)},now)
-  if(!batch.length)return {wait:60}
-  const closets=batch.map(a=>({id:a.id,url:closetUrl(a.id)}))
-  return {closet:closets[0],...(body?.batch===true&&{closets})}
+  return known?{closet:{id,url:closetUrl(id)}}:{wait:60}
 }
 
 // La lecture d'un dressing comparée à la précédente. Seules les ventes comptent : une annonce qui a quitté le dressing est
@@ -243,7 +243,7 @@ async function undo(db,id,back){
   }
 }
 async function stop(db,state,problem,now){
-  await saveState(db,{...state,paused_until:iso(now+(problem==='human_check'?6:2)*hour),reason:problem},now)
+  await saveState(db,{...state,paused_until:iso(now+pace.pause),reason:problem},now)
   return {saved:true,paused:true,check:[]}
 }
 const blocked=problem=>problem==='human_check'||problem==='refused'

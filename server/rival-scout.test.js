@@ -175,15 +175,17 @@ test('les articles qui marchent chez les comptes suivis deviennent les prochaine
   assert.ok(account.found.why.includes('2 articles aussi chez des comptes drop suivis'),account.found.why.join(' ; '))
 })
 
-test('Vinted demande une vérification pendant une recherche : tout Vinted s’arrête, et le vendeur en cours garde sa place',async()=>{
+test('Vinted demande une vérification pendant une recherche : tout Vinted s’arrête, et le vendeur en cours repasse après les autres',async()=>{
   const {db,rows}=base()
-  rows.set('rival-scout',{sellers:[{id:'500',q:'lampe',ready:true}]})
+  rows.set('rival-scout',{sellers:[{id:'500',q:'lampe',ready:true},{id:'501',q:'lampe'}]})
   assert.equal((await next(db,t0)).scout.id,'500')
   assert.equal((await rivalScout(db,pc,{kind:'seller',problem:'human_check'},t0+1000)).paused,true)
-  assert.deepEqual(await next(db,t0+2000),{wait:600,paused:true})
+  assert.deepEqual(await next(db,t0+1000),{wait:600,paused:true})
   assert.equal((await listRivals(db,'today',t0+2000)).reason,'human_check')
   await saveRivals(db,{action:'rival-config',resume:true},t0+3000)
-  assert.equal((await next(db,t0+4000)).scout.id,'500')
+  assert.equal((await next(db,t0+4000)).scout.id,'501','un vendeur refusé à chaque fois ne bloque pas les suivants')
+  await rivalScout(db,pc,{kind:'seller',problem:'page_unavailable'},t0+4500)
+  assert.equal((await next(db,t0+5000)).scout.id,'500')
   await rivalScout(db,pc,drop(1),t0+5000)
   assert.deepEqual(await followed(db),['500'])
 })

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {existsSync} from 'node:fs'
-import {createVintedWatch,vintedPage} from './vinted.mjs'
+import {closetGap,createVintedWatch,vintedPage} from './vinted.mjs'
 
 // Fausses pages Vinted, calquées sur les vraies (27/12/2026) : cartes « grid-item » chargées en descendant, bandeau « Vendu »,
 // bouton d'achat, page introuvable.
@@ -17,9 +17,9 @@ const others='<div data-testid="item-page-other_user_items-plugin"><div data-tes
 const itemHtml=(state,extra='')=>`<html><body><main><h1>Robe</h1><div data-testid="item-page-summary-plugin">Robe longue, presque vendue</div>${state==='sold'?'<div><div>Vendu</div></div>':state==='reserved'?'<div>Réservé</div>':state==='online'?'<button data-testid="item-buy-button" onclick="fetch(\'/achat\',{method:\'POST\'})">Acheter</button>':''}${extra}${others}</main></body></html>`
 const list=(n,from=1)=>Array.from({length:n},(_,i)=>({id:String(from+i)}))
 
-async function run({plans,pages,turns=plans.length,single=false,broken=0}){
+async function run({plans,pages,turns=plans.length}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
-  const calls=[],writes=[],visits=[],queries=[],logs=[],extras=[];let opened=0,closed=0,shift=0,k=0,windows=0,busy=0,peak=0,reading=0,together=0
+  const calls=[],writes=[],visits=[],queries=[],logs=[],waits=[];let opened=0,closed=0,shift=0,k=0,tabs=0
   try{
     const open=async()=>{
       opened++
@@ -30,24 +30,22 @@ async function run({plans,pages,turns=plans.length,single=false,broken=0}){
         if(route.request().method()!=='GET'){writes.push(url.pathname);return route.fulfill({body:'ok'})}
         if(url.pathname==='/favicon.ico')return route.fulfill({status:404,body:''})
         visits.push(url.pathname)
-        // Dressings ouverts au même moment, dans des fenêtres différentes.
-        if(url.pathname.startsWith('/member/')){reading++;together=Math.max(together,reading);setTimeout(()=>reading--,400)}
         if(url.pathname==='/catalog')queries.push(url.search)
         const page=pages[url.pathname]
         return route.fulfill({status:page?.status||(page?200:404),contentType:'text/html; charset=utf-8',body:page?.html||page||'<html><body><h1>Page not found</h1></body></html>'})
       })
-      return {page:await context.newPage(),...(!single&&{extra:async()=>{windows++;if(windows===broken)throw Error('fenêtre refusée');const more=await context.newPage();extras.push(more);return more}}),close:async()=>{closed++;await context.close()}}
+      context.on('page',()=>tabs++)
+      return {page:await context.newPage(),close:async()=>{closed++;await context.close()}}
     }
-    const watch=createVintedWatch({open,log:m=>logs.push(m),now:()=>Date.now()+shift,patience:1500,settle:900,wait:ms=>ms>1000?Promise.resolve():new Promise(r=>setTimeout(r,ms)),
+    const watch=createVintedWatch({open,log:m=>logs.push(m),now:()=>Date.now()+shift,patience:1500,settle:900,wait:ms=>waits.push(ms)&&ms>1000?Promise.resolve():new Promise(r=>setTimeout(r,ms)),
       api:async body=>{
-        calls.push(structuredClone(body));busy++;peak=Math.max(peak,busy)
-        await new Promise(r=>setTimeout(r,25));busy--
-        return body.action==='rival_next'?plans[k++]||{wait:600}:body.action==='rival_report'?plans[k-1].answers?.[body.id]||plans[k-1].answer||{saved:true,check:[]}:{saved:true}
+        calls.push(structuredClone(body))
+        return body.action==='rival_next'?plans[k++]||{wait:600}:body.action==='rival_report'?plans[k-1].answer||{saved:true,check:[]}:{saved:true}
       }})
     const results=[]
-    for(let i=0;i<turns;i++){results.push(await watch.turn());shift+=3600000}
-    const before={opened,closed,left:extras.filter(tab=>!tab.isClosed()).length};await watch.close()
-    return {calls,writes,visits,queries,logs,results,...before,windows,peak,together,watch}
+    for(let i=0;i<turns;i++){results.push(await watch.turn());shift+=600000}
+    const before={opened,closed};await watch.close()
+    return {calls,writes,visits,queries,logs,results,...before,tabs,waits,watch}
   }finally{await app.close()}
 }
 const job=(answer)=>({closet:{id:'77',url:'https://www.vinted.fr/member/77'},answer})
@@ -124,9 +122,9 @@ test('vérification « humain » : le robot s’arrête sans y toucher et laisse
   assert.ok(!middle.visits.includes('/items/103'))
 })
 
-test('rien à lire : la fenêtre Vinted se ferme ; robot arrêté : elle ne se rouvre pas',{skip:!chrome},async()=>{
+test('rien à lire : la fenêtre Vinted reste ouverte ; robot arrêté : elle ne se rouvre pas',{skip:!chrome},async()=>{
   const r=await run({plans:[job(),{wait:600}],pages:{'/member/77':closetHtml(list(3))}})
-  assert.deepEqual([r.opened,r.closed,r.results],[1,1,[true,false]])
+  assert.deepEqual([r.opened,r.closed,r.results],[1,0,[true,false]])
   let opened=0
   const watch=createVintedWatch({open:async()=>{opened++;throw Error('fermé')},api:async()=>job(),log:()=>{},wait:async()=>{}})
   await watch.close();await watch.turn()
@@ -157,7 +155,7 @@ test('recherche de comptes : une page de résultats, le vendeur d’une annonce,
   const r=await run({plans:[seek({kind:'search',text:'lampe champignon dorée'}),seek({kind:'ad',id:'9',url:'https://www.vinted.fr/items/9'}),seek({kind:'seller',id:'4242',url:'https://www.vinted.fr/member/4242',limit:25})],
     pages:{'/catalog':closetHtml(list(5)).replace(/<h1.*?<\/h1>/,''),'/items/9':adHtml,'/member/4242':profileHtml(list(60),{count:60})}})
   // Le robot dit qu'il sait chercher : un site d'avant l'ignore, celui d'aujourd'hui lui donne des recherches.
-  assert.deepEqual(r.calls[0],{action:'rival_next',scout:true,batch:true})
+  assert.deepEqual(r.calls[0],{action:'rival_next',scout:true})
   assert.deepEqual(r.queries,['?search_text=lampe%20champignon%20dor%C3%A9e'])
   const [search,ad,seller]=scouts(r.calls)
   assert.deepEqual([search.kind,search.items.length,search.items[0].id,search.items[0].price],['search',5,'1',1046])
@@ -193,42 +191,24 @@ test('recherche de comptes : aucun résultat, annonce retirée, adresse étrang�
   assert.equal(scouts(inSearch.calls)[0].problem,'human_check')
 })
 
-const batch=(ids,answers)=>({closets:ids.map(id=>({id,url:'https://www.vinted.fr/member/'+id})),closet:{id:ids[0],url:'https://www.vinted.fr/member/'+ids[0]},answers})
-const closets=(ids,n=46)=>Object.fromEntries(ids.map((id,k)=>['/member/'+id,closetHtml(list(n,1000*(k+1)))]))
-
-test('plusieurs dressings à la fois : chacun dans sa fenêtre, lu en entier, et les comptes rendus partent un par un',{skip:!chrome},async()=>{
-  const ids=['71','72','73','74','75','76']
-  const r=await run({plans:[batch(ids,{72:check(['101','102']),75:check(['103'])})],pages:{...closets(ids),'/items/101':itemHtml('sold'),'/items/102':itemHtml('online'),'/items/103':itemHtml('sold')}})
-  assert.deepEqual(reports(r.calls).map(c=>c.id).sort(),ids,'chaque dressing une fois')
-  for(const c of reports(r.calls))assert.deepEqual([c.items.length,c.count,c.problem],[46,46,undefined],c.id)
-  // Les annonces de chaque dressing restent les siennes : rien ne se mélange entre deux fenêtres.
-  assert.deepEqual(reports(r.calls).map(c=>[c.id,c.items[0].id]).sort(),ids.map((id,k)=>[id,String(1000*(k+1))]))
-  assert.deepEqual(r.calls.filter(c=>c.action==='rival_checked').sort((a,b)=>a.id-b.id),[{action:'rival_checked',id:'72',results:[{id:'101',state:'sold'},{id:'102',state:'online'}]},{action:'rival_checked',id:'75',results:[{id:'103',state:'sold'}]}])
-  assert.deepEqual([r.windows,r.opened,r.peak,r.results],[3,1,1,[true]],'trois fenêtres de plus, un seul navigateur, un compte rendu à la fois')
-  assert.ok(r.together>=3,'au moins trois dressings ouverts au même moment : '+r.together)
-  assert.deepEqual(r.calls[0],{action:'rival_next',scout:true,batch:true})
-  // Un seul dressing à lire : aucune fenêtre de plus.
-  const alone=await run({plans:[batch(['71'])],pages:closets(['71'])})
-  assert.deepEqual([alone.windows,reports(alone.calls).length],[0,1])
-  // Le retard est rattrapé : au tour suivant, un seul dressing, les fenêtres en plus sont fermées. Tant qu'il y a du retard, elles restent.
-  const after=await run({plans:[batch(ids),batch(['71'])],pages:closets(ids),turns:2})
-  assert.deepEqual([after.windows,after.left,after.opened,reports(after.calls).length],[3,0,1,7])
-  const still=await run({plans:[batch(ids),batch(['71','72'])],pages:closets(ids),turns:2})
-  assert.deepEqual([still.windows,still.left,reports(still.calls).length],[3,3,8])
+test('une seule fenêtre, qui reste ouverte : les dressings passent l’un après l’autre, sans fenêtre de plus, même quand il n’y a rien à lire',{skip:!chrome},async()=>{
+  const at=id=>({closet:{id,url:'https://www.vinted.fr/member/'+id}}),closets=Object.fromEntries(['71','72','73'].map((id,k)=>['/member/'+id,closetHtml(list(46,1000*(k+1)))]))
+  const r=await run({plans:[at('71'),at('72'),{wait:600},at('73')],pages:closets})
+  assert.deepEqual(reports(r.calls).map(c=>[c.id,c.items.length,c.count,c.items[0].id]),[['71',46,46,'1000'],['72',46,46,'2000'],['73',46,46,'3000']])
+  assert.deepEqual([r.opened,r.tabs,r.closed,r.results],[1,1,0,[true,true,false,true]])
+  assert.deepEqual(r.calls[0],{action:'rival_next',scout:true})
+  assert.equal(r.waits.filter(ms=>ms===closetGap).length,3,'un temps d’arrêt après chaque dressing')
 })
 
-test('plusieurs dressings à la fois : une fenêtre qui ne s’ouvre pas ne perd aucun dressing ; une vérification arrête toutes les fenêtres',{skip:!chrome},async()=>{
-  const ids=['71','72','73','74','75','76'],wall='<html><head><title>Un instant…</title></head><body><button onclick="fetch(\'/clic\',{method:\'POST\'})">Je suis humain</button> Vérification de sécurité</body></html>'
-  // La deuxième fenêtre en plus est refusée ; un robot sans fenêtre en plus lit tout dans la sienne.
-  for(const more of [{broken:2},{single:true}]){
-    const r=await run({plans:[batch(ids)],pages:closets(ids,8),...more})
-    assert.deepEqual([reports(r.calls).map(c=>c.id).sort(),r.results],[ids,[true]],JSON.stringify(more))
-  }
-  // 71 demande une vérification : les dressings déjà ouverts sont rendus, aucun autre n'est ouvert, le suivi se met en pause.
-  const r=await run({plans:[batch(ids),{wait:600,paused:true}],pages:{...closets(ids,60),'/member/71':{status:403,html:wall}}})
-  assert.deepEqual(reports(r.calls).find(c=>c.id==='71'),{action:'rival_report',id:'71',problem:'human_check'})
-  assert.ok(!r.visits.includes('/member/75')&&!r.visits.includes('/member/76'),r.visits.join(' '))
-  assert.deepEqual([r.writes.filter(w=>w==='/clic'),r.results,r.closed],[[],[false,false],0],'aucun clic sur la vérification, la fenêtre reste ouverte')
+test('Vinted bloque : une seule page, aucun clic, puis un nouvel essai dix minutes après, encore et encore',async()=>{
+  let t=1e9,k=0;const visits=[],calls=[],logs=[]
+  const page={isClosed:()=>false,goto:async url=>{visits.push([Math.round((t-1e9)/60000),url.split('/').pop()]);return {status:()=>visits.length<4?429:404}},evaluate:async()=>false}
+  const watch=createVintedWatch({open:async()=>({page,close:async()=>{}}),log:m=>logs.push(m),wait:async()=>{},now:()=>t,
+    api:async body=>{calls.push(body.action);return body.action==='rival_next'?{closet:{id:String(77+k),url:'https://www.vinted.fr/member/'+(77+k++)}}:{saved:true,check:[]}}})
+  for(let minute=0;minute<=30;minute++){await watch.turn();t+=60000}
+  assert.deepEqual(visits.slice(0,4),[[0,'77'],[10,'78'],[20,'79'],[30,'80']])
+  assert.equal(calls.filter(a=>a==='rival_next').length,4,'rien n’est demandé entre deux essais')
+  assert.match(logs[0],/refuse la page\. Nouvel essai dans dix minutes ; SHEIN continue/)
 })
 
 test('« Reprendre maintenant » : prévenu par le site, le robot redemande du travail sans finir ses dix minutes, une fois par minute au plus',async()=>{
