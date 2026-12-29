@@ -18,7 +18,7 @@ import {createScoutRobot} from './scout.mjs'
 import {createVintedWatch} from './vinted.mjs'
 import {createTemuSearch} from './temu.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
-import {journalEvents,journalTail,keepActive,keepAwake,pageVisibility,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
+import {journalEvents,journalTail,keepActive,keepAwake,pageVisibility,pcFacts,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/api/collector'
@@ -202,6 +202,8 @@ async function main() {
   const purge=()=>{for(const dir of ['echecs','retours'])purgeOld(path.join(dataDir,dir),30,Date.now(),/\.(png|json|pdf|html|txt)$/i).catch(()=>{})}
   purge();setInterval(purge,24*3600000).unref()
   const version=await robotVersion()
+  // Mémoire et processeur de ce PC, une fois par démarrage : le site sait ainsi ce que le robot peut faire tourner.
+  pcFacts().then(line=>console.log(line)).catch(()=>{})
   const terminal=createInterface({input:stdin,output:stdout})
   let connection=process.argv.includes('--associer')?null:await loadJSON('connection.json')
   if(!tokenPattern.test(connection?.token||'')) {

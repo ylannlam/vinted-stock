@@ -1,4 +1,5 @@
 import {appendFile,mkdir,readFile,readdir,rename,stat,unlink,writeFile} from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
 import {format} from 'node:util'
@@ -108,7 +109,7 @@ export async function journalTail(dataDir,{lines=300,bytes=40000}={}){
 }
 // Les faits marquants des dernières 24 h : démarrages, redémarrages, vérifications, fenêtres fermées, pannes. Ils restent
 // lisibles depuis le site bien après que les lignes ordinaires ont défilé.
-const notable=/Robot Windows|redémarre|Plantage|érification|Fenêtre du robot|ne répond plus|n’avance plus|Étape abandonnée|Connexion interrompue|Nouvelle version|Version \S+ publiée|Installation de|refuse|Pause de|planté|Fiche à vérifier|à reprendre|Réouverture|ne se ferment plus|n’a pas répondu/
+const notable=/Robot Windows|PC du robot|redémarre|Plantage|érification|Fenêtre du robot|ne répond plus|n’avance plus|Étape abandonnée|Connexion interrompue|Nouvelle version|Version \S+ publiée|Installation de|refuse|Pause de|planté|Fiche à vérifier|à reprendre|Réouverture|ne se ferment plus|n’a pas répondu/
 export async function journalEvents(dataDir,{now=Date.now(),hours=24,lines=200,bytes=30000}={}){
   const text=await journalFile(dataDir,'journal.old.log')+await journalFile(dataDir,'journal.log')
   const recent=l=>{const at=Date.parse(l.slice(0,24));return at>=now-hours*3600000&&at<=now+60000}
@@ -128,4 +129,26 @@ export async function saveFailure(dataDir,page,job,detail,{keep=30}={}){
     for(const stem of stems.slice(0,Math.max(0,stems.length-keep)))for(const ext of ['.png','.json'])await unlink(path.join(dir,stem+ext)).catch(()=>{})
     return name
   }catch{return null}
+}
+
+// Le PC du robot en une ligne de journal : assez de mémoire et de quoi faire tourner un téléphone Android ? Aucun nom, aucune adresse.
+const pcQuestion="$c=Get-CimInstance Win32_Processor|Select-Object -First 1;$d=Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='$env:SystemDrive'\";@{h=[bool](Get-CimInstance Win32_ComputerSystem).HypervisorPresent;v=[bool]$c.VirtualizationFirmwareEnabled;d=[math]::Round($d.FreeSpace/1GB);w=(Get-CimInstance Win32_OperatingSystem).Caption}|ConvertTo-Json -Compress"
+export function pcFacts({start=spawn,system=os,ms=20000}={}){
+  const go=n=>(n/1024**3).toFixed(1).replace('.',','),cpu=system.cpus()
+  const base='PC du robot : '+go(system.totalmem())+' Go de mémoire, '+go(system.freemem())+' libres, '+(cpu[0]?.model||'processeur inconnu').replace(/\s+/g,' ').trim()+' ('+cpu.length+' cœurs)'
+  return new Promise(resolve=>{
+    let text='',child
+    const end=()=>{
+      clearTimeout(timer)
+      let more=''
+      try{const v=JSON.parse(text);more=', '+Number(v.d)+' Go de disque libres, virtualisation '+(v.h===true||v.v===true?'active':'éteinte')+', '+String(v.w||'').replace(/[^\w .]/g,'').slice(0,60)}catch{}
+      resolve(base+more+'.')
+    }
+    const timer=setTimeout(()=>{child?.kill();end()},ms)
+    try{
+      child=start('powershell.exe',['-NoProfile','-NonInteractive','-Command',pcQuestion],{stdio:['ignore','pipe','ignore'],windowsHide:true})
+      child.stdout.on('data',part=>{text=(text+part).slice(0,2000)})
+      child.once('error',end);child.once('close',end)
+    }catch{end()}
+  })
 }

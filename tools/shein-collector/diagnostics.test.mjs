@@ -88,3 +88,21 @@ test('faits marquants du journal : démarrages, redémarrages et vérifications 
   assert.deepEqual((await journalEvents(dir,{now})).map(l=>l.slice(25)),['SHEIN demande une vérification humaine.','La page SHEIN a planté. Le robot redémarre tout seul.','Robot Windows 1.14.3 prêt, jeton svpc_…','Fenêtre du robot fermée. Elle se rouvrira dans 10 minutes'])
   assert.deepEqual((await journalEvents(dir,{now,lines:1})).map(l=>l.slice(25)),['Fenêtre du robot fermée. Elle se rouvrira dans 10 minutes'])
 })
+
+test('le PC du robot tient en une ligne, même si Windows ne répond pas',async()=>{
+  const {pcFacts,journalEvents}=await import('./diagnostics.mjs'),{EventEmitter}=await import('node:events')
+  const system={totalmem:()=>16*1024**3,freemem:()=>6.5*1024**3,cpus:()=>Array(8).fill({model:'Puce  X '})}
+  const fake=text=>()=>{const c=new EventEmitter();c.stdout=new EventEmitter();c.kill=()=>{};setImmediate(()=>{c.stdout.emit('data',text);c.emit('close')});return c}
+  const base='PC du robot : 16,0 Go de mémoire, 6,5 libres, Puce X (8 cœurs)'
+  assert.equal(await pcFacts({system,start:fake('{"h":false,"v":true,"d":120,"w":"Microsoft Windows 11"}')}),base+', 120 Go de disque libres, virtualisation active, Microsoft Windows 11.')
+  assert.equal(await pcFacts({system,start:fake('{"h":false,"v":false,"d":9,"w":"W"}')}),base+', 9 Go de disque libres, virtualisation éteinte, W.')
+  assert.equal(await pcFacts({system,start:fake('panne')}),base+'.')
+  assert.equal(await pcFacts({system,start:()=>{throw Error('absent')}}),base+'.')
+  let killed=0
+  assert.equal(await pcFacts({system,ms:20,start:()=>{const c=new EventEmitter();c.stdout=new EventEmitter();c.kill=()=>killed++;return c}}),base+'.')
+  assert.equal(killed,1)
+  const {mkdtemp,writeFile}=await import('node:fs/promises'),os=await import('node:os'),path=await import('node:path')
+  const dir=await mkdtemp(path.join(os.tmpdir(),'pc-')),now=Date.now()
+  await writeFile(path.join(dir,'journal.log'),new Date(now-60000).toISOString()+' '+base+'.\n')
+  assert.match((await journalEvents(dir,{now})).join('\n'),/PC du robot : 16,0 Go/)
+})
