@@ -15,7 +15,9 @@ const stateKey='rival-temu'
 const minute=60000,hour=60*minute
 // gap : écart minimal entre deux pages Temu, vu du site (le robot attend 35 secondes de son côté).
 // login, check, checkAgain, unread : durée des pauses. ai : attente quand l'IA ne répond pas. shown : photos comparées.
-export const temuPace={gap:25000,fill:30*minute,login:3*hour,check:6*hour,checkAgain:24*hour,unread:6*hour,ai:hour,aiShort:10*minute,tries:3,results:12,shown:8,waiting:40*minute}
+// words : la recherche par mots, coupée le 29/12/2026 à la demande de l'utilisateur. Seul le téléphone cherche, par photo ; sans
+// recherche à faire, le robot ferme de lui-même sa fenêtre Temu.
+export const temuPace={words:false,gap:25000,fill:30*minute,login:3*hour,check:6*hour,checkAgain:24*hour,unread:6*hour,ai:hour,aiShort:10*minute,tries:3,results:12,shown:8,waiting:40*minute}
 
 // Les mots de la recherche : les quatre premiers mots utiles du titre, puis les trois premiers. Courts et simples : c'est ce
 // que la recherche de Temu comprend le mieux.
@@ -121,6 +123,7 @@ async function fill(db,s,now,sales,after){
 
 // Le robot demande quoi chercher. sales : les ventes récentes des comptes suivis (lues seulement quand la file est vide).
 export async function temuJob(db,{now,sales,pick=pickTemuMatch,request=fetch}){
+  if(!temuPace.words)return {wait:600}
   const s=await readState(db)
   if(!s.on)return {wait:600}
   const until=Date.parse(s.paused_until||'')
@@ -184,7 +187,9 @@ export async function temuResult(db,body,now,{pick=pickTemuMatch,request=fetch}=
 
 // Pour l'onglet « Concurrents » : où en est la recherche, et le résultat de chaque vente des jours affichés.
 export async function temuView(db,days,now){
-  const [s,phone,logs]=await Promise.all([readState(db),phoneView(db,now),days.length?db.from('scalency_settings').select('id,value').in('id',days.map(logKey)).then(check):[]])
+  const [state,phone,logs]=await Promise.all([readState(db),phoneView(db,now),days.length?db.from('scalency_settings').select('id,value').in('id',days.map(logKey)).then(check):[]])
+  // Recherche par mots coupée : ce qu'elle avait en attente ou en pause ne compte plus. Les articles attendent le téléphone.
+  const words=temuPace.words,s=words?state:{...state,queue:[],paused_until:null,reason:null,waiting:null,ai_until:null},photo=!words||phone?.active
   const results=new Map()
   for(const row of logs)for(const [id,e] of Object.entries(row.value?.items||{})){
     if(e?.state==='found'||e?.state==='maybe')results.set(id,{state:e.state,sure:e.sure===true,title:e.title||'',price:e.price??null,image:e.image||'',...(e.shop&&{shop:e.shop}),...(e.from&&{from:true}),
@@ -192,11 +197,11 @@ export async function temuView(db,days,now){
     else if(e?.state==='none')results.set(id,{state:'none'})
   }
   // Pas trouvé en photo, mais la recherche par mots doit encore passer : l'article attend toujours.
-  for(const id of [...s.queue.map(q=>q.id),...(phone?.active?phone.ids:[])])if(!results.has(id)||results.get(id).state==='none')results.set(id,{state:'waiting'})
+  for(const id of [...s.queue.map(q=>q.id),...(photo&&phone?phone.ids:[])])if(!results.has(id)||results.get(id).state==='none')results.set(id,{state:'waiting'})
   const paused=Date.parse(s.paused_until||'')>now,today=s.today.day===parisDay(now)?s.today:{},photos=phone?.today.day===parisDay(now)?phone.today:{}
   return {results,status:{on:s.on,paused_until:paused?s.paused_until:null,reason:paused?s.reason:null,waiting:s.waiting&&ago(now,s.waiting.at)<temuPace.waiting?s.waiting.kind:null,
-    queue:s.queue.length+(phone?.active?phone.queue:0),pages:today.pages||0,found:(today.found||0)+(photos.found||0),none:(today.none||0)+Math.max(0,(photos.none||0)-(today.saved||0)),
-    ai_late:Date.parse(s.ai_until||'')>now||!!phone?.ai_late,...(phone?.active&&{phone:{paused:phone.paused}})}}
+    queue:s.queue.length+(photo&&phone?phone.queue:0),pages:today.pages||0,found:(today.found||0)+(photos.found||0),none:(today.none||0)+Math.max(0,(photos.none||0)-(today.saved||0)),
+    ai_late:Date.parse(s.ai_until||'')>now||!!phone?.ai_late,...(photo&&{phone:{paused:phone?.paused||[],...(!phone?.active&&{off:true})}})}}
 }
 
 export async function setTemu(db,{on,resume}){

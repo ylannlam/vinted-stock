@@ -27,6 +27,7 @@ function phoneLine(t,when){
   const done=t.found+t.none
   return 'Recherche par photo dans les applis SHEIN et Temu. Aujourd’hui : '
     +(done?plural(t.found,'article trouvé','articles trouvés')+' sur '+done+' cherchés':'aucun article cherché pour l’instant')+(t.queue?', '+t.queue+' en attente':'')+'.'
+    +(t.phone.off?' Le téléphone du robot ne répond pas : la recherche reprend quand il est rallumé.':'')
     +t.phone.paused.map(p=>' L’appli '+shopName(p)+' '+(stops[p.reason]||'est en pause')+' (nouvel essai le '+when(p.until)+').').join('')
     +(t.ai_late?' La comparaison des photos attend le quota gratuit de Gemini.':'')
 }

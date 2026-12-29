@@ -21,6 +21,8 @@ function base(){
   }
   return {db:createClient('https://fixture.test','fixture',{global:{fetch}}),rows}
 }
+// La recherche par mots est coupée sur le site : ces essais la rallument.
+temuPace.words=true
 const pc={id:'pc',enabled:true},m=60000,h=60*m,t0=Date.parse('2026-12-28T08:00:00Z'),day='2026-12-28'
 const titles={1:'Miroir mural dauphin bleu et argent design',2:'Lot de 3 étoiles murales métal doré',3:'Miroir mural dauphin bleu et argent design',4:'Vide-poche hippopotame bleu et doré en résine'}
 const ad=(id,sold=false)=>({id:String(id),title:titles[id],brand:'',size:'',price:30,image:'https://images1.vinted.net/t/'+id+'/310x430/a.jpeg?s=1',likes:2,sold})

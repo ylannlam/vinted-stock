@@ -90,7 +90,8 @@ test('produit seulement probable : l’autre appli est essayée ; le sûr gagne,
   }
 })
 
-test('rien dans les deux applis : l’ancienne recherche par mots prend la suite, et seulement pour ceux-là',async()=>{
+test('rien dans les deux applis : l’ancienne recherche par mots prend la suite, et seulement pour ceux-là',async t=>{
+  temuPace.words=true;t.after(()=>{temuPace.words=false})
   const {db,rows}=base(),ai=tools([no,no,{match:1,sure:true,words:''}])
   await sales(db,[1,3])
   const job=(await phoneNext(db,pc,{},t0+h)).job
@@ -110,7 +111,25 @@ test('rien dans les deux applis : l’ancienne recherche par mots prend la suite
   assert.deepEqual(await temuNext(db,pc,{},now+temuPace.fill+m,ai),{wait:600})
 })
 
-test('ni en photo, ni par mots : l’article est classé et n’est plus cherché ; un article commencé passe avant les nouveaux',async()=>{
+test('recherche par mots coupée : plus de page Temu, l’article non reconnu est classé ; téléphone éteint, les autres attendent',async()=>{
+  const {db,rows}=base(),ai=tools([no,no])
+  await sales(db,[1,3])
+  // Ce que la recherche par mots avait en file, en cours et en pause ne compte plus.
+  rows.set('rival-temu',{on:true,queue:[{id:'9',day,title:'Vieux titre',image:'https://images1.vinted.net/t/9/a.jpeg'}],current:{id:'9'},paused_until:new Date(t0+9*h).toISOString(),reason:'login'})
+  const job=(await phoneNext(db,pc,{},t0+h)).job
+  await phoneReport(db,pc,{id:job.id,shop:'temu',cards:[card('A')]},t0+h+m,ai)
+  await phoneNext(db,pc,{},t0+h+2*m);await phoneReport(db,pc,{id:job.id,shop:'shein',cards:[card('B')]},t0+h+3*m,ai)
+  for(const now of [t0+h+4*m,t0+h+temuPace.fill+5*m,t0+9*h])assert.deepEqual(await temuNext(db,pc,{},now,ai),{wait:600})
+  const other=job.id==='1'?'3':'1',end=await seen(db,t0+h+4*m)
+  assert.deepEqual([end[job.id],end[other]],[{state:'none'},{state:'waiting'}])
+  assert.deepEqual([end.status.queue,end.status.none,end.status.paused_until,end.status.phone],[1,1,null,{paused:[]}])
+  const later=await seen(db,t0+9*h)
+  assert.deepEqual([later[other],later.status.phone],[{state:'waiting'},{paused:[],off:true}])
+  assert.match(temuLine(later.status,()=>''),/1 en attente\. Le téléphone du robot ne répond pas/)
+})
+
+test('ni en photo, ni par mots : l’article est classé et n’est plus cherché ; un article commencé passe avant les nouveaux',async t=>{
+  temuPace.words=true;t.after(()=>{temuPace.words=false})
   const {db,rows}=base(),ai=tools([])
   await sales(db,[1,3])
   await phoneNext(db,pc,{},t0+h)
@@ -123,7 +142,8 @@ test('ni en photo, ni par mots : l’article est classé et n’est plus cherch�
   assert.deepEqual((await seen(db,now))['1'],{state:'none'})
 })
 
-test('sans téléphone, la recherche par mots fait tout, comme avant ; le téléphone reprend ensuite ce qu’elle n’a pas trouvé',async()=>{
+test('sans téléphone, la recherche par mots fait tout, comme avant ; le téléphone reprend ensuite ce qu’elle n’a pas trouvé',async t=>{
+  temuPace.words=true;t.after(()=>{temuPace.words=false})
   const {db,rows}=base(),ai=tools([])
   await sales(db,[1,3])
   assert.ok((await temuNext(db,pc,{},t0+h,ai)).job)
