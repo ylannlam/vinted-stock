@@ -29,6 +29,24 @@ const robotVersion=async()=>JSON.parse(await readFile(path.join(root,'package.js
 export function allowedPage(value) {
   try {const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&['fr.shein.com','www.shein.com'].includes(u.hostname)}catch{return false}
 }
+// Fenêtres en plus d'un même profil, ouvertes une par une. Demandées ensemble, elles recevaient toutes la première ouverte :
+// les autres restaient à l'écran sans que rien ne les ferme (29/12/2026 : plus de dix fenêtres Vinted), et plusieurs
+// lectures se disputaient la même fenêtre.
+export function windowOpener(context,tab,prepare=async()=>{}){
+  let line=Promise.resolve()
+  const open=async()=>{
+    const opened=context.waitForEvent('page',{timeout:15000})
+    // Si la fenêtre ne s'ouvre pas, l'attente échoue plus tard : cette erreur ne doit jamais arrêter le robot.
+    opened.catch(()=>{})
+    const cdp=await context.newCDPSession(tab)
+    try{await cdp.send('Target.createTarget',{url:'about:blank',newWindow:true})}
+    finally{await cdp.detach().catch(()=>{})}
+    const more=await opened
+    await prepare(more)
+    return more
+  }
+  return ()=>{const next=line.then(open);line=next.catch(()=>{});return next}
+}
 export async function apiCall(token,body,fetcher=fetch) {
   const response=await fetcher(apiUrl,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)})
   const result=await response.json().catch(()=>null)
@@ -248,17 +266,7 @@ async function main() {
         const tab=context.pages()[0]||await context.newPage()
         await keepActive(tab)
         // Une fenêtre de plus dans le même profil (même session, mêmes cookies) : elle reste active même derrière les autres.
-        const extra=async()=>{
-          const opened=context.waitForEvent('page',{timeout:15000})
-          // Si la fenêtre ne s'ouvre pas, l'attente échoue plus tard : cette erreur ne doit jamais arrêter le robot.
-          opened.catch(()=>{})
-          const cdp=await context.newCDPSession(tab)
-          await cdp.send('Target.createTarget',{url:'about:blank',newWindow:true})
-          const more=await opened
-          await cdp.detach().catch(()=>{})
-          await keepActive(more)
-          return more
-        }
+        const extra=windowOpener(context,tab,keepActive)
         return {page:tab,extra,close:()=>within(context.close(),10000)}
       }catch{}
     }
