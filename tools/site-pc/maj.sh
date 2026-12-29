@@ -10,7 +10,8 @@ fi
 retour(){ git reset -q --hard "$avant"; rm -rf dist-nouveau; echo "Mise à jour annulée, l'ancienne version reste en service."; }
 trap retour ERR
 git diff --quiet "$avant" HEAD -- package-lock.json || npm ci --no-audit --no-fund --loglevel=error >/dev/null
-set -a; . "$CLES"; set +a
+# Le fichier des clés est écrit par Windows : sans ce nettoyage, chaque valeur garderait un retour chariot.
+set -a; . <(tr -d '\r' < "$CLES"); set +a
 npx vite build --outDir dist-nouveau --emptyOutDir --logLevel error
 [ -f dist-nouveau/index.html ]
 trap - ERR
