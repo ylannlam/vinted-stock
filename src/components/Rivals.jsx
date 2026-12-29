@@ -2,7 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {rankSort,toggleSort} from '../lib/shopView'
 import {groupSales} from '../lib/rivalGroups'
-import {temuLine,temuMargin,temuNote} from '../lib/rivalTemu'
+import {matchGroups,matchOf,temuLine,temuMargin,temuNote} from '../lib/rivalTemu'
 import {query} from '../lib/scalency'
 import {watchRivalPhotos} from '../lib/rivalPhotos'
 import {PostPanel,Prepared} from './RivalPost'
@@ -127,7 +127,7 @@ function GroupCard({group,made,onPost}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[seen,setSeen]=useState(false)
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[open,setOpen]=useState(false),[match,setMatch]=useState(''),[seen,setSeen]=useState(false)
   const asked=useRef(0)
   // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
   const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
@@ -159,7 +159,13 @@ export default function Rivals(){
   const accounts=[...data?.accounts||[]].sort((a,b)=>b.sold.length-a.sold.length),chosen=accounts.some(a=>a.id===only)?only:''
   const sellers=accounts.filter(a=>a.sold.length||a.id===chosen).slice(0,tabs)
   const sales=accounts.filter(a=>!chosen||a.id===chosen).flatMap(a=>a.sold.map(i=>({...i,login:a.login})))
-  const ordered=view==='articles'?groupSales(sales):rankSort(sales,sort,values,(a,b)=>a.at<b.at?1:a.at>b.at?-1:0,'recent'),shown=Math.min(page,Math.max(0,Math.ceil(ordered.length/size)-1))
+  const ranked=view==='articles'?groupSales(sales):rankSort(sales,sort,values,(a,b)=>a.at<b.at?1:a.at>b.at?-1:0,'recent')
+  // Les articles rangés entre eux selon la recherche du produit ; dans chaque groupe, l'ordre choisi reste le même.
+  const stateOf=i=>matchOf(...i.items||[i]),groups=Object.keys(matchGroups).map(key=>[key,ranked.filter(i=>stateOf(i)===key)]).filter(g=>g[1].length)
+  const sorted=groups.length>1||groups.some(g=>g[0]!=='pending'),kept=groups.some(g=>g[0]===match)?match:''
+  const ordered=groups.filter(g=>!kept||g[0]===kept).flatMap(g=>g[1]),shown=Math.min(page,Math.max(0,Math.ceil(ordered.length/size)-1))
+  // Sans aucun compte, il faut pouvoir en ajouter un : la partie des comptes s'ouvre d'elle-même.
+  const unfolded=open||!!data&&!accounts.length,alert=!!data&&(!data.on||!!data.paused_until)
   return <main className="shop-work">
     <header className="shop-header"><div><h1>Concurrents</h1>
       <p>Ce que d’autres comptes Vinted ont vendu, avec la photo, le prix affiché et la taille.</p></div>
@@ -167,22 +173,41 @@ export default function Rivals(){
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {!data&&!error&&<p role="status" className="shop-empty">Chargement des concurrents…</p>}
     {data&&<>
-      <p className="shop-hidden-intro" role="status">{statusLine(data)}
-        {data.on&&data.paused_until&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',resume:true},'resume')}>Reprendre maintenant</button></>}</p>
-      {data.scout&&<p className="shop-hidden-intro" role="status">{scoutLine(data.scout,data.on)}
-        {data.scout.recent.length>0&&<> <button type="button" className="shop-link" aria-expanded={seen} onClick={()=>setSeen(!seen)}>{seen?'Masquer les vendeurs examinés':'Voir les '+plural(data.scout.recent.length,'dernier vendeur examiné','derniers vendeurs examinés')}</button></>}</p>}
-      {data.scout&&seen&&<ul className="shop-hidden-intro" aria-label="Derniers vendeurs examinés" style={{paddingLeft:18,listStyle:'disc'}}>
-        {data.scout.recent.map(v=><li key={v.id}><a className="shop-link" href={'https://www.vinted.fr/member/'+v.id} target="_blank" rel="noreferrer">{v.login||v.id} ↗</a> — <strong>{verdicts[v.verdict]||verdicts.no}</strong> · {numbers(v)}</li>)}</ul>}
+      {alert&&<p className="shop-hidden-intro" role="status">{statusLine(data)}
+        {data.on&&data.paused_until&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',resume:true},'resume')}>Reprendre maintenant</button></>}</p>}
       {data.temu&&<p className="shop-hidden-intro" role="status">{temuLine(data.temu,dayHour)}
         {data.temu.on&&(data.temu.paused_until||data.temu.phone?.paused.length>0)&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',temu_resume:true},'temu-resume')}>Réessayer maintenant</button></>}</p>}
-      <form className="shop-filterbar" onSubmit={add} style={{marginBottom:14}}>
-        <label className="shop-search"><span>Compte à suivre (lien du profil Vinted, un ou plusieurs)</span>
-          <input value={links} onChange={e=>setLinks(e.target.value)} placeholder="https://www.vinted.fr/member/…"/></label>
-        <button className="shop-primary" disabled={!links.trim()||!!working}>{working==='add'?'Ajout…':'Suivre'}</button>
-        <label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.on} disabled={!!working} onChange={e=>send({action:'rival-config',on:e.target.checked},'on')}/><span>Suivi allumé</span></label>
-        {data.scout&&<label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.scout.on} disabled={!!working||!data.on} onChange={e=>send({action:'rival-config',scout:e.target.checked},'scout')}/><span>Recherche automatique</span></label>}
-        {data.temu&&<label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.temu.on} disabled={!!working} onChange={e=>send({action:'rival-config',temu:e.target.checked},'temu')}/><span>Recherche des produits (Temu et SHEIN)</span></label>}
-      </form>
+      {/* Les comptes et leurs réglages restent repliés : ce sont les articles qui comptent. */}
+      <p style={{margin:'0 0 12px'}}><button type="button" className="shop-button" aria-expanded={unfolded} aria-controls="comptes-suivis" onClick={()=>setOpen(!unfolded)}>{unfolded?'Masquer les comptes suivis':'Comptes suivis ('+accounts.length+')'}</button></p>
+      {unfolded&&<section id="comptes-suivis" aria-label="Comptes suivis" style={{marginBottom:20}}>
+        {!alert&&<p className="shop-hidden-intro" role="status">{statusLine(data)}</p>}
+        {data.scout&&<p className="shop-hidden-intro" role="status">{scoutLine(data.scout,data.on)}
+          {data.scout.recent.length>0&&<> <button type="button" className="shop-link" aria-expanded={seen} onClick={()=>setSeen(!seen)}>{seen?'Masquer les vendeurs examinés':'Voir les '+plural(data.scout.recent.length,'dernier vendeur examiné','derniers vendeurs examinés')}</button></>}</p>}
+        {data.scout&&seen&&<ul className="shop-hidden-intro" aria-label="Derniers vendeurs examinés" style={{paddingLeft:18,listStyle:'disc'}}>
+          {data.scout.recent.map(v=><li key={v.id}><a className="shop-link" href={'https://www.vinted.fr/member/'+v.id} target="_blank" rel="noreferrer">{v.login||v.id} ↗</a> — <strong>{verdicts[v.verdict]||verdicts.no}</strong> · {numbers(v)}</li>)}</ul>}
+        <form className="shop-filterbar" onSubmit={add} style={{marginBottom:14}}>
+          <label className="shop-search"><span>Compte à suivre (lien du profil Vinted, un ou plusieurs)</span>
+            <input value={links} onChange={e=>setLinks(e.target.value)} placeholder="https://www.vinted.fr/member/…"/></label>
+          <button className="shop-primary" disabled={!links.trim()||!!working}>{working==='add'?'Ajout…':'Suivre'}</button>
+          <label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.on} disabled={!!working} onChange={e=>send({action:'rival-config',on:e.target.checked},'on')}/><span>Suivi allumé</span></label>
+          {data.scout&&<label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.scout.on} disabled={!!working||!data.on} onChange={e=>send({action:'rival-config',scout:e.target.checked},'scout')}/><span>Recherche automatique</span></label>}
+          {data.temu&&<label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.temu.on} disabled={!!working} onChange={e=>send({action:'rival-config',temu:e.target.checked},'temu')}/><span>Recherche des produits (Temu et SHEIN)</span></label>}
+        </form>
+        {accounts.length>0&&<>
+          <div className="shop-rank-scroll"><table className="shop-rank">
+            <thead><tr><th scope="col">Compte</th><th scope="col">Vendus</th><th scope="col">Total affiché</th><th scope="col">En ligne</th><th scope="col" aria-label="Actions"/></tr></thead>
+            <tbody>{accounts.slice(0,all?accounts.length:top).map(a=><tr key={a.id}>
+              <th scope="row"><a className="shop-vinted" style={{marginTop:0,fontSize:'.9rem',fontWeight:650}} href={a.url} target="_blank" rel="noreferrer">{a.login} ↗</a><small>{accountLine(a)}</small>{a.found&&<small>{foundLine(a.found)}</small>}</th>
+              <td><strong>{a.sold.length}</strong></td><td>{a.sold.length?euros(total(a.sold)):'–'}</td><td>{a.online??'–'}</td>
+              <td>{a.found
+                ?<button type="button" className="shop-link" disabled={!!working} aria-label={a.login+' n’est pas un compte drop : le retirer'} onClick={()=>send({action:'rival-reject',id:a.id},'reject',()=>setNotice(a.login+' est retiré. La recherche automatique ne le reprendra plus.'))}>Pas du drop</button>
+                :<button type="button" className="shop-link" disabled={!!working} aria-label={'Ne plus suivre '+a.login} onClick={()=>send({action:'rival-remove',id:a.id},'remove',()=>setNotice(a.login+' n’est plus suivi. Ses ventes déjà vues sont gardées : remets son lien pour les retrouver.'))}>Ne plus suivre</button>}</td>
+            </tr>)}</tbody></table></div>
+          {accounts.length>top&&<p style={{margin:'8px 0 0'}}><button type="button" className="shop-link" aria-expanded={all} onClick={()=>setAll(!all)}>{all?'Voir seulement les '+top+' premiers':'Voir les '+accounts.length+' comptes'}</button></p>}
+          {sellers.length>1&&<FilterTabs label="Compte" options={{'':'Tous',...Object.fromEntries(sellers.map(a=>['c'+a.id,a.login]))}} value={chosen&&'c'+chosen}
+            counts={{'':accounts.reduce((n,a)=>n+a.sold.length,0),...Object.fromEntries(sellers.map(a=>['c'+a.id,a.sold.length]))}} onChange={k=>{setOnly(k.slice(1));setPage(0)}}/>}
+        </>}
+      </section>}
       {notice&&<p className="shop-sku-notice" role="status">{notice}</p>}
       {posting&&<PostPanel key={posting.login+posting.id} item={posting} login={posting.login} photos={photos} onClose={()=>setPosting(null)}
         onDone={text=>{setPosting(null);setNotice(text);loadPrepared().then(()=>document.getElementById('annonces-preparees')?.scrollIntoView?.({block:'start',behavior:'smooth'}))}}/>}
@@ -193,24 +218,19 @@ export default function Rivals(){
           {Object.entries(periods).map(([key,label])=><button type="button" key={key} aria-pressed={period===key} onClick={()=>{setPeriod(key);setPage(0)}}>{label}</button>)}</div>
           <div className="shop-view-switch" role="group" aria-label="Affichage">
             {Object.entries({sales:'Vente par vente',articles:'Par article'}).map(([key,label])=><button type="button" key={key} aria-pressed={view===key} onClick={()=>{setView(key);setPage(0)}}>{label}</button>)}</div></div>
-        <div className="shop-rank-scroll"><table className="shop-rank">
-          <thead><tr><th scope="col">Compte</th><th scope="col">Vendus</th><th scope="col">Total affiché</th><th scope="col">En ligne</th><th scope="col" aria-label="Actions"/></tr></thead>
-          <tbody>{accounts.slice(0,all?accounts.length:top).map(a=><tr key={a.id}>
-            <th scope="row"><a className="shop-vinted" style={{marginTop:0,fontSize:'.9rem',fontWeight:650}} href={a.url} target="_blank" rel="noreferrer">{a.login} ↗</a><small>{accountLine(a)}</small>{a.found&&<small>{foundLine(a.found)}</small>}</th>
-            <td><strong>{a.sold.length}</strong></td><td>{a.sold.length?euros(total(a.sold)):'–'}</td><td>{a.online??'–'}</td>
-            <td>{a.found
-              ?<button type="button" className="shop-link" disabled={!!working} aria-label={a.login+' n’est pas un compte drop : le retirer'} onClick={()=>send({action:'rival-reject',id:a.id},'reject',()=>setNotice(a.login+' est retiré. La recherche automatique ne le reprendra plus.'))}>Pas du drop</button>
-              :<button type="button" className="shop-link" disabled={!!working} aria-label={'Ne plus suivre '+a.login} onClick={()=>send({action:'rival-remove',id:a.id},'remove',()=>setNotice(a.login+' n’est plus suivi. Ses ventes déjà vues sont gardées : remets son lien pour les retrouver.'))}>Ne plus suivre</button>}</td>
-          </tr>)}</tbody></table></div>
-        {accounts.length>top&&<p style={{margin:'8px 0 0'}}><button type="button" className="shop-link" aria-expanded={all} onClick={()=>setAll(!all)}>{all?'Voir seulement les '+top+' premiers':'Voir les '+accounts.length+' comptes'}</button></p>}
-        {sellers.length>1&&<FilterTabs label="Compte" options={{'':'Tous',...Object.fromEntries(sellers.map(a=>['c'+a.id,a.login]))}} value={chosen&&'c'+chosen}
-          counts={{'':accounts.reduce((n,a)=>n+a.sold.length,0),...Object.fromEntries(sellers.map(a=>['c'+a.id,a.sold.length]))}} onChange={k=>{setOnly(k.slice(1));setPage(0)}}/>}
+        {chosen&&!unfolded&&<p className="shop-sort-note" role="status">Articles de {accounts.find(a=>a.id===chosen).login} seulement. <button type="button" className="shop-link" onClick={()=>{setOnly('');setPage(0)}}>Voir tous les articles</button></p>}
+        {sorted&&<FilterTabs label="Recherche du produit" options={{'':'Tous',...Object.fromEntries(groups.map(([key])=>[key,matchGroups[key]]))}} value={kept}
+          counts={{'':ranked.length,...Object.fromEntries(groups.map(([key,list])=>[key,list.length]))}} onChange={k=>{setMatch(k);setPage(0)}}/>}
         {view==='articles'&&sales.length>0&&<p className="shop-sort-note" role="status">Le même article vendu plusieurs fois est regroupé, même quand des comptes différents l’ont vendu. Les plus vendus sont en premier.</p>}
         {view==='sales'&&sales.length>1&&<div className="shop-filterbar" style={{marginTop:14}}><div className="shop-sorts" role="group" aria-label="Trier par"><span>Trier par <small>· plusieurs choix possibles</small></span>
           <div>{Object.entries(sorts).map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>{setSort(toggleSort(sort,key));setPage(0)}}>{label}</button>)}</div></div></div>}
         {view==='sales'&&sort.includes('margin')&&sales.some(i=>temuMargin(i)===null)&&<p className="shop-sort-note" role="status">La marge est connue quand l’article a été trouvé sur Temu ou SHEIN avec son prix. Les autres passent à la fin. Attention aux lots : le titre du produit dit combien de pièces sont vendues.</p>}
         {view==='sales'&&sort.includes('fast')&&sales.some(i=>!i.hours)&&<p className="shop-sort-note" role="status">La durée est connue pour les articles mis en ligne après le début du suivi. Les autres passent à la fin.</p>}
-        {sales.length?<><div className="shop-grid" style={{marginTop:14}}>{ordered.slice(shown*size,(shown+1)*size).map(i=>view==='articles'?<GroupCard key={i.key} group={i} made={made(i.items[0])} onPost={setPosting}/>:<Card key={i.login+i.id+i.at} item={i} login={i.login} made={made(i)} onPost={setPosting}/>)}</div><PageBar page={shown} setPage={setPage} total={ordered.length} size={size}/></>
+        {sales.length?<>{groups.map(([key,list])=>{
+          const part=ordered.slice(shown*size,(shown+1)*size).filter(i=>stateOf(i)===key)
+          return part.length>0&&<section key={key} aria-label={sorted?matchGroups[key]:'Articles vendus'} style={{marginTop:sorted?22:14}}>
+            {sorted&&<h2 style={{margin:'0 0 10px',fontSize:'1.05rem',fontWeight:650}}>{matchGroups[key]} · {list.length}</h2>}
+            <div className="shop-grid">{part.map(i=>view==='articles'?<GroupCard key={i.key} group={i} made={made(i.items[0])} onPost={setPosting}/>:<Card key={i.login+i.id+i.at} item={i} login={i.login} made={made(i)} onPost={setPosting}/>)}</div></section>})}<PageBar page={shown} setPage={setPage} total={ordered.length} size={size}/></>
           :<p className="shop-empty" style={{marginTop:14}}>Aucune vente vue {period==='month'?'sur 30 jours':period==='week'?'sur 7 jours':period==='yesterday'?'hier':'aujourd’hui'}.</p>}
       </>}
     </>}

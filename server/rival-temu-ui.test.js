@@ -47,9 +47,17 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
      }}]})
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
-   assert.deepEqual(names(),['Article 1','Article 2','Article 3','Article 4','Article 5'])
+   // Rangés entre eux : trouvés, pas encore cherchés, pas trouvés ; un onglet par groupe, avec son nombre.
+   const tabs=()=>[...document.querySelectorAll('[aria-label="Recherche du produit"] button')],tab=label=>tabs().find(b=>b.textContent.startsWith(label)),titles=()=>[...document.querySelectorAll('h2')].map(h=>h.textContent).filter(t=>!/préparées/.test(t))
+   assert.deepEqual(names(),['Article 1','Article 3','Article 4','Article 5','Article 2'])
+   assert.deepEqual(titles(),['Trouvés sur Temu ou SHEIN · 2','Pas encore cherchés · 2','Pas trouvés · 1'])
+   assert.deepEqual(tabs().map(b=>b.textContent),['Tous5','Trouvés sur Temu ou SHEIN2','Pas encore cherchés2','Pas trouvés1'])
+   await click(tab('Pas encore'));assert.deepEqual([names(),titles()],[['Article 4','Article 5'],['Pas encore cherchés · 2']])
+   // Le dernier article d'un groupe choisi change d'état : la page revient à tous au lieu de rester vide.
+   await click(tab('Pas trouvés'));data.accounts[0].sold[1].temu={state:'waiting'};await click(button('Actualiser'))
+   assert.deepEqual([names().length,tab('Pas trouvés')],[5,undefined]);data.accounts[0].sold[1].temu={state:'none'};await click(button('Actualiser'));await click(tab('Tous'))
    // Trouvé : prix Temu, marge, lien vers la fiche, et le titre Temu raccourci (il dit si c'est un lot).
-   const [first,second,third,fourth,fifth]=cards(),link=c=>c.querySelector('a[href^="https://www.temu.com"]')
+   const [first,third,fourth,fifth,second]=cards(),link=c=>c.querySelector('a[href^="https://www.temu.com"]')
    assert.match(first.textContent,/Temu : 9,55 € ↗ · marge 25,30 €/);assert.equal(link(first).getAttribute('href'),temu[1].url)
    assert.equal(link(first).getAttribute('target'),'_blank');assert.equal(link(first).getAttribute('rel'),'noreferrer')
    assert.match(first.textContent,/Lot de 20 boules disco demi-sphères argentées, ornements réfléchissant…Vendu/)
@@ -74,6 +82,7 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
    data.temu.waiting='login';await click(button('Actualiser'));assert.match(status(),/connecte-toi dans la fenêtre Temu/)
    data.temu.waiting=null
    // Interrupteur.
+   await click(button('Comptes suivis'))
    assert.equal(box('Recherche des produits (Temu et SHEIN)').checked,true)
    await click(box('Recherche des produits (Temu et SHEIN)'));assert.deepEqual(calls.at(-1),{action:'rival-config',temu:false});assert.match(status(),/Recherche des produits éteinte/)
    // Une réponse de l'ancien serveur, sans la partie Temu : la page s'affiche comme avant.

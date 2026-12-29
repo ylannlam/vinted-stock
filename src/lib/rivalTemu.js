@@ -4,6 +4,13 @@ const plural=(n,one,many)=>n+' '+(n>1?many:one)
 const shopName=t=>t?.shop==='shein'?'SHEIN':'Temu'
 // Prix vendu sur Vinted moins prix du fournisseur. Inconnue tant que l'un des deux manque.
 export const temuMargin=item=>item?.temu?.price&&item.price?Math.round((item.price-item.temu.price)*100)/100:null
+// Où en est chaque vente : produit trouvé, pas encore cherché, ou cherché sans résultat. Un article vendu plusieurs fois prend
+// le meilleur résultat de ses ventes. L'ordre des groupes est celui de la page : ce qu'on peut poster d'abord.
+export const matchGroups={found:'Trouvés sur Temu ou SHEIN',pending:'Pas encore cherchés',none:'Pas trouvés'}
+export function matchOf(...items){
+  const states=items.map(i=>i?.temu?.state)
+  return states.some(s=>s==='found'||s==='maybe')?'found':states.every(s=>s==='none')?'none':'pending'
+}
 // « sûr » : l'IA a reconnu le même produit. « probable » : elle hésite. « à vérifier » : aucune comparaison n'a pu être faite.
 export function temuNote(item){
   const t=item?.temu

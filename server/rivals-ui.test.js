@@ -54,6 +54,9 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    const {accountLine,statusLine,scoutLine,soldBetween,soldIn}=mod.exports
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
    assert.deepEqual(reads,['?view=rivals&period=today'])
+   // Les comptes et leurs réglages sont repliés : la page s'ouvre sur les articles.
+   assert.deepEqual([rows().length,!!document.querySelector('form'),document.querySelectorAll('.shop-statuses').length,cards().length],[0,false,0,3])
+   assert.equal(button('Comptes suivis').getAttribute('aria-expanded'),'false');await click(button('Comptes suivis (3)'))
    assert.deepEqual(rows().map(r=>[...r.querySelectorAll('td')].slice(0,3).map(c=>c.textContent)),[['2','40,00 €','12'],['1','25,50 €','12'],['0','–','–']])
    assert.match(rows()[1].textContent,/ses ventes ne sont pas toutes vues/);assert.match(rows()[2].textContent,/Pas encore lu/)
    // La plus récente d'abord, tous comptes confondus.
@@ -99,6 +102,10 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    // Un seul compte, puis une autre période.
    await click([...document.querySelectorAll('.shop-statuses button')].find(b=>b.textContent.startsWith('lea')))
    assert.equal(cards().length,2)
+   // Comptes repliés avec un seul compte choisi : la page le dit, et on revient à tous d'un clic.
+   await click(button('Masquer les comptes suivis'));assert.match(text(),/Articles de lea seulement/)
+   await click(button('Voir tous les articles'));assert.equal(cards().length,3);await click(button('Comptes suivis'))
+   await click([...document.querySelectorAll('.shop-statuses button')].find(b=>b.textContent.startsWith('lea')))
    await click(button('7 jours'));assert.equal(reads.at(-1),'?view=rivals&period=week')
    await click(button('30 jours'));assert.equal(reads.at(-1),'?view=rivals&period=month')
    // Beaucoup de ventes : 60 par page, et changer de période revient à la première.
