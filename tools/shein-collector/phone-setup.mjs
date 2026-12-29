@@ -126,6 +126,7 @@ target=android-35
   Write-Host ''
   Write-Host 'Le telephone s''ouvre (une a deux minutes la premiere fois). Dans sa fenetre :' -ForegroundColor Cyan
   Write-Host 'L''ecran reste noir pendant ce temps : c''est normal.'
+  Write-Host 'Si "Allow USB debugging" s''affiche : coche "Always allow", puis clique sur "Allow". Sans cela, le robot ne peut pas s''en servir.'
   Write-Host '  1. Ouvre Play Store, connecte-toi, installe Temu et SHEIN.'
   Write-Host '  2. Ouvre Temu, connecte-toi. Ouvre SHEIN, connecte-toi (pays : France).'
   Write-Host '  3. Eteins le telephone en fermant sa fenetre. Le robot prend la suite tout seul.'

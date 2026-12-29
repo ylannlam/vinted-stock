@@ -200,6 +200,11 @@ test('le lecteur d’écran livré est bien un programme Android, et sa source e
   const source=await readFile(new URL('./phone-reader.java',import.meta.url),'utf8')
   assert.doesNotMatch(source,/performAction|injectInput|FileOutput|Socket/)
 })
+test('le téléphone démarre sans fenêtre noire',async()=>{
+  // « detached » fait ouvrir par Windows une fenêtre noire à chaque programme du téléphone (vu sur le PC portable).
+  const source=await readFile(new URL('./phone.mjs',import.meta.url),'utf8')
+  assert.match(source,/emulator\.exe'\),start,\{stdio:'ignore',windowsHide:true/);assert.doesNotMatch(source,/detached:/)
+})
 test('installateur : posé à chaque démarrage, icône créée une seule fois, même après un échec',async()=>{
   const folder=await mkdtemp(path.join(os.tmpdir(),'pose-')),dataDir=await mkdtemp(path.join(os.tmpdir(),'pose-data-')),made=[],logs=[]
   await assert.rejects(preparePhone({folder,dataDir,log:l=>logs.push(l),icon:async()=>{throw Error('bureau')}}),/bureau/)

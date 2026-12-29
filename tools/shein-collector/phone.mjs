@@ -113,9 +113,10 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
     child.once('close',code=>{clearTimeout(timer);code===0?resolve(Buffer.concat(out)):reject(Error(error.trim()||'adb '+code))})
   })
   // Rend de quoi arrêter de force ce démarrage-là, et lui seul, s'il reste bloqué.
+  // Sans « detached » : avec lui, deux fenêtres noires s'ouvrent à chaque démarrage. Le téléphone survit quand même à l'arrêt du robot.
   launch||=()=>{
     const settings=path.join(folder,'reglages')
-    const child=spawn(path.join(folder,'sdk','emulator','emulator.exe'),start,{detached:true,stdio:'ignore',windowsHide:true,
+    const child=spawn(path.join(folder,'sdk','emulator','emulator.exe'),start,{stdio:'ignore',windowsHide:true,
       env:{...process.env,ANDROID_SDK_ROOT:path.join(folder,'sdk'),ANDROID_HOME:path.join(folder,'sdk'),ANDROID_AVD_HOME:path.join(folder,'avd'),ANDROID_USER_HOME:settings,ANDROID_EMULATOR_HOME:settings}})
     child.once('error',()=>{});child.unref()
     const gone=()=>!child.pid||child.exitCode!==null||!!child.signalCode
