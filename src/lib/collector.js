@@ -37,13 +37,17 @@ export function collectionReferences(value,maximum=50) {
   return [...refs.values()]
 }
 
+// Le robot des vêtements (sur le VPS) : il lit Vinted et cherche les photos, jamais SHEIN ni les commandes. Son nom le dit.
+export const clothesRobotName='Robot vêtements'
+export const isClothesRobot=device=>device?.name===clothesRobotName||!!device?.name?.startsWith(clothesRobotName+' · ')
+
 export function collectorOnline(device, now = Date.now()) {
   const seen=Date.parse(device.last_seen_at)
   return !device.revoked_at && Date.parse(device.expires_at) > now && Number.isFinite(seen) && now-seen>=-60000 && now-seen<120000
 }
 
 export function collectorConnectionState(browser,devices=[],now=Date.now()) {
-  const remote=devices.some(d=>d.enabled&&collectorOnline(d,now))
+  const remote=devices.some(d=>d.enabled&&!isClothesRobot(d)&&collectorOnline(d,now))
   if(!browser?.connected)return {label:remote?'PC de récupération joignable':browser?'Connecter ce navigateur':'En attente du PC de récupération',active:remote}
   if(browser.phase==='blocked')return {label:'Intervention nécessaire sur Shein',active:false}
   if(!browser.enabled)return {label:'Import en pause',active:false}

@@ -212,12 +212,16 @@ async function main() {
     console.log('Stock Vinted — récupération Shein\nSur le site : Catalogue fournisseur > Robot Windows > Associer le robot.\nCopie le code d’association (ce n’est pas ta clé Dotb).')
     const token=(await terminal.question('Code d’association : ')).trim()
     if(!tokenPattern.test(token))throw Error('Code invalide. Relance le programme puis copie le code complet.')
-    await apiCall(token,{action:'heartbeat'})
-    connection={token};await saveJSON('connection.json',connection)
+    const beat=await apiCall(token,{action:'heartbeat'})
+    connection={token,...(beat.clothes===true&&{clothes:true})};await saveJSON('connection.json',connection)
     console.log('PC associé. Garde ce dossier pour les prochains lancements.')
   }
+  // Robot des vêtements (son code le dit) : Vinted et le téléphone seulement. SHEIN n'est jamais ouvert, sa fenêtre est remplacée
+  // par une page vide qui n'existe pas à l'écran.
+  const clothes=connection.clothes===true,alone=clothes||process.argv.includes('--once')
+  const nothing={once(){},isClosed:()=>false,context:()=>({once(){},pages:()=>[]})}
   const explicitBrowser=process.argv.includes('--opera')?'opera':process.argv.includes('--navigateur-robot')?'robot':null
-  const browserMode=explicitBrowser||(await loadJSON('browser.json'))?.mode||'robot'
+  const browserMode=clothes?'robot':explicitBrowser||(await loadJSON('browser.json'))?.mode||'robot'
   // Une fenêtre du robot restée ouverte après un arrêt brutal garde son profil : elle seule est fermée.
   const closeLeftovers=(profile='navigateur')=>new Promise(done=>{
     if(process.platform!=='win32')return done()
@@ -236,7 +240,8 @@ async function main() {
   }
   let session
   try {
-    if(browserMode==='opera'){
+    if(clothes)session={page:nothing,close:async()=>{}}
+    else if(browserMode==='opera'){
       console.log('Connexion à ton Opera GX. Si Opera affiche une demande du robot, accepte-la pour ouvrir son onglet.')
       const profile=path.join(process.env.APPDATA,'Opera Software','Opera GX Stable')
       session=await openOperaTab(chromium,profile,stdin.isTTY?question=>terminal.question(question):undefined)
@@ -244,7 +249,7 @@ async function main() {
     if(explicitBrowser)await saveJSON('browser.json',{mode:explicitBrowser})
   }catch(error){terminal.close();await session?.close().catch(()=>{});throw error}
   let page=session.page
-  await keepActive(page)
+  if(!clothes)await keepActive(page)
   let readingStarted=0,readingFinished=0,timings={}
   let nextPreparationCheck=0,preparationPending=false,nextScheduledClaim=0
   let stopping=false,currentJob=null,heartbeatBusy=false
@@ -256,18 +261,18 @@ async function main() {
   let sheetCheck=false,busySince=0
   const attention=()=>Date.now()<restUntil?'refused':sheetCheck?'human_check':returns?.needs()||cart?.needs()||orders?.needs()||null
   // Orders and returns: read in their own tab, between two sheets. --once only handles one sheet.
-  const orders=process.argv.includes('--once')?null:createOrdersReader({context:()=>page.context(),allowed:allowedPage,load:loadJSON,save:saveJSON,
+  const orders=alone?null:createOrdersReader({context:()=>page.context(),allowed:allowedPage,load:loadJSON,save:saveJSON,
     api:body=>apiCall(connection.token,body),interval:Number(process.env.STOCK_SHEIN_ORDERS_MS)||ordersInterval})
   // Returns: only the lots launched by the user on the site. They come before any reading.
-  const returns=process.argv.includes('--once')?null:createReturnsRobot({context:()=>page.context(),allowed:allowedPage,dir:dataDir,
+  const returns=alone?null:createReturnsRobot({context:()=>page.context(),allowed:allowedPage,dir:dataDir,
     // Retour accepté par SHEIN : la commande est relue tout de suite, le site affiche le bon état sans attendre l'heure suivante.
     api:async body=>{const answer=await apiCall(connection.token,body);if(body.event==='submitted')await orders?.soon().catch(()=>{});return answer}})
   // Panier SHEIN : les robes vendues y sont ajoutées avec leur taille. Le robot ne passe jamais au paiement.
-  const cart=process.argv.includes('--once')?null:createCartRobot({context:()=>page.context(),allowed:allowedPage,orders,api:body=>apiCall(connection.token,body),
+  const cart=alone?null:createCartRobot({context:()=>page.context(),allowed:allowedPage,orders,api:body=>apiCall(connection.token,body),
     // Une capture de la fiche reste sur ce PC (dossier .data/echecs) quand un ajout au panier échoue.
     failed:(tab,item,code,detail)=>saveFailure(dataDir,tab,{expected_sku:item.sku},{code,detail,size:item.size}).catch(()=>null)})
   // Recherche de nouvelles robes : seulement quand il n'y a aucune fiche à lire, une page toutes les cinq minutes au plus.
-  const scout=process.argv.includes('--once')?null:createScoutRobot({context:()=>page.context(),allowed:allowedPage,api:body=>apiCall(connection.token,body)})
+  const scout=alone?null:createScoutRobot({context:()=>page.context(),allowed:allowedPage,api:body=>apiCall(connection.token,body)})
   // Concurrents : une fenêtre à part, avec son propre profil, ouverte tant que le robot tourne. L'onglet SHEIN reste au premier
   // plan dans la sienne : caché derrière un autre onglet, SHEIN ne réagit plus aux clics.
   const openSide=(profile,name)=>async function again(retry){
@@ -289,7 +294,7 @@ async function main() {
   const rivals=process.argv.includes('--once')?null:createVintedWatch({open:openSide('vinted','Vinted'),api:body=>apiCall(connection.token,body)})
   // Recherche Temu des articles vendus par les concurrents : encore une fenêtre à part, avec son profil (la connexion à Temu,
   // faite une fois par l'utilisateur, y reste). Une page toutes les 35 secondes au plus.
-  const temu=process.argv.includes('--once')?null:createTemuSearch({open:openSide('temu','Temu'),api:body=>apiCall(connection.token,body)})
+  const temu=alone?null:createTemuSearch({open:openSide('temu','Temu'),api:body=>apiCall(connection.token,body)})
   // La même recherche par photo, dans les applis Temu et SHEIN d'un téléphone Android installé sur ce PC. Pas de téléphone : rien.
   // L'installateur du téléphone et son icône : seulement pour le vrai robot (dossier « .data »), pas pendant les essais.
   if(path.basename(dataDir)==='.data')void preparePhone({dataDir}).catch(e=>console.log('Icône du téléphone non posée : '+e.message))
@@ -378,7 +383,7 @@ async function main() {
   // Photo generation asked from a phone: this PC opens the page in the browser that holds the photo extension.
   let photoBrowser=null,photoLookup=0
   const lookForPhotos=async()=>{
-    if(Date.now()-photoLookup<600000)return
+    if(clothes||Date.now()-photoLookup<600000)return
     photoLookup=Date.now()
     photoBrowser=await findPhotoBrowser().catch(()=>null)
   }
@@ -406,7 +411,8 @@ async function main() {
     catch(e){if([401,403].includes(e.status))await dissociated()}
     finally{heartbeatBusy=false}
   },30000)
-  console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. '+(browserMode==='opera'?'Ferme l’onglet du robot pour arrêter.':'Si tu fermes sa fenêtre Edge, il la rouvre 10 minutes plus tard. Pour l’arrêter, ferme cette fenêtre-ci.'))
+  if(clothes)console.log('Robot des vêtements '+version+' prêt. Il suit les comptes Vinted qui vendent des vêtements et cherche leurs articles avec le téléphone. Il n’ouvre pas SHEIN.\nGarde ce programme ouvert et le PC éveillé. Pour l’arrêter, ferme cette fenêtre-ci.')
+  else console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. '+(browserMode==='opera'?'Ferme l’onglet du robot pour arrêter.':'Si tu fermes sa fenêtre Edge, il la rouvre 10 minutes plus tard. Pour l’arrêter, ferme cette fenêtre-ci.'))
   rivals?.run(()=>stopping)
   temu?.run(()=>stopping)
   phone?.run(()=>stopping)

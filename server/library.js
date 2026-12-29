@@ -1,3 +1,4 @@
+import {isClothesRobot} from '../src/lib/collector.js'
 import {manualProductIds,registerCatalogRefs} from './manual-catalog.js'
 import {randomUUID} from 'node:crypto'
 import {AppError,isId} from './dotb.js'
@@ -125,9 +126,9 @@ export async function lookupListingSku(db,user,{sku,size,queue=false}) {
   const [product,job,collectors]=await Promise.all([
     findSheinProduct(db,sku),
     db.from('catalog_collection_jobs').select('status,message,created_at').ilike('expected_sku',like(sku)).order('created_at',{ascending:false}).limit(1).then(check),
-    db.from('catalog_collectors').select('last_seen_at,enabled').is('revoked_at',null).then(check),
+    db.from('catalog_collectors').select('name,last_seen_at,enabled').is('revoked_at',null).then(check),
   ])
-  const online=(collectors||[]).some(c=>c.enabled&&Date.now()-Date.parse(c.last_seen_at)<120000)
+  const online=(collectors||[]).some(c=>c.enabled&&!isClothesRobot(c)&&Date.now()-Date.parse(c.last_seen_at)<120000)
   const latest=job?.[0]||null
   if(product&&(product.collection_status==='completed'||product.details?.length||product.sizes?.length)) {
     const [meta,settings]=await Promise.all([

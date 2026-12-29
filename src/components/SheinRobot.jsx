@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {collectorOnline} from '../lib/collector'
+import {clothesRobotName,collectorOnline,isClothesRobot} from '../lib/collector'
 import release from '../../public/downloads/shein-collector-version.json'
 
 const robotName='Robot Windows SHEIN'
@@ -20,13 +20,13 @@ const Badge=({tone,children})=><span className={'inline-flex shrink-0 items-cent
 // One associated PC: where it stands, its version and last failure, and the way to remove it (asked twice).
 function Device({device,busy,onRevoke}){
   const [asking,setAsking]=useState(false)
-  const robot=isRobot(device),online=device.enabled&&collectorOnline(device),report=device.robot,failure=report?.last_failure
-  const name=robot?device.name.slice(robotName.length+3)||'Robot Windows':device.name
+  const clothes=isClothesRobot(device),robot=clothes||isRobot(device),online=device.enabled&&collectorOnline(device),report=device.robot,failure=report?.last_failure
+  const name=robot?device.name.slice((clothes?clothesRobotName:robotName).length+3)||(clothes?clothesRobotName:'Robot Windows'):device.name
   const seen=device.last_seen_at||report?.seen_at,need=online?robotNeed[report?.needs]:null
   return <li className="space-y-2 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0"><p className="font-semibold text-slate-900 break-words">{name}</p>
-        <p className="mt-0.5 text-sm text-slate-600">{robot?'Robot'+(report?.version?' '+report.version:seen?' (version inconnue)':''):'Extension du navigateur'}{seen?' · vu '+when(seen):' · code pas encore utilisé'}{device.created_at?' · associé '+when(device.created_at).replace(/ à .*/,''):''}</p></div>
+        <p className="mt-0.5 text-sm text-slate-600">{robot?(clothes?clothesRobotName:'Robot')+(report?.version?' '+report.version:seen?' (version inconnue)':''):'Extension du navigateur'}{seen?' · vu '+when(seen):' · code pas encore utilisé'}{device.created_at?' · associé '+when(device.created_at).replace(/ à .*/,''):''}</p></div>
       <div className="flex items-center gap-2"><Badge tone={need?'wait':online?'on':'off'}>{need?'Attend':online?'En marche':'Éteint'}</Badge>
         {!asking&&<button type="button" className={button} disabled={busy} onClick={()=>setAsking(true)} aria-label={'Dissocier '+name}>Dissocier</button>}</div>
     </div>
@@ -42,10 +42,10 @@ const Step=({n,title,children})=><li className="flex gap-3"><span aria-hidden="t
   <div className="min-w-0 flex-1 space-y-2 pt-0.5"><p className="font-semibold text-slate-900">{title}</p>{children}</div></li>
 
 function Install({request,onCreated}){
-  const [label,setLabel]=useState(''),[code,setCode]=useState(''),[copied,setCopied]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [clothes,setClothes]=useState(false),[label,setLabel]=useState(''),[code,setCode]=useState(''),[copied,setCopied]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   async function create(e){
     e.preventDefault();setBusy(true);setError('')
-    try{const name=label.trim(),data=await request('POST',{action:'create_device',name:robotName+(name?' · '+name:'')});setCode(data.token);setCopied(false);onCreated()}
+    try{const name=label.trim(),data=await request('POST',{action:'create_device',name:(clothes?clothesRobotName:robotName)+(name?' · '+name:'')});setCode(data.token);setCopied(false);onCreated()}
     catch(e){setError(e.message)}finally{setBusy(false)}
   }
   async function copy(){try{await navigator.clipboard.writeText(code);setCopied(true)}catch{setError('Clique dans la case du code, puis copie avec Ctrl+C.')}}
@@ -56,10 +56,13 @@ function Install({request,onCreated}){
     <Step n="3" title="Crée le code de ce PC">
       {code?<div className="flex flex-wrap items-center gap-2"><input aria-label="Code d’association" type="password" readOnly value={code} onFocus={e=>e.target.select()} className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 sm:max-w-xs"/>
         <button type="button" className={primary} onClick={copy}>{copied?'Code copié':'Copier le code'}</button><p className="w-full">Il ne s’affiche qu’une fois. Garde-le pour toi.</p></div>:
-      <form onSubmit={create} className="flex flex-wrap items-center gap-2"><input aria-label="Nom de ce PC" value={label} maxLength={40} onChange={e=>setLabel(e.target.value)} placeholder="Nom du PC (ex. PC portable)" className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 sm:max-w-xs"/>
+      <form onSubmit={create} className="flex flex-wrap items-center gap-2">
+        <fieldset className="w-full space-y-1"><legend className="sr-only">Travail de ce robot</legend>
+          <label className="flex items-center gap-2"><input type="radio" name="robot-work" checked={!clothes} onChange={()=>setClothes(false)}/>SHEIN et les articles des concurrents</label>
+          <label className="flex items-center gap-2"><input type="radio" name="robot-work" checked={clothes} onChange={()=>setClothes(true)}/>Seulement les vêtements des concurrents (VPS)</label></fieldset><input aria-label="Nom de ce PC" value={label} maxLength={40} onChange={e=>setLabel(e.target.value)} placeholder="Nom du PC (ex. PC portable)" className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 sm:max-w-xs"/>
         <button className={primary} disabled={busy}>{busy?'Création…':'Créer le code'}</button></form>}
       {error&&<p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{error}</p>}</Step>
-    <Step n="4" title="Lance run.bat et colle le code"><p>Double-clique sur <strong>run.bat</strong> dans le dossier du robot, puis colle le code dans la fenêtre noire. Connecte-toi ensuite à SHEIN dans la fenêtre qui s’ouvre.</p>
+    <Step n="4" title="Lance run.bat et colle le code"><p>Double-clique sur <strong>run.bat</strong> dans le dossier du robot, puis colle le code dans la fenêtre noire. {clothes?'Une fenêtre Vinted s’ouvre : laisse-la ouverte.':'Connecte-toi ensuite à SHEIN dans la fenêtre qui s’ouvre.'}</p>
       <p>Pour qu’il démarre avec Windows : clic droit sur <strong>demarrage.ps1</strong>, puis <strong>Exécuter avec PowerShell</strong>.</p></Step>
     <li className="rounded-lg bg-slate-50 p-3">Seulement sur le PC qui héberge la base de Stock Vinted : lance <strong>installer.cmd</strong> à la place de run.bat.</li>
   </ol>

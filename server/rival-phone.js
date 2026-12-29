@@ -4,6 +4,8 @@
 // copie alors son lien, et la photo officielle vient de ce lien. Rien trouvé dans les deux applis : l'ancienne recherche par
 // mots (rival-temu.js) essaie à son tour.
 //   rival-phone              file d'attente, article en cours, pauses de chaque appli
+//   rival-phone-clothes      la même chose pour le téléphone du robot des vêtements. Tant qu'il cherche, il prend tous les
+//                            vêtements et l'autre téléphone garde le reste ; s'il s'arrête une heure, l'autre reprend tout
 //   rival-temu-log:<jour>    les résultats, les mêmes que ceux de la recherche par mots
 import {plain} from './drop-score.js'
 import {pickTemuMatch} from './listing-gemini-free.js'
@@ -17,16 +19,19 @@ const shops=['shein','temu']
 // Un vêtement ? La rubrique de l'annonce le dit. Sans elle (annonce déjà masquée), les mots du titre.
 const clothes=/\b(?:robes?|jupes?|pulls?|pullover|sweats?|sweat-?shirts?|hoodies?|vestes?|blousons?|manteaux?|doudounes?|parkas?|trench|blazers?|pantalons?|jeans?|joggings?|leggings?|shorts?|bermudas?|bodys?|bodies|tops?|t-?shirts?|tee-?shirts?|chemises?|chemisiers?|blouses?|tuniques?|gilets?|cardigans?|combinaisons?|combishorts?|maillots?|bikinis?|pyjamas?|nuisettes?|lingerie|soutiens?-gorge|corsets?|bustiers?|debardeurs?|polos?|costumes?|kimonos?|collants?|survetements?|deguisements?)\b/
 const notClothes=/\b(?:porte-? ?(?:manteaux?|vetements?)|cintres?|housses?|pateres?|poupees?|barbie|rangements?|armoires?|penderies?|figurines?|tableaux?|posters?|stickers?|tapis|coussins?|plaids?|table tops?|set tops?)\b/
-export function isClothing({category,title}={}){
+const clothingSize=/^(?:\d{0,2}x{0,4}[sl]|m|\d+ (?:ans|mois))\b/i
+export function isClothing({category,title,size}={}){
   const path=list(category).map(c=>plain(c))
   if(path.length)return path.some(c=>/vetements?/.test(c))
   const words=plain(title)
-  return clothes.test(words)&&!notClothes.test(words)
+  return (clothes.test(words)||clothingSize.test(size||''))&&!notClothes.test(words)
 }
+export const mostlyClothes=items=>items.length>0&&items.filter(isClothing).length>=items.length/2
 export const shopOrder=sale=>isClothing(sale)?['shein','temu']:['temu','shein']
 
-async function readState(db){
-  const v=await read(db,phoneKey)
+const laneKey=clothes=>clothes?phoneKey+'-clothes':phoneKey
+async function readState(db,key){
+  const v=await read(db,key)
   return {queue:list(v?.queue),current:v?.current&&typeof v.current==='object'?v.current:null,filled_at:v?.filled_at||null,seen_at:v?.seen_at||null,
     shops:v?.shops&&typeof v.shops==='object'?v.shops:{},ai_until:v?.ai_until||null,today:v?.today&&typeof v.today==='object'?v.today:{},bad:v?.bad||0,off:v?.off===true}
 }
@@ -35,8 +40,8 @@ const closed=(s,shop,now)=>Date.parse(s.shops[shop]?.until||'')>now
 
 // Les ventes d'hier et d'aujourd'hui, les plus récentes d'abord. Celles que la recherche par mots n'a pas trouvées, ou pas à
 // coup sûr, sont reprises. Le même article vendu deux fois n'est cherché qu'une fois : son résultat est recopié.
-async function fill(db,s,now,sales){
-  const all=(await sales()).filter(i=>i?.id&&i.day&&i.title&&i.image).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)
+async function fill(db,s,now,sales,mine){
+  const all=(await sales()).filter(i=>i?.id&&i.day&&i.title&&i.image&&mine(i)).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)
   await locked(async()=>{
     const days=[...new Set(all.map(i=>i.day))],logs=new Map(await Promise.all(days.map(async day=>[day,await readLog(db,day)])))
     const known=new Map(),changed=new Set(),old=new Map(s.queue.map(q=>[q.id,q])),queue=[],keys=new Set()
@@ -58,18 +63,21 @@ async function fill(db,s,now,sales){
 const nextShop=(s,item,now)=>item.order.find(shop=>!item.done.includes(shop)&&!closed(s,shop,now))
 
 // Le robot demande quelle photo chercher, et dans quelle appli.
-export async function phoneJob(db,{now,on,sales}){
-  const s=await readState(db)
+export async function phoneJob(db,{now,on,sales,clothes:worn=false}){
+  const key=laneKey(worn),s=await readState(db,key)
   s.seen_at=iso(now);s.off=false
-  const rest=async wait=>{s.current=null;await save(db,phoneKey,s);return {wait}}
+  const rest=async wait=>{s.current=null;await save(db,key,s);return {wait}}
   if(!on)return rest(600)
   if(Date.parse(s.ai_until||'')>now)return rest(Math.min(600,seconds(Date.parse(s.ai_until)-now)))
-  if(ago(now,s.filled_at)>=phonePace.fill)await fill(db,s,now,sales)
+  if(ago(now,s.filled_at)>=phonePace.fill){
+    const shared=!worn&&phoneActive(await read(db,laneKey(true)),now)
+    await fill(db,s,now,sales,sale=>worn?isClothing(sale):!shared||!isClothing(sale))
+  }
   const item=s.queue.find(q=>nextShop(s,q,now))
   if(!item)return rest(phonePace.idle)
   const shop=nextShop(s,item,now)
   s.current={id:item.id,shop};tick(s,now,'pages')
-  await save(db,phoneKey,s)
+  await save(db,key,s)
   return {job:{id:item.id,shop,image:item.image}}
 }
 
@@ -107,10 +115,10 @@ const picture=v=>typeof v==='string'&&v.length<900000&&/^data:image\/png;base64,
 const amount=v=>Number.isFinite(v)&&v>0&&v<100000?Math.round(v*100)/100:null
 
 // Le robot rend les produits lus, puis le lien de celui que le site a choisi, ou dit ce qui l'a arrêté.
-export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch}={}){
-  const s=await readState(db),cur=s.current,shop=body?.shop
+export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,clothes:worn=false}={}){
+  const key=laneKey(worn),s=await readState(db,key),cur=s.current,shop=body?.shop
   if(!cur||cur.id!==body?.id||cur.shop!==shop||!shops.includes(shop))return {saved:false}
-  const item=s.queue.find(q=>q.id===cur.id),problem=text(body.problem,40),done=async more=>{await save(db,phoneKey,{...s,seen_at:iso(now)});return {saved:true,...more}}
+  const item=s.queue.find(q=>q.id===cur.id),problem=text(body.problem,40),done=async more=>{await save(db,key,{...s,seen_at:iso(now)});return {saved:true,...more}}
   if(!item){s.current=null;return done()}
   const close=(reason,time)=>{s.shops={...s.shops,[shop]:{until:iso(now+time),reason}};s.current=null}
   if(problem==='login'||problem==='human_check'){
@@ -159,14 +167,16 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch}
   return done({open:card.title})
 }
 
-// Pour l'onglet « Concurrents ».
+// Pour l'onglet « Concurrents » : les deux téléphones ensemble.
 export async function phoneView(db,now){
-  const v=await read(db,phoneKey)
-  if(!v)return null
-  const s=await readState(db),paused=shops.filter(shop=>closed(s,shop,now)).map(shop=>({shop,...s.shops[shop]}))
-  return {active:phoneActive(v,now),paused,ids:s.queue.map(q=>q.id),queue:s.queue.length,today:s.today,ai_late:Date.parse(s.ai_until||'')>now}
+  const lanes=await Promise.all([false,true].map(async worn=>{const v=await read(db,laneKey(worn));return v&&{active:phoneActive(v,now),s:await readState(db,laneKey(worn))}}))
+  const known=lanes.filter(Boolean),day=known.map(l=>l.s.today.day||'').sort().at(-1),today=day?{day}:{}
+  if(!known.length)return null
+  for(const {s} of known)if(s.today.day===day)for(const [k,n] of Object.entries(s.today))if(k!=='day')today[k]=(today[k]||0)+n
+  const running=known.some(l=>l.active)?known.filter(l=>l.active):known,ids=[...new Set(known.flatMap(l=>l.s.queue.map(q=>q.id)))]
+  const paused=shops.flatMap(shop=>running.filter(l=>closed(l.s,shop,now)).slice(0,1).map(l=>({shop,...l.s.shops[shop]})))
+  return {active:known.some(l=>l.active),paused,ids,queue:ids.length,today,ai_late:running.some(l=>Date.parse(l.s.ai_until||'')>now)}
 }
 export async function resumePhone(db){
-  const v=await read(db,phoneKey)
-  if(v)await save(db,phoneKey,{...await readState(db),shops:{},ai_until:null,bad:0,filled_at:null})
+  for(const key of [laneKey(false),laneKey(true)])if(await read(db,key))await save(db,key,{...await readState(db,key),shops:{},ai_until:null,bad:0,filled_at:null})
 }

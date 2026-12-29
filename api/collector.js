@@ -9,7 +9,7 @@ import { authorizeCollector, newCollectorToken, seenPatch, validateCollection, p
 import {reconcileCatalogMeasures} from '../src/lib/library.js'
 import {recordCollection,requestPriceCheck} from '../server/shein-quotes.js'
 import {queueDuePriceChecks,recordNextPriceCheck} from '../server/shein-price-cadence.js'
-import { collectionReferences } from '../src/lib/collector.js'
+import { collectionReferences, isClothesRobot } from '../src/lib/collector.js'
 import {importSheinOrder} from '../server/shein-orders.js'
 import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from '../server/shein-assistant.js'
 
@@ -75,6 +75,9 @@ export function robotDiagnostic(input,job){
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
 const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','temu_next','temu_report','phone_next','phone_report'])
+// Le robot des vêtements n'a pas de session SHEIN : il ne prend ni fiche, ni commande, ni retour, ni panier. Ce que tout robot
+// demande au passage reçoit une réponse vide, le reste est refusé.
+const clothesWork=/^(?:wake_config|heartbeat|journal|temu_\w+|phone_\w+|rival_\w+)$/,clothesIdle={claim:{paused:false,job:null},retry_missing_colors:{queued:0},preparation_tick:{ok:true}}
 
 async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -84,7 +87,11 @@ async function handler(req,res) {
     if(req.headers.authorization?.startsWith('Bearer svmem_'))return res.json(await saveMemoryReport(req))
     if(req.headers.authorization?.startsWith('Bearer svpc_')) {
       if(req.method!=='POST' || !deviceActions.has(req.body?.action))throw new AppError('Ce PC ne peut accéder qu’à ses récupérations Shein.',403)
-      const {db,device}=await authorizeCollector(req), body=req.body
+      const {db,device}=await authorizeCollector(req), body=req.body,clothes=isClothesRobot(device)
+      if(clothes&&!clothesWork.test(body.action)){
+        if(!clothesIdle[body.action])throw new AppError('Ce robot ne s’occupe que des vêtements des concurrents.',409)
+        return res.json(clothesIdle[body.action])
+      }
       if(body.action==='wake_config')return res.json({wake:wakeSettings()})
       if(body.action==='retry_missing_colors')return res.json({queued:device.enabled?await retryManualColorFailures(db,device.id):0})
       if(body.action==='preparation_tick'){
@@ -173,8 +180,8 @@ async function handler(req,res) {
             .then(()=>robotNotes.set(device.id,{version:body.version,photos:body.photos===true,needs,at:Date.now()})).catch(()=>{})
         }
         // A failure here must not cost the robot its heartbeat: the request stays for the next one.
-        const open_photos=body.photos===true&&device.enabled?await claimChainOpen(db).catch(()=>false):false
-        return res.json({enabled:device.enabled,...(open_photos&&{open_photos})})
+        const open_photos=body.photos===true&&device.enabled&&!clothes?await claimChainOpen(db).catch(()=>false):false
+        return res.json({enabled:device.enabled,...(clothes&&{clothes}),...(open_photos&&{open_photos})})
       }
       if(!isId(body.job_id)||!isId(body.lease))throw new AppError('Récupération invalide.')
       const {data:job,error}=await db.from('catalog_collection_jobs').select('*').eq('id',body.job_id).eq('collector_id',device.id).eq('lease',body.lease).maybeSingle()

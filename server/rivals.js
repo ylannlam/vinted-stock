@@ -14,7 +14,9 @@ import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
 import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
-import {phoneJob,phoneResult} from './rival-phone.js'
+import {mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
+import {oneByOne} from './rival-log.js'
+import {isClothesRobot} from '../src/lib/collector.js'
 import {lookAt,readReviews,reviewNext,reviewVerdict} from './rival-review.js'
 import {notifyCollector} from './collector-wake.js'
 
@@ -29,7 +31,10 @@ const hour=3600000,day=24*hour
 // sync : le calendrier est refait depuis la liste des comptes à cet intervalle (un écart éventuel se répare tout seul).
 // Un seul dressing est donné à la fois : le robot les lit l'un après l'autre, dans une seule fenêtre. À quatre fenêtres
 // (décembre 2026), les listes arrivaient incomplètes et Vinted refusait vite les pages.
-export const pace={every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
+// Deux robots : celui des vêtements lit les comptes qui vendent surtout des vêtements, l'autre tous les autres. Celui des
+// vêtements muet depuis « helper », l'autre relit tout : aucun compte n'est oublié. Vinted en refuse un : les deux s'arrêtent.
+// tired, rest : refusé plusieurs fois de suite, le robot des vêtements se repose longtemps au lieu d'arrêter l'autre sans fin.
+export const pace={helper:hour,tired:3,rest:6*hour,every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
 const iso=time=>new Date(time).toISOString(),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
 const isAd=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
@@ -71,7 +76,7 @@ async function saveState(db,state,now){
     for(const id of Object.keys(due))if(known.snap.has(partOf(id))&&!followed(accounts[id]))delete due[id]
     for(const [id,entry] of Object.entries(accounts))if(followed(entry)){
       const every=readEvery(entry,now)
-      due[id]=[Math.round(((Date.parse(entry.tried_at||'')||0)+every)/1000),every/hour]
+      due[id]=[Math.round(((Date.parse(entry.tried_at||'')||0)+every)/1000),every/hour,...(entry.clothes?[1]:[])]
     }
     main.due=state.due=due
   }
@@ -156,8 +161,10 @@ function mark(s,sold,now){
   return sold?{...s,days:[...new Set([...days,parisDay(now)])].slice(-40),sold_at:iso(now)}:{...s,days}
 }
 
+const helped=(state,now)=>now-(Date.parse(state.clothes_at||'')||0)<pace.helper&&!(Date.parse(state.clothes_rest||'')>now)
 // Le robot demande quels dressings lire : les plus en retard sur leur propre rythme d'abord.
-export async function rivalNext(db,device,body,now=Date.now()){
+export const rivalNext=(db,device,body,now=Date.now())=>oneByOne(()=>nextWork(db,device,body,now))
+async function nextWork(db,device,body,now){
   if(!device?.enabled)return {wait:1800}
   // Seule la petite fiche du calendrier est lue : le robot peut demander son travail à chaque page sans que le site relise
   // des milliers de comptes.
@@ -167,12 +174,15 @@ export async function rivalNext(db,device,body,now=Date.now()){
   const until=Date.parse(state.paused_until||'')
   // Une pause plus longue vient d'avant ce réglage (deux ou six heures) : elle ne compte plus.
   if(until>now&&until-now<=pace.pause)return {wait:seconds(until-now),paused:true}
-  const list=Object.entries(state.due),at=now/1000
+  const clothes=isClothesRobot(device),rest=Date.parse(state.clothes_rest||'')
+  if(clothes&&rest>now)return {wait:Math.min(600,seconds(rest-now)),paused:true}
+  if(clothes&&now-(Date.parse(state.clothes_at||'')||0)>5*60000){state={...state,clothes_at:iso(now)};await saveState(db,state,now)}
+  const shared=helped(state,now),list=Object.entries(state.due).filter(([,v])=>clothes?v[2]===1:!shared||v[2]!==1),at=now/1000
   const due=list.filter(([,v])=>v[0]<=at).map(([id,v])=>[(at-v[0])/(v[1]*3600),id]).sort((x,y)=>y[0]-x[0]||(x[1]<y[1]?-1:1)).map(x=>x[1])
   // Un robot qui sait chercher (version 1.12) le dit : entre deux dressings, il reçoit une recherche de nouveaux comptes.
   // Après un blocage, un compte suivi passe d'abord : c'est lui qui dit si Vinted laisse de nouveau lire.
   if(body?.scout===true&&!(state.reason&&due.length)){
-    const job=await scoutJob(db,{busy:due.length>0,now,closetUrl,itemUrl})
+    const job=await scoutJob(db,{busy:due.length>0,now,closetUrl,itemUrl,clothes})
     if(job)return {scout:job}
   }
   if(!list.length)return {wait:600}
@@ -243,18 +253,20 @@ async function undo(db,id,back){
     if(log.sold.some(i=>ids.has(i.id)))await saveSetting(db,logKey(id,day),{...log,sold:log.sold.filter(i=>!ids.has(i.id))})
   }
 }
-async function stop(db,state,problem,now){
-  await saveState(db,{...state,paused_until:iso(now+pace.pause),reason:problem},now)
+async function stop(db,state,problem,now,device){
+  const refused=isClothesRobot(device)?(state.clothes_refused||0)+1:0,tired=refused>=pace.tired
+  await saveState(db,{...state,paused_until:iso(now+pace.pause),reason:problem,...(refused&&{clothes_refused:tired?0:refused}),...(tired&&{clothes_rest:iso(now+pace.rest)})},now)
   return {saved:true,paused:true,check:[]}
 }
 const blocked=problem=>problem==='human_check'||problem==='refused'
 
 // Le robot rend un dressing lu ; le site répond avec les annonces disparues à aller vérifier une par une.
-export async function rivalReport(db,device,body,now=Date.now()){
+export const rivalReport=(db,device,body,now=Date.now())=>oneByOne(()=>closetRead(db,device,body,now))
+async function closetRead(db,device,body,now){
   const id=isAd(body?.id)?body.id:'',state=id?await readState(db,[id]):null
   if(!followed(state?.accounts[id]))return {saved:false,check:[]}
   const problem=text(body.problem,40)
-  if(blocked(problem))return stop(db,state,problem,now)
+  if(blocked(problem))return stop(db,state,problem,now,device)
   const before=problem?null:await readSetting(db,rowKey(id))
   const items=[...new Map((Array.isArray(body.items)?body.items.slice(0,pace.ads):[]).map(ad).filter(Boolean).map(i=>[i.id,i])).values()]
   const count=Number.isInteger(body.count)&&body.count>=0?body.count:null
@@ -265,6 +277,7 @@ export async function rivalReport(db,device,body,now=Date.now()){
     await saveState(db,state,now)
     return {saved:true,check:[]}
   }
+  if(isClothesRobot(device)&&state.clothes_refused)state.clothes_refused=0
   const {row,sold,back}=compareCloset(before,{login:text(body.login,80),count,items},now)
   if(back.length)await undo(db,id,back)
   // Le jour de vente d'abord, puis les ventes : si une écriture échoue ensuite, la vente reste visible, et la prochaine
@@ -273,7 +286,8 @@ export async function rivalReport(db,device,body,now=Date.now()){
   await addSales(db,id,now,sold)
   await saveSetting(db,rowKey(id),row)
   state.accounts[id]={...mark(state.accounts[id],false,now),login:row.login,read_at:row.read_at,online:row.online,complete:row.complete,problem:null,
-    since:state.accounts[id]?.since||row.read_at,waiting:Object.keys(row.missing).length}
+    since:state.accounts[id]?.since||row.read_at,waiting:Object.keys(row.missing).length,
+    clothes:items.length?mostlyClothes(items)||undefined:state.accounts[id]?.clothes}
   await saveState(db,state,now)
   // Tout est enregistré : une panne de la recherche de nouveaux comptes ne coûte jamais une vente.
   await scoutIdeas(db,Object.values(row.ads),sold).catch(()=>{})
@@ -301,16 +315,18 @@ export async function listReviews(db){
 
 // Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
 export async function rivalScout(db,device,body,now=Date.now(),look=lookAt){
-  const problem=text(body?.problem,40),head=await readState(db,[])
+  const problem=text(body?.problem,40),head=await readState(db,[]),clothes=isClothesRobot(device)
   const items=[...new Map((Array.isArray(body?.items)?body.items.slice(0,300):[]).map(ad).filter(Boolean).map(i=>[i.id,i])).values()]
   // Garde-fou atteint : un nouveau compte drop n'entre que si un compte sans vente peut lui laisser sa place. C'est le seul cas
   // où toute la liste est relue ; sinon une page de recherche ne lit que le paquet du vendeur concerné.
   const count=head.v===3?Object.keys(head.due).length:(await readConfig(db)).accounts.length
   const full=count>=pace.accounts,idle=full?idleAccount(await readConfig(db),await readState(db),now):null
   const known=async id=>taken((await readState(db,[id])).accounts[id])
-  const {saved,follow}=await scoutReport(db,{taken:known,room:!full||!!idle,swap:full,look,body:{...body,problem},items,login:text(body?.login,80),now})
-  if(blocked(problem))return stop(db,head,problem,now)
-  if(follow){
+  const {saved,follow}=await scoutReport(db,{taken:known,room:!full||!!idle,swap:full,look,body:{...body,problem},items,login:text(body?.login,80),now,clothes})
+  // Relu ici : l'autre robot a pu écrire pendant que l'IA regardait les photos.
+  if(blocked(problem))return oneByOne(async()=>stop(db,await readState(db,[]),problem,now,device))
+  if(clothes&&!problem&&head.clothes_refused)await oneByOne(async()=>saveState(db,{...await readState(db,[]),clothes_refused:0},now))
+  if(follow)await oneByOne(async()=>{
     // Relu juste avant d'écrire : un compte ajouté à la main pendant la lecture n'est pas perdu.
     const fresh=await readConfig(db)
     if(!fresh.accounts.some(a=>a.id===follow.id)&&!fresh.rejected.includes(follow.id)){
@@ -321,17 +337,18 @@ export async function rivalScout(db,device,body,now=Date.now(),look=lookAt){
         // Le nouveau compte reçoit son résumé ; celui du compte sorti ne sert plus. Ses ventes passées restent enregistrées.
         const state=await readState(db,[follow.id,...(out?[out]:[])]),{off,rejected,...kept}=state.accounts[follow.id]||{}
         if(out)delete state.accounts[out]
-        state.accounts[follow.id]={...kept,added_at:follow.added_at}
+        state.accounts[follow.id]={...kept,added_at:follow.added_at,...(clothes&&{clothes:true})}
         await saveState(db,state,now)
       }
     }
-  }
+  })
   return {saved}
 }
 
 // Ce que disent les pages des annonces disparues. Vendue : elle compte. Introuvable (masquée ou supprimée) : on l'oublie.
 // Encore là, ou page pas lisible : on regarde à nouveau aux passages suivants, puis on l'oublie.
-export async function rivalChecked(db,device,body,now=Date.now()){
+export const rivalChecked=(db,device,body,now=Date.now())=>oneByOne(()=>pagesRead(db,device,body,now))
+async function pagesRead(db,device,body,now){
   const id=isAd(body?.id)?body.id:'',row=id?await readSetting(db,rowKey(id)):null
   if(!row)return {saved:false}
   const sold=[],sheets=new Map(),missing={...row.missing},closed=[...(row.closed||[])]
@@ -355,7 +372,7 @@ export async function rivalChecked(db,device,body,now=Date.now()){
   await addSheets(db,id,now,sheets)
   await saveSetting(db,rowKey(id),{...row,missing,closed:closed.slice(-pace.closed)})
   if(state.accounts[id])state.accounts[id]={...state.accounts[id],waiting:Object.keys(missing).length}
-  if(blocked(body.problem))return stop(db,state,body.problem,now)
+  if(blocked(body.problem))return stop(db,state,body.problem,now,device)
   await saveState(db,state,now)
   // Un article qui vient de se vendre : la recherche de nouveaux comptes ira voir qui d'autre le vend.
   await scoutIdeas(db,[],sold).catch(()=>{})
@@ -382,16 +399,16 @@ async function readLogs(db,config,state,days){
 // tools : l'IA et le téléchargement des photos, remplacés dans les tests.
 const recentSales=(db,now)=>async()=>{
   const [config,state]=await Promise.all([readConfig(db),readState(db)]),days=[...periodDays('today',now),...periodDays('yesterday',now)]
-  return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at,category:i.category||[]})))
+  return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at,category:i.category||[],size:size(i.size)})))
 }
 export async function temuNext(db,device,body,now=Date.now(),tools={}){
   return device?.enabled?temuJob(db,{...tools,now,sales:recentSales(db,now)}):{wait:1800}
 }
 // La même recherche par photo, dans les applis SHEIN et Temu du téléphone du robot. Le même interrupteur l'allume.
 export async function phoneNext(db,device,body,now=Date.now()){
-  return device?.enabled?phoneJob(db,{now,on:await temuOn(db),sales:recentSales(db,now)}):{wait:1800}
+  return device?.enabled?phoneJob(db,{now,on:await temuOn(db),sales:recentSales(db,now),clothes:isClothesRobot(device)}):{wait:1800}
 }
-export const phoneReport=async(db,device,body,now=Date.now(),tools={})=>device?.enabled?phoneResult(db,body,now,tools):{saved:false}
+export const phoneReport=async(db,device,body,now=Date.now(),tools={})=>device?.enabled?phoneResult(db,body,now,{...tools,clothes:isClothesRobot(device)}):{saved:false}
 export const temuReport=async(db,device,body,now=Date.now(),tools={})=>device?.enabled?temuResult(db,body,now,tools):{saved:false}
 
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
@@ -416,7 +433,8 @@ async function leave(db,id,rejected,now){
   state.accounts[id]={...state.accounts[id],off:true,...(rejected&&{rejected:true})}
   await saveState(db,state,now)
 }
-export async function saveRivals(db,body,now=Date.now(),wake=notifyCollector){
+export const saveRivals=(db,body,now=Date.now(),wake=notifyCollector)=>oneByOne(()=>change(db,body,now,wake))
+async function change(db,body,now,wake){
   const config=await readConfig(db)
   if(body?.action==='rival-add'){
     const {accounts,error}=rivalLinks(body.links)
@@ -457,7 +475,7 @@ export async function saveRivals(db,body,now=Date.now(),wake=notifyCollector){
   if(body?.on!==undefined&&typeof body.on!=='boolean')throw new AppError('Réglage invalide.')
   if(body?.on!==undefined)await saveSetting(db,configKey,{...config,on:body.on})
   // Le calendrier porte aussi l'interrupteur du suivi : le robot n'a que cette fiche à lire.
-  if(body?.on!==undefined||body?.resume===true)await saveState(db,{...await readState(db,[]),...(body.on!==undefined&&{on:body.on}),...(body.resume===true&&{paused_until:null,reason:null})},now)
+  if(body?.on!==undefined||body?.resume===true)await saveState(db,{...await readState(db,[]),...(body.on!==undefined&&{on:body.on}),...(body.resume===true&&{paused_until:null,reason:null,clothes_rest:null,clothes_refused:0})},now)
   // Reprise ou allumage : le robot est prévenu tout de suite, au lieu d'attendre son prochain passage (jusqu'à dix minutes).
   if(body?.resume===true||body?.temu_resume===true||body?.on===true||body?.temu===true)await Promise.resolve(wake(db)).catch(()=>{})
   return {on:body?.on??config.on}
