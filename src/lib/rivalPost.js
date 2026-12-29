@@ -6,7 +6,7 @@ import {dropSku,dropSource} from './realArticles.js'
 export const rivalPhotoCount=3
 export const rivalExtension='1.4.8'
 
-// Les fichiers joints, dans l'ordre : la photo Temu d'abord (le produit), puis les photos de l'annonce vendue (l'inspiration).
+// Les fichiers joints, dans l'ordre : la photo du produit d'abord (Temu ou SHEIN), puis les photos de l'annonce vendue (l'inspiration).
 export function rivalFiles(source){
   const {temu,sold}=dropSource(source)
   return [...(temu?[temu]:[]),...sold]
@@ -14,8 +14,8 @@ export function rivalFiles(source){
 // '' quand tout est là. L'extension n'envoie jamais moins de deux fichiers.
 export function rivalFilesIssue(source){
   const {temu,sold}=dropSource(source)
-  if(!sold.length)return temu?'L’annonce vendue n’a plus de photo lisible : il en faut au moins une pour s’en inspirer.':'Aucune photo : ni celle du produit sur Temu, ni celles de l’annonce vendue.'
-  if(!temu&&sold.length<2)return 'Ajoute l’adresse de la photo du produit sur Temu : l’annonce vendue n’a qu’une seule photo.'
+  if(!sold.length)return temu?'L’annonce vendue n’a plus de photo lisible : il en faut au moins une pour s’en inspirer.':'Aucune photo : ni celle du produit, ni celles de l’annonce vendue.'
+  if(!temu&&sold.length<2)return 'Ajoute l’adresse de la photo du produit : l’annonce vendue n’a qu’une seule photo.'
   return ''
 }
 // Un nom de produit venu d'une page : une ligne, sans signe qui ressemblerait à une consigne.

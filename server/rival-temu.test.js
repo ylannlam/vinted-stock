@@ -197,7 +197,7 @@ test('ce que le robot envoie est relu : identifiant, photo et lien Temu seulemen
   assert.deepEqual((await soldTemu(db,t0+h+6*m))['2'],{state:'none'})
 })
 
-test('rythme : jamais deux pages à moins de 25 secondes, 200 pages par jour au plus, interrupteur et PC en pause respectés',async()=>{
+test('rythme : jamais deux pages à moins de 25 secondes, aucune limite par jour, interrupteur et PC en pause respectés',async()=>{
   const {db,rows}=base(),ai=tools([])
   await sales(db,[1,2])
   assert.deepEqual(await temuNext(db,{id:'pc',enabled:false},{},t0+h,ai),{wait:1800})
@@ -205,11 +205,9 @@ test('rythme : jamais deux pages à moins de 25 secondes, 200 pages par jour au 
   await temuNext(db,pc,{},t0+h,ai);await temuReport(db,pc,{id:'1',items:[]},t0+h+1000,ai)
   assert.deepEqual(await temuNext(db,pc,{},t0+h+20000,ai),{wait:60},'la page suivante attend')
   assert.equal((await temuNext(db,pc,{},t0+h+26000,ai)).job.text,'miroir mural dauphin')
-  rows.get('rival-temu').today.pages=200
+  rows.get('rival-temu').today.pages=5000
   await temuReport(db,pc,{id:'1',items:[]},t0+h+m,ai)
-  assert.deepEqual(await temuNext(db,pc,{},t0+h+2*m,ai),{wait:1800})
-  // Le lendemain, le compteur repart.
-  assert.equal((await temuNext(db,pc,{},t0+25*h,ai)).job.id,'2')
+  assert.equal((await temuNext(db,pc,{},t0+h+2*m,ai)).job.id,'2')
   // Recherche éteinte : plus aucune page ; rallumée : elle reprend.
   await saveRivals(db,{action:'rival-config',temu:false})
   assert.deepEqual(await temuNext(db,pc,{},t0+26*h,ai),{wait:600});assert.equal((await view(db,t0+26*h)).temu.on,false)
@@ -255,7 +253,7 @@ test('écran : prix Temu, marge, et l’état de la recherche dits en une ligne'
   assert.equal(temuNote({price:34.85,temu:{...found,sure:false}}).link,'Temu, probable : 9,55 €')
   assert.equal(temuNote({price:5,temu:found}).text,'perte 4,55 €')
   assert.deepEqual(temuNote({price:null,temu:{...found,price:null}}),{href:found.url,link:'Temu : prix non lu',text:'',title:'Lot de 20 boules'})
-  assert.deepEqual(temuNote({temu:{state:'none'}}),{text:'Pas trouvé sur Temu'});assert.deepEqual(temuNote({temu:{state:'waiting'}}),{text:'Recherche Temu en attente'})
+  assert.deepEqual(temuNote({temu:{state:'none'}}),{text:'Pas trouvé sur Temu ni SHEIN'});assert.deepEqual(temuNote({temu:{state:'waiting'}}),{text:'Recherche du produit en attente'})
   assert.equal(temuNote({temu:null}),null);assert.equal(temuNote({temu:{state:'autre'}}),null)
   assert.equal(temuMargin({price:30,temu:{price:9.45}}),20.55);assert.equal(temuMargin({price:30,temu:{state:'none'}}),null);assert.equal(temuMargin({price:null,temu:{price:3}}),null)
   const status={on:true,paused_until:null,reason:null,waiting:null,queue:3,pages:9,found:4,none:2,ai_late:false}

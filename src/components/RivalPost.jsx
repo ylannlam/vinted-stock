@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {act,formatDate,formatMoney} from '../lib/scalency'
-import {dropSource,temuPhoto} from '../lib/realArticles'
+import {dropSource,supplierPhoto} from '../lib/realArticles'
 import {rivalFilesIssue,rivalPhase,rivalPhotoCount} from '../lib/rivalPost'
 import {cancelRivalPhotos,recoverRivalPhotos,startRivalPhotos} from '../lib/rivalPhotos'
 import {Review} from './RealArticles'
@@ -14,7 +14,7 @@ import './RivalPost.css'
 // dans « Annonces préparées » d'être relue et programmée sur un compte.
 const price=/^\d{1,5}(?:[.,]\d{1,2})?$/
 const amount=value=>Number(String(value).replace(',','.'))
-const temuHelp='Sur Temu : clic droit sur la photo du produit, puis « Copier l’adresse de l’image ». Elle commence par https://img.kwcdn.com/product/.'
+const temuHelp='Sur Temu ou SHEIN : clic droit sur la photo du produit, puis « Copier l’adresse de l’image ». Elle commence par https://img.kwcdn.com/product/ (Temu) ou https://img.ltwebstatic.com/ (SHEIN).'
 const noExtension='L’extension photo pour ChatGPT n’est pas détectée dans ce navigateur : les photos se lanceront depuis le navigateur où elle est installée.'
 const soldPhotos=item=>dropSource({sold:item.photos?.length?item.photos:[item.image]}).sold
 
@@ -25,8 +25,9 @@ export function PostPanel({item,login,photos,onClose,onDone}){
   const [step,setStep]=useState(''),[error,setError]=useState('')
   const id=useRef(crypto.randomUUID()),written=useRef(null),gate=useRef(false),panel=useRef(null)
   useEffect(()=>{panel.current?.scrollIntoView?.({block:'start',behavior:'smooth'})},[])
-  const sold=soldPhotos(item),typed=temu.trim(),wrong=!!typed&&!temuPhoto(typed),source={temu:typed,sold}
-  const issue=wrong?'Adresse de photo Temu refusée. '+temuHelp:rivalFilesIssue(source)
+  const sold=soldPhotos(item),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed),source={temu:typed,sold}
+  const issue=wrong?'Adresse de photo refusée. '+temuHelp:rivalFilesIssue(source)
+  const shop=item.temu?.shop==='shein'?'SHEIN':'Temu'
   const priceOk=price.test(amountText.trim())&&amount(amountText)>0,cost=item.temu?.price>0?item.temu.price:null
   async function create(){
     if(gate.current||issue||!priceOk)return
@@ -60,18 +61,18 @@ export function PostPanel({item,login,photos,onClose,onDone}){
           <p><b>{item.title||'Annonce sans titre'}</b></p>
           <p className="ra-note">{item.price?'Vendu '+formatMoney(item.price):'Prix non lu'}{sold.length>0&&' · '+(sold.length>1?'ces '+sold.length+' photos servent':'cette photo sert')+' d’inspiration pour le décor'}</p>
         </div>
-        <div className="rp-side"><h3>Produit sur Temu</h3>
-          <div className="rp-shots">{typed&&!wrong?<img src={temuPhoto(typed)} alt="Photo du produit sur Temu" referrerPolicy="no-referrer"/>:<span className="rp-none">Pas de photo Temu</span>}</div>
-          {item.temu?.url?<p><a href={item.temu.url} target="_blank" rel="noreferrer">Voir sur Temu ↗</a>{cost&&<b>{' · '+formatMoney(cost)}</b>}{item.temu.title&&<small style={{display:'block'}}>{item.temu.title.slice(0,110)}</small>}</p>
-            :<p className="ra-note">Le robot n’a pas trouvé ce produit sur Temu.</p>}
+        <div className="rp-side"><h3>Produit sur {shop}</h3>
+          <div className="rp-shots">{typed&&!wrong?<img src={supplierPhoto(typed)} alt={'Photo du produit sur '+shop} referrerPolicy="no-referrer"/>:<span className="rp-none">Pas de photo du produit</span>}</div>
+          {item.temu?.url?<p><a href={item.temu.url} target="_blank" rel="noreferrer">Voir sur {shop} ↗</a>{cost&&<b>{' · '+formatMoney(cost)}</b>}{item.temu.title&&<small style={{display:'block'}}>{item.temu.title.slice(0,110)}</small>}</p>
+            :<p className="ra-note">Le robot n’a pas trouvé ce produit sur Temu ni sur SHEIN.</p>}
           {item.temu?.image&&<p className="ra-note">{item.temu.sure?'Le robot pense que c’est le même produit.':'Le robot n’est pas sûr que ce soit le même produit.'} Vérifie le modèle et le nombre de pièces : c’est cette photo que ChatGPT reproduit.</p>}
-          <label className="sc-field"><span>Adresse de la photo du produit sur Temu</span>
+          <label className="sc-field"><span>Adresse de la photo du produit</span>
             <input value={temu} onChange={e=>setTemu(e.target.value)} placeholder="https://img.kwcdn.com/product/…" inputMode="url" autoComplete="off" spellCheck={false} aria-invalid={wrong}/></label>
-          <p className="ra-note">{typed?temuHelp:'Sans photo Temu, le produit est repris des photos de l’annonce vendue. '+temuHelp}</p>
+          <p className="ra-note">{typed?temuHelp:'Sans cette photo, le produit est repris des photos de l’annonce vendue. '+temuHelp}</p>
         </div>
       </div>
       <label className="sc-field" style={{maxWidth:220}}><span>Prix de vente (€)</span><input value={amountText} onChange={e=>setAmount(e.target.value)} inputMode="decimal" aria-invalid={!priceOk}/></label>
-      {cost&&priceOk&&<p className="ra-note">Acheté {formatMoney(cost)} sur Temu : il reste {formatMoney(Math.round((amount(amountText)-cost)*100)/100)} avant les frais.</p>}
+      {cost&&priceOk&&<p className="ra-note">Acheté {item.temu.from?'à partir de ':''}{formatMoney(cost)} sur {shop} : il reste {formatMoney(Math.round((amount(amountText)-cost)*100)/100)} avant les frais.</p>}
       <ol className="rp-steps"><li>Le site écrit un nouveau titre et une nouvelle description.</li>
         <li>ChatGPT crée {rivalPhotoCount} photos (elles comptent dans ton quota d’images ChatGPT).</li>
         <li>L’annonce attend dans « Annonces préparées » : tu la relis, puis tu choisis le compte. Rien ne part sur Vinted avant.</li></ol>
@@ -97,9 +98,9 @@ function SendForm({accounts,working,send}){
     <p className="ra-note">Scalency doit être ouvert sur ton PC à cette heure.</p></form>
 }
 function RedoForm({article:a,working,redo}){
-  const [temu,setTemu]=useState(a.fields.drop?.source?.temu||''),typed=temu.trim(),wrong=!!typed&&!temuPhoto(typed)
+  const [temu,setTemu]=useState(a.fields.drop?.source?.temu||''),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed)
   return <form className="rp-inline" onSubmit={e=>{e.preventDefault();if(!wrong)redo(typed)}}>
-    <label className="sc-field"><span>Adresse de la photo du produit sur Temu</span><input value={temu} onChange={e=>setTemu(e.target.value)} placeholder="https://img.kwcdn.com/product/…" inputMode="url" autoComplete="off" spellCheck={false} aria-invalid={wrong}/></label>
+    <label className="sc-field"><span>Adresse de la photo du produit</span><input value={temu} onChange={e=>setTemu(e.target.value)} placeholder="https://img.kwcdn.com/product/…" inputMode="url" autoComplete="off" spellCheck={false} aria-invalid={wrong}/></label>
     <button className="sc-primary" disabled={wrong||working}>Refaire les {rivalPhotoCount} photos</button>
     <p className="ra-note">{wrong?'Adresse refusée. ':''}{temuHelp} Les nouvelles photos remplacent les anciennes et comptent dans ton quota d’images ChatGPT.</p></form>
 }

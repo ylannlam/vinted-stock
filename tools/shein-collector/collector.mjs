@@ -17,6 +17,8 @@ import {createCartRobot} from './cart.mjs'
 import {createScoutRobot} from './scout.mjs'
 import {createVintedWatch} from './vinted.mjs'
 import {createTemuSearch} from './temu.mjs'
+import {createPhone,createPhoneSearch} from './phone.mjs'
+import {preparePhone} from './phone-setup.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {journalEvents,journalTail,keepActive,keepAwake,pageVisibility,pcFacts,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
@@ -55,7 +57,7 @@ export function windowOpener(context,tab,prepare=async()=>{}){
   return Object.assign(()=>{const next=line.then(open);line=next.catch(()=>{});return next},{tidy})
 }
 export async function apiCall(token,body,fetcher=fetch) {
-  const response=await fetcher(apiUrl,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)})
+  const response=await fetcher(apiUrl,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(body.action==='phone_report'?60000:20000)})
   const result=await response.json().catch(()=>null)
   if(!response.ok){
     const e=new Error(result?.error||`Serveur indisponible (${response.status}).`)
@@ -289,7 +291,11 @@ async function main() {
   // Recherche Temu des articles vendus par les concurrents : encore une fenêtre à part, avec son profil (la connexion à Temu,
   // faite une fois par l'utilisateur, y reste). Une page toutes les 35 secondes au plus.
   const temu=process.argv.includes('--once')?null:createTemuSearch({open:openSide('temu','Temu'),api:body=>apiCall(connection.token,body)})
-  const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();temu?.soon()})
+  // La même recherche par photo, dans les applis Temu et SHEIN d'un téléphone Android installé sur ce PC. Pas de téléphone : rien.
+  // L'installateur du téléphone et son icône : seulement pour le vrai robot (dossier « .data »), pas pendant les essais.
+  if(path.basename(dataDir)==='.data')void preparePhone({dataDir}).catch(e=>console.log('Icône du téléphone non posée : '+e.message))
+  const phone=process.argv.includes('--once')?null:createPhoneSearch({phone:createPhone({dataDir}),api:body=>apiCall(connection.token,body)})
+  const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();temu?.soon();phone?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)
@@ -404,6 +410,7 @@ async function main() {
   console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. '+(browserMode==='opera'?'Ferme l’onglet du robot pour arrêter.':'Si tu fermes sa fenêtre Edge, il la rouvre 10 minutes plus tard. Pour l’arrêter, ferme cette fenêtre-ci.'))
   rivals?.run(()=>stopping)
   temu?.run(()=>stopping)
+  phone?.run(()=>stopping)
   try {
     while(!stopping) {
       alive();connectWake()
@@ -582,7 +589,7 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {sleepAgain();clearInterval(journalWatch);await within(sendJournal(),5000).catch(()=>{});await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});if(temu)await within(temu.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
+  } finally {sleepAgain();clearInterval(journalWatch);await within(sendJournal(),5000).catch(()=>{});await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});if(temu)await within(temu.close(),10000).catch(()=>{});if(phone)await within(phone.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
     // Un navigateur figé garderait ce programme ouvert : le lanceur attend sa fin pour redémarrer.
     if(process.exitCode===75)setTimeout(()=>process.exit(75),3000).unref()}
 }

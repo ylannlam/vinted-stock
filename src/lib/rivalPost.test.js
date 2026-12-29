@@ -34,7 +34,7 @@ test('fichiers joints : la photo Temu d’abord, puis 3 photos vendues au plus ;
   assert.deepEqual(rivalFiles({temu:'https://evil.example/product/a/abcdef.jpg',sold:['http://images1.vinted.net/a.webp','https://vinted.net.evil.example/a.webp',...sold(1),...sold(1)]}),sold(1))
   assert.deepEqual(rivalFiles(null),[]);assert.deepEqual(rivalFiles({sold:'x'}),[])
   assert.equal(rivalFilesIssue({temu,sold:sold(1)}),'');assert.equal(rivalFilesIssue({sold:sold(2)}),'')
-  assert.match(rivalFilesIssue({sold:sold(1)}),/Ajoute l’adresse de la photo du produit sur Temu/)
+  assert.match(rivalFilesIssue({sold:sold(1)}),/Ajoute l’adresse de la photo du produit/)
   assert.match(rivalFilesIssue({temu,sold:[]}),/n’a plus de photo lisible/)
   assert.match(rivalFilesIssue({}),/Aucune photo/)
 })

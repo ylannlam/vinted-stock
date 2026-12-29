@@ -76,7 +76,7 @@ test('photos « Poster » : extension absente ou trop ancienne, photos manquante
   const p=await page()
   try{
     assert.deepEqual([p.last().extension,p.last().usable],['1.7.4',true])
-    await assert.rejects(p.lib.startRivalPhotos(article({fields:{title:'x',drop:{source:{sold:sold.slice(0,1)}}}})),/Ajoute l’adresse de la photo du produit sur Temu/)
+    await assert.rejects(p.lib.startRivalPhotos(article({fields:{title:'x',drop:{source:{sold:sold.slice(0,1)}}}})),/Ajoute l’adresse de la photo du produit/)
     await assert.rejects(p.lib.startRivalPhotos(article({fields:{title:'x',drop:{}}})),/Aucune photo/)
     await assert.rejects(p.lib.startRivalPhotos(article({fields:{title:'x'}})),/Aucune photo/)
     assert.deepEqual([p.calls,p.readers,p.jobs(),p.grants()],[[],[],{},[]])

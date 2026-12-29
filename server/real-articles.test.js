@@ -410,7 +410,7 @@ test('article Temu : les photos de départ (Temu et annonce vendue) sont gardée
   assert.deepEqual((await saveDropSource(db,me,{id:uuid(42),temu})).fields.drop.source,{temu,sold:[]})
   // Refus : adresse qui n'est pas une photo Temu, annonce d'un autre, article réel, annonce déjà partie.
   for(const bad of ['https://www.temu.com/fr/lampe-g-601.html','https://evil.example/product/a/abcdef.jpg','http://img.kwcdn.com/product/a/abcdef.jpg','https://img.kwcdn.com/autre/abcdef.jpg','javascript:alert(1)'])
-    await assert.rejects(saveDropSource(db,me,{id:uuid(41),temu:bad}),/Photo Temu refusée/,bad)
+    await assert.rejects(saveDropSource(db,me,{id:uuid(41),temu:bad}),/Photo refusée/,bad)
   await assert.rejects(saveDropSource(db,{id:'33333333-3333-4333-8333-333333333333'},{id:uuid(41),temu}),{status:404})
   await assert.rejects(saveDropSource(db,me,{id:'pas-un-id',temu}),/invalide/)
   db.tables.listing_drafts.push({...draft(43,'draft'),owner_id:me.id})

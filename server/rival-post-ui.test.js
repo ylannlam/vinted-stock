@@ -145,11 +145,11 @@ test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; s
     // Adresse qui n'est pas une photo Temu : refusée.
     for(const bad of ['https://www.temu.com/fr/lampe-g-601.html','https://evil.example/product/a/abcdef.jpg','lampe']){
       await p.set(p.field(panel,'Adresse de la photo'),bad)
-      assert.ok(go().disabled,bad);assert.match(p.alerts(panel).join(),/Adresse de photo Temu refusée/);assert.equal(panel.querySelectorAll('.rp-shots img').length,1)
+      assert.ok(go().disabled,bad);assert.match(p.alerts(panel).join(),/Adresse de photo refusée/);assert.equal(panel.querySelectorAll('.rp-shots img').length,1)
     }
     // Sans photo Temu, une seule photo vendue ne suffit pas.
     await p.set(p.field(panel,'Adresse de la photo'),'  ')
-    assert.ok(go().disabled);assert.match(p.alerts(panel).join(),/Ajoute l’adresse de la photo du produit sur Temu/)
+    assert.ok(go().disabled);assert.match(p.alerts(panel).join(),/Ajoute l’adresse de la photo du produit/)
     await p.set(p.field(panel,'Adresse de la photo'),temu);assert.ok(!go().disabled);assert.deepEqual(p.alerts(panel),[])
     // Prix illisible ou nul : refusé.
     for(const bad of ['','0','abc','12,345','-5','1e3']){await p.set(p.field(panel,'Prix de vente'),bad);assert.ok(go().disabled,bad);assert.match(p.alerts(panel).join(),/Indique un prix de vente/)}
@@ -164,8 +164,8 @@ test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; s
     // Vente sans fiche ni produit Temu : la photo de la carte sert d'inspiration, il faut l'adresse Temu.
     p.calls.length=0;await p.click(p.all('button').find(b=>b.getAttribute('aria-label')==='Poster : Miroir soleil'))
     panel=p.panel()
-    assert.match(panel.textContent,/Le robot n’a pas trouvé ce produit sur Temu\./);assert.match(panel.textContent,/cette photo sert d’inspiration/);assert.doesNotMatch(panel.textContent,/Acheté/)
-    assert.ok(go().disabled);assert.match(p.alerts(panel).join(),/Ajoute l’adresse de la photo du produit sur Temu/)
+    assert.match(panel.textContent,/Le robot n’a pas trouvé ce produit sur Temu ni sur SHEIN\./);assert.match(panel.textContent,/cette photo sert d’inspiration/);assert.doesNotMatch(panel.textContent,/Acheté/)
+    assert.ok(go().disabled);assert.match(p.alerts(panel).join(),/Ajoute l’adresse de la photo du produit/)
     await p.set(p.field(panel,'Adresse de la photo'),temu);await p.click(go())
     assert.deepEqual(p.calls[1][1],{id:p.calls[1][1].id,sale:'2',title:'Lampe champignon tactile chromée',description:'Jolie lampe, neuve.\n\nEnvoi soigné.',price:'40',condition:'Neuf sans étiquette',catalog_id:'1960',color:'Argenté',temu:'',cost:0,source:{temu,sold:shots(1)}})
     // Fermer sans rien créer.

@@ -19,14 +19,17 @@ export function dropParcel(options){
   const sizes=options?.package_sizes||[],name=p=>String(p.title||p.name).trim().toLowerCase()
   return (['petit','moyen','grand'].map(t=>sizes.find(p=>name(p)===t)).find(Boolean)||sizes[0])?.id??null
 }
-// Ses photos sont créées à partir de deux sources, et de rien d'autre : la photo du produit chez Temu, et les photos de
+// Ses photos sont créées à partir de deux sources, et de rien d'autre : la photo du produit chez Temu ou SHEIN, et les photos de
 // l'annonce vendue sur Vinted. Une adresse refusée rend ''.
 export const vintedPhoto=value=>{try{const u=new URL(String(value||'').trim());return u.protocol==='https:'&&!u.port&&!u.username&&/(^|\.)vinted\.net$/i.test(u.hostname)?u.href.slice(0,500):''}catch{return ''}}
 export const temuPhoto=value=>{try{const u=new URL(String(value||'').trim());return u.protocol==='https:'&&u.hostname==='img.kwcdn.com'&&!u.port&&!u.username&&/^\/product\/[A-Za-z0-9/_.-]{5,200}\.(?:jpe?g|png|webp)$/i.test(u.pathname)?u.origin+u.pathname:''}catch{return ''}}
+// La photo du produit chez SHEIN, et la photo du fournisseur, quel qu'il soit.
+export const sheinPhoto=value=>{try{const u=new URL(String(value||'').trim().replace(/^\/\//,'https://'));return u.protocol==='https:'&&u.hostname==='img.ltwebstatic.com'&&!u.port&&!u.username&&/^\/[A-Za-z0-9/_.-]{5,250}\.(?:jpe?g|png|webp)$/i.test(u.pathname)?u.origin+u.pathname:''}catch{return ''}}
+export const supplierPhoto=value=>temuPhoto(value)||sheinPhoto(value)
 // Jusqu'à 3 photos de l'annonce vendue servent d'inspiration : au-delà, ChatGPT s'y perd.
 export const dropInspirations=3
 export function dropSource(value){
-  const temu=temuPhoto(value?.temu),sold=[...new Set((Array.isArray(value?.sold)?value.sold.slice(0,20):[]).map(vintedPhoto).filter(Boolean))].slice(0,dropInspirations)
+  const temu=supplierPhoto(value?.temu),sold=[...new Set((Array.isArray(value?.sold)?value.sold.slice(0,20):[]).map(vintedPhoto).filter(Boolean))].slice(0,dropInspirations)
   return {...(temu?{temu}:{}),sold}
 }
 

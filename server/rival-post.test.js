@@ -40,7 +40,7 @@ test('relais des photos : photo absente, trop lourde ou qui n’est pas une imag
   const heavy=()=>new Response(jpeg,{headers:{'content-length':String(9*1024*1024)}}),down=()=>{throw Error('réseau')}
   for(const reply of [gone,page,heavy,down]){
     await assert.rejects(rivalImage(sold,{request:network(reply).request}),e=>e.status===502&&/n’est plus disponible sur Vinted/.test(e.message))
-    await assert.rejects(rivalImage(temu,{request:network(reply).request}),e=>e.status===502&&/photo Temu est inaccessible/.test(e.message))
+    await assert.rejects(rivalImage(temu,{request:network(reply).request}),e=>e.status===502&&/photo du produit est inaccessible/.test(e.message))
   }
 })
 test('texte : l’IA réécrit l’annonce ; sans elle le site écrit le sien, jamais la description du concurrent',async()=>{

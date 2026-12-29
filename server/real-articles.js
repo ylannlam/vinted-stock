@@ -197,7 +197,7 @@ export async function saveReal(db,user,b){
 // Article repris d'une vente vue chez un concurrent : même rubrique, même couleur et même état que l'annonce vendue, textes
 // réécrits, photos faites à partir de la photo du fournisseur. Il arrive dans la réserve ; le compte est choisi à l'envoi.
 const colorIds=value=>String(value||'').split(/,| et |\//).map(part=>listingColors.find(c=>c.title.toLocaleLowerCase('fr')===part.trim().toLocaleLowerCase('fr'))?.id).filter(Boolean).filter((id,i,all)=>all.indexOf(id)===i).slice(0,2)
-const temuLink=value=>{try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='www.temu.com'&&!u.port&&!u.username?u.href.slice(0,600):''}catch{return ''}}
+const temuLink=value=>{try{const u=new URL(value);return u.protocol==='https:'&&['www.temu.com','share.temu.com','onelink.shein.com','fr.shein.com'].includes(u.hostname)&&!u.port&&!u.username?u.href.slice(0,600):''}catch{return ''}}
 export async function createDrop(db,user,b){
   if(!isId(b.id))fail('Article invalide.')
   const known=checked(await db.from('listing_drafts').select(columns).eq('id',b.id).eq('owner_id',user.id).maybeSingle())
@@ -254,7 +254,7 @@ export async function saveDropSource(db,user,b){
   if(!row.fields.drop)fail('Cette annonce n’est pas un article Temu.',409)
   if(row.state!=='draft')fail('Cette annonce est déjà partie : ses photos ne changent plus.',409)
   const wanted=String(b.temu??'').trim(),old=dropSource(row.fields.drop.source),source=dropSource({temu:wanted,sold:old.sold})
-  if(wanted&&!source.temu)fail('Photo Temu refusée : colle l’adresse d’une photo du produit sur Temu. Elle commence par https://img.kwcdn.com/product/.')
+  if(wanted&&!source.temu)fail('Photo refusée : colle l’adresse d’une photo du produit sur Temu (elle commence par https://img.kwcdn.com/product/) ou sur SHEIN (https://img.ltwebstatic.com/).')
   const saved=checked(await db.from('listing_drafts').update({fields:{...row.fields,drop:{...row.fields.drop,source}},version:row.version+1,updated_at:now()})
     .eq('id',row.id).eq('owner_id',user.id).eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
   if(!saved)fail('Cette annonce a changé. Actualise la page.',409)

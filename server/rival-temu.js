@@ -5,19 +5,17 @@
 //   rival-temu               réglage, file d'attente, article en cours, pause, compteurs du jour
 //   rival-temu-log:<jour>    le résultat de chaque vente de ce jour-là (jour de la vente, heure de Paris)
 import {parisDay} from './allocation-performance.js'
-import {plain,titleKey} from './drop-score.js'
+import {plain} from './drop-score.js'
 import {pickTemuMatch} from './listing-gemini-free.js'
+import {ago,iso,keyOf,list,locked,logKey,phoneKey,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
+import {phoneActive,phoneView,resumePhone} from './rival-phone.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
-const read=async(db,id)=>check(await db.from('scalency_settings').select('value').eq('id',id).maybeSingle())?.value||null
-const save=async(db,id,value)=>{check(await db.from('scalency_settings').upsert({id,value},{onConflict:'id'}))}
-const stateKey='rival-temu',logKey=day=>'rival-temu-log:'+day
-const minute=60000,hour=60*minute,iso=time=>new Date(time).toISOString(),list=v=>Array.isArray(v)?v:[]
-const seconds=ms=>Math.max(60,Math.ceil(ms/1000)),ago=(now,t)=>now-(Date.parse(t||'')||0)
-const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
-// gap : écart minimal entre deux pages Temu, vu du site (le robot attend 35 secondes de son côté). day : pages par jour.
+const stateKey='rival-temu'
+const minute=60000,hour=60*minute
+// gap : écart minimal entre deux pages Temu, vu du site (le robot attend 35 secondes de son côté).
 // login, check, checkAgain, unread : durée des pauses. ai : attente quand l'IA ne répond pas. shown : photos comparées.
-export const temuPace={gap:25000,day:200,queue:200,fill:30*minute,login:3*hour,check:6*hour,checkAgain:24*hour,unread:6*hour,ai:hour,aiShort:10*minute,tries:3,results:12,shown:8,waiting:40*minute}
+export const temuPace={gap:25000,fill:30*minute,login:3*hour,check:6*hour,checkAgain:24*hour,unread:6*hour,ai:hour,aiShort:10*minute,tries:3,results:12,shown:8,waiting:40*minute}
 
 // Les mots de la recherche : les quatre premiers mots utiles du titre, puis les trois premiers. Courts et simples : c'est ce
 // que la recherche de Temu comprend le mieux.
@@ -27,18 +25,11 @@ export function temuWords(title){
   const unique=[...new Set(words)]
   return unique.length<2?[]:[...new Set([unique.slice(0,4).join(' '),unique.slice(0,3).join(' ')])]
 }
-const keyOf=title=>titleKey(title).sort().join(' ')
 
 async function readState(db){
   const v=await read(db,stateKey)
   return {on:v?.on!==false,queue:list(v?.queue),current:v?.current&&typeof v.current==='object'?v.current:null,filled_at:v?.filled_at||null,last_at:v?.last_at||null,
     paused_until:v?.paused_until||null,reason:v?.reason||null,waiting:v?.waiting||null,ai_until:v?.ai_until||null,today:v?.today&&typeof v.today==='object'?v.today:{},bad:v?.bad||0,checks:v?.checks||0}
-}
-const readLog=async(db,day)=>{const v=await read(db,logKey(day));return v?.items&&typeof v.items==='object'?v.items:{}}
-function tick(s,now,field){
-  const today=parisDay(now)
-  if(s.today.day!==today)s.today={day:today}
-  s.today[field]=(s.today[field]||0)+1
 }
 
 // Ce que le robot envoie est relu champ par champ : rien d'autre n'est gardé.
@@ -50,26 +41,22 @@ function result(v){
   if(typeof v.path==='string'&&/^\/fr\/[A-Za-z0-9%._~-]{0,480}-g-\d{6,20}\.html$/.test(v.path)&&v.path.endsWith('-g-'+v.id+'.html'))path=v.path
   return {id:v.id,title:text(v.title,200).replace(badges,''),price:Number.isFinite(v.price)&&v.price>0&&v.price<100000?Math.round(v.price*100)/100:null,image,path}
 }
-// Petite version des photos : assez pour reconnaître un produit, et légère pour l'IA.
-async function small(url,request){
-  if(!url)return null
-  try{
-    const response=await request(url,{redirect:'error',signal:AbortSignal.timeout(8000)}),type=(response.headers.get('content-type')||'').split(';')[0].toLowerCase()
-    if(!response.ok||!/^image\/(?:jpeg|png|webp)$/.test(type))return null
-    const data=Buffer.from(await response.arrayBuffer())
-    return data.length&&data.length<=1024*1024?'data:'+type+';base64,'+data.toString('base64'):null
-  }catch{return null}
-}
 const thumb=url=>url&&url+'?imageMogr2/thumbnail/300x/format/webp/quality/70'
 
 // L'article est réglé : son résultat va dans le journal du jour de la vente, il sort de la file.
 async function finish(db,s,sale,entry,now){
-  const items=await readLog(db,sale.day)
-  items[sale.id]={...entry,key:keyOf(sale.title),at:iso(now)}
-  await save(db,logKey(sale.day),{items})
+  const old=await locked(async()=>{
+    const items=await readLog(db,sale.day),before=items[sale.id]
+    // La recherche par photo a parlé entre-temps : son produit trouvé n'est jamais remplacé.
+    items[sale.id]=before?.phone&&before.state==='found'?{...before,web:true}:{...entry,...(before?.phone&&{phone:true}),web:true,key:keyOf(sale.title),at:iso(now)}
+    await writeLog(db,sale.day,items)
+    return before
+  })
   s.queue=s.queue.filter(q=>q.id!==sale.id)
   s.current=null
-  if(entry.state==='found'||entry.state==='none')tick(s,now,entry.state)
+  // Déjà compté par la recherche par photo : seul un produit retrouvé ici change le compte du jour.
+  if(old?.phone){if(old.state==='none'&&entry.state==='found'){tick(s,now,'found');tick(s,now,'saved')}}
+  else if(entry.state==='found'||entry.state==='none')tick(s,now,entry.state)
 }
 const found=(item,more)=>({state:'found',id:item.id,title:item.title,price:item.price,image:item.image,path:item.path,...more})
 
@@ -107,21 +94,28 @@ async function judge(db,s,now,{pick,request}){
 
 // La file : les ventes d'hier et d'aujourd'hui sans résultat, les plus récentes d'abord. Le même article vendu deux fois
 // (mêmes mots dans le titre) n'est cherché qu'une fois : son résultat est recopié.
-async function fill(db,s,now,sales){
+// after : la recherche par photo tourne. Celle-ci ne reprend alors que les articles qu'elle n'a trouvés dans aucune appli.
+async function fill(db,s,now,sales,after){
   const all=(await sales()).filter(i=>i?.id&&i.day&&i.title&&i.image).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)
+  await locked(async()=>{
   const days=[...new Set(all.map(i=>i.day))],logs=new Map(await Promise.all(days.map(async day=>[day,await readLog(db,day)])))
   const known=new Map(),changed=new Set()
   for(const items of logs.values())for(const e of Object.values(items))if(e?.key&&!known.has(e.key))known.set(e.key,e)
   const waiting=new Set(s.queue.map(q=>keyOf(q.title)))
   for(const sale of all){
-    const items=logs.get(sale.day),key=keyOf(sale.title)
-    if(items[sale.id]||s.queue.some(q=>q.id===sale.id))continue
+    const items=logs.get(sale.day),key=keyOf(sale.title),entry=items[sale.id]
+    if(after){
+      if(entry?.phone&&entry.state==='none'&&!entry.web&&!entry.copy&&!s.queue.some(q=>q.id===sale.id))s.queue.push({id:sale.id,day:sale.day,title:text(sale.title,200),price:sale.price||null,image:sale.image,after:true})
+      continue
+    }
+    if(entry||s.queue.some(q=>q.id===sale.id))continue
     if(key&&known.has(key)){items[sale.id]={...known.get(key),copy:true};changed.add(sale.day);continue}
-    if(key&&waiting.has(key)||s.queue.length>=temuPace.queue)continue
+    if(key&&waiting.has(key))continue
     waiting.add(key)
     s.queue.push({id:sale.id,day:sale.day,title:text(sale.title,200),price:sale.price||null,image:sale.image})
   }
-  for(const day of changed)await save(db,logKey(day),{items:logs.get(day)})
+  for(const day of changed)await writeLog(db,day,logs.get(day))
+  })
   s.filled_at=iso(now)
 }
 
@@ -137,15 +131,16 @@ export async function temuJob(db,{now,sales,pick=pickTemuMatch,request=fetch}){
     if(list(s.current?.items).length){await save(db,stateKey,s);return {wait:Math.min(600,seconds(Date.parse(s.ai_until)-now))}}
   }
   if(!s.current){
-    if(!s.queue.length&&ago(now,s.filled_at)>=temuPace.fill)await fill(db,s,now,sales)
+    const after=phoneActive(await read(db,phoneKey),now)
+    if(after)s.queue=s.queue.filter(q=>q.after)
+    if(!s.queue.length&&ago(now,s.filled_at)>=temuPace.fill)await fill(db,s,now,sales,after)
     if(s.queue.length)s.current={id:s.queue[0].id}
   }
   const sale=s.current&&s.queue.find(q=>q.id===s.current.id)
   if(!sale){s.current=null;await save(db,stateKey,s);return {wait:600}}
   const words=s.current.words||temuWords(sale.title)[0]
   if(!words){await finish(db,s,sale,{state:'none'},now);await save(db,stateKey,s);return {wait:60}}
-  const today=s.today.day===parisDay(now)?s.today.pages||0:0
-  if(today>=temuPace.day||ago(now,s.last_at)<temuPace.gap){await save(db,stateKey,s);return {wait:today>=temuPace.day?1800:60}}
+  if(ago(now,s.last_at)<temuPace.gap){await save(db,stateKey,s);return {wait:60}}
   tick(s,now,'pages')
   s.current={...s.current,text:words,tried:[...new Set([...list(s.current.tried),words])],items:null}
   await save(db,stateKey,{...s,last_at:iso(now),paused_until:null,reason:null})
@@ -189,20 +184,24 @@ export async function temuResult(db,body,now,{pick=pickTemuMatch,request=fetch}=
 
 // Pour l'onglet « Concurrents » : où en est la recherche, et le résultat de chaque vente des jours affichés.
 export async function temuView(db,days,now){
-  const [s,logs]=await Promise.all([readState(db),days.length?db.from('scalency_settings').select('id,value').in('id',days.map(logKey)).then(check):[]])
+  const [s,phone,logs]=await Promise.all([readState(db),phoneView(db,now),days.length?db.from('scalency_settings').select('id,value').in('id',days.map(logKey)).then(check):[]])
   const results=new Map()
   for(const row of logs)for(const [id,e] of Object.entries(row.value?.items||{})){
-    if(e?.state==='found'||e?.state==='maybe')results.set(id,{state:e.state,sure:e.sure===true,title:e.title||'',price:e.price??null,image:e.image||'',
-      url:e.path?'https://www.temu.com'+e.path:'https://www.temu.com/fr/search_result.html?search_key='+encodeURIComponent(e.text||e.title||'')})
+    if(e?.state==='found'||e?.state==='maybe')results.set(id,{state:e.state,sure:e.sure===true,title:e.title||'',price:e.price??null,image:e.image||'',...(e.shop&&{shop:e.shop}),...(e.from&&{from:true}),
+      url:e.url?e.url:e.path?'https://www.temu.com'+e.path:'https://www.temu.com/fr/search_result.html?search_key='+encodeURIComponent(e.text||e.title||'')})
     else if(e?.state==='none')results.set(id,{state:'none'})
   }
-  for(const q of s.queue)if(!results.has(q.id))results.set(q.id,{state:'waiting'})
-  const paused=Date.parse(s.paused_until||'')>now,today=s.today.day===parisDay(now)?s.today:{}
+  // Pas trouvé en photo, mais la recherche par mots doit encore passer : l'article attend toujours.
+  for(const id of [...s.queue.map(q=>q.id),...(phone?.active?phone.ids:[])])if(!results.has(id)||results.get(id).state==='none')results.set(id,{state:'waiting'})
+  const paused=Date.parse(s.paused_until||'')>now,today=s.today.day===parisDay(now)?s.today:{},photos=phone?.today.day===parisDay(now)?phone.today:{}
   return {results,status:{on:s.on,paused_until:paused?s.paused_until:null,reason:paused?s.reason:null,waiting:s.waiting&&ago(now,s.waiting.at)<temuPace.waiting?s.waiting.kind:null,
-    queue:s.queue.length,pages:today.pages||0,found:today.found||0,none:today.none||0,ai_late:Date.parse(s.ai_until||'')>now}}
+    queue:s.queue.length+(phone?.active?phone.queue:0),pages:today.pages||0,found:(today.found||0)+(photos.found||0),none:(today.none||0)+Math.max(0,(photos.none||0)-(today.saved||0)),
+    ai_late:Date.parse(s.ai_until||'')>now||!!phone?.ai_late,...(phone?.active&&{phone:{paused:phone.paused}})}}
 }
 
 export async function setTemu(db,{on,resume}){
   const s=await readState(db)
   await save(db,stateKey,{...s,...(typeof on==='boolean'&&{on}),...(resume===true&&{paused_until:null,reason:null,ai_until:null,checks:0,bad:0})})
+  if(resume===true)await resumePhone(db)
 }
+export const temuOn=async db=>(await readState(db)).on

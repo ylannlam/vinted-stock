@@ -74,7 +74,7 @@ export function robotDiagnostic(input,job){
   return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
-const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','temu_next','temu_report'])
+const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','temu_next','temu_report','phone_next','phone_report'])
 
 async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -123,6 +123,10 @@ async function handler(req,res) {
       if(body.action.startsWith('temu_')){
         const rivals=await import('../server/rivals.js')
         return res.json(await (body.action==='temu_next'?rivals.temuNext:rivals.temuReport)(db,device,body))
+      }
+      if(body.action.startsWith('phone_')){
+        const rivals=await import('../server/rivals.js')
+        return res.json(await (body.action==='phone_next'?rivals.phoneNext:rivals.phoneReport)(db,device,body))
       }
       if(body.action.startsWith('rival_')){
         const rivals=await import('../server/rivals.js')

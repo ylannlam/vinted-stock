@@ -55,11 +55,11 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
    assert.match(first.textContent,/Lot de 20 boules disco demi-sphères argentées, ornements réfléchissant…Vendu/)
    assert.match(second.textContent,/Pas trouvé sur Temu/);assert.equal(link(second),null)
    assert.match(third.textContent,/Temu, probable : 9,45 € ↗ · marge 20,55 €/)
-   assert.match(fourth.textContent,/Recherche Temu en attente/);assert.doesNotMatch(fifth.textContent,/Temu/)
+   assert.match(fourth.textContent,/Recherche du produit en attente/);assert.doesNotMatch(fifth.textContent,/Temu/)
    assert.equal(status(),'Recherche Temu : le robot cherche sur Temu chaque article vendu, une page toutes les 35 secondes au plus. Aujourd’hui : 2 articles trouvés sur 3 cherchés, 1 en attente.')
    // Tri par marge : la plus grosse d'abord, les articles sans prix Temu à la fin, avec une phrase qui le dit.
    const tri=label=>[...document.querySelectorAll('.shop-sorts button')].find(b=>b.textContent===label)
-   await click(tri('Marge Temu'));await click(tri('Vendus récemment'))
+   await click(tri('Marge'));await click(tri('Vendus récemment'))
    assert.deepEqual(names().slice(0,2),['Article 1','Article 3']);assert.match(document.body.textContent,/Attention aux lots/)
    // Par article : le prix Temu suit l'article.
    await click(button('Par article'));assert.match(cards().find(c=>/Article 1/.test(c.textContent)).textContent,/Temu : 9,55 €/)
@@ -74,8 +74,8 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
    data.temu.waiting='login';await click(button('Actualiser'));assert.match(status(),/connecte-toi dans la fenêtre Temu/)
    data.temu.waiting=null
    // Interrupteur.
-   assert.equal(box('Recherche Temu').checked,true)
-   await click(box('Recherche Temu'));assert.deepEqual(calls.at(-1),{action:'rival-config',temu:false});assert.match(status(),/Recherche Temu éteinte/)
+   assert.equal(box('Recherche des produits (Temu et SHEIN)').checked,true)
+   await click(box('Recherche des produits (Temu et SHEIN)'));assert.deepEqual(calls.at(-1),{action:'rival-config',temu:false});assert.match(status(),/Recherche des produits éteinte/)
    // Une réponse de l'ancien serveur, sans la partie Temu : la page s'affiche comme avant.
    delete data.temu;for(const s of data.accounts[0].sold)delete s.temu
    await click(button('Actualiser'));assert.equal(status(),undefined);assert.equal(names().length,5)

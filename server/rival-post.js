@@ -6,19 +6,19 @@ import {AppError} from './dotb.js'
 import {download,imageKind} from './muse-photos.js'
 import {rewriteSoldListing} from './listing-gemini-free.js'
 import {tidyListingTitle} from '../src/lib/listingSettings.js'
-import {realConditions,realText,temuPhoto,vintedPhoto} from '../src/lib/realArticles.js'
+import {realConditions,realText,supplierPhoto,temuPhoto,vintedPhoto} from '../src/lib/realArticles.js'
 
-// Seulement les photos de Vinted et de Temu : jamais une autre adresse.
-export {temuPhoto,vintedPhoto}
+// Seulement les photos de Vinted, de Temu et de SHEIN : jamais une autre adresse.
+export {supplierPhoto,temuPhoto,vintedPhoto}
 // Un texte venu d'une IA ou de la page : une ligne, sans signes de mise en forme.
 const line=(value,max)=>String(value||'').replace(/[\u0000-\u001f<>{}[\]`*#|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,max)
 
 // Une photo de l'annonce vendue ou du produit Temu, relayée telle quelle à la page, qui la joint dans ChatGPT.
 export async function rivalImage(value,{request=fetch}={}){
-  const url=temuPhoto(value)||vintedPhoto(value)
-  if(!url)throw new AppError('Photo refusée : seules les photos d’une annonce Vinted ou d’un produit Temu sont acceptées. Une photo Temu commence par https://img.kwcdn.com/product/.')
+  const url=supplierPhoto(value)||vintedPhoto(value)
+  if(!url)throw new AppError('Photo refusée : seules les photos d’une annonce Vinted ou d’un produit Temu ou SHEIN sont acceptées. Une photo Temu commence par https://img.kwcdn.com/product/.')
   const data=await download(url,request,{max:8*1024*1024})
-  if(!data)throw new AppError(temuPhoto(value)?'La photo Temu est inaccessible pour le moment. Réessaie, ou colle l’adresse d’une autre photo du produit.':'Une photo de l’annonce vendue n’est plus disponible sur Vinted.',502)
+  if(!data)throw new AppError(supplierPhoto(value)?'La photo du produit est inaccessible pour le moment. Réessaie, ou colle l’adresse d’une autre photo du produit.':'Une photo de l’annonce vendue n’est plus disponible sur Vinted.',502)
   return {type:'image/'+imageKind(data),data}
 }
 

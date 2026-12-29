@@ -13,7 +13,8 @@ import {AppError} from './dotb.js'
 import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
 import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
-import {setTemu,temuJob,temuResult,temuView} from './rival-temu.js'
+import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
+import {phoneJob,phoneResult} from './rival-phone.js'
 import {notifyCollector} from './collector-wake.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -361,13 +362,18 @@ async function readLogs(db,config,state,days){
 }
 // Recherche Temu : le robot demande quel article vendu chercher. Les ventes d'hier et d'aujourd'hui alimentent la file.
 // tools : l'IA et le téléchargement des photos, remplacés dans les tests.
-export async function temuNext(db,device,body,now=Date.now(),tools={}){
-  if(!device?.enabled)return {wait:1800}
-  return temuJob(db,{...tools,now,sales:async()=>{
-    const [config,state]=await Promise.all([readConfig(db),readState(db)]),days=[...periodDays('today',now),...periodDays('yesterday',now)]
-    return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at})))
-  }})
+const recentSales=(db,now)=>async()=>{
+  const [config,state]=await Promise.all([readConfig(db),readState(db)]),days=[...periodDays('today',now),...periodDays('yesterday',now)]
+  return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at,category:i.category||[]})))
 }
+export async function temuNext(db,device,body,now=Date.now(),tools={}){
+  return device?.enabled?temuJob(db,{...tools,now,sales:recentSales(db,now)}):{wait:1800}
+}
+// La même recherche par photo, dans les applis SHEIN et Temu du téléphone du robot. Le même interrupteur l'allume.
+export async function phoneNext(db,device,body,now=Date.now()){
+  return device?.enabled?phoneJob(db,{now,on:await temuOn(db),sales:recentSales(db,now)}):{wait:1800}
+}
+export const phoneReport=async(db,device,body,now=Date.now(),tools={})=>device?.enabled?phoneResult(db,body,now,tools):{saved:false}
 export const temuReport=async(db,device,body,now=Date.now(),tools={})=>device?.enabled?temuResult(db,body,now,tools):{saved:false}
 
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
