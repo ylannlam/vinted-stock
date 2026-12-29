@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {rivalNext,rivalReport,rivalChecked,rivalScout,listRivals,saveRivals,pace} from './rivals.js'
+import {rivalNext,rivalReport,rivalChecked,rivalReview,rivalScout,listRivals,listReviews,saveRivals,pace} from './rivals.js'
+import {forgetPace} from './rival-review.js'
 import {scoutPace,queryOf} from './rival-scout.js'
 
 // Fausse base : une seule table, avec les filtres « eq » et « in » de la vraie.
@@ -40,7 +41,7 @@ test('du début à la fin : une recherche, l’annonce d’un vendeur inconnu, s
   await rivalScout(db,pc,{kind:'ad',seller:'500',text:'Envoi rapide et soigné, idée cadeau ✨'},t0+15000)
   assert.deepEqual(await next(db,t0+20000),{scout:{kind:'seller',id:'500',url:'https://www.vinted.fr/member/500',limit:scoutPace.read}},'le vendeur passe avant les autres annonces')
   assert.deepEqual(await followed(db),[])
-  assert.deepEqual(await rivalScout(db,pc,drop(100),t0+25000),{saved:true})
+  assert.deepEqual(await rivalScout(db,pc,drop(100),t0+25000,async()=>({answer:'follow'})),{saved:true})
   const page=await listRivals(db,'today',t0+26000),[account]=page.accounts
   assert.deepEqual([account.id,account.login,account.url],['500','vendeur100','https://www.vinted.fr/member/500'])
   assert.deepEqual(account.found,{at:new Date(t0+25000).toISOString(),note:10,sales:5,likes:12,objects:1,q:'lampe champignon',
@@ -66,6 +67,29 @@ test('du début à la fin : une recherche, l’annonce d’un vendeur inconnu, s
   await rivalScout(db,pc,{kind:'ad',seller:'504',text:''},t0+50000)
   assert.deepEqual(rows.get('rival-scout').ads,[],'cinq vendeurs trouvés : les annonces 11, 12, 13 et 1 ne sont pas ouvertes')
   assert.equal((await next(db,t0+51000)).scout.id,'504')
+})
+
+test('photos d’un vrai vide-dressing : bien noté mais pas suivi, et jamais relu ; suivi sans avoir été regardé, il ressort',async()=>{
+  const {db,rows}=base(),job=id=>rows.set('rival-scout',{...rows.get('rival-scout'),job:{kind:'seller',id,q:'lampe',ready:true}})
+  job('600');let shown
+  await rivalScout(db,pc,drop(100),t0,async(items,note)=>{shown=[items.length,note];return {answer:'out'}})
+  assert.deepEqual([shown,await followed(db),(await listRivals(db,'today',t0)).scout.recent[0].verdict,rows.get('rival-scout-seen').sellers],[[12,10],[],'photos',[['600','photos']]])
+  // À revoir : ni suivi, ni noté comme vu, une autre recherche le retrouvera.
+  job('601');await rivalScout(db,pc,drop(200),t0,async()=>({answer:'later'}))
+  assert.deepEqual([await followed(db),rows.get('rival-scout-seen').sellers.length],[[],1])
+  // L'IA ne répondait pas : suivi quand même, puis regardé après sa première lecture.
+  job('602');await rivalScout(db,pc,drop(300),t0,async()=>({answer:'follow',waiting:true}))
+  job('603');await rivalScout(db,pc,drop(400),t0,async()=>({answer:'follow'}))
+  assert.deepEqual(await followed(db),['602','603'])
+  for(const id of ['602','603'])await rivalReport(db,pc,{id,...drop(Number(id)*10)},t0+h)
+  const tools={request:async()=>new Response(Buffer.from('x'),{headers:{'content-type':'image/jpeg'}}),judge:async({photos})=>photos.map(p=>({n:p.n,other:true}))}
+  forgetPace()
+  assert.equal((await rivalReview(db,t0+h,tools)).id,'602')
+  assert.deepEqual([await followed(db),rows.get('rival-config').rejected],[['603'],['602']])
+  // Un compte déjà accepté n'est jamais retiré tout seul : son avis est seulement affiché.
+  assert.equal((await rivalReview(db,t0+2*h,tools)).id,'603')
+  const [seen]=(await listReviews(db)).accounts
+  assert.deepEqual([await followed(db),seen.id,seen.verdict,seen.other,seen.n],[['603'],'603','out',8,8])
 })
 
 test('vendeurs écartés : trop peu cher, surtout des vêtements, trop peu d’annonces ; un vendeur déjà vu n’est jamais relu',async()=>{

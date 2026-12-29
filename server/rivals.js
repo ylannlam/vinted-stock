@@ -15,7 +15,7 @@ import {parisDay} from './allocation-performance.js'
 import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
 import {phoneJob,phoneResult} from './rival-phone.js'
-import {readReviews,reviewNext} from './rival-review.js'
+import {lookAt,readReviews,reviewNext,reviewVerdict} from './rival-review.js'
 import {notifyCollector} from './collector-wake.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -287,17 +287,20 @@ export async function rivalReport(db,device,body,now=Date.now()){
 // Un compte pas encore regardé : quelques photos de son dressing passent devant l'IA (rival-review.js).
 export async function rivalReview(db,now=Date.now(),tools){
   if(!tools&&!process.env.gemini_vinted)return null
-  return reviewNext(db,{accounts:(await readConfig(db)).accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools})
+  const accounts=(await readConfig(db)).accounts,r=await reviewNext(db,{accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools})
+  // Suivi sans avoir été regardé (l'IA ne répondait pas ce jour-là) : ce n'était pas du drop, il ressort de lui-même.
+  if(r?.verdict==='out'&&accounts.find(a=>a.id===r.id)?.found?.waiting)await saveRivals(db,{action:'rival-reject',id:r.id},now)
+  return r
 }
 // Les avis, avec les annonces montrées à l'IA.
 export async function listReviews(db){
   const [config,state,reviews]=await Promise.all([readConfig(db),readState(db),readReviews(db)])
   return {until:reviews.until,left:config.accounts.filter(a=>!reviews.accounts[a.id]).length,
-    accounts:config.accounts.filter(a=>reviews.accounts[a.id]).map(a=>({id:a.id,login:state.accounts[a.id]?.login||a.login||a.id,url:closetUrl(a.id),note:a.found?.note??null,...reviews.accounts[a.id]}))}
+    accounts:config.accounts.filter(a=>reviews.accounts[a.id]).map(a=>({id:a.id,login:state.accounts[a.id]?.login||a.login||a.id,url:closetUrl(a.id),note:a.found?.note??null,...reviews.accounts[a.id],verdict:reviewVerdict(reviews.accounts[a.id])}))}
 }
 
 // Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
-export async function rivalScout(db,device,body,now=Date.now()){
+export async function rivalScout(db,device,body,now=Date.now(),look=lookAt){
   const problem=text(body?.problem,40),head=await readState(db,[])
   const items=[...new Map((Array.isArray(body?.items)?body.items.slice(0,300):[]).map(ad).filter(Boolean).map(i=>[i.id,i])).values()]
   // Garde-fou atteint : un nouveau compte drop n'entre que si un compte sans vente peut lui laisser sa place. C'est le seul cas
@@ -305,7 +308,7 @@ export async function rivalScout(db,device,body,now=Date.now()){
   const count=head.v===3?Object.keys(head.due).length:(await readConfig(db)).accounts.length
   const full=count>=pace.accounts,idle=full?idleAccount(await readConfig(db),await readState(db),now):null
   const known=async id=>taken((await readState(db,[id])).accounts[id])
-  const {saved,follow}=await scoutReport(db,{taken:known,room:!full||!!idle,swap:full,body:{...body,problem},items,login:text(body?.login,80),now})
+  const {saved,follow}=await scoutReport(db,{taken:known,room:!full||!!idle,swap:full,look,body:{...body,problem},items,login:text(body?.login,80),now})
   if(blocked(problem))return stop(db,head,problem,now)
   if(follow){
     // Relu juste avant d'écrire : un compte ajouté à la main pendant la lecture n'est pas perdu.

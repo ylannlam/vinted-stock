@@ -94,8 +94,8 @@ export async function scoutJob(db,{busy,now,closetUrl,itemUrl}){
 // Ce que le robot a lu. config : comptes suivis et comptes refusés. items : les annonces lues, déjà nettoyées. Rend le compte à
 // suivre quand le vendeur est un compte drop qui vaut le coup.
 // taken(id) : ce vendeur est déjà suivi, ou refusé pour de bon. room : il reste une place dans le suivi, ou un compte sans
-// vente peut laisser la sienne (swap).
-export async function scoutReport(db,{taken,room=true,swap=false,body,items,login,now}){
+// vente peut laisser la sienne (swap). look : le regard sur les photos (rival-review.js), avant de suivre le vendeur.
+export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>({answer:'follow'}),body,items,login,now}){
   const scout=await readScout(db),job=scout.job
   if(!job||body?.kind!==job.kind)return {saved:false}
   scout.job=null
@@ -127,11 +127,13 @@ export async function scoutReport(db,{taken,room=true,swap=false,body,items,logi
   }else{
     seen=await readSeen(db)
     const doc=await readIdeas(db),r=dropScore({items,reviews:body.reviews,ready:job.ready},doc.known.map(k=>k.split(' ')))
-    const verdict=items.length<scoutPace.min?'small':r.verdict==='drop'&&r.objects<scoutPace.objects?'clothes':r.verdict
+    let verdict=items.length<scoutPace.min?'small':r.verdict==='drop'&&r.objects<scoutPace.objects?'clothes':r.verdict
     const full=(scout.today.day===parisDay(now)?scout.today.added||0:0)>=scoutPace.added||!room,mine=await taken(job.id)
     tick(scout,now,'sellers')
-    if(verdict==='drop'&&!mine&&!full){
-      follow={id:job.id,login,added_at:iso(now),found:{at:iso(now),note:r.note,sales:r.sales,likes:r.likes,objects:r.objects,why:r.why.slice(0,5),q:job.q||''}}
+    const view=verdict==='drop'&&!mine&&!full?await look(items,r.note):null
+    if(view?.answer==='out')verdict='photos'
+    if(view?.answer==='follow'){
+      follow={id:job.id,login,added_at:iso(now),found:{at:iso(now),note:r.note,sales:r.sales,likes:r.likes,objects:r.objects,why:r.why.slice(0,5),q:job.q||'',...(view.waiting&&{waiting:true})}}
       tick(scout,now,'added')
       if(swap)tick(scout,now,'retired')
     }
