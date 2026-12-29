@@ -5,7 +5,7 @@ import {readStarts,saveStart} from './account-start.js'
 import {draftPayload} from './scalency-api.js'
 import {createDrop,createReal,dropArticles,dropPhotos,saveDropSource,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
 import {claimPhotos,lookOf,photoUsed,sameLook} from './real-photos.js'
-import {dropParcel,isDropSku,isRealSku,realIssues,realSku,realText,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
+import {dropParcel,isDropSku,isRealSku,realIssues,realSku,realText,spread,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
 import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
 import {arrivalInfo} from '../src/lib/packing.js'
 
@@ -467,4 +467,17 @@ test('résumé de l’accueil et réserve : un article Temu ne compte pas dans l
   const {starterSummary}=await import('./real-articles.js')
   const summary=await starterSummary(db,user,Date.now(),async()=>({accounts:[{id:'neuf',login:'neuf',linked:true,start:{target:2},block:{kind:'starter'}}]}))
   assert.equal(summary.ready,1)
+})
+
+test('tous les comptes neufs d’un coup : chacun reçoit sa première annonce avant qu’un autre ait sa deuxième',()=>{
+  const acc=(id,sent,target,more)=>({id,sent,target,blocked:null,...more}),ready=['a','b','c','d','e','f','g'].map(id=>({id}))
+  const plan=(accounts,n=ready.length)=>spread(accounts,ready.slice(0,n)).map(x=>x.account.id+':'+x.articles.map(a=>a.id).join(''))
+  const all=[acc('un',1,2),acc('deux',0,3),acc('banni',0,2,{blocked:'Compte banni'}),acc('fini',2,2),acc('trois',0,2)]
+  // Assez d'articles : chaque compte va jusqu'à son objectif, banni et fini exclus, aucun article donné deux fois.
+  assert.deepEqual(plan(all),['un:c','deux:adf','trois:be'])
+  // Trop peu : les comptes sans aucune annonce passent d'abord, le plus ancien article part en premier.
+  assert.deepEqual(plan(all,3),['un:c','deux:a','trois:b'])
+  assert.deepEqual(plan(all,1),['un:','deux:a','trois:'])
+  assert.deepEqual(plan(all,0),['un:','deux:','trois:'])
+  assert.deepEqual(spread([],ready),[])
 })

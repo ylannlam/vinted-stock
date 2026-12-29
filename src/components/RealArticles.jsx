@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {act,query,formatDate,formatMoney} from '../lib/scalency'
 import {listingSizes,MAX_LISTING_PHOTOS} from '../lib/listingStudio'
 import {listingColors} from '../lib/scalencyQuick'
-import {realConditions,soonAt,startSlots,waitingText} from '../lib/realArticles'
+import {needing,realConditions,soonAt,spread,startSlots,waitingText} from '../lib/realArticles'
 import {categoryIndex} from '../lib/categoryPicker'
 import ListingCategoryPicker from './ListingCategoryPicker'
 import {sendShot,ShotButtons,Shots} from './RealShots'
@@ -22,40 +22,56 @@ const local=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().s
 const hoursKey='real-hours'
 const readHours=()=>{try{return JSON.parse(localStorage.getItem(hoursKey))||{}}catch{return {}}}
 
-// Un clic par compte : les articles prêts, du plus ancien au plus récent, étalés sur les 2 jours. Tout reste modifiable avant l'envoi.
+// Un compte, ou tous les comptes neufs d'un coup : les articles prêts, du plus ancien au plus récent, étalés sur les 2 jours.
+// Tout reste modifiable avant l'envoi.
 function Launch({onDone,onClose,...opened}){
   // Figés à l'ouverture : une actualisation de la page ne change pas ce qui est en cours d'envoi.
-  const [{account,ready}]=useState(opened)
-  const [rows,setRows]=useState(()=>startSlots(account,readHours()).slice(0,ready.length).map((s,i)=>({key:s.key,at:local(s.at),soon:!!s.soon,id:ready[i].id,sent:false})))
+  const [{accounts,ready,all}]=useState(opened)
+  const [rows,setRows]=useState(()=>{const hours=readHours();return spread(accounts,ready).flatMap(({account,articles})=>startSlots(account,hours).slice(0,articles.length)
+    .map((s,i)=>({key:account.id+'/'+s.key,slot:s.key,account,n:account.sent+i+1,at:local(s.at),soon:!!s.soon,id:articles[i].id,sent:false,error:''})))})
   const [busy,setBusy]=useState(''),[error,setError]=useState(''),gate=useRef(false)
-  const left=account.target-account.sent,change=(key,patch)=>setRows(list=>list.map(r=>r.key===key?{...r,...patch}:r))
+  const [first]=accounts,change=(key,patch)=>setRows(list=>list.map(r=>r.key===key?{...r,...patch}:r))
   const article=id=>ready.find(a=>a.id===id),todo=rows.filter(r=>!r.sent&&r.id)
+  const groups=accounts.map(account=>({account,rows:rows.filter(r=>r.account.id===account.id)})),served=groups.filter(g=>g.rows.length),short=accounts.reduce((n,a)=>n+a.target-a.sent,0)-rows.length
+  const on=list=>all?' sur '+plural(new Set(list.map(r=>r.account.id)).size,'compte'):' pour '+first.login
   async function launch(){
     if(gate.current)return
-    gate.current=true;setError('')
-    let done=rows.filter(r=>r.sent).length
+    gate.current=true;setError('');setRows(list=>list.map(r=>({...r,error:''})))
+    const gone=rows.filter(r=>r.sent),total=gone.length+todo.length,stuck=new Map()
+    let refused=0
     try{
       for(const row of todo){
-        setBusy('Annonce '+(done+1)+' sur '+(todo.length+rows.filter(r=>r.sent).length)+'…')
+        // Refusée sur un compte : la suite de ce compte attend, les autres comptes continuent. Trois refus de suite : tout s'arrête.
+        if(stuck.has(row.account.id))continue
+        if(refused>=3)break
+        setBusy('Annonce '+(gone.length+1)+' sur '+total+'…')
         // Formulaire resté ouvert : le départ proposé est repoussé pour rester dans les 5 à 30 min.
         const at=row.soon&&new Date(row.at)-Date.now()<4*60000?local(soonAt()):row.at
         if(at!==row.at)change(row.key,{at})
-        await act('real-send',{id:row.id,version:article(row.id).version,account:account.id,schedule:at?new Date(at).toISOString():null})
-        done++;change(row.key,{sent:true})
+        try{
+          await act('real-send',{id:row.id,version:article(row.id).version,account:row.account.id,schedule:at?new Date(at).toISOString():null})
+          gone.push(row);refused=0;change(row.key,{sent:true})
+        }catch(e){stuck.set(row.account.id,e.message);refused++;change(row.key,{error:e.message})}
       }
-      try{localStorage.setItem(hoursKey,JSON.stringify({...readHours(),...Object.fromEntries(rows.filter(r=>r.at&&!r.soon).map(r=>[r.key,r.at.slice(11,16)]))}))}catch{/* heures par défaut la prochaine fois */}
-      onDone(plural(done,'annonce')+(done>1?' programmées':' programmée')+' pour '+account.login+'.')
-    }catch(e){setError((done?plural(done,'annonce')+' déjà chez Scalency. ':'')+e.message)}finally{gate.current=false;setBusy('')}
+      if(stuck.size){
+        setError((gone.length?plural(gone.length,'annonce')+' déjà chez Scalency'+(all?on(gone):'')+'. ':'')+(all?'Refusé pour '+accounts.filter(a=>stuck.has(a.id)).map(a=>a.login).join(', ')+'.'+(refused>=3?' Envoi arrêté après 3 refus de suite.':''):[...stuck.values()][0]))
+        return
+      }
+      // Heures habituelles : retenues seulement compte par compte, sinon le dernier compte de la liste les imposerait à tous.
+      if(!all)try{localStorage.setItem(hoursKey,JSON.stringify({...readHours(),...Object.fromEntries(rows.filter(r=>r.at&&!r.soon).map(r=>[r.slot,r.at.slice(11,16)]))}))}catch{/* heures par défaut la prochaine fois */}
+      onDone(plural(gone.length,'annonce')+(gone.length>1?' programmées':' programmée')+on(gone)+'.')
+    }finally{gate.current=false;setBusy('')}
   }
-  return <section className="sc-panel ra-form" aria-label={'Lancer '+account.login}><div className="sc-title"><h2>{account.sent?'Suite':'Démarrage'} de {account.login}</h2><button type="button" onClick={()=>rows.some(r=>r.sent)?onDone(''):onClose()} disabled={!!busy}>Fermer</button></div>
-    <fieldset disabled={!!busy}><ol className="ra-launch">{rows.map((r,i)=>{const a=article(r.id);return <li key={r.key}>
+  const title=all?'Répartir sur '+plural(served.length,'compte'):(first.sent?'Suite':'Démarrage')+' de '+first.login
+  return <section className="sc-panel ra-form" aria-label={all?'Répartir les articles':'Lancer '+first.login}><div className="sc-title"><h2>{title}</h2><button type="button" onClick={()=>rows.some(r=>r.sent)?onDone(''):onClose()} disabled={!!busy}>Fermer</button></div>
+    <fieldset disabled={!!busy}>{served.map(g=><div key={g.account.id} className={all?'ra-group':undefined}>{all&&<h3>{g.account.login}</h3>}<ol className="ra-launch">{g.rows.map(r=>{const a=article(r.id);return <li key={r.key}>
       {a?.photo?<img className="sc-thumb" src={a.photo} alt=""/>:<span className="sc-thumb blank" aria-hidden="true">?</span>}
-      <label className="sc-field"><span>Annonce {account.sent+i+1} sur {account.target}</span><select value={r.id} disabled={r.sent} onChange={e=>change(r.key,{id:e.target.value})}><option value="">Ne rien envoyer</option>
-        {ready.filter(x=>x.id===r.id||!rows.some(o=>o.id===x.id)).map(x=><option key={x.id} value={x.id}>{x.fields.title} · {formatMoney(x.fields.price)}</option>)}</select>{a?.category&&<small>{a.category} · {a.fields.real.condition}</small>}</label>
-      {r.sent?<strong className="ra-sent">Chez Scalency</strong>:<label className="sc-field"><span>Départ (vide = tout de suite)</span><input type="datetime-local" value={r.at} onChange={e=>change(r.key,{at:e.target.value,soon:false})}/>{r.soon&&<small>Au hasard, dans 5 à 30 min</small>}</label>}</li>})}</ol>
-      {rows.length<left&&<p className="ra-note">Il manque {plural(left-rows.length,'article')} prêt{left-rows.length>1?'s':''} pour finir ce compte. <a href="#comptes/ajout">Ajouter un article</a></p>}
+      <label className="sc-field"><span>Annonce {r.n} sur {r.account.target}</span><select value={r.id} disabled={r.sent} onChange={e=>change(r.key,{id:e.target.value,error:''})}><option value="">Ne rien envoyer</option>
+        {ready.filter(x=>x.id===r.id||!rows.some(o=>o.id===x.id)).map(x=><option key={x.id} value={x.id}>{x.fields.title} · {formatMoney(x.fields.price)}</option>)}</select>{a?.category&&<small>{a.category} · {a.fields.real.condition}</small>}{all&&r.error&&<small className="ra-why">{r.error}</small>}</label>
+      {r.sent?<strong className="ra-sent">Chez Scalency</strong>:<label className="sc-field"><span>Départ (vide = tout de suite)</span><input type="datetime-local" value={r.at} onChange={e=>change(r.key,{at:e.target.value,soon:false})}/>{r.soon&&<small>Au hasard, dans 5 à 30 min</small>}</label>}</li>})}</ol></div>)}
+      {short>0&&<p className="ra-note">Il manque {plural(short,'article')} prêt{short>1?'s':''} pour finir {all?'tous les comptes':'ce compte'}.{all&&served.length<groups.length&&' Rien pour l’instant pour '+groups.filter(g=>!g.rows.length).map(g=>g.account.login).join(', ')+'.'} <a href="#comptes/ajout">Ajouter un article</a></p>}
       {error&&<p className="sc-error" role="alert">{error}</p>}
-      <button type="button" className="sc-primary" disabled={!todo.length} onClick={launch}>{busy||(todo.length?'Programmer '+plural(todo.length,'annonce'):'Aucun article choisi')}</button>
+      <button type="button" className="sc-primary" disabled={!todo.length} onClick={launch}>{busy||(todo.length?'Programmer '+plural(todo.length,'annonce')+(all?on(todo):''):'Aucun article choisi')}</button>
       <p className="ra-note">Scalency doit être ouvert sur ton PC à ces heures.</p></fieldset></section>
 }
 
@@ -225,13 +241,14 @@ export default function RealArticles({article=''}){
   // Le plus ancien part en premier ; « à compléter » reste en tête pour ne pas être oublié.
   // Les annonces préparées depuis l'onglet Concurrents (articles Temu) ne sont pas des articles réels : elles se gèrent là-bas.
   const stock=articles.filter(a=>a.state==='draft'&&!a.fields.drop).sort((a,b)=>Number(a.ready)-Number(b.ready)||a.updated_at.localeCompare(b.updated_at)),ready=stock.filter(a=>a.ready)
-  const needed=accounts.filter(a=>!a.blocked).reduce((n,a)=>n+Math.max(0,a.target-a.sent),0)
+  const wanting=needing(accounts),needed=wanting.reduce((n,a)=>n+a.target-a.sent,0)
   return <main className="sc-work ra"><header><h1>Articles réels</h1><p>Un compte neuf ne reçoit aucune robe du catalogue : seulement tes articles réels.</p><a className="ra-new" href="#comptes/ajout">Ajouter un article</a></header>
     {error&&<p className="sc-error" role="alert">{error} <button type="button" onClick={load}>Réessayer</button></p>}{notice&&<p className="sc-success" role="status">{notice}</p>}
     {!data&&!error&&<p role="status">Chargement des comptes…</p>}
     {data&&<>
       {needed>ready.length&&<p className="sc-error" role="status">Réserve trop courte : {plural(needed,'annonce')} à poster sur tes comptes neufs, {ready.length} {ready.length>1?'articles prêts':'article prêt'}.</p>}
-      <section className="sc-panel"><h2>Comptes neufs</h2>
+      <section className="sc-panel"><div className="sc-title ra-head"><h2>Comptes neufs</h2>{accounts.length>0&&<button type="button" className={wanting.length&&ready.length?'sc-primary':''} disabled={!!busy||!wanting.length||!ready.length} onClick={()=>setOpen({kind:'spread',id:''})}>
+          {!wanting.length?'Aucun compte n’a besoin d’article':!ready.length?'Aucun article prêt à répartir':'Répartir sur tous les comptes'}</button>}</div>
         {!accounts.length&&<p className="ra-note">Aucun compte neuf pour l’instant. Un compte que tu relies à Scalency à partir de maintenant arrive ici tout seul.</p>}
         <ul className="ra-accounts">{accounts.map(a=><li key={a.id}>
           <div className="ra-name"><b>{a.login}</b><small>{a.blocked||(a.ready?'Prêt à passer en normal':a.day?'Jour '+a.day+' du démarrage':'Pas encore commencé')}</small></div>
@@ -239,7 +256,7 @@ export default function RealArticles({article=''}){
           <label className="ra-goal"><span>Objectif sur 2 jours</span><select value={a.target} disabled={!!busy} onChange={e=>start(a.id,'starter',Number(e.target.value))}><option value={2}>2 annonces</option><option value={3}>3 annonces</option></select></label>
           <div className="ra-actions">{a.banned?<button type="button" className="sc-primary" disabled={!!busy} onClick={()=>retire(a)}>{busy===a.id?'Retrait…':'Retirer de partout'}</button>
             :a.sent>=a.target&&waitingOf(a.id).length?<button type="button" onClick={()=>setOpen({kind:'move',id:a.id})}>Reprogrammer</button>
-            :<button type="button" className={a.ready?'':'sc-primary'} disabled={!!a.blocked||a.sent>=a.target||!ready.length} onClick={()=>setOpen({kind:'launch',id:a.id})}>{a.sent?'Programmer la suite':'Lancer le démarrage'}</button>}
+            :<button type="button" className={a.ready||wanting.length>1?'':'sc-primary'} disabled={!!a.blocked||a.sent>=a.target||!ready.length} onClick={()=>setOpen({kind:'launch',id:a.id})}>{a.sent?'Programmer la suite':'Lancer le démarrage'}</button>}
             <button type="button" className={a.ready&&!a.banned?'sc-primary':''} disabled={busy===a.id} onClick={()=>finish(a)}>Passer en normal</button></div></li>)}</ul>
         {retired.length>0&&<p className="ra-note ra-retired">{retired.length>1?'Comptes retirés de partout':'Compte retiré de partout'} : {retired.map((a,i)=><span key={a.id}>{i>0&&' · '}{a.login} <button type="button" className="ra-link" disabled={!!busy} onClick={()=>putBack(a)} aria-label={'Remettre '+a.login+' dans les listes'}>Remettre</button></span>)}</p>}
         {others.length>0&&<form className="ra-add" onSubmit={async e=>{e.preventDefault();const found=others.find(a=>a.id===pick);if(await start(pick,'starter',target))setNotice(found.login+' est coupé du catalogue.')}}>
@@ -249,7 +266,8 @@ export default function RealArticles({article=''}){
           <Field label="Objectif sur 2 jours"><select value={target} onChange={e=>setTarget(Number(e.target.value))}><option value={2}>2 annonces</option><option value={3}>3 annonces</option></select></Field>
           <button disabled={!pick||!!busy}>Couper du catalogue</button></form>}
       </section>
-      <div ref={panel} className="ra-panel">{open?.kind==='launch'&&accountOf(open.id)&&<Launch key={key} account={accountOf(open.id)} ready={ready} onClose={()=>setOpen(null)} onDone={done}/>}
+      <div ref={panel} className="ra-panel">{open?.kind==='launch'&&accountOf(open.id)&&<Launch key={key} accounts={[accountOf(open.id)]} ready={ready} onClose={()=>setOpen(null)} onDone={done}/>}
+        {open?.kind==='spread'&&<Launch key={key} all accounts={wanting} ready={ready} onClose={()=>setOpen(null)} onDone={done}/>}
         {open?.kind==='move'&&waitingOf(open.id).length>0&&<Move key={key} login={waitingOf(open.id)[0].login} waiting={waitingOf(open.id)} onClose={()=>setOpen(null)} onDone={done}/>}
         {open?.kind==='review'&&<Review key={key} id={open.id} onClose={()=>done('')} onDone={done}/>}</div>
       <section className="sc-panel"><h2>Réserve · {ready.length} {ready.length>1?'prêts':'prêt'}{stock.length>ready.length?', '+(stock.length-ready.length)+' à compléter':''}</h2>

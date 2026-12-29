@@ -97,6 +97,15 @@ export function startSlots({target,sent,last},hours={},now=new Date(),random=Mat
   while(at(base,hour(sent))-now<10*60000)base++
   return rest.map(([day],i)=>({key:slotKey(target,sent+i),at:at(base+day-first,hour(sent+i))}))
 }
+// Tous les comptes neufs d'un coup. Réserve trop courte : chaque compte reçoit sa première annonce avant qu'un autre ait sa
+// deuxième, et le plus ancien article part d'abord. Un compte bloqué ou déjà servi ne reçoit rien.
+export const needing=accounts=>accounts.filter(a=>!a.blocked&&a.sent<a.target)
+export function spread(accounts,ready){
+  const list=needing(accounts),got=new Map(list.map(a=>[a.id,[]])),queue=[...ready]
+  const turns=list.flatMap((a,i)=>Array.from({length:a.target-a.sent},(_,n)=>({id:a.id,rank:a.sent+n,i}))).sort((x,y)=>x.rank-y.rank||x.i-y.i)
+  for(const turn of turns){if(!queue.length)break;got.get(turn.id).push(queue.shift())}
+  return list.map(account=>({account,articles:got.get(account.id)}))
+}
 export const sentStates=['preparing','scheduled','published']
 const sentAt=r=>r.published_at||r.scheduled_at||r.updated_at
 // Où en est un compte neuf : annonces parties, jour du démarrage, et « prêt » une fois l'objectif en ligne et les 2 jours passés.
