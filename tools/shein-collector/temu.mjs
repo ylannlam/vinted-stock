@@ -55,7 +55,7 @@ export function readTemuSearch(){
 // gap : écart entre deux pages. hold : temps laissé à l'utilisateur devant une connexion ou une vérification. look : à quel
 // rythme le robot regarde si la page a changé (sans la recharger).
 export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wait=pause,gap=pageGap,hold=holdFor,look=5000,patience=20000}){
-  let next=0,session=null,ended=false
+  let next=0,asked=0,session=null,ended=false
   const close=async()=>{const old=session;session=null;await old?.close().catch(()=>{})}
   const end=async()=>{ended=true;await close()}
   const page=async()=>{
@@ -132,6 +132,7 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
   // Une recherche. Rend true tant qu'il reste un article à chercher.
   async function turn(){
     if(now()<next)return false
+    asked=now()
     const plan=await api({action:'temu_next'}),job=plan?.job
     if(!job?.id||!job.text){
       next=now()+Math.min(3600000,Math.max(60000,(Number(plan?.wait)||600)*1000))
@@ -165,5 +166,8 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
     }
     await close()
   }
-  return {turn,run,close:end}
+  // Le site prévient qu'il y a du nouveau (« Réessayer maintenant », par exemple) : le robot redemande du travail sans finir
+  // son attente, mais jamais plus d'une fois par minute. Si la pause tient toujours, le site le redit et l'attente reprend.
+  const soon=()=>{next=Math.min(next,Math.max(now(),asked+60000))}
+  return {turn,run,close:end,soon}
 }

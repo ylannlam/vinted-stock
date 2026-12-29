@@ -277,7 +277,7 @@ async function main() {
   // Recherche Temu des articles vendus par les concurrents : encore une fenêtre à part, avec son profil (la connexion à Temu,
   // faite une fois par l'utilisateur, y reste). Une page toutes les 35 secondes au plus.
   const temu=process.argv.includes('--once')?null:createTemuSearch({open:openSide('temu','Temu'),api:body=>apiCall(connection.token,body)})
-  const wake=queueWake(()=>{returns?.soon();cart?.soon()})
+  const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();temu?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)

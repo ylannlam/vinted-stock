@@ -230,3 +230,14 @@ test('plusieurs dressings à la fois : une fenêtre qui ne s’ouvre pas ne perd
   assert.ok(!r.visits.includes('/member/75')&&!r.visits.includes('/member/76'),r.visits.join(' '))
   assert.deepEqual([r.writes.filter(w=>w==='/clic'),r.results,r.closed],[[],[false,false],0],'aucun clic sur la vérification, la fenêtre reste ouverte')
 })
+
+test('« Reprendre maintenant » : prévenu par le site, le robot redemande du travail sans finir ses dix minutes, une fois par minute au plus',async()=>{
+  let asked=0,t=1e9
+  const watch=createVintedWatch({open:async()=>{throw Error('x')},api:async()=>{asked++;return {paused:true,wait:600}},log:()=>{},wait:async()=>{},now:()=>t})
+  assert.equal(await watch.turn(),false);assert.equal(asked,1)
+  t+=30000;await watch.turn();assert.equal(asked,1,'pause en cours')
+  watch.soon();await watch.turn();assert.equal(asked,1,'moins d’une minute depuis la dernière demande')
+  t+=30000;await watch.turn();assert.equal(asked,2,'une minute après la dernière demande')
+  t+=300000;await watch.turn();assert.equal(asked,2,'sans réveil, les dix minutes tiennent')
+  t+=300000;await watch.turn();assert.equal(asked,3)
+})

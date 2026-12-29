@@ -167,3 +167,12 @@ test('aucun résultat, page vide ou panne de Temu : le site reçoit une réponse
   const odd=await run({plans:[{job:{id:'',text:'a'}},{job:{id:'3'}}],turns:2,pages:{}})
   assert.equal(odd.visits.length,0);assert.equal(odd.opened,0)
 })
+
+test('« Réessayer maintenant » : prévenu par le site, le robot redemande un article sans finir ses dix minutes, une fois par minute au plus',async()=>{
+  let asked=0,t=1e9
+  const robot=createTemuSearch({open:async()=>{throw Error('x')},api:async()=>{asked++;return {paused:true,wait:600}},log:()=>{},wait:async()=>{},now:()=>t})
+  assert.equal(await robot.turn(),false);assert.equal(asked,1)
+  t+=30000;robot.soon();await robot.turn();assert.equal(asked,1,'moins d’une minute depuis la dernière demande')
+  t+=30000;await robot.turn();assert.equal(asked,2)
+  t+=300000;await robot.turn();assert.equal(asked,2,'sans réveil, les dix minutes tiennent')
+})

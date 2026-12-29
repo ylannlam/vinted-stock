@@ -392,3 +392,19 @@ test('lecture par lots : le robot qui le demande reçoit jusqu’à huit dressin
   assert.deepEqual(await rivalNext(db,pc,{},t0+h+2000),{closet:{id:'75',url:url(75)}})
   assert.equal((await rivalNext(db,pc,{},t0+h+3000)).closet.id,'70','un seul compte a été pris, pas huit')
 })
+
+test('reprise ou allumage : le robot est prévenu tout de suite ; un autre réglage ne le réveille pas, et un réveil raté ne bloque rien',async()=>{
+  const {db,rows}=base();let woken=0
+  const wake=async given=>{assert.equal(given,db);woken++}
+  rows.set('rival-config',{on:true,accounts:[]})
+  await saveRivals(db,{action:'rival-config',resume:true},t0,wake);assert.equal(woken,1)
+  await saveRivals(db,{action:'rival-config',temu_resume:true},t0,wake);assert.equal(woken,2)
+  await saveRivals(db,{action:'rival-config',on:true},t0,wake);assert.equal(woken,3)
+  await saveRivals(db,{action:'rival-config',temu:true},t0,wake);assert.equal(woken,4)
+  await saveRivals(db,{action:'rival-config',on:false},t0,wake)
+  await saveRivals(db,{action:'rival-config',temu:false},t0,wake)
+  await saveRivals(db,{action:'rival-config',scout:false},t0,wake)
+  assert.equal(woken,4)
+  await saveRivals(db,{action:'rival-config',on:true},t0,wake)
+  assert.equal((await saveRivals(db,{action:'rival-config',resume:true},t0,async()=>{throw Error('injoignable')})).on,true)
+})

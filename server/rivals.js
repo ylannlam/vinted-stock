@@ -14,6 +14,7 @@ import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
 import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 import {setTemu,temuJob,temuResult,temuView} from './rival-temu.js'
+import {notifyCollector} from './collector-wake.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
@@ -391,7 +392,7 @@ async function leave(db,id,rejected,now){
   state.accounts[id]={...state.accounts[id],off:true,...(rejected&&{rejected:true})}
   await saveState(db,state,now)
 }
-export async function saveRivals(db,body,now=Date.now()){
+export async function saveRivals(db,body,now=Date.now(),wake=notifyCollector){
   const config=await readConfig(db)
   if(body?.action==='rival-add'){
     const {accounts,error}=rivalLinks(body.links)
@@ -433,5 +434,7 @@ export async function saveRivals(db,body,now=Date.now()){
   if(body?.on!==undefined)await saveSetting(db,configKey,{...config,on:body.on})
   // Le calendrier porte aussi l'interrupteur du suivi : le robot n'a que cette fiche à lire.
   if(body?.on!==undefined||body?.resume===true)await saveState(db,{...await readState(db,[]),...(body.on!==undefined&&{on:body.on}),...(body.resume===true&&{paused_until:null,reason:null})},now)
+  // Reprise ou allumage : le robot est prévenu tout de suite, au lieu d'attendre son prochain passage (jusqu'à dix minutes).
+  if(body?.resume===true||body?.temu_resume===true||body?.on===true||body?.temu===true)await Promise.resolve(wake(db)).catch(()=>{})
   return {on:body?.on??config.on}
 }

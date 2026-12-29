@@ -93,7 +93,7 @@ export function readReviews(){
 
 // open : ouvre la fenêtre Vinted et rend {page, close, extra}. extra ouvre une fenêtre de plus. api : parle au site.
 export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),wait=pause,patience=15000,settle=6000}){
-  let next=0,session=null,ended=false,more=[]
+  let next=0,asked=0,session=null,ended=false,more=[]
   const close=async()=>{const old=session;session=null;more=[];await old?.close().catch(()=>{})}
   // Le robot s'arrête : la fenêtre ne se rouvre plus.
   const end=async()=>{ended=true;await close()}
@@ -211,6 +211,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
   // reste un compte à lire.
   async function turn(){
     if(now()<next)return false
+    asked=now()
     const plan=await api({action:'rival_next',scout:true,batch:true})
     const jobs=Array.isArray(plan?.closets)&&plan.closets.length?plan.closets.slice(0,40):plan?.closet?[plan.closet]:[]
     if(jobs.length<2&&more.length)await shut()
@@ -285,5 +286,8 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     }
     await close()
   }
-  return {turn,run,close:end}
+  // Le site prévient qu'il y a du nouveau (« Reprendre maintenant », par exemple) : le robot redemande du travail sans finir
+  // son attente, mais jamais plus d'une fois par minute. Si la pause tient toujours, le site le redit et l'attente reprend.
+  const soon=()=>{next=Math.min(next,Math.max(now(),asked+60000))}
+  return {turn,run,close:end,soon}
 }
