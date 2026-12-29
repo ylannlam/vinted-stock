@@ -1,4 +1,5 @@
-const origin = 'https://vinted-stock.vercel.app'
+const sites = ['https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev', 'https://vinted-stock.vercel.app']
+const here = () => window.location?.origin
 const channel = 'stock-vinted-photo-v1'
 const readers = new Map()
 const requests = new Map()
@@ -7,11 +8,11 @@ const diagnosticListeners = new Set()
 let started = false
 let installedVersion = null
 
-const post = (type, data = {}) => window.postMessage({channel, from: 'site', type, ...data}, origin)
+const post = (type, data = {}) => window.postMessage({channel, from: 'site', type, ...data}, here())
 
 async function receive(event) {
   const data = event.data
-  if (event.source !== window || event.origin !== origin || data?.channel !== channel || data.from !== 'extension') return
+  if (event.source !== window || event.origin !== here() || data?.channel !== channel || data.from !== 'extension') return
   if (data.type === 'available') {
     // The first unpacked release announced its presence without a version.
     installedVersion = typeof data.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(data.version) ? data.version : '0'
@@ -43,10 +44,10 @@ async function receive(event) {
 }
 
 export function connectPhotoBridge(){
-  if(!started&&window.location.origin===origin){window.addEventListener('message',receive);started=true}
+  if(!started&&sites.includes(here())){window.addEventListener('message',receive);started=true}
 }
 export function watchPhotoExtension(notify) {
-  if (typeof window.postMessage !== 'function' || window.location?.origin !== origin) return () => {}
+  if (typeof window.postMessage !== 'function' || !sites.includes(here())) return () => {}
   connectPhotoBridge()
   listeners.add(notify)
   if (installedVersion) notify(installedVersion)

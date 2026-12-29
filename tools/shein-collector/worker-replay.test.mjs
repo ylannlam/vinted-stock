@@ -31,7 +31,7 @@ test('Windows worker resends the same pending result after a lost receipt and co
     const mock=path.join(tmp,'test-api.cjs'),events=path.join(tmp,'events.jsonl')
     await writeFile(mock,`const fs=require('node:fs')
 global.fetch=async(url,req)=>{
-  if(url!=='https://vinted-stock.vercel.app/api/collector')throw Error('Unexpected request')
+  if(url!=='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/api/collector')throw Error('Unexpected request')
   const body=JSON.parse(req.body)
   fs.appendFileSync(process.env.TEST_EVENTS,JSON.stringify(body)+'\\n')
   if(body.action==='complete'&&process.env.TEST_LOSE_RECEIPT==='yes')process.exit(21)

@@ -140,7 +140,7 @@ test('search extraction deduplicates real product links and stops at human check
 })
 test('PC sends its credential only to the fixed site and forbids redirects',async()=>{
   let called=false
-  await apiCall('test-only',{action:'claim'},async(target,options)=>{called=true;assert.equal(target,'https://vinted-stock.vercel.app/api/collector');assert.equal(options.redirect,'error');return {ok:true,json:async()=>({job:null})}})
+  await apiCall('test-only',{action:'claim'},async(target,options)=>{called=true;assert.equal(target,'https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/api/collector');assert.equal(options.redirect,'error');return {ok:true,json:async()=>({job:null})}})
   assert.ok(called)
   for(const url of ['https://evil.test','https://user:pass@fr.shein.com/a','http://fr.shein.com/a'])assert.equal(allowedPage(url),false)
 })

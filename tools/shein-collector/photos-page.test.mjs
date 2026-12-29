@@ -25,6 +25,6 @@ test('seule la page de génération du site est ouverte, dans ce profil',async()
   const calls=[],start=(...args)=>{calls.push(args);const child=new EventEmitter();child.unref=()=>{child.free=true};queueMicrotask(()=>child.emit(args[0]==='absent'?'error':'spawn',Error('introuvable')));return child}
   await openInBrowser({exe:'chrome.exe',profile:'Default'},undefined,start)
   assert.deepEqual(calls[0].slice(0,2),['chrome.exe',['--profile-directory=Default',photosPage]])
-  assert.equal(new URL(photosPage).origin,'https://vinted-stock.vercel.app')
+  assert.equal(new URL(photosPage).origin,'https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev')
   await assert.rejects(openInBrowser({exe:'absent',profile:'Default'},undefined,start),/introuvable/)
 })

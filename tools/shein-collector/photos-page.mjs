@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process'
 import path from 'node:path'
 
 // The only address this module opens. The site never supplies it: it only answers « open it now ».
-export const photosPage='https://vinted-stock.vercel.app/#alicia?generer=1'
+export const photosPage='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/#alicia?generer=1'
 const extensionName=/^Stock Vinted . Photos dans ChatGPT$/
 const readJSON=async file=>{try{return JSON.parse(await readFile(file,'utf8'))}catch{return null}}
 export function browsers(env=process.env){

@@ -1,8 +1,8 @@
 // Restricted by the manifest to Stock Vinted. The site stays responsible for
 // authenticating photo downloads; the worker reads only an active transfer token.
 (() => {
-  const origin = 'https://vinted-stock.vercel.app'
-  if (window !== window.top || location.origin !== origin) return
+  const origin = location.origin
+  if (window !== window.top || !['https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev', 'https://vinted-stock.vercel.app'].includes(origin)) return
   const channel = 'stock-vinted-photo-v1'
   const pending = new Map()
   let diagnosticsTimer

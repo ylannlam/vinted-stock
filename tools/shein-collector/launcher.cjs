@@ -4,7 +4,7 @@ const path=require('node:path')
 const {createHash,randomUUID}=require('node:crypto')
 const {spawn}=require('node:child_process')
 
-const site='https://vinted-stock.vercel.app/downloads/'
+const site='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/downloads/'
 const versionPattern=/^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/
 function compare(a,b){
   const left=a.split('.').map(Number),right=b.split('.').map(Number)

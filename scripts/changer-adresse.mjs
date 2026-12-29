@@ -1,17 +1,16 @@
-// Change l'adresse publique du site partout où elle est écrite : robot, extension photo, pages.
+// Change l'adresse du site écrite dans le robot. L'extension photo et src/lib/chatPhotoExtension.js gardent une liste d'adresses.
 // Usage : node scripts/changer-adresse.mjs https://nouvelle-adresse
 import {readFile,writeFile} from 'node:fs/promises'
 import {pathToFileURL} from 'node:url'
 export const files=['tools/shein-collector/collector.mjs','tools/shein-collector/diagnostics.mjs','tools/shein-collector/photos-page.mjs','tools/shein-collector/launcher.cjs',
-  'tools/shein-collector/photos-page.test.mjs','tools/shein-collector/reopen-browser.test.mjs','tools/shein-collector/worker-replay.test.mjs',
-  'extensions/chat-photo/background.js','extensions/chat-photo/manifest.json','extensions/chat-photo/stock.js','src/lib/chatPhotoExtension.js']
+  'tools/shein-collector/photos-page.test.mjs','tools/shein-collector/reopen-browser.test.mjs','tools/shein-collector/worker-replay.test.mjs','server/collector.test.js']
 export function checkedAddress(value){
   let url
   try{url=new URL(String(value))}catch{throw Error('Adresse illisible.')}
   if(url.protocol!=='https:'||url.port||url.username||url.pathname!=='/'||url.search||url.hash||!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(url.hostname))throw Error('Donne une adresse https simple, sans chemin.')
   return url.origin
 }
-export async function change(to,{root=new URL('../',import.meta.url),from='https://vinted-stock.vercel.app'}={}){
+export async function change(to,{root=new URL('../',import.meta.url),from='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev'}={}){
   const target=checkedAddress(to),done=[]
   const all=await Promise.all(files.map(async name=>[name,await readFile(new URL(name,root),'utf8')]))
   const missing=all.filter(([,text])=>!text.includes(from)).map(([name])=>name)

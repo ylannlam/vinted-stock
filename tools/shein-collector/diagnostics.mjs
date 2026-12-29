@@ -6,7 +6,7 @@ import {format} from 'node:util'
 // Une nouvelle version est-elle publiée ? Le lanceur ne regarde que toutes les 30 minutes : le robot regarde lui-même toutes
 // les deux minutes et redémarre, le lanceur l'installe alors au démarrage. Une même version n'est demandée qu'une fois en six
 // heures : si le lanceur la refuse (elle plantait) ou n'arrive pas à la télécharger, le robot ne redémarre pas en boucle.
-export const releaseUrl='https://vinted-stock.vercel.app/downloads/shein-collector-version.json'
+export const releaseUrl='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/downloads/shein-collector-version.json'
 const numbers=v=>typeof v==='string'&&/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v)?v.split('.').map(Number):null
 export function newerVersion(a,b){
   const x=numbers(a),y=numbers(b)

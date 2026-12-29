@@ -155,6 +155,13 @@ async function start(){
   const {startTransfers}=await import('../../server/local-queue.js')
   const {deliverLotTransfer}=await import('../../server/scalency-delivery.js')
   const transfers=startTransfers(deliverLotTransfer)
+  // La base réveille encore l'ancienne adresse : le PC prend les tickets restés sans réponse.
+  const {startTickets,takeTickets}=await import('../../server/local-lots.js')
+  const {consumeLotTicket}=await import('../../server/scalency-lots.js')
+  const {prepareScalencyPublication,saveRecords}=await import('../../server/scalency-workspace.js')
+  const {createClient}=await import('@supabase/supabase-js')
+  const db=createClient(process.env.VITE_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})
+  const tickets=startTickets(()=>takeTickets(db,ticket=>consumeLotTicket(db,ticket,prepareScalencyPublication,saveRecords)))
   let morning=null
   // Tant que l'ancien site sert encore, c'est lui qui envoie le résumé : l'adresse publique n'est posée qu'à la bascule.
   const clock=setInterval(async()=>{
@@ -164,7 +171,7 @@ async function start(){
     morning=day
     await fetch('http://127.0.0.1:'+port+'/api/morning',{headers:process.env.CRON_SECRET?{authorization:'Bearer '+process.env.CRON_SECRET}:{'user-agent':'vercel-cron/1.0'}}).then(r=>r.arrayBuffer()).catch(()=>{morning=null})
   },60000)
-  const stop=()=>{clearInterval(clock);transfers.stop();server.close(()=>process.exit(0));setTimeout(()=>process.exit(0),8000).unref()}
+  const stop=()=>{clearInterval(clock);transfers.stop();tickets.stop();server.close(()=>process.exit(0));setTimeout(()=>process.exit(0),8000).unref()}
   process.on('SIGINT',stop);process.on('SIGTERM',stop)
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await start()

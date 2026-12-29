@@ -17,7 +17,7 @@ test('le robot rouvre sa fenêtre Edge après sa fermeture et continue de travai
   await writeFile(path.join(data,'browser.json'),JSON.stringify({mode:'robot'}))
   const mock=path.join(tmp,'test-api.cjs')
   await writeFile(mock,`global.fetch=async(url,req)=>{
-  if(url!=='https://vinted-stock.vercel.app/api/collector')throw Error('Unexpected request')
+  if(url!=='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/api/collector')throw Error('Unexpected request')
   const body=JSON.parse(req.body)
   return Response.json(body.action==='claim'?{paused:true,job:null}:{})
 }`)

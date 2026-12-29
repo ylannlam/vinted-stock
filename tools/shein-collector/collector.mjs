@@ -21,7 +21,7 @@ import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {journalEvents,journalTail,keepActive,keepAwake,pageVisibility,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
-const apiUrl='https://vinted-stock.vercel.app/api/collector'
+const apiUrl='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/api/collector'
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const reopenDelay=Number(process.env.STOCK_SHEIN_REOPEN_MS)||10*60*1000
 const tokenPattern=/^svpc_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$/

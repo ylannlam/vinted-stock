@@ -1,7 +1,8 @@
 importScripts('diagnostics.js')
 importScripts('thread.js')
 
-const stockOrigin = 'https://vinted-stock.vercel.app'
+// Le site tourne sur le PC ; l'ancienne adresse reste acceptée le temps du déménagement.
+const stockOrigins = ['https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev', 'https://vinted-stock.vercel.app']
 const chatOrigin = 'https://chatgpt.com'
 const sessionKey = 'stockVintedPhotoJobs'
 const receiptKey = id => 'photo-send:' + id
@@ -734,7 +735,7 @@ async function handle(req, sender) {
   if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) ||
       !sender.documentId || !sender.url) throw Error('Document non autorisé.')
   const {origin, pathname} = new URL(sender.url)
-  if (origin === stockOrigin && req?.type === 'stock') return transaction(() => stockRequest(req.request, sender))
+  if (stockOrigins.includes(origin) && req?.type === 'stock') return transaction(() => stockRequest(req.request, sender))
   if (origin !== chatOrigin || req?.type !== 'chat') throw Error('Origine non autorisée.')
   if(['deposit-upload','deposit-submit','deposit-cdn','deposit-progress'].includes(req.action))return depositRequest(req,sender,pathname)
   const home = stockPhotoThread.home(pathname)
