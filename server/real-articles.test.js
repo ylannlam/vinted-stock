@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readAccountHealth,requireListingAccount} from './scalency-account-health.js'
 import {readStarts,saveStart} from './account-start.js'
 import {draftPayload} from './scalency-api.js'
-import {createDrop,createReal,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
+import {createDrop,createReal,dropArticles,dropPhotos,saveDropSource,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
 import {claimPhotos,lookOf,photoUsed,sameLook} from './real-photos.js'
 import {dropParcel,isDropSku,isRealSku,realIssues,realSku,realText,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
 import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
@@ -294,9 +294,9 @@ test('article réel jamais confirmé : retrouvé il reprend son suivi, jamais re
 
 // Bouton « Poster » des Concurrents : un article Temu arrive dans la même réserve, mais ce n'est pas un article réel.
 const lamp={catalog:{id:1960,title:'Luminaires'},conditions:[{id:6,title:'Neuf sans étiquette'},{id:1,title:'Neuf avec étiquette'}],package_sizes:[{id:3,title:'Grand'},{id:2,title:'Moyen'}],size_groups:[],attributes:[]}
-async function dropDb(){
+async function dropDb(more={}){
   const owner='22222222-2222-4222-8222-222222222222',path=owner+'/55555555-5555-4555-8555-555555555555.jpg',at=new Date().toISOString()
-  const db=withPhotos({listing_drafts:[]},{[path]:await picture(21)})
+  const db=withPhotos({listing_drafts:[]},{[path]:await picture(21),...more})
   db.tables.scalency_settings.push({id:'category-options-fr:1960',value:{at,options:lamp}},{id:'listing-catalogs-fr',value:{at,rows:[{id:1960,title:'Luminaires',parent_id:null}]}})
   const base=db.from;db.from=name=>{const q=base(name);if(name==='listing_drafts')q.insert=row=>{db.tables.listing_drafts.push({version:1,...structuredClone(row)});return db.from(name).eq('id',row.id)};return q}
   return {db,me:{id:owner},path}
@@ -341,6 +341,96 @@ test('article Temu : sans photo il attend dans la réserve ; lien, coût, prix o
   for(const [bad,message] of [[{price:'0'},/prix positif/],[{sale:'12 OR 1'},/Vente introuvable/],[{title:'abc'},/titre/],[{description:''},/description/]])
     await assert.rejects(createDrop(db,me,{id:uuid(34),...sheet,...bad}),message)
   assert.equal(db.tables.listing_drafts.length,2)
+})
+test('article Temu : les 3 photos de ChatGPT se déposent sur l’annonce, une seule fois ; « Refaire » les remplace et libère les anciennes',async()=>{
+  const owner='22222222-2222-4222-8222-222222222222',file=n=>owner+'/66666666-6666-4666-8666-'+String(n).padStart(12,'0')+'.jpg'
+  const {db,me}=await dropDb(Object.fromEntries(await Promise.all([1,2,3,4,5,6].map(async n=>[file(n),await picture(50+n)]))))
+  const claims=()=>db.tables.scalency_settings.filter(r=>r.id.startsWith('real-photo:')),row=()=>db.tables.listing_drafts[0]
+  const created=await createDrop(db,me,{id:uuid(37),...sheet})
+  assert.deepEqual(created.missing,['Photos']);assert.equal(created.ready,false)
+  const first=[1,2,3].map(n=>({path:file(n)}))
+  assert.deepEqual(await dropPhotos(db,me,{id:uuid(37),photos:first}),{deposited:true,count:3})
+  assert.deepEqual(row().photos.map(p=>p.path),first.map(p=>p.path));assert.deepEqual(row().payload.missing,[]);assert.equal(row().version,2)
+  assert.equal(row().photos[0].type,'image/jpeg');assert.equal(claims().length,3);assert.equal(row().fields.drop.sale,'8123456789')
+  // Accusé perdu : le même dépôt revient, rien ne bouge.
+  assert.deepEqual(await dropPhotos(db,me,{id:uuid(37),photos:first}),{deposited:true,count:3});assert.equal(row().version,2);assert.equal(claims().length,3)
+  // « Refaire les photos » : les nouvelles remplacent les anciennes, qui redeviennent libres.
+  const again=[4,5,6].map(n=>({path:file(n)}))
+  assert.deepEqual(await dropPhotos(db,me,{id:uuid(37),photos:again}),{deposited:true,count:3})
+  assert.deepEqual(row().photos.map(p=>p.path),again.map(p=>p.path));assert.equal(row().version,3)
+  assert.equal(claims().length,3);assert.ok(claims().every(c=>c.value.draft===uuid(37)))
+  assert.deepEqual(await photoUsed(db,{path:file(1)},uuid(99)),{used:null},'une ancienne photo est libre')
+  assert.equal((await photoUsed(db,{path:file(4)},uuid(99))).used,sheet.title)
+})
+test('article Temu : un dépôt de photos est refusé hors d’une annonce préparée en attente, et ne casse rien',async()=>{
+  const owner='22222222-2222-4222-8222-222222222222',file=n=>owner+'/77777777-7777-4777-8777-'+String(n).padStart(12,'0')+'.jpg'
+  const {db,me,path}=await dropDb({[file(1)]:await picture(61),[file(2)]:await picture(62),[file(3)]:await picture(61)})
+  await createDrop(db,me,{id:uuid(38),...sheet,photos:[{path}]})
+  const row=()=>db.tables.listing_drafts.find(r=>r.id===uuid(38)),photos=[{path:file(1)},{path:file(2)}]
+  for(const bad of [undefined,[],Array.from({length:21},(_,i)=>({path:file(i)}))])await assert.rejects(dropPhotos(db,me,{id:uuid(38),photos:bad}),/incomplet/)
+  await assert.rejects(dropPhotos(db,me,{id:'pas-un-id',photos}),/invalide/)
+  await assert.rejects(dropPhotos(db,me,{id:uuid(39),photos}),{status:404})
+  await assert.rejects(dropPhotos(db,{id:'33333333-3333-4333-8333-333333333333'},{id:uuid(38),photos}),{status:404},'jamais l’annonce d’un autre')
+  await assert.rejects(dropPhotos(db,me,{id:uuid(38),photos:[{path:'autre/'+file(1)}]}),/n’appartient pas/)
+  await assert.rejects(dropPhotos(db,me,{id:uuid(38),photos:[{path:file(1)},{path:file(1)}]}),/photos différentes/)
+  assert.deepEqual(row().photos.map(p=>p.path),[path]);assert.equal(row().version,1)
+  // Deux images identiques livrées par ChatGPT : une seule est gardée, et le même dépôt qui revient ne change rien.
+  assert.deepEqual(await dropPhotos(db,me,{id:uuid(38),photos:[{path:file(1)},{path:file(3)},{path:file(2)}]}),{deposited:true,count:2})
+  assert.deepEqual(row().photos.map(p=>p.path),[file(1),file(2)]);assert.equal(row().version,2);assert.deepEqual(row().payload.missing,[])
+  assert.deepEqual(await dropPhotos(db,me,{id:uuid(38),photos:[{path:file(1)},{path:file(3)},{path:file(2)}]}),{deposited:true,count:2});assert.equal(row().version,2)
+  await dropPhotos(db,me,{id:uuid(38),photos:[{path}]})
+  assert.deepEqual(row().photos.map(p=>p.path),[path]);assert.equal(row().version,3)
+  // Un article réel n'est pas un article Temu.
+  db.tables.listing_drafts.push({...draft(40,'draft'),owner_id:me.id})
+  await assert.rejects(dropPhotos(db,me,{id:uuid(40),photos}),e=>e.status===409&&/pas un article Temu/.test(e.message))
+  // Annonce déjà partie : ses photos ne changent plus.
+  row().state='scheduled'
+  await assert.rejects(dropPhotos(db,me,{id:uuid(38),photos}),e=>e.status===409&&/déjà partie/.test(e.message))
+  assert.deepEqual(row().photos.map(p=>p.path),[path])
+  // …mais le même dépôt qui revient après le départ reste un succès, sans rien écrire.
+  assert.deepEqual(await dropPhotos(db,me,{id:uuid(38),photos:[{path}]}),{deposited:true,count:1})
+})
+test('article Temu : les photos de départ (Temu et annonce vendue) sont gardées avec l’annonce ; la photo Temu se remplace avant de refaire les photos',async()=>{
+  const {db,me}=await dropDb(),row=()=>db.tables.listing_drafts.find(r=>r.id===uuid(41))
+  const temu='https://img.kwcdn.com/product/fancy/abcdef-123.jpg',sold=[1,2,3,4].map(n=>'https://images1.vinted.net/t/0'+n+'/f800/a.webp?s=x')
+  // À la création : seulement des photos Vinted et Temu, 3 photos vendues au plus, sans doublon ni paramètre Temu.
+  const made=await createDrop(db,me,{id:uuid(41),...sheet,source:{temu:temu+'?imageView2/2/w/800',sold:[sold[0],'https://evil.example/a.jpg',sold[0],...sold.slice(1)]}})
+  assert.deepEqual(made.fields.drop.source,{temu,sold:sold.slice(0,3)});assert.equal(row().version,1)
+  const other=await createDrop(db,me,{id:uuid(42),...sheet,sale:'8123456790',source:{temu:'https://evil.example/product/a/abcdef.jpg',sold:'x'}})
+  assert.equal(other.fields.drop.source,undefined)
+  // Autre photo Temu : gardée, les photos vendues ne bougent pas, le reste de la fiche non plus.
+  const next='https://img.kwcdn.com/product/open/2024/xyz_987.png'
+  const saved=await saveDropSource(db,me,{id:uuid(41),temu:' '+next+' '})
+  assert.deepEqual(saved.fields.drop,{...made.fields.drop,source:{temu:next,sold:sold.slice(0,3)}});assert.equal(saved.version,2);assert.equal(saved.fields.title,made.fields.title)
+  assert.deepEqual(row().fields.drop.source,{temu:next,sold:sold.slice(0,3)})
+  // Vidée : le produit sera repris des photos vendues.
+  assert.deepEqual((await saveDropSource(db,me,{id:uuid(41),temu:''})).fields.drop.source,{sold:sold.slice(0,3)});assert.equal(row().version,3)
+  assert.deepEqual((await saveDropSource(db,me,{id:uuid(41)})).fields.drop.source,{sold:sold.slice(0,3)})
+  // Sur une annonce créée sans photos de départ.
+  assert.deepEqual((await saveDropSource(db,me,{id:uuid(42),temu})).fields.drop.source,{temu,sold:[]})
+  // Refus : adresse qui n'est pas une photo Temu, annonce d'un autre, article réel, annonce déjà partie.
+  for(const bad of ['https://www.temu.com/fr/lampe-g-601.html','https://evil.example/product/a/abcdef.jpg','http://img.kwcdn.com/product/a/abcdef.jpg','https://img.kwcdn.com/autre/abcdef.jpg','javascript:alert(1)'])
+    await assert.rejects(saveDropSource(db,me,{id:uuid(41),temu:bad}),/Photo Temu refusée/,bad)
+  await assert.rejects(saveDropSource(db,{id:'33333333-3333-4333-8333-333333333333'},{id:uuid(41),temu}),{status:404})
+  await assert.rejects(saveDropSource(db,me,{id:'pas-un-id',temu}),/invalide/)
+  db.tables.listing_drafts.push({...draft(43,'draft'),owner_id:me.id})
+  await assert.rejects(saveDropSource(db,me,{id:uuid(43),temu}),e=>e.status===409&&/pas un article Temu/.test(e.message))
+  const before=structuredClone(row());row().state='scheduled';before.state='scheduled'
+  await assert.rejects(saveDropSource(db,me,{id:uuid(41),temu}),e=>e.status===409&&/déjà partie/.test(e.message))
+  assert.deepEqual(row(),before)
+})
+test('onglet Concurrents : seules les annonces préparées avec « Poster » sont listées, avec les comptes normaux qui peuvent les recevoir',async()=>{
+  const db=memory({scalency_settings:[],listing_drafts:[
+    {...draft(51,'draft',{account_id:'',sku:'TEMU-AAAAAAAAAA',drop:{sale:'701'},title:'Tapis léopard'}),photos:[],payload:{missing:['Photos'],category:'Tapis'}},
+    {...draft(52,'scheduled',{account_id:'normal',sku:'TEMU-BBBBBBBBBB',drop:{sale:'702'},title:'Étagères'}),payload:{missing:[]},scheduled_at:'2026-12-30T10:00:00Z'},
+    {...draft(53,'draft',{account_id:''}),payload:{missing:[]}},
+    {...draft(54,'draft',{account_id:'',sku:'TEMU-CCCCCCCCCC',drop:{sale:'703'}}),owner_id:'autre'}]})
+  const health=async()=>({accounts:[{id:'normal',login:'zoe',linked:true},{id:'neuf',login:'neuf',linked:true,start:{target:2},block:{kind:'starter'}},
+    {id:'banni',login:'banni',linked:true,block:{kind:'banned'}},{id:'ancien',login:'anna',linked:true},{id:'delie',login:'delie',linked:false}]})
+  const {accounts,articles}=await dropArticles(db,user,health)
+  assert.deepEqual(accounts,[{id:'ancien',login:'anna'},{id:'normal',login:'zoe'}])
+  assert.deepEqual(articles.map(a=>[a.id,a.state,a.count,a.ready,a.login,a.fields.drop.sale]),[[uuid(51),'draft',0,false,'','701'],[uuid(52),'scheduled',1,false,'zoe','702']])
+  assert.deepEqual(articles[0].missing,['Photos']);assert.equal(articles[0].category,'Tapis')
 })
 test('article Temu : il part sur un compte normal sans objectif à respecter, jamais sur un compte neuf',async()=>{
   const fill=db=>{db.tables.scalency_settings.push({id:'category-options-fr:1960',value:{at:new Date().toISOString(),options:lamp}},{id:'real-photo:x',value:{draft:uuid(35)}})

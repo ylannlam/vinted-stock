@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {mergeGalleryPhotos} from '../../tools/shein-collector/photos.mjs'
-import {accountGenerationPrompt,originalPhoto,photoFile,requestedPhotoCount,sourceTooSmall} from '../lib/photoRobot'
+import {accountGenerationPrompt,depositPrompt,originalPhoto,photoFile,requestedPhotoCount,sourceTooSmall,trackedPrompt} from '../lib/photoRobot'
 import {usualViews,viewFiles} from '../lib/dressViews'
 import {usePersistedState} from '../lib/usePersistedState'
 import {safeUrl} from '../lib/fulfillment'
@@ -68,8 +68,7 @@ export const MAX_QUEUE=50
 function trackingPrompt(row,resources,count,robes,checked){
   const prompt=accountGenerationPrompt(resources||{},robes,{checked})
   if(!prompt)throw Error('Renseigne le prompt de ce compte.')
-  return prompt+(count?'\n\nLivre exactement '+count+' image'+(count>1?'s':'')+' finale'+(count>1?'s':'')+', ni plus ni moins.':'')+
-    '\n\nRéférence de suivi : '+row.sku+'. Ne pas inscrire cette référence sur les images.'
+  return trackedPrompt(prompt,row.sku,count)
 }
 
 // Coupure pendant la lecture de la fiche, avant tout chat : la robe pourra repartir seule un peu plus tard.
@@ -109,11 +108,7 @@ async function submit(row,mode,api,signal,update,extension,tabLimit) {
     const {authorizePhotoDeposit}=await import('../lib/generatedPhotoDeposit')
     deposit={sku:row.sku,reference,minimum}
     authorizePhotoDeposit(token,{...deposit,id:row.id,account:row.account,size:row.size_label,productId:detail.product.id})
-    const first=prompt.indexOf('\n')
-    if(first>=0)prompt=prompt.slice(0,first)+'\nRepère de génération : '+reference+'. Référence de suivi : '+row.sku+'.'+prompt.slice(first)
-    prompt+='\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'+
-      '\nRepère de génération : '+reference+'. Ne pas inscrire ce repère sur les images.'+
-      '\nAprès la dernière photo, écris sur une ligne à part « FINI '+reference+' » dans la conversation uniquement.'
+    prompt=depositPrompt(prompt,row.sku,reference)
   }
   async function confirm(){
     const current=await api.getTask(row.id)

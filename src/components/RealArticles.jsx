@@ -87,7 +87,9 @@ function Move({login,onDone,onClose,...opened}){
       <p className="ra-note">Entre 00 h 30 et 07 h 45, Scalency repousse le départ au matin.</p></fieldset></section>
 }
 
-function Review({id,onDone,onClose}){
+// Sert aussi aux annonces préparées depuis l'onglet Concurrents (articles Temu) : leur colis se choisit, et elles peuvent
+// être corrigées avant que leurs photos soient arrivées.
+export function Review({id,onDone,onClose}){
   const [row,setRow]=useState(null),[fields,setFields]=useState(null),[options,setOptions]=useState(null),[cats,setCats]=useState(null)
   const [missing,setMissing]=useState([]),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('')
   const [shots,setShots]=useState([]),[moved,setMoved]=useState(false),chain=useRef(Promise.resolve())
@@ -145,11 +147,13 @@ function Review({id,onDone,onClose}){
         <Field label="État réel"><select value={fields.real.condition} onChange={e=>editReal({condition:e.target.value})}>{conditionChoices}</select></Field>
         {(options?.attributes||[]).filter(a=>a.required).map(a=><Field key={a.code} label={a.title}><select value={fields.item_attributes?.find(x=>x.code===a.code)?.ids[0]||''}
           onChange={e=>edit({item_attributes:[...(fields.item_attributes||[]).filter(x=>x.code!==a.code),...(e.target.value?[{code:a.code,ids:[Number(e.target.value)]}]:[])]})}><option value="">Choisir</option>{(a.options||[]).map(o=><option key={o.id} value={o.id}>{o.title}</option>)}</select></Field>)}
+        {fields.drop&&options?.package_sizes?.length>0&&<Field label="Format du colis"><select value={fields.package_size_id||''} onChange={e=>edit({package_size_id:Number(e.target.value)||null})}>
+          <option value="">Choisir</option>{options.package_sizes.map(p=><option key={p.id} value={p.id}>{p.title||p.name}</option>)}</select></Field>}
         <Colors value={fields.color_ids||[]} onChange={color_ids=>edit({color_ids})}/>
       </div>
       {missing.length>0&&<p className="sc-error" role="status">À compléter : {missing.join(', ')}.{dirty&&' Enregistre pour revérifier.'}</p>}
       {error&&<p className="sc-error" role="alert">{error}</p>}{notice&&<p className="sc-success" role="status">{notice}</p>}
-      <div className="sc-tools"><button type="button" className="sc-primary" disabled={waiting||wrong||!shots.length} onClick={store}>{busy||(waiting?'Envoi des photos…':'Enregistrer')}</button>{wrong&&<span className="ra-note">Retire la photo refusée pour enregistrer.</span>}
+      <div className="sc-tools"><button type="button" className="sc-primary" disabled={waiting||wrong||(!shots.length&&!(fields.drop&&!moved))} onClick={store}>{busy||(waiting?'Envoi des photos…':'Enregistrer')}</button>{wrong&&<span className="ra-note">Retire la photo refusée pour enregistrer.</span>}
         <button type="button" onClick={remove}>Supprimer</button></div>
     </fieldset>}</section>
 }
@@ -219,7 +223,8 @@ export default function RealArticles({article=''}){
   const waitingOf=id=>articles.filter(a=>a.state==='scheduled'&&a.movable&&a.fields.account_id===id).sort((a,b)=>String(a.scheduled_at).localeCompare(String(b.scheduled_at)))
   const order={attention:1,preparing:2,scheduled:3,published:4},rows=articles.filter(a=>a.state!=='draft').sort((a,b)=>(order[a.state]??5)-(order[b.state]??5))
   // Le plus ancien part en premier ; « à compléter » reste en tête pour ne pas être oublié.
-  const stock=articles.filter(a=>a.state==='draft').sort((a,b)=>Number(a.ready)-Number(b.ready)||a.updated_at.localeCompare(b.updated_at)),ready=stock.filter(a=>a.ready)
+  // Les annonces préparées depuis l'onglet Concurrents (articles Temu) ne sont pas des articles réels : elles se gèrent là-bas.
+  const stock=articles.filter(a=>a.state==='draft'&&!a.fields.drop).sort((a,b)=>Number(a.ready)-Number(b.ready)||a.updated_at.localeCompare(b.updated_at)),ready=stock.filter(a=>a.ready)
   const needed=accounts.filter(a=>!a.blocked).reduce((n,a)=>n+Math.max(0,a.target-a.sent),0)
   return <main className="sc-work ra"><header><h1>Articles réels</h1><p>Un compte neuf ne reçoit aucune robe du catalogue : seulement tes articles réels.</p><a className="ra-new" href="#comptes/ajout">Ajouter un article</a></header>
     {error&&<p className="sc-error" role="alert">{error} <button type="button" onClick={load}>Réessayer</button></p>}{notice&&<p className="sc-success" role="status">{notice}</p>}

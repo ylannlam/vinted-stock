@@ -37,6 +37,7 @@ export async function receivePhotoDeposit(data){
   const target=grants()[data.token]
   if(!target||target.id!==data.id||target.reference!==data.reference)throw Error('Le dépôt ne correspond plus à la préparation lancée depuis Stock Vinted.')
   if(!fresh(target))throw Error('L’autorisation de dépôt a expiré. Relance cette robe depuis Stock Vinted.')
+  if(target.kind==='rival')return receiveRivalDeposit(data,target)
   const {sku,account,size,id,productId}=target
   const expected={sku,account,size,productId}
   const post=(action,body)=>catalogRequest('POST',{action,id,expected,...body})
@@ -57,5 +58,37 @@ export async function receivePhotoDeposit(data){
   if(!result?.saved||result.status==='absent')throw Error('Stock Vinted n’a pas confirmé le dépôt.')
   window.dispatchEvent(new CustomEvent('stock-vinted:photos-deposited',{detail:{id,sku,account,count:data.photos.length,
     ...(mismatch?{expected:target.minimum,mismatch:true}:{}),staged:result.status==='staged'}}))
+  return {deposited:true,count:data.photos.length}
+}
+
+// Annonce préparée depuis l'onglet Concurrents : les photos de ChatGPT vont sur cette annonce, qui attend dans la réserve.
+// Un nombre d'images différent de celui demandé est gardé tel quel : l'annonce se relit avant de partir.
+// Un dépôt refusé pour de bon par le serveur (annonce déjà partie, photo déjà utilisée) est redemandé par l'extension toutes
+// les 15 secondes : le site ne le renvoie au serveur que de loin en loin (2 min, puis 4, 8… jusqu'à 30), et répète entre-temps
+// le même refus. Une panne passagère (réseau, serveur occupé) est, elle, retentée tout de suite.
+const refusals=new Map()
+async function receiveRivalDeposit(data,target){
+  if(data.operation==='upload'){
+    if(typeof data.base64!=='string'||data.base64.length>4*Math.ceil(8000000/3)||!['image/png','image/jpeg','image/webp'].includes(data.mime))throw Error('Format de la photo incorrect.')
+    const bytes=Uint8Array.from(atob(data.base64),c=>c.charCodeAt(0))
+    return uploadListingPhoto(new Blob([bytes],{type:data.mime}))
+  }
+  if(data.operation!=='submit'||!Array.isArray(data.photos)||!data.photos.length||data.photos.length>20)throw Error('Dépôt incomplet.')
+  const refused=refusals.get(data.token)
+  if(refused&&Date.now()<refused.until)throw Error(refused.message)
+  const {act}=await import('./scalency')
+  let result
+  try{result=await act('drop-photos',{id:target.id,photos:data.photos.map(({path})=>({path}))})}
+  catch(error){
+    if(error.status>=400&&error.status<500&&error.status!==408&&error.status!==429){
+      const tries=(refused?.tries||0)+1
+      refusals.set(data.token,{tries,message:error.message,until:Date.now()+Math.min(120000*2**(tries-1),1800000)})
+    }
+    throw error
+  }
+  refusals.delete(data.token)
+  if(!result?.deposited)throw Error('Stock Vinted n’a pas confirmé le dépôt.')
+  window.dispatchEvent(new CustomEvent('stock-vinted:rival-deposited',{detail:{id:target.id,count:result.count,expected:target.minimum}}))
+  // L'extension attend le nombre de fichiers qu'elle a envoyés, même si le serveur a écarté un doublon.
   return {deposited:true,count:data.photos.length}
 }

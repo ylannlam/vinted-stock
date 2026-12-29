@@ -10,6 +10,8 @@ import './motion.css'
 import {startPhotoCache} from './lib/photoCache'
 import {connectPhotoBridge} from './lib/chatPhotoExtension'
 connectPhotoBridge()
+// Des photos d'annonces « Poster » en cours de création dans ChatGPT : leur suivi reprend, quelle que soit la page ouverte.
+try{if(localStorage.getItem('stock-vinted:rival-jobs'))import('./lib/rivalPhotos').then(m=>m.resumeRivalPhotos()).catch(()=>{})}catch{}
 if(import.meta.env.PROD)startPhotoCache()
 window.addEventListener('vite:preloadError',event=>{if(reloadStaleScreen(event.payload))event.preventDefault()})
 

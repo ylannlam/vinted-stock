@@ -3,6 +3,9 @@ import {catalogRequest} from '../lib/api'
 import {rankSort,toggleSort} from '../lib/shopView'
 import {groupSales} from '../lib/rivalGroups'
 import {temuLine,temuMargin,temuNote} from '../lib/rivalTemu'
+import {query} from '../lib/scalency'
+import {watchRivalPhotos} from '../lib/rivalPhotos'
+import {PostPanel,Prepared} from './RivalPost'
 import {FilterTabs,PageBar} from './ShopControls'
 import SmallPhoto from './SmallPhoto'
 import './ShopBoard.css'
@@ -78,7 +81,13 @@ export function Sheet({item}){
       <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" width="44" height="58" style={{objectFit:'cover',borderRadius:6,display:'block'}}/></a>)}</p>}
   </details>
 }
-function Card({item,login}){
+// « Poster » : préparer notre annonce pour cet article. `made` : combien d'annonces sont déjà préparées pour cette vente.
+function PostButton({item,made,onPost}){
+  if(!onPost)return null
+  return <>{made>0&&<p className="shop-card-date"><strong>Annonce déjà préparée</strong></p>}
+    <button type="button" className="shop-button rp-post" aria-label={(made?'Poster encore : ':'Poster : ')+(item.title||'cet article')} onClick={()=>onPost(item)}>{made?'Poster encore':'Poster'}</button></>
+}
+function Card({item,login,made,onPost}){
   return <article className="shop-card">
     <a className="shop-photo" style={{display:'block'}} href={item.url} target="_blank" rel="noreferrer" aria-label={'Ouvrir l’annonce : '+item.title}>
       {item.image?<SmallPhoto src={item.image} alt="" referrerPolicy="no-referrer"/>:<span className="shop-placeholder">Sans photo</span>}
@@ -92,12 +101,13 @@ function Card({item,login}){
       <p className="shop-card-date">{soldBetween(item)}</p>
       <p className="shop-card-date">{login}</p>
       <Sheet item={item}/>
+      <PostButton item={item} made={made} onPost={onPost}/>
     </div>
   </article>
 }
 
 const names=list=>list.slice(0,3).join(', ')+(list.length>3?' et '+plural(list.length-3,'autre','autres'):'')
-function GroupCard({group}){
+function GroupCard({group,made,onPost}){
   const [first]=group.items
   return <article className="shop-card">
     <a className="shop-photo" style={{display:'block'}} href={first.url} target="_blank" rel="noreferrer" aria-label={'Ouvrir la dernière annonce vendue : '+first.title}>
@@ -110,6 +120,7 @@ function GroupCard({group}){
       <TemuNote item={group.items.find(i=>i.temu?.price)||first}/>
       {group.fastest&&<p className="shop-card-date"><strong>Au plus vite : {soldIn(group.fastest).toLowerCase()}</strong></p>}
       <p className="shop-card-date">{names(group.accounts)}</p>
+      <PostButton item={first} made={made} onPost={onPost}/>
     </div>
   </article>
 }
@@ -118,6 +129,18 @@ export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
   const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[seen,setSeen]=useState(false)
   const asked=useRef(0)
+  // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
+  const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
+  const loadPrepared=useCallback(()=>query('drop-articles').then(r=>{setPrepared(r);return r}).catch(()=>null),[])
+  useEffect(()=>{loadPrepared()},[loadPrepared])
+  useEffect(()=>watchRivalPhotos(next=>{
+    setPhotos(next)
+    // Des photos viennent d'arriver sur une annonce (ici ou dans un autre onglet) : la liste se recharge.
+    const done=Object.values(next.jobs).filter(j=>j.deposited).length
+    if(arrived.current>=0&&done>arrived.current)loadPrepared()
+    arrived.current=done
+  }),[loadPrepared])
+  const made=item=>(prepared?.articles||[]).filter(a=>a.fields?.drop?.sale===String(item.id)).length
   const load=useCallback(async()=>{
     // Changer vite de période : seule la dernière réponse demandée s'affiche.
     const mine=++asked.current
@@ -161,6 +184,9 @@ export default function Rivals(){
         {data.temu&&<label style={{display:'flex',alignItems:'center',gap:8,minHeight:40}}><input type="checkbox" style={{minHeight:0,width:19,height:19}} checked={data.temu.on} disabled={!!working} onChange={e=>send({action:'rival-config',temu:e.target.checked},'temu')}/><span>Recherche Temu</span></label>}
       </form>
       {notice&&<p className="shop-sku-notice" role="status">{notice}</p>}
+      {posting&&<PostPanel key={posting.login+posting.id} item={posting} login={posting.login} photos={photos} onClose={()=>setPosting(null)}
+        onDone={text=>{setPosting(null);setNotice(text);loadPrepared().then(()=>document.getElementById('annonces-preparees')?.scrollIntoView?.({block:'start',behavior:'smooth'}))}}/>}
+      <Prepared data={prepared} photos={photos} reload={loadPrepared} say={setNotice}/>
       {accounts.length>0&&<>
         {/* Deux groupes de boutons : sur téléphone, le second passe à la ligne au lieu de déborder. */}
         <div className="shop-rank-toolbar" style={{flexWrap:'wrap'}}><div className="shop-view-switch" role="group" aria-label="Période">
@@ -184,7 +210,7 @@ export default function Rivals(){
           <div>{Object.entries(sorts).map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>{setSort(toggleSort(sort,key));setPage(0)}}>{label}</button>)}</div></div></div>}
         {view==='sales'&&sort.includes('margin')&&sales.some(i=>temuMargin(i)===null)&&<p className="shop-sort-note" role="status">La marge est connue quand l’article a été trouvé sur Temu avec son prix. Les autres passent à la fin. Attention aux lots : le titre Temu dit combien de pièces sont vendues.</p>}
         {view==='sales'&&sort.includes('fast')&&sales.some(i=>!i.hours)&&<p className="shop-sort-note" role="status">La durée est connue pour les articles mis en ligne après le début du suivi. Les autres passent à la fin.</p>}
-        {sales.length?<><div className="shop-grid" style={{marginTop:14}}>{ordered.slice(shown*size,(shown+1)*size).map(i=>view==='articles'?<GroupCard key={i.key} group={i}/>:<Card key={i.login+i.id+i.at} item={i} login={i.login}/>)}</div><PageBar page={shown} setPage={setPage} total={ordered.length} size={size}/></>
+        {sales.length?<><div className="shop-grid" style={{marginTop:14}}>{ordered.slice(shown*size,(shown+1)*size).map(i=>view==='articles'?<GroupCard key={i.key} group={i} made={made(i.items[0])} onPost={setPosting}/>:<Card key={i.login+i.id+i.at} item={i} login={i.login} made={made(i)} onPost={setPosting}/>)}</div><PageBar page={shown} setPage={setPage} total={ordered.length} size={size}/></>
           :<p className="shop-empty" style={{marginTop:14}}>Aucune vente vue {period==='month'?'sur 30 jours':period==='week'?'sur 7 jours':period==='yesterday'?'hier':'aujourd’hui'}.</p>}
       </>}
     </>}

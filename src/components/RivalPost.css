@@ -1,0 +1,30 @@
+/* Bouton « Poster » des Concurrents : panneau de préparation et liste des annonces préparées. Reprend les formulaires des
+   articles réels (sc-, ra-) à l'intérieur de la page Concurrents. */
+.rp.sc-work{max-width:none;margin:0 0 18px;padding:0}
+.rp,.rp-review{scroll-margin-top:80px}
+.rp-review{margin-bottom:18px}
+.rp-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:6px 0 4px}
+.rp-side{display:grid;gap:8px;align-content:start;min-width:0}
+.rp-side h3{margin:0;font-size:15px;font-weight:650}
+.rp-shots{display:flex;flex-wrap:wrap;gap:8px}
+.rp-shots img,.rp-shots .rp-none{width:108px;height:144px;object-fit:cover;border-radius:8px;background:var(--tone);display:grid;place-items:center;color:var(--soft);font-size:13px;text-align:center}
+.rp-side p{margin:0;overflow-wrap:anywhere}
+.rp-steps{margin:10px 0 0;padding-left:22px;list-style:decimal;color:var(--soft);font-size:14px}
+.rp-steps li{display:list-item;padding:1px 0;border:0}
+.rp .rp-rows{list-style:none;margin:0;padding:0}
+.rp .rp-rows>li{display:grid;grid-template-columns:48px minmax(0,1fr) minmax(0,1.2fr);align-items:center;gap:8px 18px;padding:14px 0;border-top:1px solid var(--hair)}
+.rp .rp-rows>li:first-child{border-top:0}
+.rp-actions{grid-column:2/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rp-state{display:grid;gap:2px;min-width:0;font-size:14px}
+.rp-state>span{font-weight:600}
+.rp-state.ok>span{color:var(--ok)}.rp-state.warn>span{color:var(--late)}
+.rp-state small{color:var(--soft);overflow-wrap:anywhere}
+.rp-inline{grid-column:1/-1;border-top:1px dashed var(--line);padding-top:10px;display:flex;flex-wrap:wrap;align-items:end;gap:6px 14px}
+.rp-inline .sc-field{margin:4px 0;flex:1 1 220px}
+.rp-inline>p{flex:1 1 100%;margin:0}
+.shop-card .rp-post{margin-top:8px;width:100%}
+@media(max-width:820px){
+  .rp-pair{grid-template-columns:1fr}
+  .rp .rp-rows>li{grid-template-columns:48px minmax(0,1fr)}.rp .rp-rows .rp-state,.rp-actions{grid-column:1/-1}
+  .rp-actions button{flex:1 1 140px}
+}

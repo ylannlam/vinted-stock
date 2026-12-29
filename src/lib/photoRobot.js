@@ -17,6 +17,21 @@ export function accountGenerationPrompt(resources={},robes=0,{checked=true}={}){
   ].filter(Boolean).join('\n\n')
 }
 
+// L'enveloppe fixe autour du texte envoyé à ChatGPT. L'extension la reconnaît mot pour mot (chat.js : depositHeader, countLine,
+// trackedSKU, depositTail, completionInstruction) : la changer ici sans changer l'extension casserait le suivi et le dépôt.
+export function trackedPrompt(body,sku,count=0){
+  return body+(count?'\n\nLivre exactement '+count+' image'+(count>1?'s':'')+' finale'+(count>1?'s':'')+', ni plus ni moins.':'')+
+    '\n\nRéférence de suivi : '+sku+'. Ne pas inscrire cette référence sur les images.'
+}
+// Dépôt automatique : le repère de cette génération, juste après la première ligne et à la fin.
+export function depositPrompt(prompt,sku,reference){
+  const first=prompt.indexOf('\n')
+  if(first>=0)prompt=prompt.slice(0,first)+'\nRepère de génération : '+reference+'. Référence de suivi : '+sku+'.'+prompt.slice(first)
+  return prompt+'\nJoins chaque vue finale comme une image distincte visible dans ta réponse, dans l’ordre demandé.'+
+    '\nRepère de génération : '+reference+'. Ne pas inscrire ce repère sur les images.'+
+    '\nAprès la dernière photo, écris sur une ligne à part « FINI '+reference+' » dans la conversation uniquement.'
+}
+
 // SHEIN galleries often hold 220×293 thumbnails (« _thumbnail_220x293 »). ChatGPT copies a dress far
 // better from the original file (about 1340×1785), served at the same address without the suffix.
 export function originalPhoto(url){

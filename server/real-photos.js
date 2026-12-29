@@ -53,6 +53,11 @@ export async function photoUsed(db,photo,draft){
   const found=match(used,print,draft)
   return found?{used:found.value.title||'un autre article'}:{used:null}
 }
+// Photos créées par une IA pour une même annonce : deux images identiques ou presque n'en font qu'une, la première est gardée.
+export async function distinctPhotos(db,photos){
+  const prints=await printsOf(db,photos)
+  return photos.filter((_,i)=>!prints.some((p,j)=>j<i&&(p.hash===prints[i].hash||sameLook(p.look,prints[i].look))))
+}
 export async function claimPhotos(db,draft,title,photos){
   const [prints,used]=await Promise.all([printsOf(db,photos),readUsed(db)])
   prints.forEach((print,i)=>{

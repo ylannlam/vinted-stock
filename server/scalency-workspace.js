@@ -456,10 +456,10 @@ export async function scalencyHandler(req,res,{db,user,role}){
         checked(await db.from('scalency_thread_items').upsert({account,thread:id,listing:remoteId(listing)}))
       return res.json(thread)
     }
-    if(action==='real-articles'||action==='real-article'){
-      const {realArticles,realArticle}=await import('./real-articles.js')
+    if(action==='real-articles'||action==='real-article'||action==='drop-articles'){
+      const {realArticles,realArticle,dropArticles}=await import('./real-articles.js')
       res.setHeader('Cache-Control','private, no-store')
-      return res.json(action==='real-article'?await realArticle(db,user,q.id,photosFor):await realArticles(db,user))
+      return res.json(action==='real-article'?await realArticle(db,user,q.id,photosFor):action==='drop-articles'?await dropArticles(db,user):await realArticles(db,user))
     }
     if(action==='drafts')return res.json(await drafts(db,user,q))
     if(action==='draft'){
@@ -482,7 +482,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='account-start'){const {saveStart}=await import('./account-start.js');return res.json(await saveStart(db,b))}
   if(action==='account-retire'){const {retireAccount}=await import('./account-retire.js');return res.json(await retireAccount(db,user,b))}
   if(action==='account-steps'){const {followSteps}=await import('./account-steps.js');return res.json(await followSteps(db))}
-  if(['real-photo','real-create','real-save','real-send','real-move','real-check','real-return','real-delete','drop-create'].includes(action)){
+  if(['real-photo','real-create','real-save','real-send','real-move','real-check','real-return','real-delete','drop-create','drop-photos','drop-source'].includes(action)){
     const real=await import('./real-articles.js')
     if(action==='real-photo')return res.json(await real.checkPhoto(db,user,b))
     if(action==='real-return')return res.json(await real.returnReal(db,user,b,{saveRecords,sentKey:id=>requestId('publish',id)}))
@@ -490,6 +490,8 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(action==='real-move')return res.json(await real.moveReal(db,user,b,{saveRecords}))
     if(action==='real-create')return res.json(await real.createReal(db,user,b))
     if(action==='drop-create')return res.json(await real.createDrop(db,user,b))
+    if(action==='drop-photos')return res.json(await real.dropPhotos(db,user,b))
+    if(action==='drop-source')return res.json(await real.saveDropSource(db,user,b))
     if(action==='real-save')return res.json(await real.saveReal(db,user,b))
     if(action==='real-delete')return res.json(await real.removeReal(db,user,b))
     return res.json(await real.sendReal(db,user,b,{photosFor,queueListing}))

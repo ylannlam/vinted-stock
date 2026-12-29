@@ -12,10 +12,10 @@ import {applyListingPresets,tidyListingTitle} from '../src/lib/listingSettings.j
 import {listingSizeLabel} from '../src/lib/library.js'
 import {listingColors} from '../src/lib/scalencyQuick.js'
 import {MAX_LISTING_PHOTOS} from '../src/lib/listingStudio.js'
-import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos} from './real-photos.js'
+import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos,distinctPhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
-import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,dropSku,dropParcel} from '../src/lib/realArticles.js'
+import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,dropSku,dropParcel,dropSource} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const fail=(message,status=400)=>{throw new ScalencyError(message,status)}
@@ -182,8 +182,10 @@ export async function createDrop(db,user,b){
   // Sans photo, l'article attend dans la réserve : elles s'ajoutent à la relecture.
   const photos=await verifiedPhotos(db,user.id,b.photos||[])
   const catalogs=await listingCatalogs(db),wanted=Number(b.catalog_id),cost=Number(b.cost),temu=temuLink(b.temu)
+  // D'où viennent ses photos : gardé avec la fiche, pour pouvoir les refaire plus tard depuis n'importe quel navigateur.
+  const source=dropSource(b.source)
   let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:'',color_ids:colorIds(b.color),title,description,notes:'',item_attributes:[]},{scalency:true})
-  fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{})},
+  fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{}),...(source.temu||source.sold.length?{source}:{})},
     catalog_id:Number.isSafeInteger(wanted)&&wanted>0?wanted:guessCategory(title,catalogs)}
   let options=await optionsOf(db,fields.catalog_id)
   // Rubrique de l'annonce vendue inconnue ici : celle que le titre laisse deviner, sinon elle reste à choisir.
@@ -194,6 +196,51 @@ export async function createDrop(db,user,b){
   if(saved.error?.code==='23505')return createDrop(db,user,b)
   if(saved.error)await releasePhotos(db,b.id).catch(()=>{})
   return view(checked(saved),null)
+}
+
+// Les photos créées dans ChatGPT arrivent sur l'annonce préparée : elles remplacent celles d'avant (« Refaire les photos »).
+// Le même dépôt reçu deux fois (réponse perdue) ne change rien la seconde fois.
+export async function dropPhotos(db,user,b){
+  if(!Array.isArray(b.photos)||!b.photos.length||b.photos.length>MAX_LISTING_PHOTOS)fail('Dépôt de photos incomplet.')
+  for(let turn=0;;turn++){
+    const row=await ownReal(db,user,b.id)
+    if(!row.fields.drop)fail('Cette annonce n’est pas un article Temu.',409)
+    // Le même dépôt qui revient (accusé perdu) : ses photos sont déjà là, moins les doublons écartés.
+    if(row.photos.length&&row.photos.every(p=>b.photos.some(q=>q?.path===p.path)))return {deposited:true,count:row.photos.length}
+    if(row.state!=='draft')fail('Cette annonce est déjà partie : ses photos ne changent plus.',409)
+    // Deux images identiques livrées par ChatGPT : une seule est gardée, l'annonce n'est pas refusée pour autant.
+    const photos=await distinctPhotos(db,await verifiedPhotos(db,user.id,b.photos))
+    const claimed=await claimPhotos(db,row.id,row.fields.title,photos)
+    const options=await optionsOf(db,row.fields.catalog_id)
+    const saved=checked(await db.from('listing_drafts').update({photos,payload:{...row.payload,...noted(row.fields,options,photos.length)},version:row.version+1,updated_at:now(),message:null})
+      .eq('id',row.id).eq('owner_id',user.id).eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
+    if(saved){await keepPhotos(db,row.id,claimed).catch(()=>{});return {deposited:true,count:photos.length}}
+    // La fiche a été corrigée au même instant : une seconde lecture, puis on s'arrête.
+    if(turn)fail('Cette annonce a changé pendant le dépôt des photos. Réessaie.',409)
+  }
+}
+// Avant de refaire les photos : une autre photo du produit sur Temu, quand la première n'était pas le bon produit.
+export async function saveDropSource(db,user,b){
+  const row=await ownReal(db,user,b.id)
+  if(!row.fields.drop)fail('Cette annonce n’est pas un article Temu.',409)
+  if(row.state!=='draft')fail('Cette annonce est déjà partie : ses photos ne changent plus.',409)
+  const wanted=String(b.temu??'').trim(),old=dropSource(row.fields.drop.source),source=dropSource({temu:wanted,sold:old.sold})
+  if(wanted&&!source.temu)fail('Photo Temu refusée : colle l’adresse d’une photo du produit sur Temu. Elle commence par https://img.kwcdn.com/product/.')
+  const saved=checked(await db.from('listing_drafts').update({fields:{...row.fields,drop:{...row.fields.drop,source}},version:row.version+1,updated_at:now()})
+    .eq('id',row.id).eq('owner_id',user.id).eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
+  if(!saved)fail('Cette annonce a changé. Actualise la page.',409)
+  return view(saved,null)
+}
+// Onglet Concurrents : les annonces préparées avec « Poster », et les comptes normaux qui peuvent les recevoir.
+// La copie locale des comptes suffit : l'envoi refait le contrôle complet.
+export async function dropArticles(db,user,read=readStoredHealth){
+  const [health,drafts]=await Promise.all([read(db),
+    db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(300).then(checked)])
+  const covers=await listingCovers(db,user.id,drafts.map(d=>d.photos?.[0]?.path)).catch(()=>new Map())
+  const cover=d=>{const c=covers.get(d.photos?.[0]?.path);return c?.preview||c?.original||null}
+  const byId=new Map(health.accounts.map(a=>[a.id,a]))
+  return {accounts:health.accounts.filter(a=>a.linked&&!a.start&&!a.block).map(a=>({id:a.id,login:a.login||a.id})).sort((a,b)=>a.login.localeCompare(b.login,'fr')),
+    articles:drafts.filter(d=>d.fields?.drop).map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id||''}))}
 }
 
 // L'article quitte la réserve : le compte n'est choisi qu'ici. Un article réel va sur un compte neuf ; un article Temu, sur

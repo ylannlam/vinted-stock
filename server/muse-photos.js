@@ -9,7 +9,6 @@ import {musePrompt,MUSE_SIZE,MUSE_VIEWS} from '../src/lib/musePrompt.js'
 import {originalPhoto,MIN_SOURCE_SIDE} from '../src/lib/photoRobot.js'
 
 const gateway='https://ai-gateway.vercel.sh/v1',model='meta/muse-image-2.0'
-export const MUSE_MODEL=model
 export const MUSE_PRICE=0.01,MUSE_DAILY_CAP=3
 const settingsKey='muse-settings',dayKey=day=>'muse-day:'+day
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -58,7 +57,7 @@ export async function download(url,request,{max,redirect='error'}){
     return data.length&&data.length<=max&&imageKind(data)?data:null
   }catch{return null}
 }
-export const dataUrl=data=>'data:image/'+imageKind(data)+';base64,'+data.toString('base64')
+const dataUrl=data=>'data:image/'+imageKind(data)+';base64,'+data.toString('base64')
 // Photo d'origine de SHEIN d'abord (environ 1340 × 1785) : une miniature donnait des robes mal copiées.
 async function dressPhoto(url,request){
   const original=originalPhoto(url)
@@ -79,7 +78,7 @@ async function credits(token,request){
   return {balance,used}
 }
 // Dépense du jour = dépense réelle relevée chez Vercel, moins celle relevée à la première demande du jour.
-export async function budget(db,token,{request,now}){
+async function budget(db,token,{request,now}){
   const money=await credits(token,request),day=dayKey(parisDay(now))
   const rows=check(await db.from('scalency_settings').select('id,value').in('id',[settingsKey,day]))
   let start=Number(rows.find(r=>r.id===day)?.value?.start)
@@ -102,18 +101,18 @@ export async function museStatus(db,req,{request=fetch,now=Date.now()}={}){
   }
 }
 
-export async function generate(token,payload,request,what='cette robe'){
+async function generate(token,payload,request){
   for(let attempt=1;;attempt++){
     let response,text
     try{
       response=await request(gateway+'/images/edits',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:payload,signal:AbortSignal.timeout(75000)})
       text=await response.text()
-    }catch{throw new AppError('Muse n’a pas répondu à temps. Réessaie '+what+'.',504)}
+    }catch{throw new AppError('Muse n’a pas répondu à temps. Réessaie cette robe.',504)}
     if(response.ok){
       let image
       try{image=JSON.parse(text)?.data?.[0]?.b64_json}catch{}
       if(typeof image==='string'&&image.length>1000)return {image,attempt}
-      throw new AppError('Muse n’a renvoyé aucune image. Réessaie '+what+'.',502)
+      throw new AppError('Muse n’a renvoyé aucune image. Réessaie cette robe.',502)
     }
     // Une image refusée par le filtre de Muse n'est pas facturée et passe souvent au deuxième essai.
     const filtered=response.status===400&&/content management policy|filtered/i.test(text)
@@ -123,7 +122,7 @@ export async function generate(token,payload,request,what='cette robe'){
     if(response.status===402||(response.status===403&&/credit|free tier/i.test(text)))throw new AppError('Le crédit Muse est épuisé. Recharge-le dans Vercel, puis relance.',402)
     if([401,403].includes(response.status))throw new AppError('Muse refuse la clé du site. Vérifie la clé enregistrée dans Vercel.',503)
     if(response.status===429)throw new AppError('Muse reçoit trop de demandes. Attends une minute, puis relance.',429)
-    throw new AppError('Muse n’a pas pu générer cette image. Réessaie '+what+'.',502)
+    throw new AppError('Muse n’a pas pu générer cette image. Réessaie cette robe.',502)
   }
 }
 

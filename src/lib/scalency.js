@@ -8,6 +8,7 @@ export async function query(view,fields={},body){
   if(!result)throw new Error('Le serveur a renvoyé une réponse illisible. Réessaie dans un instant.')
   if(!response.ok){
     const error=new Error(result.error||'Connexion interrompue. Actualise les données.')
+    error.status=response.status
     if(response.status===429 && result.retryAfterSeconds>0)error.retryAfterSeconds=result.retryAfterSeconds
     throw error
   }

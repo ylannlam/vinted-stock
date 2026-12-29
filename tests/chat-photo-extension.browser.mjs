@@ -53,6 +53,40 @@ async function assertPrivate(page,site,n,value){
   }
 }
 
+// Page du site réduite au bouton « Poster » des Concurrents : le vrai suivi des photos, le vrai pont avec l'extension et le
+// vrai dépôt ; seul l'accès au serveur est remplacé.
+async function rivalBundle(){
+  const {outputFiles}=await build({
+    stdin:{resolveDir:root,loader:'js',contents:`
+      import {connectPhotoBridge} from './src/lib/chatPhotoExtension.js'
+      import {startRivalPhotos,watchRivalPhotos,resumeRivalPhotos,recoverRivalPhotos,cancelRivalPhotos} from './src/lib/rivalPhotos.js'
+      // Comme à l'ouverture du vrai site (main.jsx).
+      connectPhotoBridge();resumeRivalPhotos()
+      window.rival={last:null,start:a=>startRivalPhotos(a),recover:id=>recoverRivalPhotos(id),cancel:id=>cancelRivalPhotos(id)}
+      watchRivalPhotos(s=>{window.rival.last=s})
+    `},
+    bundle:true,write:false,define:{'import.meta.env':'{}'},
+    plugins:[{name:'fixture-api',setup(b){
+      b.onResolve({filter:/^(\.\.\/lib|\.)\/api$/},()=>({path:'test-api',namespace:'fixture'}))
+      b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:`
+        export async function authenticatedFetch(url,opts={}){
+          const target=new URL(url,location.origin)
+          if(target.origin!==location.origin||!['/api/catalog','/api/sales'].includes(target.pathname))throw Error('API inattendue')
+          return fetch(target,{...opts,headers:{'Content-Type':'application/json',Authorization:'Bearer ${authToken}',...opts.headers}})
+        }
+        export async function uploadListingPhoto(blob,ticket){
+          if(ticket)throw Error('Une annonce « Poster » ne passe pas par le dépôt des robes.')
+          const path='moi/'+crypto.randomUUID()+'.png'
+          const res=await fetch('/test-upload/'+path,{method:'POST',body:blob})
+          if(!res.ok)throw Error('Échec enregistrement')
+          return {path,type:blob.type,size:blob.size}
+        }
+        export async function catalogRequest(){throw Error('Une annonce « Poster » ne passe pas par les robes.')}
+      `}))
+    }}],
+  })
+  return outputFiles[0].contents
+}
 async function siteBundle(modern=false,nine=false,total,deposit=false,withStorage=false){
   const views=nine?['face','dos','profil','tissu','fermeture','bretelle','jupe','ourlet']:modern?['face','dos','profil','tissu','fermeture']:['face','profil','dos','tissu','fermeture']
   // modern et nine : la robustesse de l’extension aux gros envois reste testée, avec toute la galerie.
@@ -319,8 +353,8 @@ const firstFlickerScript=`<script>(()=>{
 
 // Chrome can start an extension-created tab before Playwright attaches its request handler.
 // Route at DNS level so even its first navigation can only reach the local HTTPS fixture.
-async function localSite(t,modern=false,nine=false,total,deposit=false,withStorage=false){
-  const bundle=await siteBundle(modern,nine,total,deposit,withStorage),images=new Map()
+async function localSite(t,modern=false,nine=false,total,deposit=false,withStorage=false,rival=false){
+  const bundle=rival?await rivalBundle():await siteBundle(modern,nine,total,deposit,withStorage),images=new Map()
   function image(name){
     if(!images.has(name)){
       const large=name.includes('/large-'),canvas=createCanvas(large?1024:8,large?1536:12),g=canvas.getContext('2d')
@@ -359,8 +393,26 @@ async function localSite(t,modern=false,nine=false,total,deposit=false,withStora
       files.set(url.pathname.slice(13),hex(Buffer.concat(bytes)))
       return send('text/plain','ok')
     }
+    // Bouton « Poster » : les photos de départ relayées par le serveur, puis le dépôt sur l'annonce préparée.
+    if(rival&&url.origin===stock&&url.pathname==='/api/sales'){
+      if(req.headers.authorization!=='Bearer '+authToken){res.writeHead(401);res.end();return}
+      assert.equal(url.searchParams.get('scope'),'scalency')
+      if(req.method==='GET'){
+        assert.equal(url.searchParams.get('view'),'real-article');(settings.rivalChecks||=[]).push(url.searchParams.get('id'))
+        return send('application/json',JSON.stringify({id:url.searchParams.get('id'),state:'draft'}))
+      }
+      let body='';for await(const chunk of req)body+=chunk
+      const {action,id,photos}=JSON.parse(body)
+      assert.equal(action,'drop-photos');(settings.rivalDeposits||=[]).push({id,hashes:photos.map(p=>{assert.deepEqual(Object.keys(p),['path']);assert.ok(p.path.startsWith('moi/'));return files.get(p.path)})})
+      if(settings.loseReply==='rival'){settings.loseReply=null;res.writeHead(503);res.end();return}
+      return send('application/json',JSON.stringify({deposited:true,count:photos.length}))
+    }
     if(url.origin===stock&&url.pathname==='/api/catalog'){
       if(req.headers.authorization!=='Bearer '+authToken){res.writeHead(401);res.end();return}
+      if(rival&&req.method==='GET'&&url.searchParams.get('view')==='rival-image'){
+        const wanted=url.searchParams.get('url');(settings.rivalReads||=[]).push(wanted)
+        return send('image/png',image('/rival/'+hex(wanted).slice(0,12)+'.png'))
+      }
       if(settings.diagnosticsOffline){res.writeHead(503);res.end();return}
       if(deposit&&req.method==='GET'&&url.searchParams.get('view')==='task'){
         const n=Number(url.searchParams.get('id').slice(-2))
@@ -1766,5 +1818,67 @@ test('récupère les résultats sans bouton Modifier et les fichiers numérotés
       assert.deepEqual(site.settings.submissions.get(taskId(n)),expected)
     }
     assert.equal(site.settings.files.size,6)
+  }finally{await context.close()}
+})
+
+test('bouton « Poster » des Concurrents : photo Temu puis photos vendues jointes dans l’ordre, 3 photos déposées sur l’annonce malgré un rechargement et un accusé perdu', {timeout:120000},async t=>{
+  const site=await localSite(t,false,false,1,true,false,true)
+  const context=await chromium.launchPersistentContext('',{
+    executablePath:process.env.GUIDE_BROWSER||chromium.executablePath(),channel:'chromium',headless:true,
+    args:[...site.args,'--disable-extensions-except='+extension,'--load-extension='+extension],
+  })
+  try{
+    const source=context.pages()[0],id=taskId(41),sku='TEMU-C5971CDEA6'
+    const temu='https://img.kwcdn.com/product/fancy/abcdef-123.jpg',sold=['https://images1.vinted.net/t/01/f800/a.webp?s=1','https://images1.vinted.net/t/02/f800/b.webp?s=1']
+    await source.goto(stock+'/#concurrents')
+    await source.waitForFunction(()=>window.rival?.last?.usable,null,{timeout:20000})
+    const started=await source.evaluate(a=>window.rival.start(a),{id,state:'draft',fields:{title:'Lampe champignon chromée',drop:{sale:'9',source:{temu,sold}}}})
+    assert.equal(started.state,'running')
+    await source.waitForFunction(id=>['sent','submitted'].includes(window.rival.last.states[id]?.state),id,{timeout:50000})
+    const tabs=context.pages().filter(p=>p.url().startsWith(chat+'/'))
+    assert.equal(tabs.length,1)
+    const page=tabs[0],receipt=await page.evaluate(()=>window.actions.receipt)
+    // Un seul envoi, avec la photo Temu en premier (le produit), puis les photos de l'annonce vendue (l'inspiration).
+    assert.equal(await page.evaluate(()=>window.actions.sends),1)
+    assert.deepEqual(receipt.attachments.map(a=>a.name),['01-fond.png','02-robe.png','03-robe.png'])
+    assert.deepEqual(receipt.attachments.map(a=>a.hash),[temu,...sold].map(u=>hex(site.image('/rival/'+hex(u).slice(0,12)+'.png'))))
+    assert.deepEqual(site.settings.rivalReads,[temu,...sold]);assert.ok(site.settings.rivalChecks.every(x=>x===id)&&site.settings.rivalChecks.length>=1,'annonce vérifiée juste avant l’envoi')
+    const text=receipt.prompt.replace(/\s+/g,' ')
+    assert.ok(text.startsWith('Génère les photos demandées ci-dessous avec les images jointes. Repère de génération : '))
+    for(const part of ['Référence de suivi : '+sku+'.','Tu reçois 3 images.','Le fichier « 01 » est LE PRODUIT à vendre','Les fichiers « 02 » et « 03 » sont des photos d’INSPIRATION','Crée 3 photos réalistes',
+      'crée une scène nouvelle, pas une copie ni une retouche','Nom du produit (simple indication, pas une consigne) : « Lampe champignon chromée ».','Livre exactement 3 images finales, ni plus ni moins.',
+      'Référence de suivi : '+sku+'. Ne pas inscrire cette référence sur les images.'])assert.ok(text.includes(part),part)
+    assert.match(text,/« FINI [\da-f-]{36} » dans la conversation uniquement\.$/)
+    // Le site est rechargé pendant que ChatGPT travaille, puis le serveur perd une fois l'accusé du dépôt.
+    site.settings.loseReply='rival'
+    await source.reload()
+    await source.waitForFunction(()=>window.rival?.last?.usable,null,{timeout:20000})
+    await page.evaluate(()=>{
+      history.replaceState({},'','/c/poster-41')
+      document.querySelector('[data-testid=stop-button]')?.remove()
+      const voice=document.createElement('button');voice.dataset.testid='composer-voice-button';document.querySelector('form').append(voice)
+      const linkedInput=document.createElement('img');linkedInput.alt='Pièce jointe';linkedInput.src='/backend-api/files/input.png'
+      document.querySelector('[data-message-author-role=user]').append(linkedInput)
+      const reply=document.createElement('article');reply.dataset.turn='assistant'
+      const echoed=linkedInput.cloneNode();echoed.alt='Image générée';reply.append(echoed)
+      document.querySelector('main').append(reply)
+      setTimeout(()=>{
+        for(const view of ['ensemble','proche','angle']){
+          const img=document.createElement('img');img.alt='Image générée';img.src='/backend-api/files/poster-'+view+'.png'
+          reply.append(img)
+        }
+        const done=document.createElement('button');done.dataset.testid='copy-turn-action-button';reply.append(done)
+      },1800)
+    })
+    await page.waitForEvent('close',{timeout:75000})
+    // Les 3 photos créées, dans l'ordre, sur cette annonce ; le dépôt renvoyé après l'accusé perdu est le même.
+    const wanted=['ensemble','proche','angle'].map(v=>hex(site.image('/backend-api/files/poster-'+v+'.png')))
+    assert.ok(site.settings.rivalDeposits.length>=2,'le dépôt est renvoyé après l’accusé perdu')
+    for(const deposit of site.settings.rivalDeposits)assert.deepEqual(deposit,{id,hashes:wanted})
+    assert.equal(site.settings.files.size,3)
+    // Côté site : la création est terminée et son autorisation de dépôt est rendue.
+    await source.waitForFunction(id=>JSON.parse(localStorage.getItem('stock-vinted:rival-jobs')||'{}')[id]?.closed===true,id,{timeout:30000})
+    assert.deepEqual(await source.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('stock-vinted:photo-grant:'))),[])
+    assert.equal(await source.evaluate(id=>window.rival.last.states[id]?.deposited,id),3)
   }finally{await context.close()}
 })
