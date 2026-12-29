@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {authenticatedFetch,catalogRequest} from '../lib/api'
+import {siteDown} from '../lib/siteDown.js'
 import {authorizePhotoDeposit,forgetPhotoDeposit,receivePhotoDeposit} from '../lib/generatedPhotoDeposit'
-import {MUSE_PHOTOS,museChain,museLot,museStop,museStore} from '../lib/musePhotos.js'
+import {MUSE_PHOTOS,museChain,museLot,museStop,museStore,patient} from '../lib/musePhotos.js'
 import {usePersistedState} from '../lib/usePersistedState'
 
 const dollars=n=>Number(n||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' $'
@@ -20,7 +21,7 @@ async function generate(request){
   // Une image prend 6 à 15 secondes ; le délai laisse passer un second essai côté serveur.
   const response=await authenticatedFetch('/api/catalog',{method:'POST',body:JSON.stringify({action:'muse-photo',...request}),signal:AbortSignal.timeout(170000)})
   const result=await response.json().catch(()=>({}))
-  if(!response.ok)throw Object.assign(new Error(result.error||'Muse est indisponible. Réessaie.'),{status:response.status})
+  if(!response.ok)throw Object.assign(new Error(result.error||'Muse est indisponible. Réessaie.'),{status:response.status,down:siteDown(response,result)})
   return result
 }
 // Même dépôt que l'extension ChatGPT : envoi des fichiers, puis enregistrement sur l'annonce (prix, mise de côté, rédaction).
@@ -28,8 +29,9 @@ async function deposit(target,images){
   const token=crypto.randomUUID(),reference=crypto.randomUUID()
   authorizePhotoDeposit(token,{sku:target.sku,reference,minimum:images.length,id:target.id,account:target.account,size:target.size,productId:target.productId})
   try{
-    const photos=await Promise.all(images.map(image=>receivePhotoDeposit({operation:'upload',token,id:target.id,reference,base64:image.base64,mime:image.mime})))
-    const submit=()=>receivePhotoDeposit({operation:'submit',token,id:target.id,reference,photos})
+    const photos=await Promise.all(images.map(image=>patient(()=>receivePhotoDeposit({operation:'upload',token,id:target.id,reference,base64:image.base64,mime:image.mime}))))
+    // Site coupé : les images sont payées, le dépôt attend son retour, même si l'arrêt a été demandé.
+    const submit=()=>patient(()=>receivePhotoDeposit({operation:'submit',token,id:target.id,reference,photos}))
     // Réponse perdue pendant la rédaction de l'annonce : la même demande reprend le dépôt déjà commencé.
     try{await submit()}catch(error){if(!error?.transient)throw error;await submit()}
   }finally{forgetPhotoDeposit(token)}
@@ -46,7 +48,7 @@ export default function MusePhotos({rows,getTask,getViews,loadAllRows=null,allCo
   const [auto,setAuto]=usePersistedState('muse-chain',false)
   useEffect(()=>{
     let current=true
-    Promise.resolve().then(()=>catalogRequest('GET',undefined,'?view=muse-status')).then(s=>{if(current){setStatus(s);setError('')}}).catch(e=>{if(current)setError(e.message)})
+    patient(()=>catalogRequest('GET',undefined,'?view=muse-status'),{stopped:()=>!current}).then(s=>{if(current){setStatus(s);setError('')}}).catch(e=>{if(current)setError(e.message)})
     return ()=>{current=false}
   },[run.runs])
   // Fermer l'onglet pendant un lot perdrait les images déjà payées et pas encore déposées.
@@ -122,6 +124,7 @@ export default function MusePhotos({rows,getTask,getViews,loadAllRows=null,allCo
       <span>{plural(run.images,'image payée','images payées')} ({dollars(run.images*price)})</span>
       {issues.length>0&&<span> · {issues.length} à revoir</span>}
       {notStarted>0&&<span> · {plural(notStarted,'robe pas lancée','robes pas lancées')}</span>}
+      {run.cut&&run.busy&&<p className="sh-warning">Le site redémarre : le lot attend et reprend tout seul. Garde cette page ouverte.</p>}
       {run.stopping&&<span> · les robes en cours se terminent, les suivantes ne partent pas</span>}
       {guessed>0&&<span> · {guessed>1?guessed+' robes sans photo de dos sur SHEIN : dos déduits de la face':'1 robe sans photo de dos sur SHEIN : dos déduit de la face'}</span>}
       {run.halted&&<p className="sh-warning">{run.halted}{auto&&!!loadAllRows&&' La génération automatique est en pause : elle reprend quand tu cliques « Tous les comptes ».'}</p>}

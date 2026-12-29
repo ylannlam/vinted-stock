@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import {createReadPool} from './requestPool'
+import {siteDown} from './siteDown.js'
 import {prepareListingPhoto} from './listingPhotoUpload'
 const reads=createReadPool()
 
@@ -14,7 +15,7 @@ export async function authenticatedFetch(url, options = {}) {
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000)
     try{return await fetch(url,{...options,headers,signal:options.signal||controller.signal})}
     // transient : coupure ou délai dépassé, la même demande peut réussir un peu plus tard.
-    catch(error){throw Object.assign(new Error(error.name==='AbortError'?'Le serveur met trop de temps à répondre. Tes données sont conservées ; réessaie.':'Connexion interrompue. Vérifie ta connexion puis réessaie.'),{transient:true})}
+    catch(error){throw Object.assign(new Error(error.name==='AbortError'?'Le serveur met trop de temps à répondre. Tes données sont conservées ; réessaie.':'Connexion interrompue. Vérifie ta connexion puis réessaie.'),{transient:true,down:!['AbortError','TimeoutError'].includes(error.name)})}
     finally{clearTimeout(timer)}
   }
   if(method==='GET'&&!options.signal)return reads.read(JSON.stringify([url,headers]),send)
@@ -44,7 +45,7 @@ export async function catalogRequest(method = 'GET', body, query = '') {
     method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(result.error || 'Le catalogue est indisponible. Réessayez.')
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Le catalogue est indisponible. Réessayez.'), {down: siteDown(response, result)})
   return result
 }
 

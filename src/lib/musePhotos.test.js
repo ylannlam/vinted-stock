@@ -124,3 +124,27 @@ test('tous les comptes : arrêt demandé, le paquet suivant ne part pas',async()
   // Lecture de la file en panne : l’erreur est rendue, rien ne reste bloqué.
   assert.deepEqual(await museChain(async()=>{throw Error('Réseau coupé.')},a),{error:'Réseau coupé.'});assert.equal(museStore.get().chain,false)
 })
+
+const down=()=>Object.assign(Error('Le catalogue est indisponible. Réessayez.'),{down:true})
+test('site redémarré pendant un lot : chaque robe attend puis reprend, aucune ne passe en erreur',async()=>{
+  museReset()
+  let off=false,waits=0,seen=false
+  const a=api({wait:async()=>{waits++;seen||=museStore.get().cut;await new Promise(r=>setTimeout(r,1));if(waits>6)off=false}})
+  const {getTask,getViews}=a,guard=work=>async(...args)=>{if(off)throw down();return work(...args)}
+  Object.assign(a,{getTask:guard(getTask),getViews:guard(getViews),generate:guard(async request=>{
+    if(request.id==='robe-2'&&request.view==='back'&&!waits){off=true;throw Object.assign(down(),{status:503})}
+    a.calls.push(request);return {mime:'image/webp',base64:request.view}})})
+  const end=await museRun([1,2,3,4,5,6,7,8].map(n=>row(n)),a)
+  assert.ok(waits>6&&seen);assert.equal(end.halted,'');assert.equal(end.cut,false)
+  assert.ok(end.order.every(id=>end.robes[id].state==='done'));assert.equal(a.deposits.length,8);assert.equal(end.images,16)
+})
+test('site absent trop longtemps : le lot s’arrête et garde les robes, au lieu de toutes les compter en erreur',async()=>{
+  museReset()
+  const asked=[],a=api({wait:async()=>{},getTask:async id=>{asked.push(id);throw down()}})
+  const end=await museRun([1,2,3,4,5,6].map(n=>row(n)),a)
+  assert.match(end.halted,/ne répond plus/);assert.ok(end.order.every(id=>end.robes[id].state==='left'));assert.equal(end.images,0)
+  assert.deepEqual([...new Set(asked)],['robe-1','robe-2','robe-3'],'la suite n’est pas tentée')
+  // Un vrai refus du site n'attend pas.
+  let waits=0
+  await assert.rejects(museRobe(row(1),api({wait:async()=>{waits++},getTask:async()=>{throw Error('Tâche introuvable.')}})),/introuvable/);assert.equal(waits,0)
+})

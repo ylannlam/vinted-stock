@@ -8,33 +8,52 @@ const stops=[402,429,503]
 // Coupure ou réponse perdue : une seconde demande, une seule.
 const again=error=>!!error?.transient||[502,504].includes(error?.status)
 
-async function oneImage(api,request){
-  try{return await api.generate(request)}
+// Site coupé (une mise à jour le redémarre en une dizaine de secondes) : la même demande attend et repart, au lieu de faire
+// échouer toute la file l'une après l'autre. Au bout de 3 minutes, le lot s'arrête et garde les robes pas encore faites.
+export const MUSE_PATIENCE=180000
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+let cut=0
+export async function patient(work,{wait=pause,limit=MUSE_PATIENCE,stopped=()=>false}={}){
+  let waited=0
+  for(let turn=0;;turn++){
+    try{return await work()}
+    catch(error){
+      if(!error?.down||waited>=limit||stopped())throw error
+      const delay=Math.min(15000,3000+turn*2000)
+      waited+=delay;cut++;set({cut:true})
+      try{await wait(delay)}finally{if(!--cut)set({cut:false})}
+    }
+  }
+}
+async function oneImage(api,request,options){
+  const ask=()=>patient(()=>api.generate(request),options)
+  try{return await ask()}
   catch(error){
-    if(!again(error))throw error
-    return api.generate(request)
+    if(error?.down||!again(error))throw error
+    return ask()
   }
 }
 export async function museRobe(row,api){
-  const detail=await api.getTask(row.id)
+  const options={wait:api.wait,stopped:()=>!!controller?.signal.aborted}
+  const detail=await patient(()=>api.getTask(row.id),options)
   if(detail.draft||detail.submitted_at||row.submitted_at)return {state:'skipped',text:'Déjà traitée.'}
   if(detail.sku!==row.sku||detail.size!==row.size_label)return {state:'skipped',text:'Le SKU ou la taille a changé. Actualise la file.'}
   if(detail.rule_reason)return {state:'skipped',text:detail.rule_warning||'Cette attribution a changé.'}
   if(!row.account||!detail.product?.id)return {state:'skipped',text:'Fiche incomplète : compte ou produit manquant.'}
   // Vérifié avant toute dépense. Sans photo de dos (cas fréquent sur SHEIN), le dos est déduit de la face, comme avec ChatGPT.
-  const views=await api.getViews(row.id)
+  const views=await patient(()=>api.getViews(row.id),options)
   if(!views?.front)return {state:'skipped',text:'Aucune photo SHEIN pour cette robe.'}
   const expected={sku:row.sku,size:row.size_label,account:row.account,productId:detail.product.id}
-  const made=await Promise.allSettled(MUSE_VIEWS.map(view=>oneImage(api,{id:row.id,view,expected})))
+  const made=await Promise.allSettled(MUSE_VIEWS.map(view=>oneImage(api,{id:row.id,view,expected},options)))
   const paid=made.filter(result=>result.status==='fulfilled').length,failed=made.find(result=>result.status==='rejected')
   if(failed)throw Object.assign(failed.reason instanceof Error?failed.reason:Error('Génération interrompue.'),{paid})
   try{await api.deposit({...expected,id:row.id},made.map(result=>result.value))}
-  catch(error){throw Object.assign(error instanceof Error?error:Error('Dépôt interrompu.'),{paid,status:undefined})}
+  catch(error){throw Object.assign(error instanceof Error?error:Error('Dépôt interrompu.'),{paid,status:undefined,down:false})}
   return {state:'done',text:MUSE_PHOTOS+' photos déposées',paid,guessed:!views.back}
 }
 
 // État du lancement, gardé hors de l'écran : il survit à un changement de compte, d'onglet du site ou à un rechargement de la liste.
-const empty={busy:false,chain:false,stopping:false,order:[],robes:{},halted:'',images:0,runs:0}
+const empty={cut:false,busy:false,chain:false,stopping:false,order:[],robes:{},halted:'',images:0,runs:0}
 let state=empty,controller=null,chainStop=false
 // Robes déjà tentées pendant cette visite : la génération sur tous les comptes ne les reprend pas, pour qu'une robe
 // refusée ne se paie pas en boucle. Un clic sur « Tous les comptes » les remet en jeu.
@@ -73,7 +92,10 @@ export async function museRun(rows,api,{skipped=[],parallel=MUSE_PARALLEL,keep=f
       update(row,{state:'running',text:'Création de la face et du dos…'})
       try{update(row,await museRobe(row,api))}
       catch(error){
-        if(stops.includes(error?.status)){
+        if(error?.down){
+          halted=halted||'Le site ne répond plus. Les robes restantes ne sont pas perdues : relance dès qu’il est revenu.'
+          update(row,{state:'waiting',text:'',paid:error.paid})
+        }else if(stops.includes(error?.status)){
           halted=halted||error.message
           update(row,{state:'waiting',text:'',paid:error.paid})
         }else update(row,{state:'error',text:error?.message||'Génération interrompue.',paid:error?.paid})
@@ -110,7 +132,7 @@ export async function museChain(load,api,{again=false,keep=false}={}){
   let error=''
   try{
     for(;;){
-      const rows=(await load(row=>!tried.has(row.id))).filter(row=>!tried.has(row.id)).slice(0,100)
+      const rows=(await patient(()=>load(row=>!tried.has(row.id)),{wait:api.wait,stopped:()=>chainStop})).filter(row=>!tried.has(row.id)).slice(0,100)
       if(!rows.length||chainStop)break
       await museLot(rows,api,{keep})
       if(state.halted||chainStop)break
@@ -121,4 +143,4 @@ export async function museChain(load,api,{again=false,keep=false}={}){
   return {error}
 }
 // Pour les essais : repartir d'un état vide.
-export function museReset(){controller=null;chainStop=false;tried.clear();state=empty}
+export function museReset(){cut=0;controller=null;chainStop=false;tried.clear();state=empty}
