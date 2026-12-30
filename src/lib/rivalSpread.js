@@ -7,6 +7,9 @@ import {dropSource} from './realArticles.js'
 
 // Un même article est en ligne sur 2 comptes au plus. Une de tes annonces vendue libère sa place : l'article repart.
 export const perArticle=2
+// Un « winner » : vendu au moins ce nombre de fois par les concurrents, ou déjà vendu chez toi. Il part sur 2 comptes dans la
+// même répartition, à 2 heures d'écart si la journée le permet, jamais moins de 45 minutes.
+export const winnerSales=3
 // Nombre d'annonces d'une répartition. 0 : toutes les places du jour, chaque compte reçoit son nombre d'annonces par jour.
 export const spreadSizes=[0,5,10,20]
 // Marge minimum entre le prix de vente et le prix du fournisseur (Temu ou SHEIN), en euros.
@@ -36,7 +39,7 @@ export function slotTimes(n,{start,end},random=Math.random){
   const step=count>1?Math.min(wide,(end-start)/60000/(count-1)):0
   return Array.from({length:count},(_,i)=>{
     // Le hasard ne rapproche jamais deux annonces à moins de 45 minutes, et ne dépasse jamais l'heure de fin.
-    const shake=Math.floor(random()*(step?Math.min(12,Math.max(1,step-gap+1)):12))
+    const shake=Math.floor(random()*(step?Math.min(12,Math.floor(step-gap)+1):12))
     return new Date(Math.min(end.getTime(),start.getTime()+Math.round(i*step+shake)*60000))
   })
 }
@@ -68,6 +71,7 @@ export function postable(accounts,{kind='articles',margin=0}={}){
 }
 // Ce qui est déjà préparé ou parti pour chaque article. count, accounts : les annonces encore en jeu (pas vendues) et leurs
 // comptes. sold : combien de tes annonces de cet article se sont vendues. stale : en ligne depuis longtemps sans aucune vente.
+// waiting : une annonce de cet article attend encore (en préparation ou programmée), elle n'est pas en ligne.
 export function usage(groups,prepared,now=Date.now()){
   const bySale=new Map()
   for(const a of prepared||[]){
@@ -77,32 +81,65 @@ export function usage(groups,prepared,now=Date.now()){
   return new Map(groups.map(g=>{
     const mine=g.items.flatMap(i=>bySale.get(String(i.id))||[]),live=mine.filter(a=>!a.sold),sold=mine.length-live.length
     const old=live.some(a=>a.state==='published'&&now-Date.parse(a.published_at||'')>staleDays*86400000)
-    return [g.key,{count:live.length,accounts:new Set(live.map(a=>a.fields.account_id||a.fields.drop.plan?.account||'').filter(Boolean)),sold,stale:!sold&&old}]
+    return [g.key,{count:live.length,accounts:new Set(live.map(a=>a.fields.account_id||a.fields.drop.plan?.account||'').filter(Boolean)),sold,stale:!sold&&old,waiting:live.some(a=>a.state!=='published')}]
   }))
 }
-const closed=seen=>!!seen&&(seen.count>=perArticle||seen.stale)
-// Les articles qui peuvent encore recevoir une annonce : pas déjà sur 2 comptes, pas arrêtés faute de vente.
+const closed=seen=>!!seen&&(seen.waiting||seen.count>=perArticle||seen.stale)
+// Les articles qui peuvent encore recevoir une annonce : pas déjà en attente, pas déjà sur 2 comptes, pas arrêtés faute de vente.
 export const stillOpen=(groups,prepared,now=Date.now())=>{const used=usage(groups,prepared,now);return groups.filter(g=>!closed(used.get(g.key)))}
+// Ceux que la répartition laisse de côté parce qu'une de leurs annonces attend déjà.
+export const waitingCount=(groups,prepared)=>[...usage(groups,prepared).values()].filter(u=>u.waiting).length
+
+const minutes=(a,b)=>Math.abs(a-b)/60000
+// Les deux annonces d'un même article ne partent jamais à la même heure. Elles s'écartent de 2 h, sinon d'au moins 45 minutes :
+// en échangeant l'heure de deux annonces d'un compte, sinon en déplaçant l'une d'elles à une heure libre de son compte.
+// Rend les annonces qui n'ont pas pu être écartées.
+function spreadPairs(rows,{start,end}){
+  const twin=r=>rows.find(x=>x!==r&&x.group===r.group),mates=r=>rows.filter(x=>x!==r&&x.account===r.account)
+  const apart=(r,at,want)=>{const t=twin(r);return !t||minutes(at,t.at)>=want}
+  const seconds=rows.filter(r=>r.second)
+  for(const want of [wide,gap])for(const second of seconds){
+    if(apart(second,second.at,want))continue
+    const pair=[second,twin(second)]
+    // L'autre annonce échangée garde elle aussi l'écart qu'elle avait avec sa jumelle, jusqu'à l'écart voulu.
+    const swap=pair.flatMap(r=>mates(r).map(m=>[r,m])).find(([r,m])=>apart(r,m.at,want)&&apart(m,r.at,twin(m)?Math.min(want,minutes(m.at,twin(m).at)):0))
+    if(swap){const [r,m]=swap,at=r.at;r.at=m.at;m.at=at;continue}
+    move:for(const r of pair)for(let t=start.getTime();t<=end.getTime();t+=5*60000){
+      if(apart(r,t,want)&&mates(r).every(m=>minutes(m.at,t)>=gap)){r.at=new Date(t);break move}
+    }
+  }
+  return seconds.filter(r=>!apart(r,r.at,gap))
+}
 // La liste proposée : chaque article va sur le compte le moins servi qui a encore une place et ne l'a pas déjà. Ceux que tu
-// as déjà vendus passent en premier, puis les plus vendus par les concurrents.
+// as déjà vendus passent en premier, puis les plus vendus par les concurrents. Un winner prend 2 comptes tout de suite.
 // accounts : ceux de « drop-articles » ({id,login,kind,free}). limit : nombre d'annonces voulu, 0 pour remplir les places
 // de chaque compte. kind : le côté réparti.
 export function spreadPlan({groups,accounts,prepared,limit=0,now=new Date(),random=Math.random,window=spreadDay(now),kind='articles'}){
-  const used=usage(groups,prepared,now.getTime()),room=slotRoom(window),none={count:0,accounts:new Set(),sold:0,stale:false},most=limit>0?limit:Infinity
+  const used=usage(groups,prepared,now.getTime()),room=slotRoom(window),none={count:0,accounts:new Set(),sold:0,stale:false,waiting:false},most=limit>0?limit:Infinity
   const open=(accounts||[]).filter(a=>a.kind===kind&&a.free>0).map(a=>({...a,left:Math.min(a.free,room),got:[]}))
-  const winners=groups.filter(g=>used.get(g.key)?.sold>0)
-  for(const group of [...winners,...groups.filter(g=>!winners.includes(g))]){
-    if(open.reduce((n,a)=>n+a.got.length,0)>=most||!open.some(a=>a.left>0))break
-    const seen=used.get(group.key)||none
-    if(closed(seen))continue
-    const target=open.filter(a=>a.left>0&&!seen.accounts.has(a.id)).sort((x,y)=>x.got.length-y.got.length||y.left-x.left||x.login.localeCompare(y.login,'fr'))[0]
-    if(!target)continue
-    target.left--;target.got.push(group)
+  const mine=groups.filter(g=>used.get(g.key)?.sold>0),order=[...mine,...groups.filter(g=>!mine.includes(g))].filter(g=>!closed(used.get(g.key)))
+  const seenOf=g=>used.get(g.key)||none,planned=new Set()
+  for(const group of order){
+    const seen=seenOf(group),winner=group.items.length>=winnerSales||seen.sold>0
+    for(let copy=0;copy<(winner?perArticle-seen.count:1);copy++){
+      if(open.reduce((n,a)=>n+a.got.length,0)>=most)break
+      const target=open.filter(a=>a.left>0&&!seen.accounts.has(a.id)&&!a.got.some(x=>x.group===group)).sort((x,y)=>x.got.length-y.got.length||y.left-x.left||x.login.localeCompare(y.login,'fr'))[0]
+      if(!target)break
+      target.left--;target.got.push({group,second:copy>0});planned.add(group)
+    }
   }
-  return open.flatMap(a=>{
+  // Première annonce d'un winner tôt dans la journée de son compte, la seconde tard dans celle de l'autre.
+  const rows=open.flatMap(a=>{
     const times=slotTimes(a.got.length,window,random)
-    return a.got.slice(0,times.length).map((group,i)=>({key:group.key+'@'+a.id,group,item:group.item,account:a.id,login:a.login,at:times[i],mine:used.get(group.key)?.sold||0}))
-  }).sort((x,y)=>x.at-y.at||x.login.localeCompare(y.login,'fr'))
+    return [...a.got.filter(x=>!x.second),...a.got.filter(x=>x.second)].map((x,i)=>({...x,account:a.id,login:a.login,at:times[i]}))
+  })
+  // Journée trop courte pour écarter les deux annonces d'un article : la seconde laisse sa place à un autre article.
+  for(const row of spreadPairs(rows,window)){
+    const other=order.find(g=>!planned.has(g)&&!seenOf(g).accounts.has(row.account))
+    if(other){row.group=other;row.second=false;planned.add(other)}else rows.splice(rows.indexOf(row),1)
+  }
+  return rows.map(({group,account,login,at})=>({key:group.key+'@'+account,group,item:group.item,account,login,at,mine:seenOf(group).sold}))
+    .sort((x,y)=>x.at-y.at||x.login.localeCompare(y.login,'fr'))
 }
 // Les places qu'une répartition peut remplir ce jour-là : celles de chaque compte, sans dépasser les heures de la journée.
 export function spreadRoom({accounts,kind='articles',window}){

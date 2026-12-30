@@ -654,6 +654,21 @@ test('répartition : photos arrivées, l’annonce part seule sur son compte à 
     assert.ok(Date.parse((await sendPlanned(tight,user,{id:uuid(70)},tools)).at)-Date.now()>=4*60000)
   })
   assert.equal(queued.length,3);assert.ok(clock)
+  // Le même article sur deux comptes : ses deux départs gardent 45 minutes d'écart, même quand les photos arrivent en retard.
+  await withScalency(async()=>{
+    const m=60000,iso=t=>new Date(t).toISOString(),base=Date.now(),go=async(at,others)=>{
+      const db=plannedDb({account:'neuf',at:iso(at)}),sale=row70(db).fields.drop.sale
+      others.forEach((o,i)=>db.tables.listing_drafts.push({id:uuid(80+i),owner_id:'u',version:1,state:'scheduled',photos:[],payload:{},...o,fields:{account_id:'autre',drop:{sale:o.sale||sale}}}))
+      return Date.parse((await sendPlanned(db,user,{id:uuid(70)},tools)).at)
+    }
+    // Les deux en retard : la première part dans 10 minutes, celle-ci 45 minutes après elle.
+    assert.equal(await go(base-60*m,[{scheduled_at:iso(base+10*m)}]),base+55*m)
+    assert.equal(await go(base-60*m,[{state:'published',scheduled_at:null,published_at:iso(base+5*m)}]),base+50*m)
+    // Troisième annonce juste après : l'heure saute aussi celle-là.
+    assert.equal(await go(base-60*m,[{scheduled_at:iso(base+60*m)},{scheduled_at:iso(base+10*m)}]),base+105*m)
+    // Assez loin, autre article, ou annonce encore en préparation : l'heure prévue reste.
+    for(const o of [{scheduled_at:iso(base+60*m)},{scheduled_at:iso(base+120*m),sale:'999999'},{state:'draft',scheduled_at:iso(base+120*m)}])assert.equal(await go(base+120*m,[o]),base+120*m)
+  })
 })
 test('répartition : rien ne part tant que la fiche est incomplète, sans plan, ou déjà partie',async()=>{
   const tools={photosFor:async()=>assert.fail('photos lues'),queueListing:async()=>assert.fail('envoyé')},at=new Date(Date.now()+3600000).toISOString()

@@ -356,6 +356,15 @@ export async function sendReal(db,user,b,{photosFor,queueListing}){
 // arrête la répartition de cette annonce, qui reste à programmer à la main ; une panne passagère laisse tout en l'état.
 // Le site ouvert sur deux écrans demande le même départ deux fois : une seule exécution à la fois par annonce.
 const going=new Map()
+// Un article réparti sur deux comptes : photos en retard ou non, ses deux annonces gardent 45 minutes d'écart.
+const twinGap=45*60000
+async function clearOfTwin(db,user,row,at){
+  const others=checked(await db.from('listing_drafts').select('id,state,scheduled_at,published_at').eq('owner_id',user.id).eq('fields->drop->>sale',String(row.fields.drop.sale)))
+    .filter(d=>d.id!==row.id&&d.state!=='draft').map(d=>Date.parse(d.scheduled_at||d.published_at||'')).filter(Number.isFinite).sort((a,b)=>a-b)
+  let time=at.getTime()
+  for(const other of others)if(Math.abs(time-other)<twinGap)time=other+twinGap
+  return new Date(time)
+}
 export function sendPlanned(db,user,b,tools,clock=Date.now()){
   const key=user.id+':'+b?.id
   if(!going.has(key))going.set(key,goPlanned(db,user,b,tools,clock).finally(()=>going.delete(key)))
@@ -365,7 +374,7 @@ async function goPlanned(db,user,b,tools,clock){
   const row=await ownReal(db,user,b.id),plan=row.fields.drop?.plan
   if(!plan||plan.stopped||row.state!=='draft')return {sent:false}
   if(row.payload?.missing?.length!==0)return {sent:false,waiting:true}
-  const due=Date.parse(plan.at),at=due-clock>=120000?new Date(due):soonAt(new Date(clock))
+  const due=Date.parse(plan.at),at=await clearOfTwin(db,user,row,due-clock>=120000?new Date(due):soonAt(new Date(clock)))
   try{
     await sendReal(db,user,{id:row.id,version:row.version,account:plan.account,schedule:at.toISOString()},tools)
     return {sent:true,account:plan.account,at:at.toISOString()}

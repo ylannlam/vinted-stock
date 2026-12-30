@@ -329,7 +329,10 @@ test('répartir les articles : un bouton fait la liste (articles sûrs, comptes 
     for(const m of made){assert.ok(Date.parse(m.plan.at)>Date.now()+30*60000,'départ après le temps des photos');assert.equal(m.title,'Lampe champignon tactile chromée');assert.equal(m.temu,'https://www.temu.com/fr/x-g-'+m.sale+'.html');assert.equal(m.cost,8.47)}
     assert.match(p.notice(),/2 annonces créées\. ChatGPT crée leurs photos : chaque annonce part seule/)
     assert.equal(spread(p).querySelector('.rs-rows'),null,'la liste se referme')
-    assert.match(spread(p).querySelector('.rs-sum').textContent,/^2 articles sûrs à poster · /,'chaque article peut encore aller sur un 2e compte')
+    assert.match(spread(p).querySelector('.rs-sum').textContent,/^0 article sûr à poster · /,'les deux articles attendent leurs photos : plus rien à proposer')
+    // Ils ne sont plus proposés tant que leur annonce attend, et c'est dit.
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    assert.equal(planRows(p).length,0);assert.match(spread(p).textContent,/tout ce qui est sûr est déjà en attente ou en ligne/);assert.match(spread(p).textContent,/2 articles déjà en attente ne sont plus proposés : annonce préparée ou programmée\./)
   }finally{await p.close()}
 })
 test('répartir les articles : photos impossibles à lancer, la suite s’arrête ; sans extension ou sans compte Articles, rien ne se lance',async()=>{
@@ -414,9 +417,26 @@ test('toutes les places, mais trop peu d’articles sûrs : les places qui reste
     await p.click(p.all('button').find(b=>b.textContent==='Actualiser'));await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     const room=slotRoom(spreadDay(new Date())),places=Math.min(6,room)+Math.min(4,room)
     assert.equal(planRows(p).length,1)
-    assert.match(spread(p).textContent,new RegExp('Il reste '+(places-1)+' places? libres? : pas assez d’articles sûrs pour tout remplir\\. Un même article ne va que sur un compte par répartition\\.'))
+    assert.match(spread(p).textContent,new RegExp('Il reste '+(places-1)+' places? libres? : pas assez d’articles sûrs pour tout remplir\\. Un article vendu 3 fois ou plus va sur 2 comptes, les autres sur un seul\\.'))
+    assert.doesNotMatch(spread(p).textContent,/déjà en attente|Winner/)
     // Avec un nombre choisi, la remarque n'a plus lieu d'être.
     await p.set(p.field(spread(p),'Nombre d’annonces'),'5');assert.doesNotMatch(spread(p).textContent,/pas assez d’articles sûrs/)
+  }finally{await p.close()}
+})
+test('winner : vendu 3 fois, il est proposé sur 2 comptes à des heures différentes, et c’est dit ; retirer une ligne garde l’autre',async()=>{
+  const p=await page({sold:[1,2,3].map(n=>sure(n,'Lampe champignon chromée')).concat(sure(4,'Vase céramique blanc strié'))})
+  try{
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    const lamps=()=>planRows(p).filter(li=>/Lampe/.test(li.textContent)),late=slotRoom(spreadDay(new Date()))<2
+    // Après 20 h 05, il ne reste qu'une heure de départ : une seule annonce.
+    assert.equal(lamps().length,late?1:2);if(late)return
+    assert.equal(planRows(p).length,3);assert.equal(new Set(lamps().map(li=>li.querySelector('.rs-where b').textContent)).size,2)
+    assert.equal(new Set(lamps().map(li=>li.querySelector('.rs-where small').textContent)).size,2,'deux heures différentes')
+    assert.match(lamps()[0].querySelector('.rs-win').textContent,/^Winner : sur 2 comptes$/)
+    assert.ok(!planRows(p).find(li=>/Vase/.test(li.textContent)).querySelector('.rs-win'))
+    await p.click(p.within(lamps()[0],'Retirer'));assert.equal(lamps().length,1);assert.ok(!lamps()[0].querySelector('.rs-win'))
+    await p.click(p.within(spread(p),'Lancer la répartition (2 annonces)'));await p.settle(24)
+    assert.equal(p.calls.filter(c=>c[0]==='drop-create').length,2)
   }finally{await p.close()}
 })
 test('comptes Articles : le nombre d’annonces par jour de chaque compte se règle sur place, sans toucher à son rythme',async()=>{
@@ -534,7 +554,8 @@ test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà ven
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     const rows=planRows(p).map(li=>[li.querySelector('.ra-name b').textContent,li.querySelector('.rs-win')?.textContent||'']).sort()
     // La liste est rangée par heure de départ. Le vase, vendu chez toi, y est signalé ; le tapis, 12 jours sans vente, ne repart pas.
-    assert.deepEqual(rows,[['Lampe champignon chromée',''],['Vase céramique blanc strié','Déjà vendu 1 fois chez toi']])
+    // Vendu chez toi, le vase est un winner : il part sur les deux comptes.
+    assert.deepEqual(rows,[['Lampe champignon chromée',''],['Vase céramique blanc strié','Déjà vendu 1 fois chez toi'],['Vase céramique blanc strié','Déjà vendu 1 fois chez toi']])
     // Côté Vêtements : seulement les vêtements postés.
     await p.click(p.within(spread(p),'Annuler'));await p.click(side(p,'Vêtements'))
     assert.equal(clothesSpread(p).querySelector('.rs-mine summary').textContent,'Mes vêtements postés · 0 en ligne · 1 vendu')

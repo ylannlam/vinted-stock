@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice} from './rivalSpread.js'
+import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,waitingCount,winnerSales} from './rivalSpread.js'
 import {goAll,goPlanned,plannedReady} from './rivalGo.js'
 
 const temu=n=>'https://img.kwcdn.com/product/fancy/abc-'+n+'.jpg',shot=n=>'https://images1.vinted.net/t/0'+n+'/a.webp?s=1'
@@ -112,9 +112,10 @@ test('répartition : le compte le moins servi d’abord, un article jamais deux 
   assert.ok(plan.every(r=>r.at>=window.start&&r.at<=window.end&&r.item===r.group.item))
   // Nombre voulu respecté.
   assert.equal(spreadPlan({groups:ready,accounts,prepared:[],limit:3,window}).length,3)
-  // Déjà préparée sur x : la lampe ne retourne pas sur x. Déjà sur 2 comptes : le vase ne part plus.
+  // Déjà en ligne sur x : la lampe ne retourne pas sur x. Déjà sur 2 comptes : le vase ne part plus.
   const lamp=ready.find(g=>/Lampe/.test(g.item.title)),vase=ready.find(g=>/Vase/.test(g.item.title))
-  const prepared=[{fields:{account_id:'x',drop:{sale:lamp.item.id}}},{fields:{account_id:'',drop:{sale:vase.item.id,plan:{account:'x'}}}},{fields:{account_id:'y',drop:{sale:vase.item.id}}},{fields:{title:'sans vente'}}]
+  const live={state:'published',published_at:new Date().toISOString()}
+  const prepared=[{...live,fields:{account_id:'x',drop:{sale:lamp.item.id}}},{...live,fields:{account_id:'',drop:{sale:vase.item.id,plan:{account:'x'}}}},{...live,fields:{account_id:'y',drop:{sale:vase.item.id}}},{fields:{title:'sans vente'}}]
   const second=spreadPlan({groups:ready,accounts,prepared,limit:10,window,random:()=>0})
   assert.equal(second.find(r=>r.group===lamp).account,'y')
   assert.equal(second.some(r=>r.group===vase),false)
@@ -133,6 +134,66 @@ test('répartition : un compte ne reçoit jamais plus d’annonces que la journ�
   // De 18 h 40 à 21 h 30 : 4 départs à 45 minutes d'écart.
   assert.equal(plan.length,4)
   for(let i=1;i<plan.length;i++)assert.ok(plan[i].at-plan[i-1].at>=45*60000)
+})
+test('déjà en attente : un article préparé ou programmé n’est plus proposé, même vendu souvent ; en ligne, il peut aller sur un 2e compte',()=>{
+  const {ready}=postable([account('a',[sale('Lampe champignon chromée'),sale('Lampe champignon chromée orange'),sale('Lampe champignon chromée tactile'),sale('Vase céramique blanc'),sale('Tapis berbère rond'),sale('Horloge murale dorée')])])
+  const of=word=>ready.find(g=>g.item.title.startsWith(word)),window=spreadDay(new Date(2026,11,30,10,0)),accounts=[articles('x',9),articles('y',9)]
+  // La lampe : 3 ventes, l'annonce en attente vient d'une autre vente que celle montrée.
+  const lamp=of('Lampe'),last=lamp.items.at(-1);assert.notEqual(last.id,lamp.item.id)
+  const draft={state:'draft',fields:{account_id:'',drop:{sale:last.id}}},queued={state:'scheduled',fields:{account_id:'x',drop:{sale:of('Vase').item.id}}},online={state:'published',published_at:new Date().toISOString(),fields:{account_id:'x',drop:{sale:of('Tapis').item.id}}}
+  const prepared=[draft,queued,online],plan=spreadPlan({groups:ready,accounts,prepared,window,random:()=>0})
+  assert.deepEqual(plan.map(r=>[r.item.title.split(' ')[0],r.group===of('Tapis')?r.account:'']).sort(),[['Horloge',''],['Tapis','y']])
+  assert.deepEqual(stillOpen(ready,prepared).map(g=>g.item.title.split(' ')[0]).sort(),['Horloge','Tapis']);assert.equal(waitingCount(ready,prepared),2)
+  // Vendu chez toi, mais une autre annonce attend encore : il patiente aussi.
+  assert.deepEqual(spreadPlan({groups:[of('Vase')],accounts,prepared:[queued,{...online,sold:true,fields:{account_id:'y',drop:{sale:of('Vase').item.id}}}],window}),[])
+  assert.equal(waitingCount(ready,[]),0)
+})
+const nouns=['Vase','Tapis','Horloge','Plaid','Miroir','Coussin','Bougie','Panier','Cadre','Statue','Plateau','Rideau','Guirlande','Tabouret','Etagere','Corbeille']
+const many=(title,n)=>Array.from({length:n},()=>sale(title))
+test('winner : vendu 3 fois ou plus, il part sur 2 comptes le même jour, à 2 heures d’écart ; vendu 2 fois, sur un seul',()=>{
+  const {ready}=postable([account('a',[...many('Lampe champignon chromée',winnerSales),...many('Vase céramique blanc',winnerSales-1),sale('Tapis berbère rond')])])
+  const window=spreadDay(new Date(2026,11,30,10,0)),accounts=[articles('x',5),articles('y',5),articles('z',5)]
+  const of=(plan,word)=>plan.filter(r=>r.item.title.startsWith(word)),apart=([a,b])=>Math.abs(a.at-b.at)/60000
+  const plan=spreadPlan({groups:ready,accounts,prepared:[],window,random:()=>.5}),lamps=of(plan,'Lampe')
+  assert.deepEqual([lamps.length,of(plan,'Vase').length,of(plan,'Tapis').length],[2,1,1])
+  assert.notEqual(lamps[0].account,lamps[1].account);assert.ok(apart(lamps)>=120,String(apart(lamps)));assert.equal(new Set(plan.map(r=>r.key)).size,plan.length)
+  // Déjà en ligne sur un compte : une seule de plus, ailleurs.
+  const online={state:'published',published_at:new Date(2026,11,29).toISOString(),fields:{account_id:'x',drop:{sale:lamps[0].item.id}}}
+  const more=of(spreadPlan({groups:ready,accounts,prepared:[online],window,now:new Date(2026,11,30,10,0)}),'Lampe');assert.equal(more.length,1);assert.notEqual(more[0].account,'x')
+  // Vendu une seule fois ailleurs mais déjà vendu chez toi : winner aussi.
+  const tapis=ready.find(g=>g.item.title.startsWith('Tapis')),won={...online,sold:true,fields:{account_id:'x',drop:{sale:tapis.item.id}}}
+  assert.equal(of(spreadPlan({groups:ready,accounts,prepared:[won],window}),'Tapis').length,2)
+  // Un seul compte : une seule annonce. Un nombre choisi reste un maximum.
+  assert.equal(of(spreadPlan({groups:ready,accounts:[articles('x',5)],prepared:[],window}),'Lampe').length,1)
+  assert.equal(spreadPlan({groups:ready,accounts,prepared:[],window,limit:1}).length,1)
+})
+test('winners : comptes pleins, comptes à une place, fin de journée : jamais la même heure, jamais deux départs trop proches sur un compte',()=>{
+  const {ready}=postable([account('a',nouns.flatMap((n,i)=>many(n+' modèle '+'abcdefghijklmnop'[i].repeat(4),i<9?4:1)))])
+  assert.equal(ready.length,nouns.length)
+  let seed=7;const dice=()=>(seed=seed*16807%2147483647)/2147483647
+  for(const [h,min] of [[8,0],[10,0],[14,30],[18,0],[19,30],[20,5]])for(const frees of [[10,10,10],[1,1,1,1],[9,1,4],[2,2],[1,8],[3,3,3,3,3]])for(let round=0;round<6;round++){
+    const window=spreadDay(new Date(2026,11,30,h,min)),accounts=frees.map((f,i)=>articles('c'+i,f)),plan=spreadPlan({groups:ready,accounts,prepared:[],window,random:dice}),at=h+'h'+min+' '+frees
+    for(const a of accounts){
+      const mine=plan.filter(r=>r.account===a.id)
+      assert.ok(mine.length<=Math.min(a.free,slotRoom(window)),at);assert.equal(new Set(mine.map(r=>r.group.key)).size,mine.length,at)
+      for(let i=1;i<mine.length;i++)assert.ok(mine[i].at-mine[i-1].at>=45*60000,at)
+    }
+    for(const r of plan){
+      assert.ok(r.at>=window.start&&r.at<=window.end,at)
+      const twins=plan.filter(x=>x.group===r.group);assert.ok(twins.length<=(r.group.items.length>=winnerSales?2:1),at)
+      if(twins.length>1)assert.ok(Math.abs(twins[0].at-twins[1].at)>=45*60000,at)
+    }
+  }
+  // Deux comptes remplis de winners jusqu'à la dernière heure : aucune heure libre, des annonces échangent la leur, rien n'est perdu.
+  const packed=spreadPlan({groups:ready.slice(0,9),accounts:[articles('x',9),articles('y',9)],prepared:[],window:spreadDay(new Date(2026,11,30,14,10)),random:()=>0})
+  assert.equal(packed.length,18);for(const r of packed)assert.ok(Math.abs(r.at-packed.find(x=>x!==r&&x.group===r.group).at)>=45*60000)
+  // Une place par compte : l'heure de la seconde est repoussée de 2 heures au lieu d'être la même.
+  const one=spreadPlan({groups:ready.slice(0,1),accounts:[articles('x',1),articles('y',1)],prepared:[],window:spreadDay(new Date(2026,11,30,10,0)),random:()=>0})
+  assert.deepEqual([one.length,(one[1].at-one[0].at)/60000],[2,120])
+  // Le soir, un seul départ possible : la seconde annonce laisse sa place à un autre article.
+  const late=spreadPlan({groups:ready,accounts:[articles('x',5),articles('y',5)],prepared:[],window:spreadDay(new Date(2026,11,30,20,30)),random:()=>0})
+  assert.deepEqual([late.length,new Set(late.map(r=>r.group.key)).size],[2,2])
+  assert.equal(spreadPlan({groups:ready.slice(0,1),accounts:[articles('x',5),articles('y',5)],prepared:[],window:spreadDay(new Date(2026,11,30,20,30))}).length,1)
 })
 test('toutes les places : sans nombre voulu, chaque compte reçoit son nombre d’annonces par jour',()=>{
   const names=['Lampe','Vase','Tapis','Horloge','Plaid','Miroir','Coussin','Bougie','Panier','Cadre','Statue','Plateau','Rideau','Guirlande']
