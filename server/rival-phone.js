@@ -14,6 +14,7 @@
 import {parisDay} from './allocation-performance.js'
 import {plain} from './drop-score.js'
 import {pickTemuMatch} from './listing-gemini-free.js'
+import {shadow} from './photo-trial.js'
 import {sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
 import {ago,iso,keyOf,list,locked,phoneKey,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 
@@ -142,7 +143,7 @@ const picture=v=>typeof v==='string'&&v.length<900000&&/^data:image\/png;base64,
 const amount=v=>Number.isFinite(v)&&v>0&&v<100000?Math.round(v*100)/100:null
 
 // Le robot rend les produits lus, puis le lien de celui que le site a choisi, ou dit ce qui l'a arrêté.
-export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,clothes:worn=false}={}){
+export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,clothes:worn=false,trial=shadow}={}){
   const key=laneKey(worn),s=await readState(db,key),cur=s.current,shop=body?.shop
   if(!cur||cur.id!==body?.id||cur.shop!==shop||!shops.includes(shop))return {saved:false}
   const item=s.queue.find(q=>q.id===cur.id),problem=text(body.problem,40),done=async more=>{await save(db,key,{...s,seen_at:iso(now)});return {saved:true,...more}}
@@ -175,10 +176,11 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,
   s.bad=0
   const cards=list(body.cards).slice(0,cur.deep?phonePace.deep:phonePace.cards).map(c=>({title:text(c?.title,200),price:amount(c?.price),from:c?.from===true,image:picture(c?.image)})).filter(c=>c.title&&c.image)
   if(!cards.length){await settle(db,s,item,shop,null,now);return done()}
-  let verdict=null
+  let verdict=null,sold=null
+  const candidates=cards.map((c,k)=>({n:k+1,title:c.title,image:c.image}))
   try{
-    const sold=await small(cur.deep&&item.image2||item.image,request)
-    if(sold)verdict=await pick({sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates:cards.map((c,k)=>({n:k+1,title:c.title,image:c.image}))})
+    sold=await small(cur.deep&&item.image2||item.image,request)
+    if(sold)verdict=await pick({sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates})
     item.ai=0
   }catch(error){
     // L'IA ne répond pas : l'article garde sa place, la photo sera recherchée plus tard. Quota atteint : une heure d'attente.
@@ -188,6 +190,8 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,
     item.ai=0
   }
   s.ai_until=null
+  // Essai : Claude Haiku répond aussi, sur les mêmes vignettes. Sa réponse est notée à part et ne change rien ici, panne comprise.
+  if(verdict)await Promise.resolve().then(()=>trial(db,{id:item.id,shop,deep:cur.deep===true,sold,title:item.title,candidates,free:verdict},now)).catch(()=>{})
   const card=verdict&&cards[verdict.match-1]
   if(!card){await settle(db,s,item,shop,null,now);return done()}
   s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure:verdict.sure===true}}

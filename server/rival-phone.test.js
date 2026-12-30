@@ -417,3 +417,31 @@ test('même article déjà cherché une fois sans succès sous un autre numéro 
   assert.deepEqual(await phoneNext(db,pc,{},t0+2*h+phonePace.fill+4*m),{wait:300})
   const items=rows.get(log).items;assert.deepEqual([items['1'].deep,items['4'].deep,ai.asked.length],[true,true,2])
 })
+
+const sales2=db=>rivalReport(db,pc,{id:'77',login:'v',count:3,items:[1,2,3].map(i=>ad(i,true))},t0+2*h+30*m)
+// 31/12/2026, « go compare » : Haiku et Muse répondent en double de l'IA gratuite (photo-trial.js).
+test('essai en double : il reçoit la photo vendue, les vignettes et la réponse gratuite ; il ne change rien, même en panne, et se tait quand l’IA gratuite ne répond pas',async()=>{
+  const {db,rows}=base(),ai=tools([yes,Object.assign(Error('quota'),{status:429}),yes,null]),seenBy=[]
+  await sales(db,[1,3])
+  const job=(await phoneNext(db,pc,{},t0+h)).job
+  const plain=await phoneReport(db,pc,{id:job.id,shop:job.shop,cards:[card('A'),card('B')]},t0+h,{...ai,trial:async(...a)=>{seenBy.push(a)}})
+  assert.deepEqual(plain,{saved:true,open:'B'})
+  const [base1,q,now]=seenBy[0]
+  assert.equal(base1,db);assert.equal(now,t0+h)
+  assert.deepEqual([q.id,q.shop,q.deep,q.title,q.free,q.candidates],[job.id,'temu',false,titles[job.id],yes,[{n:1,title:'A',image:png},{n:2,title:'B',image:png}]])
+  assert.match(q.sold,/^data:image\/jpeg;base64,/)
+  await phoneReport(db,pc,{id:job.id,shop:'temu',link:links.temu},t0+h+1000,ai)
+  // L'IA gratuite au quota : pas d'essai. Puis un essai qui casse : le résultat est le même.
+  const next=(await phoneNext(db,pc,{},t0+h+m)).job
+  await phoneReport(db,pc,{id:next.id,shop:next.shop,cards:[card('A'),card('B')]},t0+h+m,{...ai,trial:async(...a)=>{seenBy.push(a)}})
+  assert.equal(seenBy.length,1,'pas d’essai sans réponse gratuite')
+  const again=(await phoneNext(db,pc,{},t0+2*h+2*m)).job
+  assert.deepEqual(await phoneReport(db,pc,{id:again.id,shop:again.shop,cards:[card('A'),card('B')]},t0+2*h+2*m,{...ai,trial:()=>{throw Error('essai en panne')}}),{saved:true,open:'B'})
+  await phoneReport(db,pc,{id:again.id,shop:'temu',link:links.temu},t0+2*h+3*m,ai)
+  // L'IA gratuite sans clé (réponse vide) : pas d'essai non plus.
+  await sales2(db)
+  const last=(await phoneNext(db,pc,{},t0+3*h)).job
+  await phoneReport(db,pc,{id:last.id,shop:last.shop,cards:[card('A'),card('B')]},t0+3*h,{...ai,trial:async(...a)=>{seenBy.push(a)}})
+  assert.equal(seenBy.length,1,'pas d’essai quand l’IA gratuite n’a rien répondu')
+  assert.equal(rows.has('rival-photo-trial'),false,'sans clé, l’essai par défaut n’écrit rien')
+})

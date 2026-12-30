@@ -143,11 +143,12 @@ async function handler(req, res) {
       return res.status(200).send(image.data)
     }
     // Concurrents suivis sur Vinted : leurs ventes, et la liste des comptes à suivre.
-    if(req.method==='GET'&&['rivals','rival-reviews','rival-sort','rival-train'].includes(req.query?.view)||req.method==='POST'&&['rival-add','rival-remove','rival-reject','rival-keep','rival-train','rival-train-add','rival-config'].includes(req.body?.action)){
+    if(req.method==='GET'&&['rivals','rival-reviews','rival-sort','rival-train','rival-photo-trial'].includes(req.query?.view)||req.method==='POST'&&['rival-add','rival-remove','rival-reject','rival-keep','rival-train','rival-train-add','rival-config'].includes(req.body?.action)){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       const rivals=await import('../server/rivals.js')
       res.setHeader('Cache-Control','private, no-store')
       if(req.method==='GET'&&req.query?.view==='rival-sort')return res.json(await rivals.listSort(db,{limit:req.query.limit,skip:req.query.skip}))
+      if(req.method==='GET'&&req.query?.view==='rival-photo-trial')return res.json(await (await import('../server/photo-trial.js')).listTrial(db,{shot:req.query.shot}))
       if(req.method==='GET'&&req.query?.view==='rival-train')return res.json(await rivals.listTrain(db,{limit:req.query.limit,skip:req.query.skip}))
       return res.json(req.query?.view==='rival-reviews'&&req.method==='GET'?await rivals.listReviews(db):req.method==='GET'?await rivals.listRivals(db,req.query.period):await rivals.saveRivals(db,req.body))
     }

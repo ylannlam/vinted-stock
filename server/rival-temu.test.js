@@ -280,6 +280,6 @@ test('accès : seul un PC associé appelle la recherche Temu, et le réglage pas
   const allowed=/deviceActions=new Set\(\[(.*?)\]\)/.exec(collector)[1]
   for(const action of ['temu_next','temu_report'])assert.ok(allowed.includes("'"+action+"'"),action)
   assert.match(collector,/body\.action==='temu_next'\?rivals\.temuNext:rivals\.temuReport/)
-  const route=catalog.slice(catalog.indexOf("['rivals','rival-reviews','rival-sort','rival-train'].includes(req.query?.view)"))
+  const route=catalog.slice(catalog.indexOf("['rivals','rival-reviews','rival-sort','rival-train','rival-photo-trial'].includes(req.query?.view)"))
   assert.ok(route.indexOf("if(role!=='admin')throw")<route.indexOf('rivals.saveRivals'))
 })

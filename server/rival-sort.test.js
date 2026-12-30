@@ -85,7 +85,7 @@ test('tri des comptes : un compte validé par l’utilisateur n’est jamais ret
   assert.deepEqual([mine.rows.get('rival-config').accounts.map(a=>a.id),mine.rows.get('rival-config').rejected,mine.rows.get('rival-config').kept],[['70'],[],['70']])
 })
 test('accès au tri : l’administrateur seul, pour la liste comme pour le bouton',async()=>{
-  const catalog=await readFile(new URL('../api/catalog.js',import.meta.url),'utf8'),route=catalog.slice(catalog.indexOf("['rivals','rival-reviews','rival-sort','rival-train']"))
+  const catalog=await readFile(new URL('../api/catalog.js',import.meta.url),'utf8'),route=catalog.slice(catalog.indexOf("['rivals','rival-reviews','rival-sort','rival-train','rival-photo-trial']"))
   assert.ok(route.indexOf("if(role!=='admin')throw")>0&&route.indexOf("if(role!=='admin')throw")<Math.min(route.indexOf('rivals.listSort'),route.indexOf('rivals.listTrain'),route.indexOf('rivals.saveRivals')))
   assert.ok(route.slice(0,320).includes("'rival-keep','rival-train','rival-train-add'"))
 })
