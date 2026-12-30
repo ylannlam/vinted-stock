@@ -36,7 +36,7 @@ export default function RivalSort({total,onClose}){
   }
   const skip=()=>{if(gate.current||!account)return;later.current.push(account.id);next(account.id)}
   const waiting=Math.max(0,left-later.current.length)
-  return <div className="sc-work ra rp rs" ref={box}><section className="sc-panel" aria-label="Trier les comptes">
+  return <div className="sc-work ra rp rs rs-sort" ref={box}><section className="sc-panel" aria-label="Trier les comptes">
     <div className="sc-title"><h2>Trier les comptes</h2><button type="button" onClick={onClose}>Fermer</button></div>
     <p className="rs-sum" role="status">{plural(left,'compte à vérifier','comptes à vérifier')}{done.kept+done.out>0&&' · '+plural(done.kept,'gardé','gardés')+', '+plural(done.out,'retiré','retirés')+' cette fois'}</p>
     {error&&<p className="sc-error" role="alert">{error}</p>}

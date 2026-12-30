@@ -3,6 +3,7 @@ import {catalogRequest} from '../lib/api'
 import {act,formatDate,formatMoney} from '../lib/scalency'
 import {dropSource,supplierPhoto} from '../lib/realArticles'
 import {rivalFilesIssue,rivalPhase,rivalPhotoCount} from '../lib/rivalPost'
+import {accountOf,board,daysOnline,firstStage,gainOf,slow,stageAccounts,stageEmpty,stageHelp,stageNames,stages} from '../lib/rivalBoard'
 import {cancelRivalPhotos,recoverRivalPhotos,startRivalPhotos} from '../lib/rivalPhotos'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
 import {Review} from './RealArticles'
@@ -44,7 +45,7 @@ export function PostPanel({item,login,photos,onClose,onDone}){
       setStep('Création de l’annonce…')
       const article=await act('drop-create',{id:id.current,sale:String(item.id),title:text.title,description:text.description,price:amountText.trim().replace(',','.'),condition:text.condition,
         catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:cost||0,source,...(item.clothes===true?{clothes:true}:{})})
-      let note='« '+article.fields.title+' » est dans les annonces préparées.'
+      let note='« '+article.fields.title+' » est dans « Mes annonces ».'
       if(!shoot.able)note+=' '+(shoot.muse?shoot.problem||'Lance ses photos depuis la liste.':photos.extension?'L’extension photo est trop ancienne : mets-la à jour, puis lance les photos.':'Lance ses photos depuis le navigateur où l’extension ChatGPT est installée.')
       else{
         setStep('Envoi à '+shoot.name+'…')
@@ -54,7 +55,7 @@ export function PostPanel({item,login,photos,onClose,onDone}){
       onDone(note)
     }catch(e){setError(e.message)}finally{gate.current=false;setStep('')}
   }
-  return <div className="sc-work ra rp" ref={panel}><section className="sc-panel ra-form" aria-label="Poster cet article">
+  return <div className="sc-work ra rp rp-post" ref={panel}><section className="sc-panel ra-form" aria-label="Poster cet article">
     <div className="sc-title"><h2>Poster cet article</h2><button type="button" disabled={!!step} onClick={onClose}>Fermer</button></div>
     <fieldset disabled={!!step}>
       <div className="rp-pair">
@@ -78,7 +79,7 @@ export function PostPanel({item,login,photos,onClose,onDone}){
       <EngineChoice shoot={shoot}/>
       <ol className="rp-steps"><li>Le site écrit un nouveau titre et une nouvelle description.</li>
         <li>{shoot.name} crée {rivalPhotoCount} photos{shoot.muse?'.':' (elles comptent dans ton quota d’images ChatGPT).'}</li>
-        <li>L’annonce attend dans « Annonces préparées » : tu la relis, puis tu choisis le compte. Rien ne part sur Vinted avant.</li></ol>
+        <li>L’annonce attend dans « Mes annonces », étape « À faire » : tu la relis, puis tu choisis le compte. Rien ne part sur Vinted avant.</li></ol>
       {shoot.problem&&<p className="sc-error" role="status">{shoot.problem}</p>}
       {!shoot.muse&&!photos.usable&&<p className="sc-error" role="status">{photos.extension?'L’extension photo de ce navigateur est trop ancienne ('+photos.extension+') : l’annonce sera créée sans ses photos.':noExtension}</p>}
       {issue&&<p className="sc-error" role="alert">{issue}</p>}
@@ -90,7 +91,7 @@ export function PostPanel({item,login,photos,onClose,onDone}){
 }
 
 const local=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
-const stateText={preparing:'Envoi en cours',scheduled:'Programmée',published:'En ligne',attention:'À vérifier'}
+const stateText={preparing:'Envoi en cours',scheduled:'Programmée',published:'En ligne',attention:'Refusée après l’envoi'}
 // Les deux petits formulaires d'une annonce : montés à l'ouverture, ils repartent toujours de zéro.
 // Un article part sur un compte Articles, un vêtement sur un compte Vêtements : seuls les bons comptes sont proposés.
 // kind : « articles » ou « clothes », noté à la création. Une annonce plus ancienne n'en a pas : tous les comptes sont proposés.
@@ -108,56 +109,97 @@ function RedoForm({article:a,working,redo,shoot}){
   const [temu,setTemu]=useState(a.fields.drop?.source?.temu||''),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed)
   return <form className="rp-inline" onSubmit={e=>{e.preventDefault();if(!wrong)redo(typed)}}>
     <label className="sc-field"><span>Adresse de la photo du produit</span><input value={temu} onChange={e=>setTemu(e.target.value)} placeholder="https://img.kwcdn.com/product/…" inputMode="url" autoComplete="off" spellCheck={false} aria-invalid={wrong}/></label>
+    <EngineChoice shoot={shoot} disabled={working}/>
     <button className="sc-primary" disabled={wrong||working||!shoot.able}>Refaire les {rivalPhotoCount} photos</button>
     <p className="ra-note">{wrong?'Adresse refusée. ':''}{temuHelp} Les nouvelles photos remplacent les anciennes{shoot.muse?'.':' et comptent dans ton quota d’images ChatGPT.'}</p></form>
 }
-// Une annonce préparée : où en sont ses photos, et ce qu'on peut en faire.
+// Changer l'heure d'une annonce déjà en file chez Scalency.
+function MoveForm({article:a,working,move}){
+  const [at,setAt]=useState(a.scheduled_at?local(new Date(a.scheduled_at)):'')
+  return <form className="rp-inline" onSubmit={e=>{e.preventDefault();move(at)}}>
+    <label className="sc-field"><span>Nouveau départ (vide = tout de suite)</span><input type="datetime-local" min={local(new Date())} value={at} onChange={e=>setAt(e.target.value)}/></label>
+    <button className="sc-primary" disabled={working}>Changer l’heure</button>
+    <p className="ra-note">Entre 00 h 30 et 07 h 45, Scalency repousse le départ au matin.</p></form>
+}
+// Les photos de l'annonce, toutes visibles avant la mise en ligne : un clic ouvre la photo en grand.
+function Shots({article:a}){
+  if(a.shots?.length)return <div className="rb-shots">{a.shots.slice(0,rivalPhotoCount).map((p,i)=><a key={p.small} href={p.full} target="_blank" rel="noreferrer" aria-label={'Ouvrir la photo '+(i+1)+' de « '+a.fields.title+' »'}><img src={p.small} alt="" loading="lazy"/></a>)}</div>
+  return <div className="rb-shots">{a.photo?<img src={a.photo} alt="" loading="lazy"/>:<span className="rb-none" aria-hidden="true">?</span>}</div>
+}
+// Une annonce : ses photos, son compte et son heure, où elle en est, et le geste utile en premier.
 function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
   const draft=a.state==='draft',phase=draft?rivalPhase(a,photos.jobs[a.id],photos.states[a.id]):{kind:'done',can:[]},can=phase.can||[]
   const moving=phase.kind==='working'||phase.kind==='attention'
   const mine=open?.id===a.id?open.kind:'',toggle=kind=>setOpen(mine===kind?null:{id:a.id,kind})
   // Répartition : l'annonce a déjà son compte et son heure, elle part seule une fois prête.
-  const plan=draft?a.fields.drop?.plan:null,auto=plan&&!plan.stopped,where=plan?(a.plan_login||plan.account)+' · '+formatDate(plan.at):''
-  const label=!draft?stateText[a.state]||a.state:moving?'Photos en cours':phase.kind==='failed'?'Photos à relancer':a.ready?(auto?'Envoi sur son compte…':'Prête à programmer'):'À compléter'
-  const detail=!draft?[a.login,a.state==='published'?formatDate(a.published_at):a.state==='scheduled'?formatDate(a.scheduled_at):a.message].filter(Boolean).join(' · ')
-    :phase.text||(a.ready?'':(a.missing||['À relire']).join(', '))
+  const plan=draft?a.fields.drop?.plan:null,auto=plan&&!plan.stopped,place=accountOf(a),gain=gainOf(a),late=slow(a)
+  const label=!draft?(a.sold?'Vendue':a.checkable?'Réponse de Scalency perdue':a.lost?'Compte bloqué':stateText[a.state]||a.state):moving?'Photos en cours':phase.kind==='failed'?'Photos à relancer':a.ready?(auto?'Envoi sur son compte…':plan?.stopped?'Départ annulé':'Prête à programmer'):'À compléter'
+  const detail=!draft?(a.state==='published'?(a.sold?'':late?'Depuis '+daysOnline(a)+' jours sans vente : elle n’est plus repostée ailleurs.':'')
+      :a.state==='scheduled'?(a.lost?'Ce compte ne publie plus. Retire-la de la file pour la programmer sur un autre compte.':''):a.checkable?'Envoyée, mais Scalency n’a pas confirmé : vérifie si elle est bien arrivée.':a.message||'')
+    :phase.text||(a.ready?(plan?.stopped?plan.stopped+' Programme-la à la main.':''):(a.missing||['À relire']).join(', '))
+  const when=draft?(plan&&!plan.stopped?formatDate(plan.at):''):a.state==='published'?formatDate(a.published_at):a.state==='scheduled'?formatDate(a.scheduled_at):''
+  const title='« '+a.fields.title+' »'
   const send=(account,at)=>run(a.id,'Programmation…',async()=>{
     const when=at?new Date(at):null
     if(when&&!(when>new Date()))throw Error('Choisis une heure à venir, ou laisse vide pour un départ tout de suite.')
     await act('real-send',{id:a.id,version:a.version,account,schedule:when?when.toISOString():null})
-    return '« '+a.fields.title+' » est programmée sur '+(accounts.find(x=>x.id===account)?.login||account)+'.'
+    return title+' est programmée sur '+(accounts.find(x=>x.id===account)?.login||account)+'.'
   })
   const photosAgain=typed=>run(a.id,'Envoi à '+shoot.name+'…',async()=>{
     let next=a
     if(typed!==(a.fields.drop?.source?.temu||''))next={...a,...await act('drop-source',{id:a.id,temu:typed})}
     await startRivalPhotos(next)
-    return shoot.name+' crée les '+rivalPhotoCount+' photos de « '+a.fields.title+' ».'
+    return shoot.name+' crée les '+rivalPhotoCount+' photos de '+title+'.'
   })
   const remove=()=>{if(window.confirm('Supprimer cette annonce préparée et ses photos ?'))run(a.id,'Suppression…',async()=>{
     await cancelRivalPhotos(a.id).catch(()=>{})
     await act('real-delete',{id:a.id,version:a.version})
     return 'Annonce supprimée.'
   })}
+  const move=at=>run(a.id,'Changement d’heure…',async()=>{
+    const moved=await act('real-move',{id:a.id,schedule:at?new Date(at).toISOString():null})
+    return title+' partira '+formatDate(moved.at)+'.'
+  })
+  const giveBack=()=>run(a.id,'Retrait…',async()=>{await act('real-return',{id:a.id});return title+' est sortie de la file : elle attend dans « À faire ».'})
+  const check=()=>run(a.id,'Vérification…',async()=>{
+    const {found}=await act('real-check',{id:a.id})
+    return title+(found?' est bien chez Scalency : son suivi reprend.':' n’était jamais arrivée chez Scalency : elle revient en préparation'+(plan||a.fields.drop?.plan?' et repart seule sur son compte.':'.'))
+  })
   const working=busy.id===a.id
-  return <li>
-    {a.photo?<img className="sc-thumb" src={a.photo} alt="" loading="lazy"/>:<span className="sc-thumb blank" aria-hidden="true">?</span>}
-    <div className="ra-name"><b>{a.fields.title}</b><small>{formatMoney(a.fields.price)}{a.category?' · '+a.category:''}{a.count?' · '+a.count+' photo'+(a.count>1?'s':''):''}</small></div>
-    <div className={'rp-state '+(label==='Prête à programmer'||a.state==='published'?'ok':phase.kind==='failed'||phase.kind==='attention'||label==='À compléter'||a.state==='attention'?'warn':'')} role="status"><span>{working?busy.label:label}</span>{detail&&<small>{detail}</small>}
-      {auto&&<small className="rp-plan">Répartie sur {where} : elle part seule dès qu’elle est prête.</small>}
-      {plan?.stopped&&<small>Répartition arrêtée pour cette annonce : {plan.stopped} Programme-la à la main.</small>}</div>
-    {draft?<div className="rp-actions">
-      {can.includes('start')&&<button type="button" className="sc-primary" disabled={working||!shoot.able} onClick={()=>run(a.id,'Envoi à '+shoot.name+'…',async()=>{await startRivalPhotos(a);return shoot.name+' crée les '+rivalPhotoCount+' photos de « '+a.fields.title+' ».'})}>Créer les photos</button>}
-      {a.ready&&!moving&&<button type="button" className="sc-primary" disabled={working} aria-expanded={mine==='send'} onClick={()=>toggle('send')}>Programmer</button>}
-      <button type="button" disabled={working} onClick={()=>toggle('review')}>{a.ready?'Relire':'Compléter'}</button>
-      {can.includes('recover')&&<button type="button" disabled={working||!photos.usable} onClick={()=>run(a.id,'Reprise…',async()=>{await recoverRivalPhotos(a.id);return ''})}>Récupérer les photos</button>}
-      {(can.includes('redo')||phase.kind==='done')&&<button type="button" disabled={working||!shoot.able} aria-expanded={mine==='redo'} onClick={()=>toggle('redo')}>Refaire les photos</button>}
-      {can.includes('cancel')&&<button type="button" disabled={working} onClick={()=>run(a.id,'Annulation…',async()=>{await cancelRivalPhotos(a.id);return 'Création des photos annulée.'})}>Annuler les photos</button>}
-      {can.includes('open')&&<a href={photos.states[a.id].url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>}
-      <button type="button" className="ra-link" disabled={working} onClick={remove}>Supprimer</button>
-      {can.includes('start')&&!shoot.muse&&!photos.usable&&<small>{noExtension}</small>}
-    </div>:<div className="rp-actions"><a href="#comptes/articles">Suivre dans Articles réels</a></div>}
+  // Chaque geste possible ; le premier utile est le bouton principal, les autres sont rangés dans « Autres actions ».
+  const acts=draft?[
+    can.includes('start')&&{key:'start',lead:true,node:<button type="button" disabled={working||!shoot.able} onClick={()=>run(a.id,'Envoi à '+shoot.name+'…',async()=>{await startRivalPhotos(a);return shoot.name+' crée les '+rivalPhotoCount+' photos de '+title+'.'})}>Créer les photos</button>},
+    can.includes('recover')&&{key:'recover',lead:true,node:<button type="button" disabled={working||!photos.usable} onClick={()=>run(a.id,'Reprise…',async()=>{await recoverRivalPhotos(a.id);return ''})}>Récupérer les photos</button>},
+    a.ready&&!moving&&{key:'send',lead:!auto,node:<button type="button" disabled={working} aria-expanded={mine==='send'} onClick={()=>toggle('send')}>Programmer</button>},
+    {key:'review',lead:!a.ready&&phase.kind==='done',node:<button type="button" disabled={working} onClick={()=>toggle('review')}>{a.ready?'Relire':'Compléter'}</button>},
+    (can.includes('redo')||phase.kind==='done')&&{key:'redo',lead:phase.kind==='failed',node:<button type="button" disabled={working||!shoot.able} aria-expanded={mine==='redo'} onClick={()=>toggle('redo')}>Refaire les photos</button>},
+    can.includes('cancel')&&{key:'cancel',node:<button type="button" disabled={working} onClick={()=>run(a.id,'Annulation…',async()=>{await cancelRivalPhotos(a.id);return 'Création des photos annulée.'})}>Annuler les photos</button>},
+    can.includes('open')&&{key:'open',node:<a href={photos.states[a.id].url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>},
+  ]:[
+    a.checkable&&{key:'check',lead:true,node:<button type="button" disabled={working} onClick={check}>Vérifier chez Scalency</button>},
+    a.returnable&&{key:'back',lead:true,node:<button type="button" disabled={working} onClick={giveBack}>Remettre à programmer</button>},
+    a.movable&&{key:'move',lead:!a.lost,quiet:true,node:<button type="button" disabled={working} aria-expanded={mine==='move'} onClick={()=>toggle('move')}>Changer l’heure</button>},
+    a.movable&&{key:'out',lead:!!a.lost,node:<button type="button" disabled={working} onClick={giveBack}>Retirer de la file</button>},
+    a.state==='published'&&a.vinted_id&&{key:'vinted',lead:true,quiet:true,node:<a href={'https://www.vinted.fr/items/'+a.vinted_id} target="_blank" rel="noreferrer">Voir sur Vinted ↗</a>},
+  ]
+  const all=acts.filter(Boolean),first=all.find(x=>x.lead),rest=all.filter(x=>x!==first)
+  const tone=label==='Départ annulé'?'warn':label==='Prête à programmer'||a.state==='published'?'ok':phase.kind==='failed'||phase.kind==='attention'||label==='À compléter'||a.state==='attention'||a.checkable||a.lost?'warn':''
+  return <li className="rb-row">
+    <Shots article={a}/>
+    <div className="rb-what"><b>{a.fields.title}</b><small>{[formatMoney(a.fields.price),gain!==null?'marge '+formatMoney(gain):'',a.category].filter(Boolean).join(' · ')}</small></div>
+    <div className="rb-where">{place?<><b>{place.login}</b>{when&&<small>{when}</small>}</>:<small>Compte à choisir</small>}</div>
+    <div className={'rp-state '+tone} role="status"><span>{working?busy.label:label}</span>{detail&&<small>{detail}</small>}
+      {auto&&<small className="rp-plan">Elle part seule sur son compte dès qu’elle est prête.</small>}
+      {plan?.stopped&&!a.ready&&<small>Départ annulé : {plan.stopped}</small>}</div>
+    <div className="rp-actions">
+      {first&&<span className={first.quiet?'':'rb-lead'}>{first.node}</span>}
+      {rest.length>0&&<details className="rb-more"><summary>Autres actions</summary><div>{rest.map(x=><span key={x.key}>{x.node}</span>)}</div></details>}
+      {draft&&<button type="button" className="ra-link" disabled={working} onClick={remove}>Supprimer</button>}
+      {draft&&can.includes('start')&&!shoot.muse&&!photos.usable&&<small>{noExtension}</small>}
+    </div>
     {draft&&mine==='send'&&<SendForm accounts={accounts} kind={a.fields.drop?.kind} planned={plan?.account||''} working={working} send={send}/>}
     {draft&&mine==='redo'&&<RedoForm article={a} working={working} redo={photosAgain} shoot={shoot}/>}
+    {!draft&&mine==='move'&&<MoveForm article={a} working={working} move={move}/>}
   </li>
 }
 // Le formulaire de relecture s'ouvre au-dessus de la liste : il est amené à l'écran une fois, à son ouverture.
@@ -166,11 +208,32 @@ function Shown({children}){
   useEffect(()=>{box.current?.scrollIntoView?.({block:'start',behavior:'smooth'})},[])
   return <div className="ra-panel rp-review" ref={box}>{children}</div>
 }
+// Les cinq étapes en haut de l'onglet : combien d'annonces à chacune. Un clic ouvre la liste de l'étape.
+export function Stages({counts,current,onPick}){
+  return <nav className="rb-strip" aria-label="Mes annonces, par étape">{stages.map(s=><button type="button" key={s} className={s==='todo'&&counts[s]?'warn':''} aria-pressed={current===s} aria-label={stageNames[s]+' : '+counts[s]} onClick={()=>onPick(s)}>
+    <strong>{counts[s]}</strong><span>{stageNames[s]}</span></button>)}</nav>
+}
 // Des photos sont arrivées : le crédit Muse affiché est relu.
 const busyKey=data=>String((data?.articles||[]).filter(a=>a.count).length)
-export function Prepared({data,photos,reload,say}){
+const pageSize=30
+// « Mes annonces » : la liste d'une étape, compte par compte si besoin. kind : « articles » ou « clothes ».
+export function Prepared({data,photos,reload,say,kind='articles',stage=''}){
   const shoot=usePhotoEngine(photos,busyKey(data))
   const [open,setOpen]=useState(null),[busy,setBusy]=useState({id:'',label:''}),[error,setError]=useState(''),gate=useRef(false)
+  const [only,setOnly]=useState(''),[pages,setPages]=useState(1),tried=useRef(new Set())
+  // Un compte bloqué avant l'envoi : ses annonces en file reviennent d'elles-mêmes dans « À faire », une seule tentative par annonce et par visite.
+  useEffect(()=>{
+    const lost=(data?.articles||[]).filter(a=>a.lost&&!tried.current.has(a.id))
+    if(!lost.length)return
+    lost.forEach(a=>tried.current.add(a.id))
+    ;(async()=>{
+      let back=0,failed=''
+      for(const a of lost)try{await act('real-return',{id:a.id});back++}catch(e){failed=e.message}
+      await reload().catch(()=>{})
+      if(back)say((back>1?back+' annonces sont revenues':'1 annonce est revenue')+' dans « À faire » : compte bloqué avant l’envoi.')
+      if(failed)setError(failed)
+    })()
+  },[data,reload,say])
   async function run(id,label,work){
     if(gate.current)return
     gate.current=true;setBusy({id,label});setError('');say('')
@@ -182,16 +245,26 @@ export function Prepared({data,photos,reload,say}){
     const now=await reload()
     if(now&&!now.articles.some(a=>a.id===id))cancelRivalPhotos(id).catch(()=>{})
   }
+  const made=board(data?.articles,photos,kind),current=stages.includes(stage)?stage:firstStage(made.counts)
+  useEffect(()=>{setPages(1)},[current,only,kind])
   const articles=data?.articles||[],reviewing=open?.kind==='review'&&articles.some(a=>a.id===open.id)?open.id:''
-  if(!articles.length)return null
-  const waiting=articles.filter(a=>a.state==='draft').length
-  return <div className="sc-work ra rp" id="annonces-preparees">
+  return <div className="sc-work ra rp" id="mes-annonces">
   {reviewing&&<Shown key={reviewing}><Review id={reviewing} onClose={()=>setOpen(null)} onDone={text=>reviewed(reviewing,text)}/></Shown>}
-  <section className="sc-panel" aria-label="Annonces préparées">
-    <h2>Annonces préparées{waiting?' · '+waiting+' en attente':''}</h2>
-    {waiting>0&&<EngineChoice shoot={shoot} disabled={!!busy.id}/>}
-    {waiting>0&&shoot.problem&&<p className="sc-error" role="status">{shoot.problem}</p>}
+  <section className="sc-panel" aria-label="Mes annonces">
     {error&&<p className="sc-error" role="alert">{error}</p>}
-    <ul className="rp-rows">{articles.map(a=><Row key={a.id} article={a} accounts={data.accounts||[]} photos={photos} run={run} busy={busy} open={open} setOpen={setOpen} shoot={shoot}/>)}</ul>
+    {/* Les cinq étapes restent montées : passer de l'une à l'autre est immédiat, et un formulaire ouvert le reste. */}
+    {stages.map(s=>{
+      const list=made.rows[s],people=stageAccounts(list),chosen=people.some(p=>p.id===only)?only:''
+      const rows=list.filter(a=>!chosen||accountOf(a)?.id===chosen),shown=rows.slice(0,(s===current?pages:1)*pageSize)
+      // Le choix ChatGPT ou Muse n'apparaît que s'il sert : une annonce attend ses photos. Pour refaire des photos, il est dans le formulaire.
+      const drafts=s==='todo'&&list.some(a=>a.state==='draft'&&!a.count)
+      return <div key={s} hidden={s!==current} data-stage={s}>
+        <div className="rb-head"><div><h2>{stageNames[s]} · {list.length}</h2><p className="ra-note">{made.total?list.length?stageHelp[s]:stageEmpty[s]:'Aucune annonce pour l’instant : lance une répartition, ou clique sur « Poster » sous une vente d’un concurrent.'}</p></div>
+          {people.length>1&&<label className="rs-size"><span>Compte</span><select value={chosen} onChange={e=>setOnly(e.target.value)}><option value="">Tous les comptes ({list.length})</option>{people.map(p=><option key={p.id} value={p.id}>{p.login} ({p.n})</option>)}</select></label>}</div>
+        {drafts&&<EngineChoice shoot={shoot} disabled={!!busy.id}/>}
+        {drafts&&shoot.problem&&<p className="sc-error" role="status">{shoot.problem}</p>}
+        {shown.length>0&&<ul className="rp-rows rb-rows">{shown.map(a=><Row key={a.id} article={a} accounts={data.accounts||[]} photos={photos} run={run} busy={busy} open={open} setOpen={setOpen} shoot={shoot}/>)}</ul>}
+        {rows.length>shown.length&&<p className="rb-next"><button type="button" onClick={()=>setPages(pages+1)}>Voir les {Math.min(pageSize,rows.length-shown.length)} suivantes</button> <small>{shown.length} sur {rows.length}</small></p>}
+      </div>})}
   </section></div>
 }

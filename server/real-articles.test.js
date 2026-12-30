@@ -441,6 +441,48 @@ test('onglet Concurrents : seules les annonces préparées avec « Poster » son
   assert.deepEqual(await capOf({...full,mode:'normal',day_limit:6}),{limit:6,mode:'normal',starter:10,normal:6})
   for(const bad of [{mode:'autre'},{mode:undefined},{normal_limit:undefined},{starter_limit:-1},{day_limit:'10'},{day_limit:2.5}])assert.equal(await capOf({...full,...bad}),undefined,JSON.stringify(bad))
 })
+test('onglet Concurrents : une annonce partie dit ce qu’on peut en faire, et montre ses 3 photos tant qu’elle n’est pas en ligne',async()=>{
+  const owner='22222222-2222-4222-8222-222222222222',me={id:owner},file=n=>owner+'/'+uuid(900+n)+'.jpg',three=[1,2,3].map(n=>({path:file(n)}))
+  const row=(n,state,more={})=>({...draft(n,state,{account_id:'objets',sku:'TEMU-'+String(n).padStart(10,'A'),drop:{sale:String(700+n)},title:'Annonce '+n}),owner_id:owner,photos:three,payload:{missing:[]},updated_at:new Date().toISOString(),...more})
+  const signed=[],db=Object.assign(memory({scalency_settings:[],scalency_records:[],listing_drafts:[
+    row(61,'draft',{fields:{...row(61,'draft').fields,account_id:''}}),
+    row(62,'scheduled',{payload:{missing:[],scalency_job_id:'88'}}),
+    row(63,'scheduled',{fields:{...row(63,'scheduled').fields,account_id:'banni'},payload:{missing:[],scalency_job_id:'89'}}),
+    row(64,'attention',{payload:{missing:[],scalency_job_id:'90'}}),
+    row(65,'attention',{updated_at:new Date(Date.now()-3600000).toISOString()}),
+    row(66,'preparing',{updated_at:new Date(Date.now()-3600000).toISOString()}),
+    row(67,'preparing'),
+    row(68,'published',{vinted_id:'555'}),
+    row(69,'draft',{photos:[{path:file(1)}],fields:{...row(69,'draft').fields,account_id:''}})]}),
+    {storage:{from:()=>({createSignedUrls:async paths=>{signed.push(...paths);return {data:paths.map(path=>({path,signedUrl:'https://stock.example/'+path})),error:null}}})}})
+  const health=async()=>({accounts:[{id:'objets',login:'deco',linked:true,kind:'articles',block:{kind:'articles'}},{id:'banni',login:'ex',linked:true,kind:'articles',block:{kind:'banned'}}]})
+  const {articles}=await dropArticles(db,me,health,{day:'2026-12-31',capacities:async()=>[]}),of=n=>articles.find(a=>a.id===uuid(n))
+  const flags=n=>['movable','returnable','checkable','lost'].filter(k=>of(n)[k]).join()
+  assert.deepEqual([61,62,63,64,65,66,67,68].map(flags),['','movable','movable,lost','returnable','checkable','checkable','',''])
+  // Les 3 photos, petites pour la liste et grandes au clic ; en ligne, seule la première sert encore.
+  const small=n=>'https://stock.example/listing-thumbs/v1/'+file(n)+'.webp',full=n=>'https://stock.example/'+file(n)
+  assert.deepEqual(of(61).shots,[1,2,3].map(n=>({small:small(n),full:full(n)})));assert.equal(of(61).photo,small(1));assert.equal(of(62).shots.length,3)
+  assert.equal(of(68).shots,undefined);assert.equal(of(68).photo,small(1));assert.equal(of(68).vinted_id,'555')
+  assert.equal(of(69).shots,undefined,'une seule photo : rien de plus à montrer')
+  assert.equal(new Set(signed).size,signed.length,'chaque photo n’est signée qu’une fois')
+})
+
+test('onglet Concurrents : une annonce répartie retirée de la file ne repart pas d’elle-même ; programmée à la main, elle revient simplement',async()=>{
+  const planned={account:'neuf',at:'2026-12-24T17:30:00Z'}
+  const start=fields=>{const db=memory({listing_drafts:[{...waiting('scheduled'),fields:{...waiting('scheduled').fields,...fields}}],scalency_settings:[],scalency_commands:[{id:'x',request_id:'publish-'+uuid(4),owner_id:'u'}]});return {db,...back(db,[job('scheduled'),job('scheduled'),{status:'cancelled'}])}}
+  const spread=start({drop:{sale:'701',kind:'articles',plan:planned}}),row=await returnReal(spread.db,user,{id:uuid(4)},spread.deps)
+  assert.deepEqual([row.state,row.fields.account_id],['draft',''])
+  assert.deepEqual(row.fields.drop,{sale:'701',kind:'articles',plan:{...planned,stopped:'Retirée de la file de ce compte.'}})
+  // L'envoi automatique la laisse où elle est : son départ est arrêté.
+  assert.equal((await sendPlanned(spread.db,user,{id:uuid(4)},{})).sent,false);assert.equal(spread.db.tables.listing_drafts[0].state,'draft')
+  // Sans répartition (programmée à la main) : aucun plan n'est inventé. Un article réel n'a rien de tout cela.
+  const manual=start({drop:{sale:'702',kind:'articles'}});assert.deepEqual((await returnReal(manual.db,user,{id:uuid(4)},manual.deps)).fields.drop,{sale:'702',kind:'articles'})
+  const own=start({});assert.equal((await returnReal(own.db,user,{id:uuid(4)},own.deps)).fields.drop,undefined)
+  // Un arrêt déjà écrit garde sa raison.
+  const told=start({drop:{sale:'703',plan:{...planned,stopped:'Ce compte a déjà toutes ses annonces du jour.'}}})
+  assert.equal((await returnReal(told.db,user,{id:uuid(4)},told.deps)).fields.drop.plan.stopped,'Ce compte a déjà toutes ses annonces du jour.')
+})
+
 test('article Temu : il part sur un compte Articles sans objectif à respecter, jamais sur un compte neuf ni sur un compte Vêtements',async()=>{
   const fill=db=>{db.tables.scalency_settings.push({id:'category-options-fr:1960',value:{at:new Date().toISOString(),options:lamp}},{id:'real-photo:x',value:{draft:uuid(35)}})
   db.tables.listing_drafts=[{id:uuid(35),version:1,state:'draft',owner_id:'u',photos:[{path:'p'}],payload:{},

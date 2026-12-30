@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {act,formatMoney} from '../lib/scalency'
 import {rivalEngine,rivalPhotoCount,watchRivalEngine} from '../lib/rivalPost'
-import {marginOf,myResults,raiseSteps,ratioSteps,shownRatio,spreadIssue,spreadRoom,spreadSizes,staleDays,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
+import {marginOf,raiseSteps,ratioSteps,shownRatio,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
 import {autoLast,autoOn,launchRows,planRows,readSpread,savePricing,saveSize,savedSize,setAuto,withPricing} from '../lib/rivalLaunch'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
 import SpreadList,{atLoss,hourOf as hour} from './SpreadList'
@@ -14,8 +14,8 @@ import './RivalPost.css'
 // part seule sur Vinted dès que ses photos sont prêtes. Deux côtés : les articles sur les comptes Articles, les vêtements
 // sur les comptes Vêtements.
 const plural=(n,one,many)=>n+' '+(n>1?many:one)
-const words={articles:{title:'Répartir les articles',one:'article',many:'articles',sure:['article sûr à poster','articles sûrs à poster'],accounts:['compte Articles','comptes Articles'],mine:'Mes articles postés'},
-  clothes:{title:'Répartir les vêtements',one:'vêtement',many:'vêtements',sure:['vêtement sûr à poster','vêtements sûrs à poster'],accounts:['compte Vêtements','comptes Vêtements'],mine:'Mes vêtements postés'}}
+const words={articles:{title:'Répartir les articles',one:'article',many:'articles',sure:['article sûr à poster','articles sûrs à poster'],accounts:['compte Articles','comptes Articles']},
+  clothes:{title:'Répartir les vêtements',one:'vêtement',many:'vêtements',sure:['vêtement sûr à poster','vêtements sûrs à poster'],accounts:['compte Vêtements','comptes Vêtements']}}
 
 // Le nombre d'annonces par jour d'un compte Articles : ce sont ces places que la répartition remplit.
 function PerDay({a,reload}){
@@ -44,14 +44,14 @@ function PerDay({a,reload}){
 }
 
 // Les comptes qui reçoivent des articles : une case par compte. Les autres restent des comptes Vêtements.
-function Accounts({accounts,reload,close}){
+export function Accounts({accounts,reload}){
   const [busy,setBusy]=useState(''),[error,setError]=useState('')
   async function set(a,kind){
     if(busy)return
     setBusy(a.id);setError('')
     try{await act('account-kind',{account:a.id,kind});await reload()}catch(e){setError(e.message)}finally{setBusy('')}
   }
-  return <div className="rs-box" id="comptes-articles">
+  return <div id="comptes-articles">
     <p className="ra-note">Coche les comptes qui reçoivent des articles. Un compte coché ne reçoit plus de robes du Catalogue ; les autres restent des comptes Vêtements. Pour chaque compte coché, règle son nombre d’annonces par jour : « Répartir » remplit ces places.</p>
     {error&&<p className="sc-error" role="alert">{error}</p>}
     {accounts.length?<ul className="rs-accounts">{accounts.map(a=><li key={a.id}><label>
@@ -59,12 +59,11 @@ function Accounts({accounts,reload,close}){
       <span>{a.login}</span><small>{busy===a.id?'Enregistrement…':a.kind==='articles'?'Compte Articles':'Compte Vêtements'}</small></label>
       {a.kind==='articles'&&a.cap&&<PerDay a={a} reload={reload}/>}</li>)}</ul>
       :<p className="ra-note">Aucun compte disponible : un compte neuf ou bloqué ne peut pas être choisi.</p>}
-    <div className="sc-tools"><button type="button" onClick={close}>Fermer</button></div>
   </div>
 }
 
 const remaining=(rows,progress)=>rows.filter(r=>progress[r.key]?.state!=='ok').length
-function Plan({inputs,photos,reload,say,close,setPricing}){
+function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   const kind=inputs.kind,w=words[kind],{ratio,raise,lift}=inputs.pricing,price=change=>setPricing({...inputs.pricing,...change})
   const [size,setSize]=useState(()=>savedSize(kind))
   const [rows,setRows]=useState(()=>planRows(inputs,size)),[progress,setProgress]=useState({}),[running,setRunning]=useState(false),[done,setDone]=useState(false)
@@ -81,8 +80,9 @@ function Plan({inputs,photos,reload,say,close,setPricing}){
     await reload().catch(()=>{})
     gate.current=false;setRunning(false);setDone(true)
     const sent=plural(made,'annonce créée','annonces créées')
-    if(made&&!failed&&!halted&&!stop.current){say(sent+'. '+shoot.name+' crée leurs photos : chaque annonce part seule sur son compte dès que ses photos sont prêtes.');close()}
+    if(made&&!failed&&!halted&&!stop.current){say(sent+'. '+shoot.name+' crée leurs photos : chaque annonce part seule sur son compte dès que ses photos sont prêtes.');close();onLaunched?.()}
     else if(made)say(sent+'. Regarde la liste : certaines lignes n’ont pas abouti.')
+
   }
   const day=inputs.window.today?'aujourd’hui':'demain'
   const held=waitingCount(inputs.ready,inputs.articles)
@@ -128,20 +128,6 @@ function Plan({inputs,photos,reload,say,close,setPricing}){
   </div>
 }
 
-// Ce que tes annonces venues des Concurrents ont donné : en ligne, vendues, et celles qui ne partent pas.
-function Results({prepared,kind}){
-  const r=myResults(prepared.articles,kind),w=words[kind]
-  if(!r.online&&!r.sold.length)return null
-  const line=a=><li key={a.id}>{a.photo?<img className="sc-thumb" src={a.photo} alt="" loading="lazy"/>:<span className="sc-thumb blank" aria-hidden="true">?</span>}
-    <div className="ra-name"><b>{a.title}</b><small>{[a.login,a.price?formatMoney(a.price):'',a.gain>0?'marge '+formatMoney(a.gain):'',a.days?'en ligne depuis '+a.days+' jours':''].filter(Boolean).join(' · ')}</small></div></li>
-  return <details className="rs-box rs-mine">
-    <summary><b>{w.mine}</b> · {r.online} en ligne · {plural(r.sold.length,'vendu','vendus')}{r.slow.length>0&&' · '+plural(r.slow.length,'arrêté','arrêtés')}</summary>
-    {r.sold.length>0?<><p className="ra-note">Vendus chez toi. Leur place est libre : la prochaine répartition les remet en premier.</p><ul className="rs-list" aria-label="Vendus chez toi">{r.sold.map(line)}</ul></>
-      :<p className="ra-note">Aucune vente pour l’instant.</p>}
-    {r.slow.length>0&&<><p className="ra-note">En ligne depuis {staleDays} jours ou plus sans aucune vente : ils restent sur Vinted, mais ne sont plus repostés sur d’autres comptes.</p><ul className="rs-list" aria-label="Sans vente">{r.slow.map(line)}</ul></>}
-  </details>
-}
-
 // Répartition du matin : la liste du jour part seule, sans relecture, dans ce navigateur.
 const autoText=last=>!last?'':last.running?(new Date(last.at).toDateString()===new Date().toDateString()?'Ce matin : '+plural(last.planned||0,'annonce est','annonces sont')+' en cours de création.'
     :'Dernière fois, le '+new Date(last.at).toLocaleDateString('fr-FR',{day:'numeric',month:'long'})+' : '+plural(last.planned||0,'annonce lancée','annonces lancées')+', page fermée avant la fin.')
@@ -163,7 +149,7 @@ function Auto({kind,usable}){
   </div>
 }
 
-export default function RivalSpread({kind='articles',prepared,photos,reload,say}){
+export default function RivalSpread({kind='articles',prepared,photos,reload,say,onAccounts,onLaunched}){
   const [open,setOpen]=useState(''),[inputs,setInputs]=useState(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
   const asked=useRef(0)
   if(!prepared)return null
@@ -187,14 +173,12 @@ export default function RivalSpread({kind='articles',prepared,photos,reload,say}
     <div className="rs-top"><div><h2>{w.title}</h2><p className="rs-sum" role="status">{summary}</p></div>
       <div className="sc-tools">
         <button type="button" className={mine.length?'sc-primary':''} disabled={loading||open==='plan'||!mine.length} onClick={plan}>{loading?'Préparation de la liste…':'Répartir sur tous les comptes'}</button>
-        {!clothes&&<button type="button" className={mine.length?'':'sc-primary'} aria-expanded={open==='accounts'} aria-controls="comptes-articles" disabled={open==='plan'} onClick={()=>setOpen(open==='accounts'?'':'accounts')}>Comptes Articles ({mine.length})</button>}
+        {!clothes&&onAccounts&&<button type="button" className={mine.length?'':'sc-primary'} onClick={onAccounts}>Comptes Articles ({mine.length})</button>}
       </div></div>
-    {!mine.length&&open!=='accounts'&&<p className="ra-note">{clothes?'Aucun compte Vêtements disponible : un compte neuf, bloqué ou coché « Articles » ne reçoit pas de vêtements.':'Pour commencer, choisis les comptes qui reçoivent des articles : bouton « Comptes Articles ».'}</p>}
+    {!mine.length&&<p className="ra-note">{clothes?'Aucun compte Vêtements disponible : un compte neuf, bloqué ou coché « Articles » ne reçoit pas de vêtements.':'Pour commencer, choisis les comptes qui reçoivent des articles : bouton « Comptes Articles ».'}</p>}
     {clothes&&mine.length>0&&open!=='plan'&&<p className="ra-note">Les vêtements vont sur tes comptes Vêtements (ceux qui ne sont pas cochés « Articles »), avec la taille de l’annonce vendue. Ils prennent des places du jour, comme les robes du Catalogue.</p>}
     {error&&<p className="sc-error" role="alert">{error}</p>}
-    {open==='accounts'&&!clothes&&<Accounts accounts={accounts} reload={reload} close={()=>setOpen('')}/>}
-    {open==='plan'&&inputs&&<Plan key={inputs.window.day+JSON.stringify(inputs.pricing)+inputs.ready.length+inputs.articles.length} inputs={inputs} photos={photos} reload={reload} say={say} close={()=>setOpen('')} setPricing={setPricing}/>}
+    {open==='plan'&&inputs&&<Plan key={inputs.window.day+JSON.stringify(inputs.pricing)+inputs.ready.length+inputs.articles.length} inputs={inputs} photos={photos} reload={reload} say={say} close={()=>setOpen('')} setPricing={setPricing} onLaunched={onLaunched}/>}
     {mine.length>0&&open!=='plan'&&<Auto kind={kind} usable={photos.usable}/>}
-    <Results prepared={prepared} kind={kind}/>
   </section></div>
 }

@@ -9,6 +9,7 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
  const file=fileURLToPath(import.meta.url),require=createRequire(file)
  const {window}=parseHTML('<html><body><main id="root"></main></body></html>')
  globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
+ const kept=new Map();globalThis.localStorage={getItem:k=>kept.has(k)?kept.get(k):null,setItem:(k,v)=>{kept.set(k,String(v))},removeItem:k=>{kept.delete(k)}}
  const now=Date.now(),iso=ago=>new Date(now-ago).toISOString()
  const sale=(id,price,at)=>({hours:{1:5,3:2}[id]||null,id:String(id),title:'Robe '+id,brand:'',size:'M',price,likes:4,image:id===3?'':'https://images1.vinted.net/t/'+id+'.jpeg',since:'2026-01-05T09:00:00.000Z',at,url:'https://www.vinted.fr/items/'+id})
  // La vente 1 porte la fiche de l'annonce ; les autres n'en ont pas.
@@ -36,6 +37,9 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
  const button=label=>[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith(label))
  const click=async el=>{await act(async()=>{if(el.type==='checkbox')el.checked=!el.checked;el.dispatchEvent(new window.Event('click',{bubbles:true}))});await wait()}
  const type=async value=>{const el=document.querySelector('form input:not([type=checkbox])');await act(async()=>{const key=Object.keys(el).find(k=>k.startsWith('__reactProps'));el[key].onChange({target:{value}})})}
+ // Le choix du vendeur est une liste déroulante : avec des centaines de comptes suivis, une rangée de boutons ne tient plus.
+ const seller=()=>document.querySelector('.rv-seller select'),choose=async value=>{const el=seller();await act(async()=>{el[Object.keys(el).find(k=>k.startsWith('__reactProps'))].onChange({target:{value}})});await wait()}
+ const part=name=>document.querySelector('[data-part="'+name+'"]'),shown=()=>[...document.querySelectorAll('[data-part]')].filter(d=>!d.hasAttribute('hidden')).map(d=>d.getAttribute('data-part'))
  const submit=async()=>{await act(async()=>{document.querySelector('form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}))});await wait()}
  try{
    const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/components/Rivals.jsx',import.meta.url))],
@@ -54,9 +58,11 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    const {accountLine,statusLine,scoutLine,soldBetween,soldIn}=mod.exports
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
    assert.deepEqual(reads,['?view=rivals&period=today'])
-   // Les comptes et leurs réglages sont repliés : la page s'ouvre sur les articles.
-   assert.deepEqual([rows().length,!!document.querySelector('form'),document.querySelectorAll('.shop-statuses').length,cards().length],[0,false,0,3])
-   assert.equal(button('Comptes suivis').getAttribute('aria-expanded'),'false');await click(button('Comptes suivis (3)'))
+   // Quatre parties, une seule affichée : la page s'ouvre sur la répartition ; les comptes suivis et les robots ont la leur.
+   assert.deepEqual([...document.querySelectorAll('.rv-parts button')].map(b=>b.textContent+(b.getAttribute('aria-pressed')==='true'?' *':'')),['Répartir *','Mes annonces','Ventes des concurrents · 3','Comptes et robots'])
+   assert.deepEqual(shown(),['spread']);assert.equal(part('sales').querySelectorAll('article').length,3);assert.equal(part('setup').querySelectorAll('tbody tr').length,3)
+   await click(button('Ventes des concurrents'));assert.deepEqual(shown(),['sales'])
+   await click(button('Comptes et robots'));assert.deepEqual(shown(),['setup']);assert.equal(localStorage.getItem('stock-vinted:rival-part'),'setup','la partie ouverte est gardée')
    assert.deepEqual(rows().map(r=>[...r.querySelectorAll('td')].slice(0,3).map(c=>c.textContent)),[['2','40,00 €','12'],['1','25,50 €','12'],['0','–','–']])
    assert.match(rows()[1].textContent,/ses ventes ne sont pas toutes vues/);assert.match(rows()[2].textContent,/Pas encore lu/)
    // La plus récente d'abord, tous comptes confondus.
@@ -92,20 +98,20 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.match(cards()[1].textContent,/Robe 1.*40,00.€1 compte/);assert.equal(tri('Prix'),undefined);assert.match(text(),/est regroupé/)
    await click(button('Vente par vente'));assert.equal(cards().length,3);assert.ok(tri('Prix'))
    // Beaucoup de comptes : les dix qui vendent le plus, le reste sur demande ; les onglets ne gardent que ceux qui ont vendu.
-   data.accounts=[...structuredClone(usual),...Array.from({length:11},(_,i)=>account(String(50+i),'c'+i,i===10?{sold:[90,91,92].map(id=>sale(id,5,'2026-01-05T07:00:00.000Z'))}:{}))]
+   data.accounts=[...structuredClone(usual),...Array.from({length:11},(_,i)=>account(String(50+i),'c'+i,i===10?{sold:[90,91,92].map(id=>sale(id,5,'2026-01-05T07:00:00.000Z'))}:i===8||i===9?{sold:[{...sale(90+i,12,'2026-01-05T07:00:00.000Z'),clothes:true}]}:{}))]
    await click(button('Actualiser'))
    assert.equal(rows().length,10);assert.match(rows()[0].textContent,/^c10 /,'celui qui vend le plus passe en tête')
-   assert.deepEqual([...document.querySelectorAll('.shop-statuses button')].map(b=>b.textContent),['Tous6','c103','lea2','nina1'])
+   // c8 et c9 n'ont vendu qu'un vêtement : ils ne sont pas proposés du côté Articles, et ils sont les seuls du côté Vêtements.
+   assert.deepEqual([...seller().querySelectorAll('option')].map(o=>o.textContent),['Tous les vendeurs (6)','c10 (3)','lea (2)','nina (1)'])
+   await click(button('Vêtements'));assert.deepEqual([...seller().querySelectorAll('option')].map(o=>o.textContent),['Tous les vendeurs (2)','c8 (1)','c9 (1)'])
+   await click(button('Articles'));assert.equal(seller().querySelector('option').textContent,'Tous les vendeurs (6)')
    await click(button('Voir les 14 comptes'));assert.equal(rows().length,14)
    await click(button('Voir seulement les 10 premiers'));assert.equal(rows().length,10)
    data.accounts=usual;await click(button('Actualiser'));assert.ok(!button('Voir les'))
    // Un seul compte, puis une autre période.
-   await click([...document.querySelectorAll('.shop-statuses button')].find(b=>b.textContent.startsWith('lea')))
-   assert.equal(cards().length,2)
-   // Comptes repliés avec un seul compte choisi : la page le dit, et on revient à tous d'un clic.
-   await click(button('Masquer les comptes suivis'));assert.match(text(),/Articles de lea seulement/)
-   await click(button('Voir tous les articles'));assert.equal(cards().length,3);await click(button('Comptes suivis'))
-   await click([...document.querySelectorAll('.shop-statuses button')].find(b=>b.textContent.startsWith('lea')))
+   await choose('7');assert.equal(cards().length,2);assert.equal(seller().querySelector('option[value="7"]').textContent,'lea (2)')
+   // Le choix reste visible dans la liste, et on revient à tous les vendeurs de la même façon.
+   await choose('');assert.equal(cards().length,3);await choose('7')
    await click(button('7 jours'));assert.equal(reads.at(-1),'?view=rivals&period=week')
    await click(button('30 jours'));assert.equal(reads.at(-1),'?view=rivals&period=month')
    // Beaucoup de ventes : 60 par page, et changer de période revient à la première.
@@ -174,5 +180,11 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.equal(soldBetween({since:new Date(2026,0,5,9,0).toISOString(),at},Date.parse(at)),'Vendu entre 09:00 et 10:00')
    assert.match(soldBetween({since:new Date(2026,0,4,23,0).toISOString(),at},Date.parse(at)),/^Vendu entre le 4 .* et le 5 /)
    assert.equal(soldBetween({since:null,at},Date.parse(at)),'Vendu avant 10:00')
- }finally{await act(async()=>root.unmount());delete globalThis.rivalRequest}
+   // La partie ouverte la dernière fois revient à l'ouverture suivante ; une valeur inconnue rouvre la répartition.
+   const again=async saved=>{localStorage.setItem('stock-vinted:rival-part',saved);const node=document.createElement('div');document.body.appendChild(node);const other=createRoot(node)
+     await act(async()=>other.render(createElement(mod.exports.default)));await wait()
+     const open=[...node.querySelectorAll('[data-part]')].filter(d=>!d.hasAttribute('hidden')).map(d=>d.getAttribute('data-part'))
+     await act(async()=>other.unmount());node.remove();return open}
+   assert.deepEqual(await again('sales'),['sales']);assert.deepEqual(await again('ailleurs'),['spread'])
+ }finally{await act(async()=>root.unmount());delete globalThis.rivalRequest;delete globalThis.localStorage}
 })

@@ -204,7 +204,7 @@ export default function RealArticles({article=''}){
   },[load])
   // Un compte bloqué avant l'envoi : ses articles reviennent d'eux-mêmes, une seule tentative par article et par visite.
   useEffect(()=>{
-    const lost=(data?.articles||[]).filter(a=>a.lost&&!tried.current.has(a.id))
+    const lost=(data?.articles||[]).filter(a=>a.lost&&!a.fields.drop&&!tried.current.has(a.id))
     if(!lost.length)return
     lost.forEach(a=>tried.current.add(a.id))
     ;(async()=>{
@@ -254,10 +254,10 @@ export default function RealArticles({article=''}){
   const retired=data?.retired||[]
   const accounts=data?.accounts||[],articles=data?.articles||[],others=data?.others||[],fresh=others.filter(a=>a.fresh)
   const accountOf=id=>accounts.find(a=>a.id===id)
-  const waitingOf=id=>articles.filter(a=>a.state==='scheduled'&&a.movable&&a.fields.account_id===id).sort((a,b)=>String(a.scheduled_at).localeCompare(String(b.scheduled_at)))
-  const order={attention:1,preparing:2,scheduled:3,published:4},rows=articles.filter(a=>a.state!=='draft').sort((a,b)=>(order[a.state]??5)-(order[b.state]??5))
+  const waitingOf=id=>articles.filter(a=>a.state==='scheduled'&&a.movable&&!a.fields.drop&&a.fields.account_id===id).sort((a,b)=>String(a.scheduled_at).localeCompare(String(b.scheduled_at)))
+  // Les annonces venues de l'onglet Concurrents (articles Temu) ne sont pas des articles réels : en préparation comme une fois parties, elles se suivent là-bas.
+  const order={attention:1,preparing:2,scheduled:3,published:4},rows=articles.filter(a=>a.state!=='draft'&&!a.fields.drop).sort((a,b)=>(order[a.state]??5)-(order[b.state]??5))
   // Le plus ancien part en premier ; « à compléter » reste en tête pour ne pas être oublié.
-  // Les annonces préparées depuis l'onglet Concurrents (articles Temu) ne sont pas des articles réels : elles se gèrent là-bas.
   const stock=articles.filter(a=>a.state==='draft'&&!a.fields.drop).sort((a,b)=>Number(a.ready)-Number(b.ready)||a.updated_at.localeCompare(b.updated_at)),ready=stock.filter(a=>a.ready)
   const wanting=needing(accounts),needed=wanting.reduce((n,a)=>n+a.target-a.sent,0)
   return <main className="sc-work ra"><header><h1>Articles réels</h1><p>Un compte neuf ne reçoit aucune robe du catalogue : seulement tes articles réels.</p><a className="ra-new" href="#comptes/ajout">Ajouter un article</a></header>

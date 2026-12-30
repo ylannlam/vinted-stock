@@ -301,8 +301,8 @@ export async function dropArticles(db,user,read=readStoredHealth,{day,capacities
   const room=new Map((places||[]).map(c=>[c.account,c]))
   // Une annonce répartie pour un jour plus tard n'occupe pas encore de place ; en retard, elle partira ce jour-là.
   const waiting=id=>drafts.filter(d=>d.state==='draft'&&d.fields?.drop?.plan?.account===id&&!d.fields.drop.plan.stopped&&parisDay(d.fields.drop.plan.at)<=wanted).length
-  const covers=await listingCovers(db,user.id,drafts.map(d=>d.photos?.[0]?.path)).catch(()=>new Map())
-  const cover=d=>{const c=covers.get(d.photos?.[0]?.path);return c?.preview||c?.original||null}
+  const covers=await listingCovers(db,user.id,drafts.flatMap(d=>d.state==='published'?[d.photos?.[0]?.path]:(d.photos||[]).map(p=>p.path))).catch(()=>new Map())
+  const shot=path=>{const c=covers.get(path);return c?.preview||c?.original||null},cover=d=>shot(d.photos?.[0]?.path)
   const byId=new Map(health.accounts.map(a=>[a.id,a]))
   return {day:wanted,
     accounts:health.accounts.filter(a=>a.linked&&!a.start&&(!a.block||a.block.kind==='articles')).map(a=>{
@@ -313,6 +313,12 @@ export async function dropArticles(db,user,read=readStoredHealth,{day,capacities
       return {id:a.id,login:a.login||a.id,kind:a.kind==='articles'?'articles':'clothes',free:c&&Number.isFinite(left)?Math.max(0,left-waiting(a.id)):null,...(cap?{cap}:{})}
     }).sort((a,b)=>a.login.localeCompare(b.login,'fr')),
     articles:drafts.filter(d=>d.fields?.drop).map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id||'',
+      // Avant la mise en ligne, toutes les photos se voient d'un coup d'œil : c'est là qu'on les contrôle.
+      ...(d.state!=='published'&&d.photos?.length>1?{shots:d.photos.map(p=>{const c=covers.get(p.path);return c?{small:c.preview||c.original,full:c.original||c.preview}:null}).filter(s=>s?.small)}:{}),
+      // Une annonce partie se suit dans l'onglet Concurrents : changer son heure, la retirer de la file, la vérifier.
+      ...(d.state==='scheduled'&&d.payload?.scalency_job_id?{movable:true}:{}),...(d.state==='attention'&&d.payload?.scalency_job_id?{returnable:true}:{}),...(unconfirmed(d)?{checkable:true}:{}),
+      // En file chez Scalency sur un compte qui ne publiera plus : l'onglet la ramène dans « À faire ».
+      ...(d.state==='scheduled'&&d.payload?.scalency_job_id&&lostAccount(byId.get(d.fields.account_id)?.block?.kind)?{lost:true}:{}),
       ...(d.state==='published'&&sold.has(String(d.vinted_id||''))?{sold:true}:{}),
       ...(d.state==='draft'&&d.fields.drop.plan?{plan_login:byId.get(d.fields.drop.plan.account)?.login||d.fields.drop.plan.account}:{})}))}
 }
@@ -442,7 +448,8 @@ export async function returnReal(db,user,b,{saveRecords,sentKey,request=remote})
   if(!['cancelled','skipped','failed'].includes(job.status))await managePublication(db,user,{operation:'cancel',id:receipt,account},saveRecords,request)
   // Le reçu d'envoi part en premier : sans cela, un nouvel envoi rendrait l'ancienne réponse au lieu de publier.
   checked(await db.from('scalency_commands').delete().eq('request_id',sentKey(row.id)).eq('owner_id',user.id))
-  const fields={...row.fields,account_id:''},options=await optionsOf(db,fields.catalog_id)
+  // Une annonce répartie des Concurrents : sortie de la file, elle ne repart pas d'elle-même sur ce compte.
+  const plan=row.fields.drop?.plan,fields={...row.fields,account_id:'',...(plan?{drop:{...row.fields.drop,plan:{...plan,stopped:plan.stopped||'Retirée de la file de ce compte.'}}}:{})},options=await optionsOf(db,fields.catalog_id)
   const saved=checked(await db.from('listing_drafts').update({state:'draft',fields,scheduled_at:null,version:row.version+1,updated_at:now(),message:'Revenu dans la réserve',
     payload:{scalency_source:'stock-vinted',...noted(fields,options,row.photos.length)}}).eq('id',row.id).eq('owner_id',user.id).in('state',['scheduled','attention'])
     .eq('payload->>scalency_job_id',String(receipt)).select(columns).maybeSingle())

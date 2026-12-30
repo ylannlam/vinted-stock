@@ -48,7 +48,7 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
    // Rangés entre eux : trouvés, pas encore cherchés, pas trouvés ; un onglet par groupe, avec son nombre.
-   const tabs=()=>[...document.querySelectorAll('[aria-label="Recherche du produit"] button')],tab=label=>tabs().find(b=>b.textContent.startsWith(label)),titles=()=>[...document.querySelectorAll('h2')].map(h=>h.textContent).filter(t=>!/préparées|^Répartir les articles$/.test(t))
+   const tabs=()=>[...document.querySelectorAll('[aria-label="Recherche du produit"] button')],tab=label=>tabs().find(b=>b.textContent.startsWith(label)),titles=()=>[...document.querySelectorAll('[data-part="sales"] h2')].map(h=>h.textContent)
    assert.deepEqual(names(),['Article 1','Article 3','Article 4','Article 5','Article 2'])
    assert.deepEqual(titles(),['Trouvés sur Temu ou SHEIN · 2','Pas encore cherchés · 2','Pas trouvés · 1'])
    assert.deepEqual(tabs().map(b=>b.textContent),['Tous5','Trouvés sur Temu ou SHEIN2','Pas encore cherchés2','Pas trouvés1'])
@@ -82,7 +82,7 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
    data.temu.waiting='login';await click(button('Actualiser'));assert.match(status(),/connecte-toi dans la fenêtre Temu/)
    data.temu.waiting=null
    // Interrupteur.
-   await click(button('Comptes suivis'))
+   await click(button('Comptes et robots'));assert.equal(document.querySelector('[data-part="setup"]').hasAttribute('hidden'),false)
    assert.equal(box('Recherche des produits (Temu et SHEIN)').checked,true)
    await click(box('Recherche des produits (Temu et SHEIN)'));assert.deepEqual(calls.at(-1),{action:'rival-config',temu:false});assert.match(status(),/Recherche des produits éteinte/)
    // Une réponse de l'ancien serveur, sans la partie Temu : la page s'affiche comme avant.

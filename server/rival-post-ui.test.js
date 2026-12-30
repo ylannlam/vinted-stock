@@ -33,10 +33,10 @@ const sale=(id,more={})=>({id:String(id),title:'Lampe champignon chromée',brand
 const prepared=(n,more={})=>({id:uuid(n),version:1,state:'draft',fields:{title:'Annonce '+n,price:'32.99',drop:{sale:'9',kind:'articles',source:{temu,sold:shots(2)}}},photo:null,count:0,missing:['Photos'],category:'Luminaires',ready:false,login:'',message:null,published_at:null,scheduled_at:null,...more})
 const ready={count:3,photo:'https://stock.example/p.jpg',missing:[],ready:true}
 
-async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},storage={},sort=null}={}){
+async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},storage={},sort=null,fail={}}={}){
   const {window}=parseHTML('<html><body><main id="root"></main></body></html>')
   globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
-  const p={muse:{ready:true,price:0.01,balance:14,spent:0.2,cap:3},calls:[],articles:structuredClone(articles),accounts:[{id:'a1',login:'clea',kind:'articles',free:3},{id:'a2',login:'fleur',kind:'articles',free:2},{id:'a3',login:'robes',kind:'clothes',free:5}],photos:{extension,usable:!!extension,jobs:{},states:{}},fail:{},confirm:true,confirms:[]}
+  const p={muse:{ready:true,price:0.01,balance:14,spent:0.2,cap:3},calls:[],articles:structuredClone(articles),accounts:[{id:'a1',login:'clea',kind:'articles',free:3},{id:'a2',login:'fleur',kind:'articles',free:2},{id:'a3',login:'robes',kind:'clothes',free:5}],photos:{extension,usable:!!extension,jobs:{},states:{}},fail:{...fail},confirm:true,confirms:[]}
   window.confirm=text=>{p.confirms.push(text);return p.confirm}
   // Réglages gardés dans le navigateur (marge, nombre d'annonces, répartition du matin).
   p.storage=new Map(Object.entries(storage));p.sort=sort;p.sorts=[]
@@ -62,6 +62,11 @@ async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},stora
       if(action==='drop-source'){const a=p.articles.find(x=>x.id===fields.id);a.fields.drop.source={...(fields.temu?{temu:fields.temu}:{}),sold:a.fields.drop.source.sold};a.version++;return structuredClone(a)}
       if(action==='real-delete'){p.articles=p.articles.filter(x=>x.id!==fields.id);return {removed:fields.id}}
       if(action==='real-send'){Object.assign(p.articles.find(x=>x.id===fields.id),{state:'scheduled',login:'clea',scheduled_at:'2026-12-30T10:00:00Z'});return {job:{id:'1'}}}
+      // Annonce partie : heure changée, sortie de la file (comme le serveur, son départ réparti est arrêté), vérifiée chez Scalency.
+      if(action==='real-move'){const a=p.articles.find(x=>x.id===fields.id);a.scheduled_at=fields.schedule;return {at:fields.schedule}}
+      if(action==='real-return'){const a=p.articles.find(x=>x.id===fields.id),plan=a.fields.drop.plan;for(const k of ['movable','returnable','lost'])delete a[k]
+        Object.assign(a,{state:'draft',login:'',scheduled_at:null,message:null,fields:{...a.fields,account_id:'',drop:{...a.fields.drop,...(plan?{plan:{...plan,stopped:'Retirée de la file de ce compte.'}}:{})}}});return structuredClone(a)}
+      if(action==='real-check'){const a=p.articles.find(x=>x.id===fields.id);delete a.checkable;Object.assign(a,p.found?{state:'scheduled',movable:true,scheduled_at:'2026-12-30T10:00:00Z'}:{state:'draft',login:'',fields:{...a.fields,account_id:''}});return {found:!!p.found}}
       throw Error('action inattendue : '+action)
     },
     watch(notify){p.notify=()=>notify(structuredClone(p.photos));p.notify();return ()=>{}},
@@ -80,9 +85,13 @@ async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},stora
   const Rivals=await screen()
   await act(async()=>root.render(createElement(Rivals)));await settle()
   return Object.assign(p,{act,settle,all,region,within,click,set,submit,field,
-    text:()=>document.body.textContent,notice:()=>document.querySelector('.shop-sku-notice')?.textContent||'',
-    panel:()=>region('Poster cet article'),list:()=>region('Annonces préparées'),rows:()=>all('.rp-rows>li'),
-    row:n=>all('.rp-rows>li').find(li=>li.textContent.includes('Annonce '+n)),
+    text:()=>document.body.textContent,notice:()=>document.querySelector('.shop-sku-notice>span')?.textContent||'',
+    panel:()=>region('Poster cet article'),list:()=>region('Mes annonces'),
+    // Le bandeau des étapes : son compte, et l'étape ouverte dans « Mes annonces ».
+    count:name=>all('.rb-strip button').find(b=>b.getAttribute('aria-label').startsWith(name+' :')).querySelector('strong').textContent,
+    stage:()=>document.querySelector('[data-stage]:not([hidden])')?.getAttribute('data-stage'),
+    part:()=>all('.rv-parts button').find(b=>b.getAttribute('aria-pressed')==='true').textContent,rows:()=>all('.rp-rows>li'),
+    row:n=>all('.rp-rows>li').find(li=>li.querySelector('.rb-what b').textContent==='Annonce '+n),
     post:()=>all('button').find(b=>/^Poster/.test(b.getAttribute('aria-label')||'')),
     alerts:box=>[...box.querySelectorAll('[role=alert]')].map(e=>e.textContent),
     names:()=>p.calls.map(c=>c[0]),
@@ -92,7 +101,7 @@ async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},stora
 test('« Poster » : une vente devient une annonce préparée — texte écrit une fois, annonce créée, photos lancées dans ChatGPT',async()=>{
   const p=await page()
   try{
-    assert.equal(p.list(),null,'aucune annonce préparée : pas de liste');assert.equal(p.panel(),null)
+    assert.match(p.list().textContent,/Aucune annonce pour l’instant/,'aucune annonce : la liste le dit');assert.equal(p.panel(),null)
     assert.equal(p.post().textContent,'Poster');assert.equal(p.post().getAttribute('aria-label'),'Poster : Lampe champignon chromée')
     await p.click(p.post())
     const panel=p.panel()
@@ -115,8 +124,8 @@ test('« Poster » : une vente devient une annonce préparée — texte écrit u
     // Les photos partent pour l'annonce que le serveur vient de créer.
     assert.equal(p.calls[2][1].id,made.id);assert.deepEqual(p.calls[2][1].fields.drop.source,made.source)
     // Ensuite : panneau fermé, message, liste rechargée, et la vente dit qu'une annonce existe déjà.
-    assert.equal(p.panel(),null);assert.match(p.notice(),/« Lampe champignon tactile chromée » est dans les annonces préparées\. ChatGPT crée ses 3 photos/)
-    assert.equal(p.reads,2);assert.equal(p.rows().length,1);assert.match(p.list().textContent,/Annonces préparées · 1 en attente/)
+    assert.equal(p.panel(),null);assert.match(p.notice(),/« Lampe champignon tactile chromée » est dans « Mes annonces »\. ChatGPT crée ses 3 photos/)
+    assert.equal(p.reads,2);assert.equal(p.rows().length,1);assert.equal(p.count('À faire'),'1')
     assert.match(p.text(),/Annonce déjà préparée/);assert.equal(p.post().textContent,'Poster encore');assert.equal(p.post().getAttribute('aria-label'),'Poster encore : Lampe champignon chromée')
   }finally{await p.close()}
 })
@@ -128,7 +137,7 @@ test('« Poster » : chaque échec est dit, rien n’est créé en double, et le
     const go=()=>p.within(p.panel(),'Créer l’annonce et les photos')
     // L'écriture échoue : rien n'est créé.
     p.fail['rival-text']='Le serveur ne répond pas.'
-    await p.click(go());assert.deepEqual(p.names(),['rival-text']);assert.deepEqual(p.alerts(p.panel()),['Le serveur ne répond pas.']);assert.equal(p.list(),null)
+    await p.click(go());assert.deepEqual(p.names(),['rival-text']);assert.deepEqual(p.alerts(p.panel()),['Le serveur ne répond pas.']);assert.equal(p.rows().length,0)
     // Elle réussit, la création échoue : le panneau reste ouvert.
     p.fail={'drop-create':'Cette vente a déjà une annonce.'}
     await p.click(go());assert.deepEqual(p.names(),['rival-text','rival-text','drop-create']);assert.deepEqual(p.alerts(p.panel()),['Cette vente a déjà une annonce.'])
@@ -137,7 +146,7 @@ test('« Poster » : chaque échec est dit, rien n’est créé en double, et le
     await p.click(go())
     assert.deepEqual(p.names(),['rival-text','rival-text','drop-create','drop-create','photos']);assert.equal(p.calls[3][1].id,p.calls[2][1].id)
     // L'annonce existe, mais ses photos n'ont pas pu partir : c'est dit, et elle attend dans la liste avec « Créer les photos ».
-    assert.equal(p.panel(),null);assert.match(p.notice(),/est dans les annonces préparées\. Mais ses photos n’ont pas pu être lancées : Ouvre ChatGPT et connecte-toi\./)
+    assert.equal(p.panel(),null);assert.match(p.notice(),/est dans « Mes annonces »\. Mais ses photos n’ont pas pu être lancées : Ouvre ChatGPT et connecte-toi\./)
     assert.equal(p.rows().length,1);assert.ok(p.within(p.rows()[0],'Créer les photos'))
   }finally{await p.close()}
 })
@@ -188,12 +197,13 @@ test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; s
 test('annonces préparées : chaque annonce dit où en sont ses photos et ne montre que les boutons utiles',async()=>{
   const job={token:'t',reference:'r',sku:'TEMU-A',at:Date.now()-60000}
   const p=await page({articles:[prepared(1,ready),prepared(2),prepared(3,{...ready,missing:['Couleur'],ready:false}),prepared(4),prepared(5),prepared(6),prepared(7),prepared(11,ready),
-    prepared(8,{...ready,state:'scheduled',login:'fleur',scheduled_at:'2026-12-30T10:00:00Z'}),prepared(9,{...ready,state:'published',login:'clea',published_at:'2026-12-28T10:00:00Z'}),prepared(10,{...ready,state:'attention',login:'clea',message:'Scalency a refusé.'})]})
+    prepared(8,{...ready,state:'scheduled',movable:true,login:'fleur',scheduled_at:'2026-12-30T10:00:00Z'}),prepared(9,{...ready,state:'published',vinted_id:'555',login:'clea',published_at:'2026-12-28T10:00:00Z'}),prepared(10,{...ready,state:'attention',returnable:true,login:'clea',message:'Scalency a refusé.'})]})
   try{
     p.photos.jobs={[uuid(4)]:job,[uuid(5)]:job,[uuid(6)]:job,[uuid(7)]:job,[uuid(11)]:job}
     p.photos.states={[uuid(11)]:{state:'sent',text:''},[uuid(4)]:{state:'sent',text:'',url:'https://chatgpt.com/c/4'},[uuid(5)]:{state:'sent',text:'',needsDepositRecovery:true},[uuid(6)]:{state:'error',text:'La préparation de cette robe a été interrompue.'},[uuid(7)]:{state:'running',text:''}}
     await p.act(async()=>p.notify());await p.settle()
-    assert.match(p.list().textContent,/Annonces préparées · 8 en attente/)
+    // Le bandeau compte chaque étape ; la première qui demande un geste est ouverte.
+    assert.deepEqual(['À faire','En préparation','Programmées','En ligne','Vendues'].map(p.count),['6','3','1','1','0']);assert.equal(p.stage(),'todo')
     const seen=n=>{const row=p.row(n);return [row.querySelector('.rp-state span').textContent,[...row.querySelectorAll('.rp-actions button,.rp-actions a')].map(b=>b.textContent+(b.disabled?' (grisé)':'')).join(' | ')]}
     assert.deepEqual(seen(1),['Prête à programmer','Programmer | Relire | Refaire les photos | Supprimer'])
     assert.deepEqual(seen(2),['À compléter','Créer les photos | Compléter | Supprimer']);assert.match(p.row(2).textContent,/Photos pas encore créées\./)
@@ -201,17 +211,17 @@ test('annonces préparées : chaque annonce dit où en sont ses photos et ne mon
     // Photos en cours : pas de « Programmer » ni de « Refaire », le chat s'ouvre.
     assert.deepEqual(seen(4),['Photos en cours','Compléter | Ouvrir le chat ↗ | Supprimer']);assert.match(p.row(4).textContent,/ChatGPT crée les 3 photos/)
     assert.equal(p.row(4).querySelector('.rp-actions a').getAttribute('href'),'https://chatgpt.com/c/4')
-    assert.deepEqual(seen(5),['Photos en cours','Compléter | Récupérer les photos | Refaire les photos | Supprimer']);assert.match(p.row(5).textContent,/n’est plus suivi/)
-    assert.deepEqual(seen(6),['Photos à relancer','Compléter | Refaire les photos | Supprimer']);assert.match(p.row(6).textContent,/La préparation de cette annonce a été interrompue\./)
+    assert.deepEqual(seen(5),['Photos en cours','Récupérer les photos | Compléter | Refaire les photos | Supprimer']);assert.match(p.row(5).textContent,/n’est plus suivi/)
+    assert.deepEqual(seen(6),['Photos à relancer','Refaire les photos | Compléter | Supprimer']);assert.match(p.row(6).textContent,/La préparation de cette annonce a été interrompue\./)
     assert.deepEqual(seen(7),['Photos en cours','Compléter | Annuler les photos | Supprimer'])
     // Photos en train d'être refaites sur une annonce prête : elle ne se programme pas avant leur arrivée.
     assert.deepEqual(seen(11),['Photos en cours','Relire | Supprimer'])
-    // Annonces parties : leur état, le compte, et un lien vers leur suivi ; plus aucun bouton.
-    assert.deepEqual(seen(8),['Programmée','Suivre dans Articles réels']);assert.match(p.row(8).textContent,/fleur · le 2026-12-30/)
-    assert.deepEqual(seen(9),['En ligne','Suivre dans Articles réels']);assert.match(p.row(9).textContent,/clea · le 2026-12-28/)
-    assert.deepEqual(seen(10),['À vérifier','Suivre dans Articles réels']);assert.match(p.row(10).textContent,/clea · Scalency a refusé\./)
-    assert.equal(p.row(8).querySelector('a').getAttribute('href'),'#comptes/articles')
-    assert.match(p.row(1).textContent,/32,99 € · Luminaires · 3 photos/);assert.match(p.row(2).textContent,/32,99 € · Luminaires$|32,99 € · Luminaires[^·]/)
+    // Annonces parties : elles se suivent ici, plus dans « Articles réels » — changer l'heure, retirer de la file, voir sur Vinted.
+    assert.deepEqual(seen(8),['Programmée','Changer l’heure | Retirer de la file']);assert.match(p.row(8).querySelector('.rb-where').textContent,/^fleurle 2026-12-30/)
+    assert.deepEqual(seen(9),['En ligne','Voir sur Vinted ↗']);assert.match(p.row(9).querySelector('.rb-where').textContent,/^cleale 2026-12-28/)
+    assert.deepEqual(seen(10),['Refusée après l’envoi','Remettre à programmer']);assert.match(p.row(10).textContent,/Scalency a refusé\./)
+    assert.equal(p.row(9).querySelector('a').getAttribute('href'),'https://www.vinted.fr/items/555');assert.doesNotMatch(p.text(),/Articles réels/)
+    assert.match(p.row(1).textContent,/32,99 € · Luminaires/);assert.match(p.row(2).textContent,/32,99 € · Luminaires$|32,99 € · Luminaires[^·]/)
     // Les photos arrivent (ici ou dans un autre onglet) : la liste se recharge seule.
     const before=p.reads;p.articles[3]=prepared(4,ready);p.photos.jobs[uuid(4)]={...job,deposited:Date.now()}
     await p.act(async()=>p.notify());await p.settle()
@@ -270,7 +280,7 @@ test('annonces préparées : programmer sur un compte, refaire avec une autre ph
     p.calls.length=0;await p.click(p.within(p.row(7),'Annuler les photos'));assert.deepEqual(p.calls,[['cancel',uuid(7)]]);assert.match(p.notice(),/Création des photos annulée\./)
     // Relire : le formulaire de l'annonce s'ouvre au-dessus de la liste ; à la fin, la liste est relue.
     const reads=p.reads;await p.click(p.within(p.row(1),'Relire'))
-    const review=document.querySelector('[data-review]');assert.equal(review.getAttribute('data-review'),uuid(1));assert.deepEqual([...document.getElementById('annonces-preparees').children].map(e=>e===review.parentNode?'relecture':e===p.list()?'liste':'?'),['relecture','liste'],'au-dessus de la liste')
+    const review=document.querySelector('[data-review]');assert.equal(review.getAttribute('data-review'),uuid(1));assert.deepEqual([...document.getElementById('mes-annonces').children].map(e=>e===review.parentNode?'relecture':e===p.list()?'liste':'?'),['relecture','liste'],'au-dessus de la liste')
     await p.click(p.within(review,'Fin de relecture'));assert.equal(document.querySelector('[data-review]'),null);assert.equal(p.reads,reads+1);assert.equal(p.notice(),'Annonce enregistrée.')
     await p.click(p.within(p.row(1),'Relire'));await p.click(p.within(document.querySelector('[data-review]'),'Fermer la relecture'));assert.equal(document.querySelector('[data-review]'),null)
     assert.deepEqual(p.names().filter(n=>n==='cancel'),['cancel'],'une relecture ordinaire n’annule aucune création de photos')
@@ -309,8 +319,8 @@ test('répartir les articles : un bouton fait la liste (articles sûrs, comptes 
   try{
     assert.match(spread(p).querySelector('.rs-sum').textContent,/^2 comptes Articles · 5 places aujourd’hui$/)
     // Deux côtés : les articles et les vêtements ne se mélangent pas, chacun a sa propre répartition.
-    const side=label=>p.all('button').find(x=>x.textContent.startsWith(label+' · '))
-    assert.deepEqual([side('Articles').textContent,side('Vêtements').textContent],['Articles · 3','Vêtements · 1'])
+    const side=label=>p.all('[aria-label="Genre"] button').find(x=>x.textContent===label)
+    assert.ok(side('Articles')&&side('Vêtements'));assert.equal(p.part(),'Répartir','la répartition est la première partie')
     await p.click(side('Vêtements'));assert.equal(spread(p),null);assert.ok(p.region('Répartir les vêtements'));assert.match(p.text(),/Robe longue fleurie/);assert.doesNotMatch(p.text(),/Vase céramique/)
     await p.click(side('Articles'));assert.doesNotMatch(p.text(),/Robe longue fleurie/)
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
@@ -331,6 +341,8 @@ test('répartir les articles : un bouton fait la liste (articles sûrs, comptes 
     assert.deepEqual([vase.price,vase.plan.account,lamp.price,lamp.plan.account],['27.50','a2','40','a1'])
     for(const m of made){assert.ok(Date.parse(m.plan.at)>Date.now()+30*60000,'départ après le temps des photos');assert.equal(m.title,'Lampe champignon tactile chromée');assert.equal(m.temu,'https://www.temu.com/fr/x-g-'+m.sale+'.html');assert.equal(m.cost,8.47)}
     assert.match(p.notice(),/2 annonces créées\. ChatGPT crée leurs photos : chaque annonce part seule/)
+    // Tout est lancé : l'onglet passe sur « Mes annonces », étape « En préparation », pour suivre la suite.
+    assert.equal(p.part(),'Mes annonces · 2');assert.equal(p.stage(),'making')
     assert.equal(spread(p).querySelector('.rs-rows'),null,'la liste se referme')
     assert.match(spread(p).querySelector('.rs-sum').textContent,/^0 article sûr à poster · /,'les deux articles attendent leurs photos : plus rien à proposer')
     // Ils ne sont plus proposés tant que leur annonce attend, et c'est dit.
@@ -375,8 +387,9 @@ test('comptes Articles : une case par compte, enregistrée tout de suite ; sans 
     for(const a of p.accounts)a.kind='clothes'
     await p.click(p.all('button').find(b=>b.textContent==='Actualiser'))
     assert.ok(p.within(spread(p),'Répartir sur tous les comptes').disabled);assert.match(spread(p).textContent,/Pour commencer, choisis les comptes qui reçoivent des articles/)
-    await p.click(p.within(spread(p),'Comptes Articles (0)'))
-    const boxes=()=>[...spread(p).querySelectorAll('.rs-accounts label')],tick=async(label,checked)=>{const el=label.querySelector('input');await p.act(async()=>{el[Object.keys(el).find(k=>k.startsWith('__reactProps'))].onChange({target:{checked}})});await p.settle()}
+    // Le bouton mène à la partie « Comptes et robots », où se cochent les comptes.
+    await p.click(p.within(spread(p),'Comptes Articles (0)'));assert.match(p.part(),/^Comptes et robots/)
+    const boxes=()=>[...p.region('Comptes Articles').querySelectorAll('.rs-accounts label')],tick=async(label,checked)=>{const el=label.querySelector('input');await p.act(async()=>{el[Object.keys(el).find(k=>k.startsWith('__reactProps'))].onChange({target:{checked}})});await p.settle()}
     assert.deepEqual(boxes().map(l=>l.textContent),['cleaCompte Vêtements','fleurCompte Vêtements','robesCompte Vêtements'])
     await tick(boxes()[2],true)
     assert.deepEqual(p.calls,[['account-kind',{account:'a3',kind:'articles'}]]);assert.equal(boxes()[2].textContent,'robesCompte Articles')
@@ -384,7 +397,7 @@ test('comptes Articles : une case par compte, enregistrée tout de suite ; sans 
     await tick(boxes()[2],false);assert.deepEqual(p.calls[1],['account-kind',{account:'a3',kind:'clothes'}])
     // Refus du serveur : dit sur place, la case ne change pas.
     p.fail['account-kind']='Ce compte n’existe plus.';await tick(boxes()[0],true)
-    assert.match(p.alerts(spread(p)).join(),/Ce compte n’existe plus/);assert.equal(boxes()[0].textContent,'cleaCompte Vêtements')
+    assert.match(p.alerts(p.region('Comptes Articles')).join(),/Ce compte n’existe plus/);assert.equal(boxes()[0].textContent,'cleaCompte Vêtements')
   }finally{await p.close()}
 })
 
@@ -447,8 +460,8 @@ test('comptes Articles : le nombre d’annonces par jour de chaque compte se rè
   try{
     Object.assign(p.accounts[0],{cap:{limit:3,mode:'starter',starter:3,normal:10}});Object.assign(p.accounts[1],{cap:{limit:2,mode:'normal',starter:4,normal:2}});Object.assign(p.accounts[2],{cap:{limit:5,mode:'normal',starter:4,normal:5}})
     await p.click(p.all('button').find(b=>b.textContent==='Actualiser'));await p.click(p.within(spread(p),'Comptes Articles (2)'))
-    const input=login=>spread(p).querySelector('[aria-label="Annonces par jour de '+login+'"]'),form=login=>input(login).closest('form'),save=login=>p.within(form(login),'Enregistrer')
-    assert.match(spread(p).textContent,/règle son nombre d’annonces par jour : « Répartir » remplit ces places/)
+    const input=login=>p.region('Comptes Articles').querySelector('[aria-label="Annonces par jour de '+login+'"]'),form=login=>input(login).closest('form'),save=login=>p.within(form(login),'Enregistrer')
+    assert.match(p.region('Comptes Articles').textContent,/règle son nombre d’annonces par jour : « Répartir » remplit ces places/)
     // Un champ par compte Articles, avec son nombre du jour. Le compte Vêtements n'en a pas : il se règle dans Annonces.
     assert.deepEqual([input('clea').getAttribute('value'),input('fleur').getAttribute('value'),input('robes')],['3','2',null])
     assert.equal(save('clea'),undefined,'rien à enregistrer tant que le nombre n’a pas changé')
@@ -472,7 +485,7 @@ test('comptes Articles : le nombre d’annonces par jour de chaque compte se rè
   }finally{await p.close()}
 })
 
-const clothesSpread=p=>p.region('Répartir les vêtements'),side=(p,label)=>p.all('button').find(x=>x.textContent.startsWith(label+' · '))
+const clothesSpread=p=>p.region('Répartir les vêtements'),side=(p,label)=>p.all('[aria-label="Genre"] button').find(x=>x.textContent===label)
 const days=n=>new Date(Date.now()-n*86400000).toISOString()
 test('répartir les vêtements : seulement les vêtements avec leur taille, sur les comptes Vêtements, jamais sur un compte Articles',async()=>{
   const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(3,'Robe longue fleurie',{clothes:true,size:'M'}),sure(5,'Pull torsadé beige',{clothes:true,size:''})]})
@@ -585,10 +598,14 @@ test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà ven
     mine(2,{login:'fleur',published_at:days(12),fields:{title:'Tapis lent',price:'20',account_id:'a2',drop:{sale:'6',kind:'articles'}}}),
     mine(3,{sold:true,login:'robes',published_at:days(2),fields:{title:'Robe vendue',price:'22',account_id:'a3',drop:{sale:'77',kind:'clothes'}}})]})
   try{
-    const box=spread(p).querySelector('.rs-mine')
-    assert.equal(box.querySelector('summary').textContent,'Mes articles postés · 1 en ligne · 1 vendu · 1 arrêté')
-    const list=name=>[...box.querySelectorAll('[aria-label="'+name+'"] li')].map(li=>li.querySelector('.ra-name').textContent)
-    assert.deepEqual(list('Vendus chez toi'),['Vase venduclea · 25,00 € · marge 16,53 €']);assert.deepEqual(list('Sans vente'),['Tapis lentfleur · 20,00 € · en ligne depuis 12 jours'])
+    // Le bandeau les compte ; chaque étape a sa liste, avec le compte, le prix et la marge.
+    assert.deepEqual(['En ligne','Vendues'].map(p.count),['1','1'])
+    const stage=name=>[...p.list().querySelectorAll('[data-stage="'+name+'"] .rb-row')].map(li=>[li.querySelector('.rb-what').textContent,li.querySelector('.rb-where b').textContent,li.querySelector('.rp-state').textContent])
+    assert.deepEqual(stage('sold'),[['Vase vendu25,00 € · marge 16,53 € · Luminaires','clea','Vendue']])
+    assert.deepEqual(stage('online'),[['Tapis lent20,00 € · Luminaires','fleur','En ligneDepuis 12 jours sans vente : elle n’est plus repostée ailleurs.']])
+    // Un clic sur le bandeau ouvre l'étape dans « Mes annonces ».
+    await p.click(p.all('.rb-strip button')[4]);assert.match(p.part(),/^Mes annonces · 2$/);assert.equal(p.stage(),'sold')
+    await p.click(p.all('.rv-parts button')[0])
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     const rows=planRows(p).map(li=>[li.querySelector('.ra-name b').textContent,li.querySelector('.rs-win')?.textContent||'']).sort()
     // La liste est rangée par heure de départ. Le vase, vendu chez toi, y est signalé ; le tapis, 12 jours sans vente, ne repart pas.
@@ -596,7 +613,7 @@ test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà ven
     assert.deepEqual(rows,[['Lampe champignon chromée',''],['Vase céramique blanc strié','Déjà vendu 1 fois chez toi'],['Vase céramique blanc strié','Déjà vendu 1 fois chez toi']])
     // Côté Vêtements : seulement les vêtements postés.
     await p.click(p.within(spread(p),'Annuler'));await p.click(side(p,'Vêtements'))
-    assert.equal(clothesSpread(p).querySelector('.rs-mine summary').textContent,'Mes vêtements postés · 0 en ligne · 1 vendu')
+    assert.deepEqual(['En ligne','Vendues'].map(p.count),['0','1']);assert.match(p.part(),/^Répartir$/)
   }finally{await p.close()}
 })
 const engine=box=>box.querySelector('[aria-label="Photos créées par"]')
@@ -638,7 +655,8 @@ test('« Poster » et annonces préparées avec Muse : même choix, avancement, 
     p.photos.jobs={[uuid(1)]:job({photos:{1:'a',3:'b'}}),[uuid(2)]:job({failed:'Muse n’a pas répondu à temps. Réessaie cette robe.'})};await p.act(async()=>p.notify())
     assert.match(p.row(1).textContent,/Muse crée les photos : 2 sur 3/);assert.ok(p.within(p.row(1),'Annuler les photos'))
     assert.match(p.row(2).textContent,/Photos à relancer.*Réessaie cette annonce\./)
-    await p.click(p.within(p.row(2),'Refaire les photos'));assert.doesNotMatch(p.row(2).querySelector('form').textContent,/ChatGPT/)
+    await p.click(p.within(p.row(2),'Refaire les photos'));assert.doesNotMatch(p.row(2).querySelector('form').textContent,/quota d’images ChatGPT/)
+    assert.equal(p.within(p.row(2).querySelector('form'),'Muse').getAttribute('aria-pressed'),'true','le choix ChatGPT ou Muse est dans le formulaire')
     await p.submit(p.row(2).querySelector('form'));assert.deepEqual(p.names(),['photos']);assert.match(p.notice(),/Muse crée les 3 photos de « Annonce 2 »/)
     await p.click(p.within(p.row(3),'Créer les photos'));assert.equal(p.names().length,2)
     await p.click(p.post());assert.match(p.panel().textContent,/Muse crée 3 photos/);assert.match(engine(p.panel()).textContent,/3 images par annonce, soit 0,03 \$/)
@@ -714,6 +732,108 @@ test('répartition du matin : les photos ne se lancent pas, la suite s’arrête
   }finally{await p.close()}
 })
 const robots=[{role:'articles',name:'Robot des articles',seen_at:new Date().toISOString(),online:true},{role:'clothes',name:'Robot des vêtements',seen_at:'2026-12-29T17:45:00.000Z',online:false}]
+// « Mes annonces » : le suivi complet, de l'annonce à faire jusqu'à la vente.
+const gone=(n,state,login,more={})=>prepared(n,{...ready,state,login,fields:{title:'Annonce '+n,price:'32.99',account_id:login,drop:{sale:String(n),kind:'articles',plan:{account:login,at:'2026-12-30T10:00:00Z'}}},...more})
+const stageNamesShown=['À faire','En préparation','Programmées','En ligne','Vendues']
+test('mes annonces : cinq étapes en haut de l’onglet, une liste par étape, filtre par compte et 30 lignes à la fois',async()=>{
+  const queue=Array.from({length:34},(_,i)=>gone(100+i,'scheduled',i<20?'clea':'fleur',{movable:true,scheduled_at:new Date(Date.UTC(2026,11,30,10,i)).toISOString()}))
+  const p=await page({articles:[prepared(1,ready),...queue.slice().reverse(),gone(200,'published','clea',{published_at:'2026-12-28T10:00:00Z'})]})
+  try{
+    assert.deepEqual(stageNamesShown.map(p.count),['1','0','34','1','0'])
+    // L'onglet s'ouvre sur la répartition : aucune étape n'est marquée, et « Mes annonces » dit combien il y en a en tout.
+    assert.equal(p.part(),'Répartir');assert.deepEqual(p.all('.rv-parts button').map(b=>b.textContent),['Répartir','Mes annonces · 36','Ventes des concurrents · 1','Comptes et robots'])
+    const tiles=()=>p.all('.rb-strip button');assert.deepEqual(tiles().map(b=>b.getAttribute('aria-pressed')),Array(5).fill('false'))
+    assert.deepEqual(tiles().map(b=>b.className),['warn','','','',''],'« À faire » ressort dès qu’il y a quelque chose')
+    await p.click(tiles()[2])
+    assert.equal(p.part(),'Mes annonces · 36');assert.equal(p.stage(),'queued');assert.deepEqual(tiles().map(b=>b.getAttribute('aria-pressed')),['false','false','true','false','false'])
+    const open=()=>document.querySelector('[data-stage]:not([hidden])'),lines=()=>[...open().querySelectorAll('.rb-row')],name=l=>l.querySelector('.rb-what b').textContent
+    assert.equal(open().querySelector('h2').textContent,'Programmées · 34');assert.match(open().textContent,/En file chez Scalency : chacune part à son heure/)
+    // 30 lignes, le prochain départ en haut ; le reste sur demande.
+    assert.equal(lines().length,30);assert.deepEqual(lines().slice(0,2).map(name),['Annonce 100','Annonce 101']);assert.match(open().querySelector('.rb-next').textContent,/Voir les 4 suivantes 30 sur 34/)
+    await p.click(p.within(open(),'Voir les 4 suivantes'));assert.equal(lines().length,34);assert.equal(open().querySelector('.rb-next'),null)
+    // Filtre par compte : celui qui a le plus d'annonces d'abord ; le filtre revient à 30 lignes.
+    const select=()=>open().querySelector('select');assert.deepEqual([...select().querySelectorAll('option')].map(o=>o.textContent),['Tous les comptes (34)','clea (20)','fleur (14)'])
+    await p.set(select(),'fleur');assert.equal(lines().length,14);assert.ok(lines().every(l=>l.querySelector('.rb-where b').textContent==='fleur'))
+    await p.set(select(),'');await p.settle();assert.equal(lines().length,30)
+    // Une étape vide le dit ; une étape à un seul compte n'a pas de filtre.
+    await p.click(tiles()[4]);assert.equal(open().querySelector('h2').textContent,'Vendues · 0');assert.match(open().textContent,/Aucune vente pour l’instant\./);assert.equal(lines().length,0)
+    await p.click(tiles()[3]);assert.equal(open().querySelector('h2').textContent,'En ligne · 1');assert.equal(select(),null)
+    // Le côté Vêtements a ses propres comptes : ici, aucune annonce.
+    await p.click(p.all('[aria-label="Genre"] button')[1]);assert.deepEqual(stageNamesShown.map(p.count),['0','0','0','0','0']);assert.match(open().textContent,/Aucune annonce pour l’instant : lance une répartition/)
+    assert.deepEqual(tiles().map(b=>b.className),['','','','',''])
+  }finally{await p.close()}
+})
+test('mes annonces : une annonce partie se suit ici — ses 3 photos, changer l’heure, retirer de la file, vérifier chez Scalency, voir sur Vinted',async()=>{
+  const pics=[1,2,3].map(n=>({small:'https://stock.example/s'+n+'.webp',full:'https://stock.example/f'+n+'.jpg'}))
+  const p=await page({articles:[gone(1,'scheduled','clea',{movable:true,shots:pics}),gone(2,'attention','clea',{returnable:true,message:'Scalency a annulé la publication.'}),
+    gone(3,'attention','clea',{checkable:true}),gone(4,'preparing','clea',{checkable:true}),gone(5,'published','clea',{vinted_id:'555',published_at:'2026-12-29T10:00:00Z'}),gone(6,'preparing','clea')]})
+  try{
+    // Envoi en cours depuis peu : il compte déjà comme programmé. Sans reçu de Scalency ou refusé : à faire.
+    assert.deepEqual(stageNamesShown.map(p.count),['3','0','2','1','0'])
+    const state=n=>p.row(n).querySelector('.rp-state span').textContent,buttons=n=>[...p.row(n).querySelectorAll('.rp-actions button,.rp-actions a')].map(b=>b.textContent).join(' | ')
+    assert.deepEqual([1,2,3,4,5,6].map(state),['Programmée','Refusée après l’envoi','Réponse de Scalency perdue','Réponse de Scalency perdue','En ligne','Envoi en cours'])
+    assert.deepEqual([2,3,6].map(buttons),['Remettre à programmer','Vérifier chez Scalency',''])
+    // Les 3 photos se voient avant la mise en ligne ; un clic ouvre la grande.
+    assert.deepEqual([...p.row(1).querySelectorAll('.rb-shots a')].map(a=>[a.getAttribute('href'),a.getAttribute('aria-label'),a.querySelector('img').getAttribute('src'),a.getAttribute('rel')]),
+      [1,2,3].map(n=>['https://stock.example/f'+n+'.jpg','Ouvrir la photo '+n+' de « Annonce 1 »','https://stock.example/s'+n+'.webp','noreferrer']))
+    assert.equal(p.row(5).querySelectorAll('.rb-shots a').length,0);assert.equal(p.row(5).querySelector('.rb-shots img').getAttribute('src'),'https://stock.example/p.jpg')
+    // Changer l'heure : le formulaire s'ouvre sur la ligne, l'heure confirmée est dite, il se referme.
+    await p.click(p.within(p.row(1),'Changer l’heure'));const form=()=>p.row(1).querySelector('form')
+    assert.match(form().textContent,/Nouveau départ \(vide = tout de suite\)/);await p.set(form().querySelector('input'),'2026-12-31T09:15');await p.submit(form())
+    assert.deepEqual(p.calls.at(-1),['real-move',{id:uuid(1),schedule:new Date('2026-12-31T09:15').toISOString()}]);assert.match(p.notice(),/^« Annonce 1 » partira le \d{4}-\d\d-\d\d\.$/);assert.equal(form(),null)
+    // Refus de Scalency : dit sur place, le formulaire reste ouvert avec ce qui était saisi.
+    await p.click(p.within(p.row(1),'Changer l’heure'));p.fail['real-move']='Scalency n’a pas confirmé la nouvelle heure.';await p.submit(form())
+    assert.match(p.alerts(p.list()).join(),/Scalency n’a pas confirmé la nouvelle heure\./);assert.ok(form());delete p.fail['real-move']
+    // Retirer de la file : elle revient dans « À faire », départ annulé — elle ne repartira pas d'elle-même.
+    await p.click(p.within(p.row(1),'Retirer de la file'));assert.deepEqual(p.calls.at(-1),['real-return',{id:uuid(1)}])
+    assert.equal(p.notice(),'« Annonce 1 » est sortie de la file : elle attend dans « À faire ».');assert.deepEqual(stageNamesShown.map(p.count),['4','0','1','1','0'])
+    assert.equal(state(1),'Départ annulé');assert.match(p.row(1).querySelector('.rp-state').textContent,/Retirée de la file de ce compte\. Programme-la à la main\./)
+    assert.equal(buttons(1),'Programmer | Relire | Refaire les photos | Supprimer');assert.ok(!p.names().includes('drop-go'),'aucun renvoi automatique')
+    // Refusée après l'envoi : un bouton la remet à programmer.
+    await p.click(p.within(p.row(2),'Remettre à programmer'));assert.deepEqual(p.calls.at(-1),['real-return',{id:uuid(2)}]);assert.equal(state(2),'Départ annulé')
+    // Réponse de Scalency perdue : retrouvée, son suivi reprend ; jamais arrivée, elle revient et repart seule.
+    p.found=true;await p.click(p.within(p.row(3),'Vérifier chez Scalency'));assert.deepEqual(p.calls.at(-1),['real-check',{id:uuid(3)}])
+    assert.equal(p.notice(),'« Annonce 3 » est bien chez Scalency : son suivi reprend.');assert.equal(state(3),'Programmée')
+    p.found=false;p.calls.length=0;await p.click(p.within(p.row(4),'Vérifier chez Scalency'));assert.deepEqual(p.calls[0],['real-check',{id:uuid(4)}])
+    assert.equal(p.notice(),'« Annonce 4 » n’était jamais arrivée chez Scalency : elle revient en préparation et repart seule sur son compte.')
+    // En ligne : le lien Vinted, et rien d'autre.
+    assert.equal(buttons(5),'Voir sur Vinted ↗');assert.deepEqual([p.row(5).querySelector('.rp-actions a').getAttribute('href'),p.row(5).querySelector('.rp-actions a').getAttribute('rel')],['https://www.vinted.fr/items/555','noreferrer'])
+    // Le message se ferme d'un clic.
+    await p.click(p.within(document.querySelector('.rv-notice'),'Fermer'));assert.equal(document.querySelector('.rv-notice'),null)
+  }finally{await p.close()}
+})
+test('mes annonces : compte bloqué avant l’envoi — l’annonce en file revient d’elle-même dans « À faire », une seule fois',async()=>{
+  const lost=(n,kind='articles')=>{const a=gone(n,'scheduled','ex',{movable:true,lost:true,scheduled_at:'2026-12-30T10:00:00Z'});a.fields.drop.kind=kind;return a}
+  const p=await page({articles:[lost(1),lost(2,'clothes'),gone(3,'scheduled','clea',{movable:true})]})
+  try{
+    // Les deux genres reviennent, sans clic ; l'annonce d'un compte qui marche ne bouge pas.
+    assert.deepEqual(p.calls.filter(c=>c[0]==='real-return'),[['real-return',{id:uuid(1)}],['real-return',{id:uuid(2)}]])
+    assert.equal(p.notice(),'2 annonces sont revenues dans « À faire » : compte bloqué avant l’envoi.');assert.deepEqual(stageNamesShown.map(p.count),['1','0','1','0','0'])
+    assert.equal(p.row(1).querySelector('.rp-state span').textContent,'Départ annulé')
+    await p.click(p.all('button').find(b=>b.textContent==='Actualiser'));assert.equal(p.calls.filter(c=>c[0]==='real-return').length,2)
+  }finally{await p.close()}
+  // Le retour échoue : c'est dit, l'annonce reste dans « À faire » avec son bouton, et la page ne réessaie pas en boucle.
+  const q=await page({articles:[lost(1)],fail:{'real-return':'Scalency ne répond pas.'}})
+  try{
+    assert.deepEqual(q.calls.filter(c=>c[0]==='real-return').length,1);assert.match(q.alerts(q.list()).join(),/Scalency ne répond pas\./);assert.equal(q.count('À faire'),'1')
+    assert.equal(q.row(1).querySelector('.rp-state span').textContent,'Compte bloqué');assert.match(q.row(1).textContent,/Ce compte ne publie plus\. Retire-la de la file pour la programmer sur un autre compte\./)
+    assert.deepEqual([...q.row(1).querySelectorAll('.rp-actions button')].map(b=>b.textContent),['Retirer de la file','Changer l’heure'])
+    await q.click(q.all('button').find(b=>b.textContent==='Actualiser'));assert.equal(q.calls.filter(c=>c[0]==='real-return').length,1)
+    delete q.fail['real-return'];await q.click(q.within(q.row(1),'Retirer de la file'));assert.equal(q.row(1).querySelector('.rp-state span').textContent,'Départ annulé')
+  }finally{await q.close()}
+})
+test('robot muet : une ligne en haut de l’onglet mène à « Comptes et robots », où est le détail',async()=>{
+  const p=await page({extra:{robots}})
+  try{
+    const line=()=>document.querySelector('.rv-silent');assert.equal(line().textContent,'Robot des vêtements : muet. Voir quoi faire')
+    await p.click(p.within(line(),'Voir quoi faire'));assert.equal(p.part(),'Comptes et robots');assert.equal(line(),null,'le détail est sous les yeux')
+    assert.match(p.region('Robots').textContent,/Robot des vêtements : muet depuis/)
+    await p.click(p.all('.rv-parts button')[0]);assert.ok(line())
+  }finally{await p.close()}
+  // Tous les robots en marche : rien en haut.
+  const q=await page({extra:{robots:[robots[0]]}})
+  try{assert.equal(document.querySelector('.rv-silent'),null)}finally{await q.close()}
+})
 test('robots : une ligne par robot, en marche ou muet, avec ce qu’il lui reste à chercher',async()=>{
   const p=await page({extra:{robots,temu:{on:true,phone:{paused:[]},queues:{articles:12,clothes:1}}}})
   try{
