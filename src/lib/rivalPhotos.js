@@ -1,11 +1,12 @@
 // Bouton « Poster » des Concurrents : lance la création des photos dans ChatGPT par l'extension photo, et la suit.
 // L'extension n'a pas changé : le site choisit les fichiers joints, le texte, et l'endroit où les photos sont déposées.
 import {authenticatedFetch} from './api'
-import {query} from './scalency'
+import {act,query} from './scalency'
 import {photoFile} from './photoRobot'
 import {registerExtensionPhotos,requestPhotoExtension,watchPhotoExtension} from './chatPhotoExtension'
 import {authorizePhotoDeposit,forgetPhotoDeposit} from './generatedPhotoDeposit'
 import {readRivalJobs,saveRivalJob,rivalFilesIssue,rivalPhotoCount,rivalRequest,rivalExtension} from './rivalPost'
+import {goPlanned} from './rivalGo'
 
 const setting=(name,fallback)=>{try{const v=JSON.parse(localStorage.getItem(name));return v??fallback}catch{return fallback}}
 async function base64(blob){
@@ -64,6 +65,8 @@ function deposited(event){
   const id=event.detail?.id,job=id&&readRivalJobs()[id]
   if(job&&!job.deposited)saveRivalJob(id,{...job,deposited:Date.now()})
   tell()
+  // Annonce répartie : elle part sur son compte sans attendre qu'on rouvre la page Concurrents.
+  if(job?.planned)void goPlanned(id,act).then(result=>{if(result?.sent||result?.stopped)window.dispatchEvent(new CustomEvent('stock-vinted:rival-sent',{detail:{id}}))})
 }
 function wire(){
   if(wired||typeof window==='undefined')return
@@ -94,7 +97,8 @@ export async function startRivalPhotos(article){
   const token=crypto.randomUUID(),reference=crypto.randomUUID()
   const {files,sku,request}=rivalRequest({id,title:article.fields.title,source,mode:setting('photo-level','medium'),tabLimit:setting('photo-chat-tab-limit',4),token,reference})
   authorizePhotoDeposit(token,{kind:'rival',id,sku,reference,minimum:rivalPhotoCount})
-  saveRivalJob(id,{token,reference,sku,at:Date.now()})
+  // planned : annonce répartie, qui part seule à l'arrivée de ses photos.
+  saveRivalJob(id,{token,reference,sku,at:Date.now(),...(article.fields?.drop?.plan?{planned:true}:{})})
   // Juste avant l'envoi : l'annonce doit toujours attendre dans la réserve.
   const confirm=async()=>{
     const now=await query('real-article',{id})

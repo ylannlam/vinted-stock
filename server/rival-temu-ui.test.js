@@ -48,7 +48,7 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
    // Rangés entre eux : trouvés, pas encore cherchés, pas trouvés ; un onglet par groupe, avec son nombre.
-   const tabs=()=>[...document.querySelectorAll('[aria-label="Recherche du produit"] button')],tab=label=>tabs().find(b=>b.textContent.startsWith(label)),titles=()=>[...document.querySelectorAll('h2')].map(h=>h.textContent).filter(t=>!/préparées/.test(t))
+   const tabs=()=>[...document.querySelectorAll('[aria-label="Recherche du produit"] button')],tab=label=>tabs().find(b=>b.textContent.startsWith(label)),titles=()=>[...document.querySelectorAll('h2')].map(h=>h.textContent).filter(t=>!/préparées|^Répartir les articles$/.test(t))
    assert.deepEqual(names(),['Article 1','Article 3','Article 4','Article 5','Article 2'])
    assert.deepEqual(titles(),['Trouvés sur Temu ou SHEIN · 2','Pas encore cherchés · 2','Pas trouvés · 1'])
    assert.deepEqual(tabs().map(b=>b.textContent),['Tous5','Trouvés sur Temu ou SHEIN2','Pas encore cherchés2','Pas trouvés1'])

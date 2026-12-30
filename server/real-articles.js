@@ -5,6 +5,7 @@ import {readAccountHealth,readStoredHealth,requireWorkspaceAccount} from './scal
 import {defaultTarget} from './account-start.js'
 import {otherPosts,readPosts} from './account-steps.js'
 import {cadenceReport} from './scalency-cadence.js'
+import {parisDay,validDay} from '../src/lib/publications.js'
 import {listingFields,verifiedPhotos,generateListingText} from './listing-studio-core.js'
 import {listingCatalogs,workspaceCategoryOptions,CatalogTemporarilyUnavailable} from './scalency-catalogs.js'
 import {listingCovers} from './listing-covers.js'
@@ -15,10 +16,12 @@ import {MAX_LISTING_PHOTOS} from '../src/lib/listingStudio.js'
 import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos,distinctPhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
-import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,isOneSize,oneSize,dropSku,dropParcel,dropSource} from '../src/lib/realArticles.js'
+import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,isOneSize,oneSize,dropSku,dropParcel,dropSource,soonAt} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const fail=(message,status=400)=>{throw new ScalencyError(message,status)}
+// La fiche a bougé pendant l'envoi (autre écran, autre clic) : ce n'est pas un refus de l'annonce.
+const moved=()=>{throw Object.assign(new ScalencyError('Cet article a changé ou est déjà parti. Actualise la page.',409),{moved:true})}
 const columns='id,version,state,fields,photos,published_at,scheduled_at,updated_at,message,vinted_id,payload'
 const now=()=>new Date().toISOString()
 const text=(v,max,label)=>{const s=String(v??'').trim();if(s.length>max)fail(label+' : '+max+' caractères au maximum.');return s}
@@ -198,6 +201,13 @@ export async function saveReal(db,user,b){
 // réécrits, photos faites à partir de la photo du fournisseur. Il arrive dans la réserve ; le compte est choisi à l'envoi.
 const colorIds=value=>String(value||'').split(/,| et |\//).map(part=>listingColors.find(c=>c.title.toLocaleLowerCase('fr')===part.trim().toLocaleLowerCase('fr'))?.id).filter(Boolean).filter((id,i,all)=>all.indexOf(id)===i).slice(0,2)
 const temuLink=value=>{try{const u=new URL(value);return u.protocol==='https:'&&['www.temu.com','share.temu.com','onelink.shein.com','fr.shein.com'].includes(u.hostname)&&!u.port&&!u.username?u.href.slice(0,600):''}catch{return ''}}
+// Répartition des Concurrents : le compte et l'heure choisis d'avance pour une annonce. Elle part seule une fois ses photos là.
+function plannedOn(value){
+  if(value==null)return null
+  const at=new Date(value.at)
+  if(!Number.isFinite(at.getTime())||at.getTime()-Date.now()>30*86400000)fail('Heure de départ invalide.')
+  return {account:remoteId(value.account),at:at.toISOString()}
+}
 export async function createDrop(db,user,b){
   if(!isId(b.id))fail('Article invalide.')
   const known=checked(await db.from('listing_drafts').select(columns).eq('id',b.id).eq('owner_id',user.id).maybeSingle())
@@ -212,9 +222,14 @@ export async function createDrop(db,user,b){
   const photos=await verifiedPhotos(db,user.id,b.photos||[])
   const catalogs=await listingCatalogs(db),wanted=Number(b.catalog_id),cost=Number(b.cost),temu=temuLink(b.temu)
   // D'où viennent ses photos : gardé avec la fiche, pour pouvoir les refaire plus tard depuis n'importe quel navigateur.
-  const source=dropSource(b.source)
+  const source=dropSource(b.source),plan=plannedOn(b.plan)
+  // Répartition : jamais deux fois la même vente sur le même compte, même si la page redemande.
+  if(plan){
+    const twins=checked(await db.from('listing_drafts').select('id,fields').eq('owner_id',user.id).eq('fields->drop->>sale',String(b.sale)))
+    if(twins.some(d=>d.fields?.account_id===plan.account||d.fields?.drop?.plan?.account===plan.account))fail('Cet article est déjà prévu sur ce compte.',409)
+  }
   let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:'',color_ids:colorIds(b.color),title,description,notes:'',item_attributes:[]},{scalency:true})
-  fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{}),...(source.temu||source.sold.length?{source}:{})},
+  fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),kind:b.clothes===true?'clothes':'articles',...(plan?{plan}:{}),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{}),...(source.temu||source.sold.length?{source}:{})},
     catalog_id:Number.isSafeInteger(wanted)&&wanted>0?wanted:guessCategory(title,catalogs)}
   let options=await optionsOf(db,fields.catalog_id)
   // Rubrique de l'annonce vendue inconnue ici : celle que le titre laisse deviner, sinon elle reste à choisir.
@@ -262,23 +277,38 @@ export async function saveDropSource(db,user,b){
 }
 // Onglet Concurrents : les annonces préparées avec « Poster », et les comptes normaux qui peuvent les recevoir.
 // La copie locale des comptes suffit : l'envoi refait le contrôle complet.
-export async function dropArticles(db,user,read=readStoredHealth){
-  const [health,drafts]=await Promise.all([read(db),
-    db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(300).then(checked)])
+// Chaque compte dit son genre (Articles ou Vêtements) et ses places libres du jour demandé, moins les annonces déjà réparties
+// qui attendent encore leurs photos.
+export async function dropArticles(db,user,read=readStoredHealth,{day,capacities=cadenceReport}={}){
+  const wanted=validDay(day)?day:parisDay()
+  const [health,drafts,places]=await Promise.all([read(db),
+    db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
+    capacities(db,user.id,wanted).catch(()=>null)])
+  const room=new Map((places||[]).map(c=>[c.account,c]))
+  // Une annonce répartie pour un jour plus tard n'occupe pas encore de place ; en retard, elle partira ce jour-là.
+  const waiting=id=>drafts.filter(d=>d.state==='draft'&&d.fields?.drop?.plan?.account===id&&!d.fields.drop.plan.stopped&&parisDay(d.fields.drop.plan.at)<=wanted).length
   const covers=await listingCovers(db,user.id,drafts.map(d=>d.photos?.[0]?.path)).catch(()=>new Map())
   const cover=d=>{const c=covers.get(d.photos?.[0]?.path);return c?.preview||c?.original||null}
   const byId=new Map(health.accounts.map(a=>[a.id,a]))
-  return {accounts:health.accounts.filter(a=>a.linked&&!a.start&&!a.block).map(a=>({id:a.id,login:a.login||a.id})).sort((a,b)=>a.login.localeCompare(b.login,'fr')),
-    articles:drafts.filter(d=>d.fields?.drop).map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id||''}))}
+  return {day:wanted,
+    accounts:health.accounts.filter(a=>a.linked&&!a.start&&(!a.block||a.block.kind==='articles')).map(a=>{
+      const c=room.get(a.id),left=Number(c?.remaining)
+      return {id:a.id,login:a.login||a.id,kind:a.kind==='articles'?'articles':'clothes',free:c&&Number.isFinite(left)?Math.max(0,left-waiting(a.id)):null}
+    }).sort((a,b)=>a.login.localeCompare(b.login,'fr')),
+    articles:drafts.filter(d=>d.fields?.drop).map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id||'',
+      ...(d.state==='draft'&&d.fields.drop.plan?{plan_login:byId.get(d.fields.drop.plan.account)?.login||d.fields.drop.plan.account}:{})}))}
 }
 
 // L'article quitte la réserve : le compte n'est choisi qu'ici. Un article réel va sur un compte neuf ; un article Temu, sur
 // un compte normal (un compte neuf ne reçoit que des articles réels).
 export async function sendReal(db,user,b,{photosFor,queueListing}){
   const row=await ownReal(db,user,b.id)
-  if(row.state!=='draft'||row.version!==b.version)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
-  const account=remoteId(b.account),drop=!!row.fields.drop
-  const {start}=await requireWorkspaceAccount(db,account,{real:!drop})
+  if(row.state!=='draft'||row.version!==b.version)moved()
+  // Genre noté à la création : « articles » ou « clothes ». Une annonce préparée avant cette séparation n'en a pas et garde le choix du compte.
+  const account=remoteId(b.account),drop=!!row.fields.drop,sort=row.fields.drop?.kind,object=sort==='articles'
+  const {start,kind}=await requireWorkspaceAccount(db,account,{real:!drop,articles:drop&&sort!=='clothes'})
+  // Un article des concurrents part sur un compte Articles ; un vêtement, sur un compte Vêtements. Jamais l'inverse.
+  if(object&&kind!=='articles')fail('Ce compte est un compte Vêtements : un article des concurrents part sur un compte Articles. Coche tes comptes Articles dans l’onglet Concurrents.',409)
   if(!drop){
     if(!start)fail('Ce compte n’est plus un compte neuf. Remets-le en « compte neuf » pour lui donner un article réel.',409)
     const own=checked(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',user.id).eq('fields->>account_id',account).not('fields->>real','is',null))
@@ -299,8 +329,40 @@ export async function sendReal(db,user,b,{photosFor,queueListing}){
   if(preview.dry_run!==true||preview.would_queue!==true)fail(preview.reason||'Scalency ne peut pas accepter cette annonce.',409)
   const taken=checked(await db.from('listing_drafts').update({fields:row.fields,version:row.version+1,updated_at:now(),message:null}).eq('id',row.id).eq('owner_id',user.id)
     .eq('state','draft').eq('version',row.version).select(columns).maybeSingle())
-  if(!taken)fail('Cet article a changé ou est déjà parti. Actualise la page.',409)
+  if(!taken)moved()
   return queueListing(db,user,taken,payload,at)
+}
+
+// Répartition des Concurrents : l'annonce part seule sur le compte et à l'heure prévus, une fois ses photos arrivées et sa
+// fiche complète. Heure déjà passée : elle part dans la demi-heure. Un refus net (compte bloqué, plus de place ce jour-là)
+// arrête la répartition de cette annonce, qui reste à programmer à la main ; une panne passagère laisse tout en l'état.
+// Le site ouvert sur deux écrans demande le même départ deux fois : une seule exécution à la fois par annonce.
+const going=new Map()
+export function sendPlanned(db,user,b,tools,clock=Date.now()){
+  const key=user.id+':'+b?.id
+  if(!going.has(key))going.set(key,goPlanned(db,user,b,tools,clock).finally(()=>going.delete(key)))
+  return going.get(key)
+}
+async function goPlanned(db,user,b,tools,clock){
+  const row=await ownReal(db,user,b.id),plan=row.fields.drop?.plan
+  if(!plan||plan.stopped||row.state!=='draft')return {sent:false}
+  if(row.payload?.missing?.length!==0)return {sent:false,waiting:true}
+  const due=Date.parse(plan.at),at=due-clock>=120000?new Date(due):soonAt(new Date(clock))
+  try{
+    await sendReal(db,user,{id:row.id,version:row.version,account:plan.account,schedule:at.toISOString()},tools)
+    return {sent:true,account:plan.account,at:at.toISOString()}
+  }catch(error){
+    // Fiche changée entre-temps par un autre clic : rien n'est refusé, le prochain passage décidera.
+    if(error?.moved)return {sent:false}
+    if(!(error instanceof ScalencyError)||!(error.status>=400&&error.status<500)||[408,429].includes(error.status))throw error
+    const stopped=String(error.message||'Envoi refusé.').slice(0,300)
+    // L'envoi a pu changer la fiche avant d'être refusé : c'est la fiche du moment qui est marquée, si elle attend toujours.
+    const cur=checked(await db.from('listing_drafts').select(columns).eq('id',row.id).eq('owner_id',user.id).maybeSingle())
+    if(cur?.state!=='draft'||!cur.fields?.drop?.plan)return {sent:false}
+    checked(await db.from('listing_drafts').update({fields:{...cur.fields,account_id:'',drop:{...cur.fields.drop,plan:{...cur.fields.drop.plan,stopped}}},version:cur.version+1,updated_at:now()})
+      .eq('id',cur.id).eq('owner_id',user.id).eq('state','draft').eq('version',cur.version))
+    return {sent:false,stopped}
+  }
 }
 
 // Change l'heure ou le jour d'une annonce encore en file. Sans date : elle part dans la minute.

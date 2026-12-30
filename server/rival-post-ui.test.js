@@ -28,13 +28,13 @@ const temu='https://img.kwcdn.com/product/fancy/abcdef-123.jpg',shots=n=>Array.f
 const sale=(id,more={})=>({id:String(id),title:'Lampe champignon chromée',brand:'',size:'',price:40,likes:4,hours:5,image:shots(1)[0],since:'2026-01-05T09:00:00.000Z',at:new Date(Date.now()-3600000).toISOString(),url:'https://www.vinted.fr/items/'+id,
   category:['Maison','Décoration','Luminaires'],category_id:'1960',color:'Argenté',condition:'Neuf sans étiquette',description:'Lampe champignon.\nEnvoi rapide',photos:shots(5),
   temu:{state:'found',sure:false,title:'Lampe champignon tactile',price:8.47,image:temu+'?imageView2/2/w/800',url:'https://www.temu.com/fr/lampe-g-601.html'},...more})
-const prepared=(n,more={})=>({id:uuid(n),version:1,state:'draft',fields:{title:'Annonce '+n,price:'32.99',drop:{sale:'9',source:{temu,sold:shots(2)}}},photo:null,count:0,missing:['Photos'],category:'Luminaires',ready:false,login:'',message:null,published_at:null,scheduled_at:null,...more})
+const prepared=(n,more={})=>({id:uuid(n),version:1,state:'draft',fields:{title:'Annonce '+n,price:'32.99',drop:{sale:'9',kind:'articles',source:{temu,sold:shots(2)}}},photo:null,count:0,missing:['Photos'],category:'Luminaires',ready:false,login:'',message:null,published_at:null,scheduled_at:null,...more})
 const ready={count:3,photo:'https://stock.example/p.jpg',missing:[],ready:true}
 
 async function page({sold=[sale(1)],articles=[],extension='1.7.4'}={}){
   const {window}=parseHTML('<html><body><main id="root"></main></body></html>')
   globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
-  const p={calls:[],articles:structuredClone(articles),accounts:[{id:'a1',login:'clea'},{id:'a2',login:'fleur'}],photos:{extension,usable:!!extension,jobs:{},states:{}},fail:{},confirm:true,confirms:[]}
+  const p={calls:[],articles:structuredClone(articles),accounts:[{id:'a1',login:'clea',kind:'articles',free:3},{id:'a2',login:'fleur',kind:'articles',free:2},{id:'a3',login:'robes',kind:'clothes',free:5}],photos:{extension,usable:!!extension,jobs:{},states:{}},fail:{},confirm:true,confirms:[]}
   window.confirm=text=>{p.confirms.push(text);return p.confirm}
   const data={on:true,max:20,last_at:new Date().toISOString(),paused_until:null,reason:null,accounts:[{id:'7',login:'lea',url:'https://www.vinted.fr/member/7',read_at:new Date().toISOString(),since:new Date().toISOString(),online:12,complete:true,problem:null,waiting:0,sold}]}
   const gate=async name=>{if(p.wait?.[name])await p.wait[name];if(p.fail[name])throw Error(p.fail[name])}
@@ -47,7 +47,9 @@ async function page({sold=[sale(1)],articles=[],extension='1.7.4'}={}){
     async query(view){assert.equal(view,'drop-articles');p.reads=(p.reads||0)+1;await gate('drop-articles');return {accounts:p.accounts,articles:structuredClone(p.articles)}},
     async act(action,fields){
       p.calls.push([action,structuredClone(fields)]);await gate(action)
-      if(action==='drop-create'){const made=prepared(0,{id:fields.id,fields:{title:fields.title,price:fields.price,drop:{sale:fields.sale,source:fields.source}}});p.articles.unshift(made);return structuredClone(made)}
+      if(action==='drop-create'){const made=prepared(0,{id:fields.id,fields:{title:fields.title,price:fields.price,drop:{sale:fields.sale,source:fields.source,...(fields.plan?{plan:fields.plan}:{})}}});p.articles.unshift(made);return structuredClone(made)}
+      if(action==='account-kind'){p.accounts.find(a=>a.id===fields.account).kind=fields.kind;return fields}
+      if(action==='drop-go')return {sent:false,waiting:true}
       if(action==='drop-source'){const a=p.articles.find(x=>x.id===fields.id);a.fields.drop.source={...(fields.temu?{temu:fields.temu}:{}),sold:a.fields.drop.source.sold};a.version++;return structuredClone(a)}
       if(action==='real-delete'){p.articles=p.articles.filter(x=>x.id!==fields.id);return {removed:fields.id}}
       if(action==='real-send'){Object.assign(p.articles.find(x=>x.id===fields.id),{state:'scheduled',login:'clea',scheduled_at:'2026-12-30T10:00:00Z'});return {job:{id:'1'}}}
@@ -284,5 +286,89 @@ test('annonces préparées : programmer sur un compte, refaire avec une autre ph
     assert.equal(p.row(2).querySelector('.rp-state span').textContent,'Envoi à ChatGPT…');assert.ok(p.within(p.row(2),'Créer les photos').disabled);assert.ok(p.within(p.row(1),'Supprimer'))
     await p.act(async()=>{p.within(p.row(1),'Supprimer').dispatchEvent(new window.Event('click',{bubbles:true}))});await p.settle(2)
     free();await p.settle();assert.deepEqual(p.names(),['photos'])
+  }finally{await p.close()}
+})
+
+// ——— « Répartir les articles » : un bouton, la liste, le lancement ———
+const sure=(id,title,more={})=>sale(id,{title,temu:{state:'found',sure:true,title,price:8.47,image:temu,url:'https://www.temu.com/fr/x-g-'+id+'.html'},...more})
+const spread=p=>p.region('Répartir les articles'),planRows=p=>[...spread(p).querySelectorAll('.rs-rows>li')]
+test('répartir les articles : un bouton fait la liste (articles sûrs, comptes Articles seulement), un autre lance tout',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:25}),sure(3,'Robe longue fleurie',{clothes:true}),sale(4,{title:'Miroir soleil doré bohème'})]})
+  try{
+    assert.match(spread(p).querySelector('.rs-sum').textContent,/^2 comptes Articles · 5 places aujourd’hui$/)
+    // Deux côtés : les articles et les vêtements ne se mélangent pas, et la répartition n'existe que côté Articles.
+    const side=label=>p.all('button').find(x=>x.textContent.startsWith(label+' · '))
+    assert.deepEqual([side('Articles').textContent,side('Vêtements').textContent],['Articles · 3','Vêtements · 1'])
+    await p.click(side('Vêtements'));assert.equal(spread(p),null);assert.match(p.text(),/Robe longue fleurie/);assert.doesNotMatch(p.text(),/Vase céramique/)
+    await p.click(side('Articles'));assert.doesNotMatch(p.text(),/Robe longue fleurie/)
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    // Le vêtement n'y est pas ; l'article où le robot hésite non plus, et c'est dit. Jamais le compte Vêtements.
+    assert.match(spread(p).querySelector('h3').textContent,/^Répartition pour (aujourd’hui|demain) · 2 annonces$/)
+    assert.deepEqual(planRows(p).map(li=>[li.querySelector('.ra-name b').textContent,li.querySelector('.rs-where b').textContent]).sort(),[['Lampe champignon chromée','clea'],['Vase céramique blanc strié','fleur']])
+    assert.match(spread(p).textContent,/1 autre article est laissé de côté : le robot hésite/);assert.match(spread(p).textContent,/soit 6 images en tout/)
+    assert.match(spread(p).querySelector('.rs-sum').textContent,/^2 articles sûrs à poster · /)
+    assert.deepEqual(p.calls,[],'la liste ne crée rien')
+    // Un prix vide bloque le lancement ; corrigé, il est repris tel quel.
+    const price=()=>spread(p).querySelector('[aria-label="Prix de vente de Vase céramique blanc strié"]')
+    await p.set(price(),'');assert.ok(p.within(spread(p),'Lancer la répartition').disabled);assert.match(p.alerts(spread(p)).join(),/Indique un prix/)
+    await p.set(price(),'27,50')
+    const go=p.within(spread(p),'Lancer la répartition (2 annonces)')
+    await p.act(async()=>{go.dispatchEvent(new window.Event('click',{bubbles:true}));go.dispatchEvent(new window.Event('click',{bubbles:true}))});await p.settle(12)
+    assert.deepEqual(p.names(),['rival-text','drop-create','photos','rival-text','drop-create','photos'])
+    const made=p.calls.filter(c=>c[0]==='drop-create').map(c=>c[1]),vase=made.find(m=>m.sale==='2'),lamp=made.find(m=>m.sale==='1')
+    assert.deepEqual([vase.price,vase.plan.account,lamp.price,lamp.plan.account],['27.50','a2','40','a1'])
+    for(const m of made){assert.ok(Date.parse(m.plan.at)>Date.now()+30*60000,'départ après le temps des photos');assert.equal(m.title,'Lampe champignon tactile chromée');assert.equal(m.temu,'https://www.temu.com/fr/x-g-'+m.sale+'.html');assert.equal(m.cost,8.47)}
+    assert.match(p.notice(),/2 annonces créées\. ChatGPT crée leurs photos : chaque annonce part seule/)
+    assert.equal(spread(p).querySelector('.rs-rows'),null,'la liste se referme')
+    assert.match(spread(p).querySelector('.rs-sum').textContent,/^2 articles sûrs à poster · /,'chaque article peut encore aller sur un 2e compte')
+  }finally{await p.close()}
+})
+test('répartir les articles : photos impossibles à lancer, la suite s’arrête ; sans extension ou sans compte Articles, rien ne se lance',async()=>{
+  const sold=[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié')]
+  let p=await page({sold})
+  try{
+    p.fail.photos='ChatGPT ne répond pas.'
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'));await p.click(p.within(spread(p),'Lancer la répartition'));await p.settle(12)
+    assert.deepEqual(p.names(),['rival-text','drop-create','photos'],'la 2e annonce n’est pas créée sans ses photos')
+    assert.match(spread(p).textContent,/Annonce créée, mais ses photos n’ont pas pu être lancées : ChatGPT ne répond pas\./)
+    assert.equal(p.within(spread(p),'Lancer la répartition'),undefined);assert.ok(p.within(spread(p),'Fermer'))
+  }finally{await p.close()}
+  p=await page({sold})
+  try{
+    // Le serveur refuse une annonce (déjà prévue sur ce compte) : c'est dit sur sa ligne, la suivante se fait quand même.
+    p.fail['drop-create']='Cet article est déjà prévu sur ce compte.'
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'));await p.click(p.within(spread(p),'Lancer la répartition'));await p.settle(12)
+    assert.deepEqual(p.names(),['rival-text','drop-create','rival-text','drop-create']);assert.equal(planRows(p).filter(li=>/déjà prévu sur ce compte/.test(li.textContent)).length,2)
+    assert.equal(p.notice(),'')
+  }finally{await p.close()}
+  p=await page({sold,extension:''})
+  try{
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    assert.ok(p.within(spread(p),'Lancer la répartition').disabled);assert.match(spread(p).textContent,/extension photo pour ChatGPT n’est pas détectée/)
+  }finally{await p.close()}
+  p=await page({sold})
+  try{
+    // Plus de place sur les comptes Articles : la raison, et aucun bouton pour lancer.
+    for(const a of p.accounts)a.free=0
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    assert.match(p.alerts(spread(p)).join(),/n’ont plus de place/);assert.ok(p.within(spread(p),'Lancer la répartition').disabled);assert.deepEqual(planRows(p),[])
+  }finally{await p.close()}
+})
+test('comptes Articles : une case par compte, enregistrée tout de suite ; sans compte coché, le bouton de répartition attend',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée')]})
+  try{
+    for(const a of p.accounts)a.kind='clothes'
+    await p.click(p.all('button').find(b=>b.textContent==='Actualiser'))
+    assert.ok(p.within(spread(p),'Répartir sur tous les comptes').disabled);assert.match(spread(p).textContent,/Pour commencer, choisis les comptes qui reçoivent des articles/)
+    await p.click(p.within(spread(p),'Comptes Articles (0)'))
+    const boxes=()=>[...spread(p).querySelectorAll('.rs-accounts label')],tick=async(label,checked)=>{const el=label.querySelector('input');await p.act(async()=>{el[Object.keys(el).find(k=>k.startsWith('__reactProps'))].onChange({target:{checked}})});await p.settle()}
+    assert.deepEqual(boxes().map(l=>l.textContent),['cleaCompte Vêtements','fleurCompte Vêtements','robesCompte Vêtements'])
+    await tick(boxes()[2],true)
+    assert.deepEqual(p.calls,[['account-kind',{account:'a3',kind:'articles'}]]);assert.equal(boxes()[2].textContent,'robesCompte Articles')
+    assert.ok(p.within(spread(p),'Comptes Articles (1)'));assert.ok(!p.within(spread(p),'Répartir sur tous les comptes').disabled)
+    await tick(boxes()[2],false);assert.deepEqual(p.calls[1],['account-kind',{account:'a3',kind:'clothes'}])
+    // Refus du serveur : dit sur place, la case ne change pas.
+    p.fail['account-kind']='Ce compte n’existe plus.';await tick(boxes()[0],true)
+    assert.match(p.alerts(spread(p)).join(),/Ce compte n’existe plus/);assert.equal(boxes()[0].textContent,'cleaCompte Vêtements')
   }finally{await p.close()}
 })

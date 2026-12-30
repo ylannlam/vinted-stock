@@ -41,7 +41,7 @@ export function PostPanel({item,login,photos,onClose,onDone}){
       const text=written.current
       setStep('Création de l’annonce…')
       const article=await act('drop-create',{id:id.current,sale:String(item.id),title:text.title,description:text.description,price:amountText.trim().replace(',','.'),condition:text.condition,
-        catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:cost||0,source})
+        catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:cost||0,source,...(item.clothes===true?{clothes:true}:{})})
       let note='« '+article.fields.title+' » est dans les annonces préparées.'
       if(!photos.usable)note+=' '+(photos.extension?'L’extension photo est trop ancienne : mets-la à jour, puis lance les photos.':'Lance ses photos depuis le navigateur où l’extension ChatGPT est installée.')
       else{
@@ -88,13 +88,16 @@ export function PostPanel({item,login,photos,onClose,onDone}){
 const local=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
 const stateText={preparing:'Envoi en cours',scheduled:'Programmée',published:'En ligne',attention:'À vérifier'}
 // Les deux petits formulaires d'une annonce : montés à l'ouverture, ils repartent toujours de zéro.
-function SendForm({accounts,working,send}){
-  const [account,setAccount]=useState(''),[at,setAt]=useState('')
+// Un article part sur un compte Articles, un vêtement sur un compte Vêtements : seuls les bons comptes sont proposés.
+// kind : « articles » ou « clothes », noté à la création. Une annonce plus ancienne n'en a pas : tous les comptes sont proposés.
+function SendForm({accounts,kind,planned,working,send}){
+  const clothes=kind==='clothes',fitting=accounts.filter(x=>!kind||x.kind===kind)
+  const [account,setAccount]=useState(fitting.some(x=>x.id===planned)?planned:''),[at,setAt]=useState('')
   return <form className="rp-inline" onSubmit={e=>{e.preventDefault();if(account)send(account,at)}}>
-    <label className="sc-field"><span>Compte Vinted</span><select required value={account} onChange={e=>setAccount(e.target.value)}><option value="">Choisir un compte</option>{accounts.map(x=><option key={x.id} value={x.id}>{x.login}</option>)}</select></label>
+    <label className="sc-field"><span>Compte Vinted</span><select required value={account} onChange={e=>setAccount(e.target.value)}><option value="">Choisir un compte</option>{fitting.map(x=><option key={x.id} value={x.id}>{x.login}</option>)}</select></label>
     <label className="sc-field"><span>Départ (vide = tout de suite)</span><input type="datetime-local" min={local(new Date())} value={at} onChange={e=>setAt(e.target.value)}/></label>
     <button className="sc-primary" disabled={!account||working}>Programmer l’annonce</button>
-    {!accounts.length&&<p className="ra-note">Aucun compte normal disponible. Un compte neuf ne reçoit que des articles réels.</p>}
+    {!fitting.length&&<p className="ra-note">{clothes?'Aucun compte Vêtements disponible.':'Aucun compte Articles disponible : coche tes comptes dans « Comptes Articles », en haut de la page.'} Un compte neuf ne reçoit que des articles réels.</p>}
     <p className="ra-note">Scalency doit être ouvert sur ton PC à cette heure.</p></form>
 }
 function RedoForm({article:a,working,redo}){
@@ -109,7 +112,9 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen}){
   const draft=a.state==='draft',phase=draft?rivalPhase(a,photos.jobs[a.id],photos.states[a.id]):{kind:'done',can:[]},can=phase.can||[]
   const moving=phase.kind==='working'||phase.kind==='attention'
   const mine=open?.id===a.id?open.kind:'',toggle=kind=>setOpen(mine===kind?null:{id:a.id,kind})
-  const label=!draft?stateText[a.state]||a.state:moving?'Photos en cours':phase.kind==='failed'?'Photos à relancer':a.ready?'Prête à programmer':'À compléter'
+  // Répartition : l'annonce a déjà son compte et son heure, elle part seule une fois prête.
+  const plan=draft?a.fields.drop?.plan:null,auto=plan&&!plan.stopped,where=plan?(a.plan_login||plan.account)+' · '+formatDate(plan.at):''
+  const label=!draft?stateText[a.state]||a.state:moving?'Photos en cours':phase.kind==='failed'?'Photos à relancer':a.ready?(auto?'Envoi sur son compte…':'Prête à programmer'):'À compléter'
   const detail=!draft?[a.login,a.state==='published'?formatDate(a.published_at):a.state==='scheduled'?formatDate(a.scheduled_at):a.message].filter(Boolean).join(' · ')
     :phase.text||(a.ready?'':(a.missing||['À relire']).join(', '))
   const send=(account,at)=>run(a.id,'Programmation…',async()=>{
@@ -133,7 +138,9 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen}){
   return <li>
     {a.photo?<img className="sc-thumb" src={a.photo} alt="" loading="lazy"/>:<span className="sc-thumb blank" aria-hidden="true">?</span>}
     <div className="ra-name"><b>{a.fields.title}</b><small>{formatMoney(a.fields.price)}{a.category?' · '+a.category:''}{a.count?' · '+a.count+' photo'+(a.count>1?'s':''):''}</small></div>
-    <div className={'rp-state '+(label==='Prête à programmer'||a.state==='published'?'ok':phase.kind==='failed'||phase.kind==='attention'||label==='À compléter'||a.state==='attention'?'warn':'')} role="status"><span>{working?busy.label:label}</span>{detail&&<small>{detail}</small>}</div>
+    <div className={'rp-state '+(label==='Prête à programmer'||a.state==='published'?'ok':phase.kind==='failed'||phase.kind==='attention'||label==='À compléter'||a.state==='attention'?'warn':'')} role="status"><span>{working?busy.label:label}</span>{detail&&<small>{detail}</small>}
+      {auto&&<small className="rp-plan">Répartie sur {where} : elle part seule dès qu’elle est prête.</small>}
+      {plan?.stopped&&<small>Répartition arrêtée pour cette annonce : {plan.stopped} Programme-la à la main.</small>}</div>
     {draft?<div className="rp-actions">
       {can.includes('start')&&<button type="button" className="sc-primary" disabled={working||!photos.usable} onClick={()=>run(a.id,'Envoi à ChatGPT…',async()=>{await startRivalPhotos(a);return 'ChatGPT crée les '+rivalPhotoCount+' photos de « '+a.fields.title+' ».'})}>Créer les photos</button>}
       {a.ready&&!moving&&<button type="button" className="sc-primary" disabled={working} aria-expanded={mine==='send'} onClick={()=>toggle('send')}>Programmer</button>}
@@ -145,7 +152,7 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen}){
       <button type="button" className="ra-link" disabled={working} onClick={remove}>Supprimer</button>
       {can.includes('start')&&!photos.usable&&<small>{noExtension}</small>}
     </div>:<div className="rp-actions"><a href="#comptes/articles">Suivre dans Articles réels</a></div>}
-    {draft&&mine==='send'&&<SendForm accounts={accounts} working={working} send={send}/>}
+    {draft&&mine==='send'&&<SendForm accounts={accounts} kind={a.fields.drop?.kind} planned={plan?.account||''} working={working} send={send}/>}
     {draft&&mine==='redo'&&<RedoForm article={a} working={working} redo={photosAgain}/>}
   </li>
 }

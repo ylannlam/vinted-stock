@@ -3,8 +3,10 @@ import {catalogRequest} from '../lib/api'
 import {rankSort,toggleSort} from '../lib/shopView'
 import {groupSales} from '../lib/rivalGroups'
 import {matchGroups,matchOf,temuLine,temuMargin,temuNote} from '../lib/rivalTemu'
-import {query} from '../lib/scalency'
+import {act,query} from '../lib/scalency'
 import {watchRivalPhotos} from '../lib/rivalPhotos'
+import {goAll,plannedReady} from '../lib/rivalGo'
+import RivalSpread from './RivalSpread'
 import {PostPanel,Prepared} from './RivalPost'
 import {FilterTabs,PageBar} from './ShopControls'
 import SmallPhoto from './SmallPhoto'
@@ -127,7 +129,7 @@ function GroupCard({group,made,onPost}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[open,setOpen]=useState(false),[match,setMatch]=useState(''),[seen,setSeen]=useState(false)
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[open,setOpen]=useState(false),[match,setMatch]=useState(''),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles')
   const asked=useRef(0)
   // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
   const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
@@ -140,6 +142,19 @@ export default function Rivals(){
     if(arrived.current>=0&&done>arrived.current)loadPrepared()
     arrived.current=done
   }),[loadPrepared])
+  // Une annonce répartie dont les photos sont arrivées part sur son compte ; une panne passagère est retentée chaque minute.
+  useEffect(()=>{
+    const again=()=>{loadPrepared()}
+    window.addEventListener('stock-vinted:rival-sent',again)
+    return ()=>window.removeEventListener('stock-vinted:rival-sent',again)
+  },[loadPrepared])
+  useEffect(()=>{
+    if(!plannedReady(prepared?.articles).length)return
+    let live=true
+    goAll(prepared.articles,act).then(changed=>{if(live&&changed)loadPrepared()})
+    const timer=setTimeout(()=>{if(live)loadPrepared()},60000)
+    return ()=>{live=false;clearTimeout(timer)}
+  },[prepared,loadPrepared])
   const made=item=>(prepared?.articles||[]).filter(a=>a.fields?.drop?.sale===String(item.id)).length
   const load=useCallback(async()=>{
     // Changer vite de période : seule la dernière réponse demandée s'affiche.
@@ -158,7 +173,9 @@ export default function Rivals(){
   // Les comptes qui vendent le plus sur la période d'abord : avec des centaines de comptes, ce sont eux qu'on veut voir.
   const accounts=[...data?.accounts||[]].sort((a,b)=>b.sold.length-a.sold.length),chosen=accounts.some(a=>a.id===only)?only:''
   const sellers=accounts.filter(a=>a.sold.length||a.id===chosen).slice(0,tabs)
-  const sales=accounts.filter(a=>!chosen||a.id===chosen).flatMap(a=>a.sold.map(i=>({...i,login:a.login})))
+  // Deux côtés : les articles et les vêtements. Ils ne vont pas sur les mêmes comptes.
+  const every=accounts.filter(a=>!chosen||a.id===chosen).flatMap(a=>a.sold.map(i=>({...i,login:a.login}))),clothes=every.filter(i=>i.clothes).length
+  const sales=every.filter(i=>!!i.clothes===(kind==='clothes'))
   const ranked=view==='articles'?groupSales(sales):rankSort(sales,sort,values,(a,b)=>a.at<b.at?1:a.at>b.at?-1:0,'recent')
   // Les articles rangés entre eux selon la recherche du produit ; dans chaque groupe, l'ordre choisi reste le même.
   const stateOf=i=>matchOf(...i.items||[i]),groups=Object.keys(matchGroups).map(key=>[key,ranked.filter(i=>stateOf(i)===key)]).filter(g=>g[1].length)
@@ -211,10 +228,13 @@ export default function Rivals(){
       {notice&&<p className="shop-sku-notice" role="status">{notice}</p>}
       {posting&&<PostPanel key={posting.login+posting.id} item={posting} login={posting.login} photos={photos} onClose={()=>setPosting(null)}
         onDone={text=>{setPosting(null);setNotice(text);loadPrepared().then(()=>document.getElementById('annonces-preparees')?.scrollIntoView?.({block:'start',behavior:'smooth'}))}}/>}
+      {kind==='articles'&&<RivalSpread prepared={prepared} photos={photos} reload={loadPrepared} say={setNotice}/>}
       <Prepared data={prepared} photos={photos} reload={loadPrepared} say={setNotice}/>
       {accounts.length>0&&<>
         {/* Deux groupes de boutons : sur téléphone, le second passe à la ligne au lieu de déborder. */}
-        <div className="shop-rank-toolbar" style={{flexWrap:'wrap'}}><div className="shop-view-switch" role="group" aria-label="Période">
+        <div className="shop-rank-toolbar" style={{flexWrap:'wrap'}}><div className="shop-view-switch" role="group" aria-label="Genre">
+          {Object.entries({articles:'Articles · '+(every.length-clothes),clothes:'Vêtements · '+clothes}).map(([key,label])=><button type="button" key={key} aria-pressed={kind===key} onClick={()=>{setKind(key);setPage(0)}}>{label}</button>)}</div>
+          <div className="shop-view-switch" role="group" aria-label="Période">
           {Object.entries(periods).map(([key,label])=><button type="button" key={key} aria-pressed={period===key} onClick={()=>{setPeriod(key);setPage(0)}}>{label}</button>)}</div>
           <div className="shop-view-switch" role="group" aria-label="Affichage">
             {Object.entries({sales:'Vente par vente',articles:'Par article'}).map(([key,label])=><button type="button" key={key} aria-pressed={view===key} onClick={()=>{setView(key);setPage(0)}}>{label}</button>)}</div></div>
@@ -231,7 +251,7 @@ export default function Rivals(){
           return part.length>0&&<section key={key} aria-label={sorted?matchGroups[key]:'Articles vendus'} style={{marginTop:sorted?22:14}}>
             {sorted&&<h2 style={{margin:'0 0 10px',fontSize:'1.05rem',fontWeight:650}}>{matchGroups[key]} · {list.length}</h2>}
             <div className="shop-grid">{part.map(i=>view==='articles'?<GroupCard key={i.key} group={i} made={made(i.items[0])} onPost={setPosting}/>:<Card key={i.login+i.id+i.at} item={i} login={i.login} made={made(i)} onPost={setPosting}/>)}</div></section>})}<PageBar page={shown} setPage={setPage} total={ordered.length} size={size}/></>
-          :<p className="shop-empty" style={{marginTop:14}}>Aucune vente vue {period==='month'?'sur 30 jours':period==='week'?'sur 7 jours':period==='yesterday'?'hier':'aujourd’hui'}.</p>}
+          :<p className="shop-empty" style={{marginTop:14}}>{kind==='clothes'?'Aucun vêtement vendu':'Aucun article vendu'} {period==='month'?'sur 30 jours':period==='week'?'sur 7 jours':period==='yesterday'?'hier':'aujourd’hui'}.</p>}
       </>}
     </>}
   </main>

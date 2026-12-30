@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readAccountHealth,requireListingAccount} from './scalency-account-health.js'
 import {readStarts,saveStart} from './account-start.js'
-import {draftPayload} from './scalency-api.js'
-import {createDrop,createReal,dropArticles,dropPhotos,saveDropSource,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendReal} from './real-articles.js'
+import {draftPayload,ScalencyError} from './scalency-api.js'
+import {saveKind} from './account-kind.js'
+import {createDrop,createReal,dropArticles,dropPhotos,saveDropSource,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendPlanned,sendReal} from './real-articles.js'
 import {claimPhotos,lookOf,photoUsed,sameLook} from './real-photos.js'
 import {dropParcel,isDropSku,isRealSku,oneSize,realIssues,realSku,realText,spread,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
 import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
@@ -308,7 +309,7 @@ test('article Temu : rubrique, couleur et état de l’annonce vendue, référen
   const row=await createDrop(db,me,{id:uuid(31),...sheet,photos:[{path}]})
   const f=row.fields
   assert.ok(isDropSku(f.sku)&&!isRealSku(f.sku));assert.match(f.sku,/^TEMU-[0-9A-F]{10}$/)
-  assert.deepEqual(f.drop,{sale:'8123456789',temu:sheet.temu,cost:7.46})
+  assert.deepEqual(f.drop,{sale:'8123456789',kind:'articles',temu:sheet.temu,cost:7.46})
   assert.deepEqual([f.catalog_id,f.status_id,f.package_size_id,f.price,f.account_id],[1960,6,2,'24.90',''])
   assert.deepEqual(f.color_ids,[12,13]);assert.equal(f.title,sheet.title);assert.equal(f.description,sheet.description)
   assert.deepEqual(row.missing,[]);assert.equal(row.ready,true);assert.equal(row.category,'Luminaires')
@@ -333,7 +334,7 @@ test('article Temu : un colis choisi est gardé, un colis hors rubrique est sign
 test('article Temu : sans photo il attend dans la réserve ; lien, coût, prix ou vente invalides ne passent pas',async()=>{
   const {db,me}=await dropDb()
   const row=await createDrop(db,me,{id:uuid(33),...sheet,temu:'https://www.temu.com.faux.fr/x',cost:-3,color:'Fluo',condition:'Comme neuf'})
-  assert.deepEqual(row.fields.drop,{sale:'8123456789'});assert.equal(row.fields.real.condition,'Neuf sans étiquette');assert.deepEqual(row.fields.color_ids,[])
+  assert.deepEqual(row.fields.drop,{sale:'8123456789',kind:'articles'});assert.equal(row.fields.real.condition,'Neuf sans étiquette');assert.deepEqual(row.fields.color_ids,[])
   assert.deepEqual(row.missing,['Photos','Couleur']);assert.equal(row.ready,false)
   // Rubrique de l'annonce vendue illisible et rien à deviner : elle reste à choisir.
   const lost=await createDrop(db,me,{id:uuid(36),...sheet,catalog_id:'abc'})
@@ -419,23 +420,25 @@ test('article Temu : les photos de départ (Temu et annonce vendue) sont gardée
   await assert.rejects(saveDropSource(db,me,{id:uuid(41),temu}),e=>e.status===409&&/déjà partie/.test(e.message))
   assert.deepEqual(row(),before)
 })
-test('onglet Concurrents : seules les annonces préparées avec « Poster » sont listées, avec les comptes normaux qui peuvent les recevoir',async()=>{
+test('onglet Concurrents : seules les annonces préparées avec « Poster » sont listées, avec les comptes qui peuvent les recevoir, leur genre et leurs places du jour',async()=>{
   const db=memory({scalency_settings:[],listing_drafts:[
     {...draft(51,'draft',{account_id:'',sku:'TEMU-AAAAAAAAAA',drop:{sale:'701'},title:'Tapis léopard'}),photos:[],payload:{missing:['Photos'],category:'Tapis'}},
     {...draft(52,'scheduled',{account_id:'normal',sku:'TEMU-BBBBBBBBBB',drop:{sale:'702'},title:'Étagères'}),payload:{missing:[]},scheduled_at:'2026-12-30T10:00:00Z'},
     {...draft(53,'draft',{account_id:''}),payload:{missing:[]}},
     {...draft(54,'draft',{account_id:'',sku:'TEMU-CCCCCCCCCC',drop:{sale:'703'}}),owner_id:'autre'}]})
   const health=async()=>({accounts:[{id:'normal',login:'zoe',linked:true},{id:'neuf',login:'neuf',linked:true,start:{target:2},block:{kind:'starter'}},
-    {id:'banni',login:'banni',linked:true,block:{kind:'banned'}},{id:'ancien',login:'anna',linked:true},{id:'delie',login:'delie',linked:false}]})
-  const {accounts,articles}=await dropArticles(db,user,health)
-  assert.deepEqual(accounts,[{id:'ancien',login:'anna'},{id:'normal',login:'zoe'}])
+    {id:'banni',login:'banni',linked:true,block:{kind:'banned'}},{id:'ancien',login:'anna',linked:true},{id:'delie',login:'delie',linked:false},
+    {id:'objets',login:'deco',linked:true,kind:'articles',block:{kind:'articles'}}]})
+  const {accounts,articles,day}=await dropArticles(db,user,health,{day:'2026-12-31',capacities:async(_db,owner,d)=>{assert.equal(owner,'u');assert.equal(d,'2026-12-31');return [{account:'objets',remaining:4,day_limit:10},{account:'normal',remaining:0}]}})
+  assert.equal(day,'2026-12-31')
+  assert.deepEqual(accounts,[{id:'ancien',login:'anna',kind:'clothes',free:null},{id:'objets',login:'deco',kind:'articles',free:4},{id:'normal',login:'zoe',kind:'clothes',free:0}])
   assert.deepEqual(articles.map(a=>[a.id,a.state,a.count,a.ready,a.login,a.fields.drop.sale]),[[uuid(51),'draft',0,false,'','701'],[uuid(52),'scheduled',1,false,'zoe','702']])
   assert.deepEqual(articles[0].missing,['Photos']);assert.equal(articles[0].category,'Tapis')
 })
-test('article Temu : il part sur un compte normal sans objectif à respecter, jamais sur un compte neuf',async()=>{
+test('article Temu : il part sur un compte Articles sans objectif à respecter, jamais sur un compte neuf ni sur un compte Vêtements',async()=>{
   const fill=db=>{db.tables.scalency_settings.push({id:'category-options-fr:1960',value:{at:new Date().toISOString(),options:lamp}},{id:'real-photo:x',value:{draft:uuid(35)}})
   db.tables.listing_drafts=[{id:uuid(35),version:1,state:'draft',owner_id:'u',photos:[{path:'p'}],payload:{},
-    fields:{account_id:'',sku:'TEMU-ABCDEF0123',real:{what:'Lampe',brand:'',condition:'Neuf sans étiquette',parcel:'Petit',notes:'',location:''},drop:{sale:'8123456789'},title:'Lampe de chevet',description:'Petite lampe.',price:'24.90',catalog_id:1960,status_id:6,package_size_id:2,color_ids:[12],item_attributes:[]}}];return db}
+    fields:{account_id:'',sku:'TEMU-ABCDEF0123',real:{what:'Lampe',brand:'',condition:'Neuf sans étiquette',parcel:'Petit',notes:'',location:''},drop:{sale:'8123456789',kind:'articles'},title:'Lampe de chevet',description:'Petite lampe.',price:'24.90',catalog_id:1960,status_id:6,package_size_id:2,color_ids:[12],item_attributes:[]}}];return db}
   // Le même compte : d'abord compte neuf, puis passé en normal.
   const starter=fill(starterDb()),normal=fill(starterDb({mode:'normal'}))
   const before=globalThis.fetch,key=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='essai'
@@ -448,6 +451,9 @@ test('article Temu : il part sur un compte normal sans objectif à respecter, ja
   try{
     await assert.rejects(sendReal(starter,user,{id:uuid(35),version:1,account:'neuf'},deps),e=>e.status===423&&/compte neuf/.test(e.message))
     assert.equal(queued.length,0);assert.equal(posted.length,0)
+    await assert.rejects(sendReal(normal,user,{id:uuid(35),version:1,account:'neuf'},deps),e=>e.status===409&&/compte Vêtements/.test(e.message))
+    assert.equal(queued.length,0);assert.equal(posted.length,0)
+    normal.tables.scalency_settings.push({id:'account-kind:neuf',value:{kind:'articles'}})
     await sendReal(normal,user,{id:uuid(35),version:1,account:'neuf'},deps)
   }finally{globalThis.fetch=before;if(key===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=key}
   assert.equal(queued.length,1);assert.equal(queued[0].row.fields.account_id,'neuf');assert.equal(queued[0].row.fields.drop.sale,'8123456789')
@@ -511,4 +517,169 @@ test('figurine : « Taille unique » est choisie d’office, à l’ajout comme 
   // Par le rayon même sans le mot « figurine » ; jamais pour un déguisement d'enfant, rangé lui aussi dans « Jeux et jouets ».
   assert.equal(oneSize({real:{what:'Dark Vador'}},{...toy,catalog:{id:9002,title:'Personnages'}}),620)
   assert.equal(oneSize({real:{what:'Princesse'}},{...toy,catalog:{id:3329,title:'Déguisements et jeux de rôle'},ancestors:[{id:1499},{id:3329}]}),null)
+})
+
+// ——— Comptes Articles et répartition des Concurrents ———
+test('compte Articles : il refuse les robes du Catalogue et accepte les articles des concurrents ; décoché, il redevient un compte Vêtements',async()=>{
+  const db=memory({scalency_settings:[{id:'account-start:known',value:{accounts:['a','b','n','ban']}},{id:'account-start:n',value:{mode:'starter',target:2}}],vinted_accounts:[],
+    scalency_records:['a','n','ban'].map(remote_id=>({kind:'accounts',remote_id,payload:{}}))})
+  const read=async()=>readAccountHealth(db,async()=>({checkedAt:'2026-12-30T10:00:00Z',accounts:[...(await live('a','b','n')()).accounts,{id:'ban',login:'ban',linked:true,block:{kind:'banned',label:'Compte banni',until:null}}]}))
+  for(const account of ['a','n','ban'])assert.deepEqual(await saveKind(db,{account,kind:'articles'}),{account,kind:'articles'})
+  const health=await read()
+  // Un compte neuf reste un compte neuf, un compte banni reste banni : le réglage ne débloque jamais rien.
+  assert.deepEqual(health.accounts.map(a=>[a.id,a.block?.kind||null,a.kind||null]),[['a','articles','articles'],['b',null,null],['n','starter','articles'],['ban','banned','articles']])
+  assert.match(health.accounts[0].block.label,/Compte Articles/)
+  await assert.rejects(requireListingAccount('a',read),e=>e.status===423&&/compte Articles/.test(e.message)&&e.keepReady===true)
+  assert.equal((await requireListingAccount('a',read,{articles:true})).kind,'articles')
+  await assert.rejects(requireListingAccount('n',read,{articles:true}),e=>e.status===423&&/compte neuf/.test(e.message))
+  await assert.rejects(requireListingAccount('ban',read,{articles:true}),e=>e.status===423&&/banni/.test(e.message))
+  assert.equal((await requireListingAccount('b',read)).kind,undefined)
+  await saveKind(db,{account:'a',kind:'clothes'})
+  assert.equal((await read()).accounts[0].block,null);await requireListingAccount('a',read)
+  assert.equal(db.tables.scalency_settings.some(r=>r.id==='account-kind:a'),false)
+  await assert.rejects(saveKind(db,{account:'inconnu',kind:'articles'}),e=>e.status===404)
+  await assert.rejects(saveKind(db,{account:'a',kind:'meubles'}),/Articles/)
+  await assert.rejects(saveKind(db,{account:'a b',kind:'articles'}))
+})
+test('répartition : l’annonce garde son compte et son heure ; jamais deux fois la même vente sur le même compte',async()=>{
+  const {db,me}=await dropDb(),at=new Date(Date.now()+3600000).toISOString()
+  const row=await createDrop(db,me,{id:uuid(61),...sheet,plan:{account:'objets',at}})
+  assert.deepEqual(row.fields.drop.plan,{account:'objets',at});assert.equal(row.fields.drop.kind,'articles');assert.equal(row.fields.account_id,'')
+  await assert.rejects(createDrop(db,me,{id:uuid(62),...sheet,plan:{account:'objets',at}}),e=>e.status===409&&/déjà prévu sur ce compte/.test(e.message))
+  // Le même clic reçu deux fois : la même fiche. Un autre compte : accepté.
+  assert.equal((await createDrop(db,me,{id:uuid(61),...sheet,plan:{account:'objets',at}})).id,uuid(61))
+  assert.equal((await createDrop(db,me,{id:uuid(63),...sheet,plan:{account:'autre',at}})).fields.drop.plan.account,'autre')
+  // Déjà partie sur ce compte par le bouton « Programmer » : refusée aussi.
+  db.tables.listing_drafts.find(d=>d.id===uuid(63)).fields.account_id='parti'
+  await assert.rejects(createDrop(db,me,{id:uuid(66),...sheet,plan:{account:'parti',at}}),e=>e.status===409)
+  for(const plan of [{account:'objets',at:'hier'},{account:'a b',at},{account:'objets',at:new Date(Date.now()+40*86400000).toISOString()},{at}])
+    await assert.rejects(createDrop(db,me,{id:uuid(64),...sheet,sale:'77',plan}),'plan refusé : '+JSON.stringify(plan))
+  assert.equal(db.tables.listing_drafts.length,2)
+  assert.equal((await createDrop(db,me,{id:uuid(65),...sheet,sale:'78',clothes:true})).fields.drop.kind,'clothes')
+  assert.equal((await createDrop(db,me,{id:uuid(67),...sheet,sale:'79',clothes:'oui'})).fields.drop.kind,'articles')
+})
+test('répartition : les annonces réparties qui attendent leurs photos occupent déjà une place du compte',async()=>{
+  const plan=(account,more={})=>({account,at:'2026-12-31T10:00:00Z',...more})
+  const db=memory({scalency_settings:[],listing_drafts:[
+    {...draft(81,'draft',{account_id:'',sku:'TEMU-AAAAAAAAAA',drop:{sale:'701',plan:plan('objets')}}),photos:[],payload:{missing:['Photos']}},
+    {...draft(82,'draft',{account_id:'',sku:'TEMU-BBBBBBBBBB',drop:{sale:'702',plan:plan('objets',{stopped:'Plafond atteint.'})}}),payload:{missing:[]}},
+    {...draft(83,'scheduled',{account_id:'objets',sku:'TEMU-CCCCCCCCCC',drop:{sale:'703',plan:plan('objets')}}),payload:{missing:[]}},
+    {...draft(84,'draft',{account_id:'',sku:'TEMU-DDDDDDDDDD',drop:{sale:'704',plan:plan('objets')}}),payload:{missing:[]}}]})
+  const health=async()=>({accounts:[{id:'objets',login:'deco',linked:true,kind:'articles',block:{kind:'articles'}}]})
+  const {accounts,articles}=await dropArticles(db,user,health,{day:'2026-12-31',capacities:async()=>[{account:'objets',remaining:3}]})
+  // 3 places, 2 annonces réparties en attente (la partie et l'arrêtée ne comptent pas) : 1 place libre.
+  assert.deepEqual(accounts,[{id:'objets',login:'deco',kind:'articles',free:1}])
+  assert.deepEqual(articles.map(a=>a.plan_login),['deco','deco',undefined,'deco'])
+  // Places illisibles : dit « inconnu », jamais un nombre inventé. Jour invalide : celui d'aujourd'hui.
+  const blind=await dropArticles(db,user,health,{day:'demain',capacities:async()=>{throw Error('panne')}})
+  assert.equal(blind.accounts[0].free,null);assert.match(blind.day,/^\d{4}-\d\d-\d\d$/)
+  assert.equal((await dropArticles(db,user,health,{day:'2026-12-31',capacities:async()=>[{account:'objets',remaining:1}]})).accounts[0].free,0)
+  // La veille, ces annonces n'occupent pas encore de place ; le lendemain, restées en retard, elles en occupent.
+  assert.equal((await dropArticles(db,user,health,{day:'2026-12-30',capacities:async()=>[{account:'objets',remaining:3}]})).accounts[0].free,3)
+  assert.equal((await dropArticles(db,user,health,{day:'2027-01-01',capacities:async()=>[{account:'objets',remaining:3}]})).accounts[0].free,1)
+})
+// Une annonce répartie, prête, sur un compte Articles (« neuf », repassé en normal puis coché Articles).
+function plannedDb(plan,{payload={missing:[]},clothes=false,articles=true,old=false}={}){
+  const db=starterDb({mode:'normal'})
+  db.tables.scalency_settings.push({id:'category-options-fr:1960',value:{at:new Date().toISOString(),options:lamp}},{id:'real-photo:x',value:{draft:uuid(70)}},...(articles?[{id:'account-kind:neuf',value:{kind:'articles'}}]:[]))
+  db.tables.listing_drafts=[{id:uuid(70),version:1,state:'draft',owner_id:'u',photos:[{path:'p'}],payload,
+    fields:{account_id:'',sku:'TEMU-ABCDEF0123',real:{what:'Lampe',brand:'',condition:'Neuf sans étiquette',parcel:'Petit',notes:'',location:''},drop:{sale:'8123456789',...(old?{}:{kind:clothes?'clothes':'articles'}),...(plan?{plan}:{})},
+      title:'Lampe de chevet',description:'Petite lampe.',price:'24.90',catalog_id:1960,status_id:6,package_size_id:2,color_ids:[12],item_attributes:[]}}]
+  return db
+}
+// Scalency répond à l'essai d'envoi ; la mise en file est celle que le test fournit.
+async function withScalency(run){
+  const before=globalThis.fetch,key=process.env.SCALENCY_API_KEY;process.env.SCALENCY_API_KEY='essai'
+  const calls={posted:0,read:0}
+  globalThis.fetch=async(url,o={})=>{
+    if(o.method==='POST'){calls.posted++;return new Response(JSON.stringify({dry_run:true,would_queue:true}),{headers:{'content-type':'application/json'}})}
+    calls.read++
+    return new Response(JSON.stringify({data:[{id:'neuf',login:'neuf',linked:true,agent}],has_more:false}),{headers:{'content-type':'application/json'}})
+  }
+  try{return await run(calls)}finally{globalThis.fetch=before;if(key===undefined)delete process.env.SCALENCY_API_KEY;else process.env.SCALENCY_API_KEY=key}
+}
+const row70=db=>db.tables.listing_drafts[0]
+test('répartition : photos arrivées, l’annonce part seule sur son compte à l’heure prévue ; heure passée, dans la demi-heure',async()=>{
+  const clock=Date.parse('2026-12-30T10:00:00Z'),queued=[]
+  const tools={photosFor:async()=>['https://stock.example/a.jpg'],queueListing:async(_db,_user,row,payload,at)=>{queued.push({row,payload,at});return {job:{id:'9'}}}}
+  await withScalency(async()=>{
+    const later=new Date(Date.now()+2*3600000).toISOString(),db=plannedDb({account:'neuf',at:later})
+    assert.deepEqual(await sendPlanned(db,user,{id:uuid(70)},tools),{sent:true,account:'neuf',at:later})
+    assert.equal(queued.length,1);assert.equal(queued[0].at.toISOString(),later);assert.equal(queued[0].row.fields.account_id,'neuf');assert.equal(queued[0].payload.account_id,'neuf')
+    // L'heure prévue est passée pendant la création des photos : départ 5 à 30 minutes plus tard, jamais dans le passé.
+    const late=plannedDb({account:'neuf',at:new Date(Date.now()-3600000).toISOString()})
+    const sent=await sendPlanned(late,user,{id:uuid(70)},tools),wait=Date.parse(sent.at)-Date.now()
+    assert.equal(sent.sent,true);assert.ok(wait>=4*60000&&wait<=31*60000,'départ dans '+Math.round(wait/60000)+' min')
+    // Moins de 2 minutes avant l'heure : trop juste, elle part aussi dans la demi-heure.
+    const tight=plannedDb({account:'neuf',at:new Date(Date.now()+60000).toISOString()})
+    assert.ok(Date.parse((await sendPlanned(tight,user,{id:uuid(70)},tools)).at)-Date.now()>=4*60000)
+  })
+  assert.equal(queued.length,3);assert.ok(clock)
+})
+test('répartition : rien ne part tant que la fiche est incomplète, sans plan, ou déjà partie',async()=>{
+  const tools={photosFor:async()=>assert.fail('photos lues'),queueListing:async()=>assert.fail('envoyé')},at=new Date(Date.now()+3600000).toISOString()
+  await withScalency(async calls=>{
+    assert.deepEqual(await sendPlanned(plannedDb({account:'neuf',at},{payload:{missing:['Photos']}}),user,{id:uuid(70)},tools),{sent:false,waiting:true})
+    assert.deepEqual(await sendPlanned(plannedDb({account:'neuf',at},{payload:{}}),user,{id:uuid(70)},tools),{sent:false,waiting:true})
+    assert.deepEqual(await sendPlanned(plannedDb(null),user,{id:uuid(70)},tools),{sent:false})
+    const gone=plannedDb({account:'neuf',at});row70(gone).state='scheduled'
+    assert.deepEqual(await sendPlanned(gone,user,{id:uuid(70)},tools),{sent:false})
+    assert.deepEqual(await sendPlanned(plannedDb({account:'neuf',at,stopped:'Plafond atteint.'}),user,{id:uuid(70)},tools),{sent:false})
+    await assert.rejects(sendPlanned(plannedDb({account:'neuf',at}),{id:'autre'},{id:uuid(70)},tools),e=>e.status===404)
+    assert.deepEqual(calls,{posted:0,read:0},'Scalency n’est jamais interrogé')
+  })
+})
+test('répartition : un refus net arrête l’annonce, qui reste à programmer à la main ; une panne passagère ne change rien',async()=>{
+  const at=new Date(Date.now()+3600000).toISOString(),photosFor=async()=>['https://stock.example/a.jpg']
+  await withScalency(async()=>{
+    // Plus de place ce jour-là : la mise en file est refusée après que la fiche a reçu son compte.
+    const full=plannedDb({account:'neuf',at});let tries=0
+    const refuse=async()=>{tries++;throw new ScalencyError('Plafond atteint pour cette sélection. Places disponibles pour ce jour : 0.',409)}
+    const first=await sendPlanned(full,user,{id:uuid(70)},{photosFor,queueListing:refuse})
+    assert.equal(first.sent,false);assert.match(first.stopped,/Plafond atteint/)
+    assert.match(row70(full).fields.drop.plan.stopped,/Plafond atteint/);assert.equal(row70(full).fields.account_id,'');assert.equal(row70(full).state,'draft')
+    // Elle ne retente plus toute seule.
+    assert.deepEqual(await sendPlanned(full,user,{id:uuid(70)},{photosFor,queueListing:refuse}),{sent:false});assert.equal(tries,1)
+    // Compte décoché entre-temps (redevenu Vêtements) : refus net aussi, rien n'est envoyé.
+    const wrong=plannedDb({account:'neuf',at},{articles:false})
+    const stopped=await sendPlanned(wrong,user,{id:uuid(70)},{photosFor,queueListing:async()=>assert.fail('envoyé')})
+    assert.match(stopped.stopped,/compte Vêtements/);assert.match(row70(wrong).fields.drop.plan.stopped,/compte Vêtements/)
+    // Panne de Scalency (502) ou erreur inconnue : l'erreur remonte, le plan reste intact pour le prochain essai.
+    for(const error of [new ScalencyError('Scalency ne répond pas.',502),new ScalencyError('Trop long.',408),Error('réseau')]){
+      const down=plannedDb({account:'neuf',at})
+      await assert.rejects(sendPlanned(down,user,{id:uuid(70)},{photosFor,queueListing:async()=>{throw error}}),e=>e===error)
+      assert.equal(row70(down).fields.drop.plan.stopped,undefined)
+    }
+  })
+})
+test('répartition : le site ouvert sur deux écrans ne fait partir l’annonce qu’une fois, et une fiche qui bouge n’arrête rien',async()=>{
+  const at=new Date(Date.now()+3600000).toISOString(),photosFor=async()=>['https://stock.example/a.jpg']
+  await withScalency(async()=>{
+    const db=plannedDb({account:'neuf',at});let sent=0,release
+    const slow=()=>{sent++;return new Promise(ok=>{release=()=>ok({job:{id:'9'}})})}
+    const first=sendPlanned(db,user,{id:uuid(70)},{photosFor,queueListing:slow}),second=sendPlanned(db,user,{id:uuid(70)},{photosFor,queueListing:slow})
+    assert.equal(first,second,'la même exécution pour les deux demandes')
+    while(!release)await new Promise(r=>setTimeout(r,2))
+    release();assert.equal((await first).sent,true);assert.equal(sent,1)
+    // Un autre clic a pris la fiche pendant l'envoi : pas de refus noté, le plan reste intact.
+    for(const error of [Object.assign(new ScalencyError('Le brouillon a changé. Rouvre-le.',409),{moved:true}),new ScalencyError('Trop de demandes.',429)]){
+      const busy=plannedDb({account:'neuf',at}),run=sendPlanned(busy,user,{id:uuid(70)},{photosFor,queueListing:async()=>{throw error}})
+      if(error.moved)assert.deepEqual(await run,{sent:false});else await assert.rejects(run,e=>e===error)
+      assert.equal(row70(busy).fields.drop.plan.stopped,undefined)
+    }
+    // La fiche a changé de version entre la lecture et l'envoi : même chose.
+    const raced=plannedDb({account:'neuf',at}),base=raced.from
+    let bumped=false;raced.from=name=>{const q=base(name);if(name==='scalency_settings'&&!bumped){bumped=true;row70(raced).version=7}return q}
+    assert.deepEqual(await sendPlanned(raced,user,{id:uuid(70)},{photosFor,queueListing:async()=>assert.fail('envoyé')}),{sent:false})
+    assert.equal(row70(raced).fields.drop.plan.stopped,undefined)
+  })
+})
+test('un vêtement des concurrents part sur un compte Vêtements, jamais sur un compte Articles',async()=>{
+  const tools={photosFor:async()=>['https://stock.example/a.jpg'],queueListing:async()=>({job:{id:'9'}})}
+  await withScalency(async()=>{
+    await assert.rejects(sendReal(plannedDb(null,{clothes:true}),user,{id:uuid(70),version:1,account:'neuf'},tools),e=>e.status===423&&/compte Articles/.test(e.message))
+    assert.deepEqual(await sendReal(plannedDb(null,{clothes:true,articles:false}),user,{id:uuid(70),version:1,account:'neuf'},tools),{job:{id:'9'}})
+    // Annonce préparée avant la séparation (genre inconnu) : elle garde le choix du compte.
+    for(const articles of [true,false])assert.deepEqual(await sendReal(plannedDb(null,{old:true,articles}),user,{id:uuid(70),version:1,account:'neuf'},tools),{job:{id:'9'}})
+  })
 })

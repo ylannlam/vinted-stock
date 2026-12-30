@@ -220,7 +220,7 @@ async function once(db,user,action,key,run){
   if(put.error?.code==='23505'){
     const old=checked(await db.from('scalency_commands').select('result').eq('request_id',request_id).single())
     if(old.result)return old.result
-    fail('Cette demande est déjà partie. Vérifie la file Scalency avant toute nouvelle tentative.',409)
+    throw Object.assign(new ScalencyError('Cette demande est déjà partie. Vérifie la file Scalency avant toute nouvelle tentative.',409),{moved:true})
   }
   checked(put)
   try{
@@ -242,7 +242,7 @@ async function queueListing(db,user,row,payload,at){
   const result=await once(db,user,'publish',row.id,async()=>{
     const locked=capacityResult(await db.rpc('scalency_reserve_single',{p_account:row.fields.account_id,p_owner:user.id,
       p_draft:row.id,p_version:row.version,p_fields:row.fields,p_due:at?.toISOString()||null}))
-    if(!locked)fail('Le brouillon a changé. Rouvre-le.',409)
+    if(!locked)throw Object.assign(new ScalencyError('Le brouillon a changé. Rouvre-le.',409),{moved:true})
     try{
       const queued=await remote('items',{method:'POST',body:payload})
       if(!queued.job?.id)throw new ScalencyError('Scalency doit confirmer la mise en file.',502)
@@ -459,7 +459,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(action==='real-articles'||action==='real-article'||action==='drop-articles'){
       const {realArticles,realArticle,dropArticles}=await import('./real-articles.js')
       res.setHeader('Cache-Control','private, no-store')
-      return res.json(action==='real-article'?await realArticle(db,user,q.id,photosFor):action==='drop-articles'?await dropArticles(db,user):await realArticles(db,user))
+      return res.json(action==='real-article'?await realArticle(db,user,q.id,photosFor):action==='drop-articles'?await dropArticles(db,user,undefined,{day:q.day}):await realArticles(db,user))
     }
     if(action==='drafts')return res.json(await drafts(db,user,q))
     if(action==='draft'){
@@ -480,9 +480,10 @@ export async function scalencyHandler(req,res,{db,user,role}){
   if(action==='sku-link')return res.json(await linkSku(db,b))
   if(action==='cadence-save')return res.json(await setCadence(db,b))
   if(action==='account-start'){const {saveStart}=await import('./account-start.js');return res.json(await saveStart(db,b))}
+  if(action==='account-kind'){const {saveKind}=await import('./account-kind.js');return res.json(await saveKind(db,b))}
   if(action==='account-retire'){const {retireAccount}=await import('./account-retire.js');return res.json(await retireAccount(db,user,b))}
   if(action==='account-steps'){const {followSteps}=await import('./account-steps.js');return res.json(await followSteps(db))}
-  if(['real-photo','real-create','real-save','real-send','real-move','real-check','real-return','real-delete','drop-create','drop-photos','drop-source'].includes(action)){
+  if(['real-photo','real-create','real-save','real-send','real-move','real-check','real-return','real-delete','drop-create','drop-photos','drop-source','drop-go'].includes(action)){
     const real=await import('./real-articles.js')
     if(action==='real-photo')return res.json(await real.checkPhoto(db,user,b))
     if(action==='real-return')return res.json(await real.returnReal(db,user,b,{saveRecords,sentKey:id=>requestId('publish',id)}))
@@ -492,6 +493,7 @@ export async function scalencyHandler(req,res,{db,user,role}){
     if(action==='drop-create')return res.json(await real.createDrop(db,user,b))
     if(action==='drop-photos')return res.json(await real.dropPhotos(db,user,b))
     if(action==='drop-source')return res.json(await real.saveDropSource(db,user,b))
+    if(action==='drop-go')return res.json(await real.sendPlanned(db,user,b,{photosFor,queueListing}))
     if(action==='real-save')return res.json(await real.saveReal(db,user,b))
     if(action==='real-delete')return res.json(await real.removeReal(db,user,b))
     return res.json(await real.sendReal(db,user,b,{photosFor,queueListing}))

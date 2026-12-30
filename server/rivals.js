@@ -14,7 +14,7 @@ import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
 import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
-import {mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
+import {isClothing,mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
 import {oneByOne} from './rival-log.js'
 import {isClothesRobot} from '../src/lib/collector.js'
 import {lookAt,readReviews,reviewNext,reviewVerdict} from './rival-review.js'
@@ -423,7 +423,7 @@ export async function listRivals(db,period,now=Date.now()){
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
       return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),found:a.found||null,every:readEvery(s,now)/hour,read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
-        sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id),temu:temu.results.get(i.id)||null}))}
+        sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id),temu:temu.results.get(i.id)||null,...(isClothing(i)&&{clothes:true})}))}
     })}
 }
 

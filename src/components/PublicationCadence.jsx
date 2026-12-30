@@ -84,7 +84,8 @@ export function CadenceSettings({row,onSaved,blocked}){
 }
 export function CadenceOverview({health}){
   const {rows,error,refresh,loading}=useCadence()
-  const accounts=health.report?.accounts.filter(isPublicationProfile)||[]
+  // Un compte Articles n'est pas proposé pour les robes, mais ses places du jour se lisent ici comme les autres.
+  const articles=a=>a.block?.kind==='articles',accounts=health.report?.accounts.filter(a=>isPublicationProfile(a)||a.linked===true&&articles(a))||[]
   const byId=new Map(rows.map(r=>[r.account,r]))
   return <section className="cadence-overview"><h2>Comptes reliés, aujourd’hui</h2><p className="cadence-help">Ouvre un compte pour régler son rythme, son plafond et sa marque.</p>
     {health.error?<p>Comptes de publication indisponibles.</p>:error?<p role="alert">{error} <button onClick={refresh}>Réessayer</button></p>:loading||!health.report?<p role="status">Chargement des comptes…</p>:!accounts.length?<p>Aucun compte de publication relié.</p>:<div className="cadence-scroll"><table>
@@ -92,7 +93,7 @@ export function CadenceOverview({health}){
       <tbody>{accounts.map(a=>{
         const r=byId.get(a.id)
         return <tr key={a.id}><th scope="row"><a href={'#comptes/scalency?id='+encodeURIComponent(a.id)}>{a.login}</a></th>
-          <td>{a.block?.label||(r?<strong>{r.remaining} / {r.day_limit}</strong>:'—')}</td><td>{r?.posted??'—'}</td><td>{r?.queued??'Indisponible'}</td><td>{r?rhythm(r):'—'}</td><td>{a.block?'—':<a href={'#annonces?account='+encodeURIComponent(a.id)}>Ouvrir</a>}</td></tr>
+          <td>{!articles(a)&&a.block?.label||(r?<strong>{r.remaining} / {r.day_limit}</strong>:'—')}{articles(a)&&<small style={{display:'block'}}>Compte Articles</small>}</td><td>{r?.posted??'—'}</td><td>{r?.queued??'Indisponible'}</td><td>{r?rhythm(r):'—'}</td><td>{a.block&&!articles(a)?'—':<a href={'#annonces?account='+encodeURIComponent(a.id)}>Ouvrir</a>}</td></tr>
       })}</tbody></table></div>}
   </section>
 }
