@@ -1,3 +1,4 @@
+import {claudeMonth} from './claude-cost.js'
 import {remote,remoteId,ScalencyError,draftPayload} from './scalency-api.js'
 import {isId} from './dotb.js'
 import {findRequest} from './scalency-unconfirmed.js'
@@ -313,7 +314,8 @@ export async function dropArticles(db,user,read=readStoredHealth,{day,capacities
   const covers=await listingCovers(db,user.id,drafts.flatMap(d=>d.state==='published'?[d.photos?.[0]?.path]:(d.photos||[]).map(p=>p.path))).catch(()=>new Map())
   const shot=path=>{const c=covers.get(path);return c?.preview||c?.original||null},cover=d=>shot(d.photos?.[0]?.path)
   const byId=new Map(health.accounts.map(a=>[a.id,a]))
-  return {day:wanted,
+  const claude=await claudeMonth(db).catch(()=>null)
+  return {day:wanted,...(claude?{claude}:{}),
     accounts:health.accounts.filter(a=>a.linked&&!a.start&&(!a.block||a.block.kind==='articles')).map(a=>{
       const c=room.get(a.id),left=Number(c?.remaining)
       // Sans le relevé complet (rythme et ses deux nombres), rien à régler : un enregistrement écraserait l'autre nombre.

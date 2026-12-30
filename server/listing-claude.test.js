@@ -32,3 +32,10 @@ test('Claude d’abord ; sans clé, sans crédit ou en panne, Gemini prend le re
   assert.equal((await writeSoldListing(sold,{claude:async()=>{throw Object.assign(Error(),{status:400})},gemini})).title,'Gemini')
   await assert.rejects(writeSoldListing(sold,{claude:async()=>{throw Error()},gemini:async()=>{throw Object.assign(Error('quota'),{status:429})}}),e=>e.status===429)
 })
+test('Claude : chaque réponse payée est comptée, même refusée ; une panne ne coûte rien',async()=>{
+  let usd=0;const spent=n=>{usd+=n}
+  await claudeSoldListing(sold,{key:'k',spent,fetcher:async()=>said()});assert.equal(usd,(9*4+9*20)/1e6)
+  await assert.rejects(claudeSoldListing(sold,{key:'k',spent,fetcher:async()=>said(copy,'max_tokens')}));assert.equal(usd,2*(9*4+9*20)/1e6)
+  await assert.rejects(claudeSoldListing(sold,{key:'k',spent,fetcher:async()=>no(400,'invalid_request_error')}));assert.equal(usd,2*(9*4+9*20)/1e6)
+  let given;await writeSoldListing(sold,{spent,claude:async(_s,o)=>{given=o.spent;return copy}});assert.equal(given,spent)
+})

@@ -6,6 +6,7 @@ import {matchGroups,matchOf,temuLine,temuMargin,temuNote} from '../lib/rivalTemu
 import {act,query} from '../lib/scalency'
 import {watchRivalPhotos} from '../lib/rivalPhotos'
 import {goAll,plannedReady} from '../lib/rivalGo'
+import {claudeLine} from '../lib/claudeCost'
 import {board,firstStage} from '../lib/rivalBoard'
 import RivalSpread,{Accounts} from './RivalSpread'
 import RivalSort from './RivalSort'
@@ -230,6 +231,7 @@ export default function Rivals(){
 
       <div hidden={part!=='spread'} data-part="spread">
         <RivalSpread key={kind} kind={kind} prepared={prepared} photos={photos} reload={loadPrepared} say={setNotice} onAccounts={()=>pick('setup')} onLaunched={()=>{setStage('making');pick('mine')}}/>
+        {prepared?.claude&&<p className="ra-note">{claudeLine(prepared.claude)}</p>}
       </div>
 
       <div hidden={part!=='mine'} data-part="mine">

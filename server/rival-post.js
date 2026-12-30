@@ -5,6 +5,7 @@
 import {AppError} from './dotb.js'
 import {download,imageKind} from './muse-photos.js'
 import {writeSoldListing} from './listing-claude.js'
+import {noteClaude} from './claude-cost.js'
 import {calmListingTitle,tidyListingTitle} from '../src/lib/listingSettings.js'
 import {copiedPhrase,copiedTitle,inventedMeasure,soldFacts,withFacts} from '../src/lib/soldText.js'
 import {realConditions,supplierPhoto,temuPhoto,vintedPhoto} from '../src/lib/realArticles.js'
@@ -32,7 +33,13 @@ const others=async(db,user,sale)=>{
   if(error)throw error
   return data.map(d=>d.fields?.title).filter(Boolean)
 }
-export async function rivalText(body,{rewrite=writeSoldListing,db,user}={}){
+// Ce que Claude a coûté pour cette annonce est noté, qu'elle soit créée ou non.
+export async function rivalText(body,{rewrite=writeSoldListing,db,user,note=noteClaude}={}){
+  let usd=0,made=0
+  try{const text=await writeText(body,{rewrite:sold=>rewrite(sold,{spent:n=>{usd+=n}}),db,user});made=1;return text}
+  finally{if(usd>0)await note(db,usd,made)}
+}
+async function writeText(body,{rewrite,db,user}){
   const title=line(body?.title,200),condition=realConditions.includes(body?.condition)?body.condition:'Neuf sans étiquette'
   if(title.length<3)throw new AppError('Cette annonce vendue n’a pas de titre.')
   const source=String(body?.description||'').slice(0,3000),size=line(body?.size,40),facts=soldFacts(source,size)
