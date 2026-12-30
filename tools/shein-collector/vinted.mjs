@@ -35,11 +35,12 @@ export function readCloset(){
     if(!id||found.has(id))continue
     const part=name=>card.querySelector('[data-testid$="--'+name+'"]')
     const label=link.getAttribute('title')||link.textContent||card.querySelector('[title]')?.getAttribute('title')||''
-    const image=card.querySelector('img')
+    const image=card.querySelector('img'),under=(part('description-subtitle')?.textContent||'').split('·')
     // Annonce sans marque : Vinted fait commencer le texte par « ,, » et met le titre à la place de la marque.
     const title=clean(label.replace(/^[\s,]+/,'').split(/, (?:marque|état|taille) ?: /i)[0],200),brand=clean(part('description-title')?.textContent,200)
     found.set(id,{id,title:title||brand,brand:brand===title?'':brand.slice(0,80),
-      size:clean((part('description-subtitle')?.textContent||'').split('·')[0],40),price:amount(part('price-text')?.textContent),
+      // Sous la photo : « M · Neuf avec étiquette ». Un objet n'a que son état.
+      size:clean(under[0],40),...(under[1]&&{state:clean(under[1],40)}),price:amount(part('price-text')?.textContent),
       image:/^https:\/\//.test(image?.src||'')?image.src.slice(0,500):'',likes:Number(clean(card.querySelector('[data-testid="favourite-count-text"]')?.textContent,8))||0,
       sold:[...card.querySelectorAll('*')].some(e=>!e.children.length&&/^vendu$/i.test(e.textContent.trim()))})
   }
@@ -93,8 +94,11 @@ export function readReviews(){
 }
 
 // open : ouvre la fenêtre Vinted et rend {page, close}. api : parle au site.
+// lane : « clothes » pour la fenêtre des vêtements. Le site ne lui donne que des comptes de vêtements ; elle s'ouvre avant de
+// demander du travail : si elle ne s'ouvre pas, elle ne demande rien, et l'autre fenêtre lit tout.
 // onRead : appelé à chaque page Vinted lue pour de bon (le contrôle de démarrage s'en sert pour se corriger).
-export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),wait=pause,patience=15000,settle=6000,onRead}){
+export function createVintedWatch({open,api:ask,lane,log:say=console.log,now=()=>Date.now(),wait=pause,patience=15000,settle=6000,onRead}){
+  const api=body=>ask(lane?{...body,lane}:body),log=message=>say(lane?'Vêtements · '+message:message)
   let next=0,asked=0,session=null,ended=false
   const close=async()=>{const old=session;session=null;await old?.close().catch(()=>{})}
   // Le robot s'arrête : la fenêtre ne se rouvre plus.
@@ -207,6 +211,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
   async function turn(){
     if(now()<next)return false
     asked=now()
+    if(lane)await page()
     const plan=await api({action:'rival_next',scout:true}),job=plan?.closet
     if(plan?.scout){
       const task=plan.scout,found=await safely(()=>scout(task))

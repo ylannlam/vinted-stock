@@ -10,7 +10,7 @@ export const phoneKey='rival-phone',logKey=day=>'rival-temu-log:'+day
 export const readLog=async(db,day)=>{const v=await read(db,logKey(day));return v?.items&&typeof v.items==='object'?v.items:{}}
 export const writeLog=(db,day,items)=>save(db,logKey(day),{items})
 // Les deux recherches écrivent dans le même journal : l'une après l'autre, pour qu'aucune n'efface le résultat de l'autre.
-const queue=()=>{let last=Promise.resolve();return work=>{const turn=last.then(work);last=turn.catch(()=>{});return turn}}
+export const queue=()=>{let last=Promise.resolve();return work=>{const turn=last.then(work);last=turn.catch(()=>{});return turn}}
 export const locked=queue()
 // Deux robots parlent au site en même temps : ce qui relit puis réécrit les fiches communes du suivi passe aussi une à la fois.
 export const oneByOne=queue()

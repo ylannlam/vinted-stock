@@ -22,6 +22,8 @@ const real=new Set(('zara|h&m|nike|adidas|shein|bershka|pull & bear|pull&bear|st
   'pandora|casio|fossil|rowenta|philips|tefal|seb|moulinex|babolat|wilson|artengo|kipsta|salomon|columbia|patagonia|helly hansen|comptoir des cotonniers|gerard darel|zadig & voltaire|isabel marant|ikks|kaporal|'+
   'teddy smith|redskins|schott|chevignon|oxbow|quiksilver|roxy|billabong|rip curl|volcom|element|woolmark|vallauris').split('|'))
 
+export const brandOf=brand=>real.has(plain(brand).trim())
+
 // Les lignes de l'onglet « Évaluations » d'un profil : une date par évaluation, la ligne suivante dit si la vente a abouti.
 export function readReviews(lines){
   const list=(Array.isArray(lines)?lines:[]).filter(l=>typeof l==='string').slice(0,200);let sales=0,done=0,failed=0

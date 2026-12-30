@@ -99,7 +99,7 @@ test('après le démarrage : la première lecture Vinted et le téléphone corri
 test('le robot branche bien ces corrections : lecture Vinted, téléphone, envoi au site, et les recherches après le contrôle',async()=>{
   const code=await readFile(new URL('./collector.mjs',import.meta.url),'utf8')
   for(const piece of ['const book=checkBook({clothes,changed:steps=>{checked=steps}})','onRead:()=>book.vintedRead()','onStart:ok=>book.phoneStarted(ok)','book.open(steps);checked=steps',
-    'check:{steps:sent.map(({k,s,t})=>({k,s,t}))}','const work=()=>{if(stopping)return;rivals?.run(()=>stopping);temu?.run(()=>stopping);phone?.run(()=>stopping)}'])
+    'check:{steps:sent.map(({k,s,t})=>({k,s,t}))}','const work=()=>{if(stopping)return;rivals?.run(()=>stopping);if(dresses)setTimeout(()=>{if(!stopping)void dresses.run(()=>stopping)},20000).unref();temu?.run(()=>stopping);phone?.run(()=>stopping)}'])
     assert.ok(code.includes(piece),piece)
   assert.equal(code.split('phone?.run(').length,2,'le téléphone n’est lancé qu’à un endroit : après le contrôle')
   assert.equal(code.split('temu?.run(').length,2)

@@ -284,8 +284,8 @@ async function main() {
   const scout=alone?null:createScoutRobot({context:()=>page.context(),allowed:allowedPage,api:body=>apiCall(connection.token,body)})
   // Concurrents : une fenêtre à part, avec son propre profil, ouverte tant que le robot tourne. L'onglet SHEIN reste au premier
   // plan dans la sienne : caché derrière un autre onglet, SHEIN ne réagit plus aux clics.
-  const openSide=(profile,name)=>async function again(retry){
-    for(const channel of ['msedge','chrome']) {
+  const openSide=(profile,name,channels=['msedge','chrome'])=>async function again(retry){
+    for(const channel of channels) {
       try {
         const context=await chromium.launchPersistentContext(path.join(dataDir,profile),{channel,headless:false,locale:'fr-FR',viewport:{width:1100,height:800}})
         const tab=context.pages()[0]||await context.newPage()
@@ -305,6 +305,10 @@ async function main() {
   let checked=null
   const book=checkBook({clothes,changed:steps=>{checked=steps}})
   const rivals=process.argv.includes('--once')?null:createVintedWatch({open:openSide('vinted','Vinted'),api:body=>apiCall(connection.token,body),onRead:()=>book.vintedRead()})
+  // Une seconde fenêtre Vinted, dans Chrome, qui ne fait que les vêtements pendant que la première fait les articles. Deux en
+  // tout, jamais plus : à quatre, Vinted refusait vite les pages. Le dossier de son profil ne commence pas comme celui de la
+  // première : fermer les restes de l'une ne ferme jamais l'autre.
+  const dresses=alone||!rivals?null:createVintedWatch({open:openSide('habits-vinted','Vinted des vêtements',['chrome','msedge']),lane:'clothes',api:body=>apiCall(connection.token,body)})
   // Recherche Temu des articles vendus par les concurrents : encore une fenêtre à part, avec son profil (la connexion à Temu,
   // faite une fois par l'utilisateur, y reste). Une page toutes les 35 secondes au plus.
   const temu=alone?null:createTemuSearch({open:openSide('temu','Temu'),api:body=>apiCall(connection.token,body)})
@@ -313,7 +317,7 @@ async function main() {
   if(path.basename(dataDir)==='.data')void preparePhone({dataDir}).catch(e=>console.log('Icône du téléphone non posée : '+e.message))
   const phoneBox=process.argv.includes('--once')?null:createPhone({dataDir,onStart:ok=>book.phoneStarted(ok)})
   const phone=phoneBox&&createPhoneSearch({phone:phoneBox,api:body=>apiCall(connection.token,body)})
-  const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();temu?.soon();phone?.soon()})
+  const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();dresses?.soon();temu?.soon();phone?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)
@@ -453,7 +457,8 @@ async function main() {
   }
   // Les recherches (Temu, téléphone) ne démarrent qu'après le contrôle : un PC occupé à allumer le téléphone faussait la
   // page d'essai Vinted.
-  const work=()=>{if(stopping)return;rivals?.run(()=>stopping);temu?.run(()=>stopping);phone?.run(()=>stopping)}
+  // La fenêtre des vêtements part vingt secondes après l'autre : les deux ne demandent pas leur première page ensemble.
+  const work=()=>{if(stopping)return;rivals?.run(()=>stopping);if(dresses)setTimeout(()=>{if(!stopping)void dresses.run(()=>stopping)},20000).unref();temu?.run(()=>stopping);phone?.run(()=>stopping)}
   if(rivals)within(checkUp(),Number(process.env.STOCK_SHEIN_CHECK_MS)||5*60000).catch(e=>console.log('Contrôle de démarrage interrompu : '+(e?.message||e))).finally(work)
   else work()
   try {
@@ -634,7 +639,7 @@ async function main() {
         if(!stopping){console.log(`Connexion interrompue : ${error.message}. Nouvelle tentative dans 30 secondes.`);await wait(30000)}
       }
     }
-  } finally {sleepAgain();clearInterval(journalWatch);await within(sendJournal(),5000).catch(()=>{});await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});if(temu)await within(temu.close(),10000).catch(()=>{});if(phone)await within(phone.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
+  } finally {sleepAgain();clearInterval(journalWatch);await within(sendJournal(),5000).catch(()=>{});await journal.flush();clearInterval(pulse);clearInterval(releaseWatch);process.off('message',onMessage);wake.close();terminal.close();if(rivals)await within(rivals.close(),10000).catch(()=>{});if(dresses)await within(dresses.close(),10000).catch(()=>{});if(temu)await within(temu.close(),10000).catch(()=>{});if(phone)await within(phone.close(),10000).catch(()=>{});await within(session.close(),10000).catch(()=>{});if(process.connected)process.disconnect()
     // Un navigateur figé garderait ce programme ouvert : le lanceur attend sa fin pour redémarrer.
     if(process.exitCode===75)setTimeout(()=>process.exit(75),3000).unref()}
 }

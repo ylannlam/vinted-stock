@@ -10,6 +10,7 @@ function base(){
   const rows=new Map(),asked=[]
   const fetch=async(url,init={})=>{
     const u=new URL(url),headers=new Headers(init.headers),answer=(data,status=200)=>new Response(data===null?null:JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
+    if(/(catalog_collectors|scalency_records)$/.test(u.pathname))return answer([])
     assert.match(u.pathname,/scalency_settings$/)
     if((init.method||'GET')==='POST'){for(const r of [].concat(JSON.parse(init.body)))rows.set(r.id,r.value);return answer(null,201)}
     const filter=u.searchParams.get('id'),ids=filter.startsWith('eq.')?[filter.slice(3)]:filter.slice(4,-1).split(',').map(s=>s.replace(/^"|"$/g,''))

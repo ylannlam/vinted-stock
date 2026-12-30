@@ -6,10 +6,12 @@
 //   rival-scout-ideas    les recherches à faire, et les mots des articles des comptes suivis
 //   rival-scout-seen     annonces et vendeurs déjà vus
 // Le robot des vêtements a sa propre recherche, dans les mêmes fiches suivies de « -clothes ». Un vendeur drop trouvé par l'un
-// mais qui vend surtout ce que cherche l'autre lui est passé : il le relit et le juge à son tour.
-import {isClothing,mostlyClothes} from './rival-phone.js'
-import {dropScore,readyMade,titleKey,plain,stopWords} from './drop-score.js'
+// mais qui vend surtout ce que cherche l'autre lui est passé : il le relit et le juge à son tour. Les vendeurs d'habits sont
+// jugés par une note que l'utilisateur entraîne (clothes-train.js), et la recherche part aussi de ses propres robes vendues.
+import {isClothing} from './rival-phone.js'
+import {brandOf,dropScore,readyMade,titleKey,plain,stopWords} from './drop-score.js'
 import {parisDay} from './allocation-performance.js'
+import {askAbout,judgeClothes,learn,readTrain,trainPace} from './clothes-train.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const read=async(db,id)=>check(await db.from('scalency_settings').select('value').eq('id',id).maybeSingle())?.value||null
@@ -20,7 +22,7 @@ const isId=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
 // hour : pages par heure. gap : écart entre deux pages quand des comptes suivis attendent leur lecture. ads, sellers : annonces
 // ouvertes et vendeurs lus par recherche. added : comptes ajoutés par jour (garde-fou, jamais atteint). again : délai avant
 // de refaire une recherche.
-export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120,handed:10}
+export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120,handed:10,mine:25,example:6}
 // Pour démarrer sans aucun compte suivi : des objets qu'on trouve sur Temu.
 const seeds=['lampe champignon','demi sphères disco miroir','organiseur bureau effet cuir','étagère murale acrylique','abat-jour bauhaus','tête de cerf murale résine','miroir soleil doré','tapis de couloir',
   'distributeur savon doré','dérouleur papier toilette original','miroir autocollant mural','suspension rotin','lampe de table rechargeable','horloge murale design','porte manteau mural doré','guirlande lumineuse décorative',
@@ -36,11 +38,15 @@ async function readScout(db,worn){
 }
 const keyOf=q=>titleKey(q).sort().join(' ')
 async function readIdeas(db,worn){
-  const v=await read(db,ideasKey(worn)),doc={ideas:list(v?.ideas),known:list(v?.known)}
+  const v=await read(db,ideasKey(worn)),doc={ideas:list(v?.ideas),known:list(v?.known),...(v?.mine_at&&{mine_at:v.mine_at})}
   for(const q of worn?clothesSeeds:seeds)if(!doc.ideas.some(i=>i.key===keyOf(q)))doc.ideas.push({q,key:keyOf(q),seed:true})
   return doc
 }
-async function readSeen(db,worn){const v=await read(db,seenKey(worn));return {ads:list(v?.ads),sellers:list(v?.sellers),...(v?.handed&&{handed:list(v.handed)})}}
+// Les vendeurs d'habits écartés avec l'ancienne note (celle des objets) ont droit à la nouvelle : ils ne comptent plus comme vus.
+async function readSeen(db,worn){
+  const v=await read(db,seenKey(worn)),old=worn&&v&&v.v!==2
+  return {...(worn&&{v:2}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>!old||['followed','photos','objects'].includes(s[1])),...(v?.handed&&{handed:list(v.handed)})}
+}
 // Les vendeurs drop que l'autre recherche a écartés parce qu'ils vendent surtout ce que cherche celle-ci. Chacun n'est repris qu'une fois.
 async function handedOver(db,worn){
   const theirs=(await readSeen(db,!worn)).sellers.filter(s=>s[1]===(worn?'clothes':'objects')).map(s=>s[0])
@@ -81,8 +87,33 @@ async function laneIdeas(db,ads,sold,worn){
   if(!changed)return
   // Trop de recherches en réserve : les plus anciennes déjà faites partent d'abord.
   while(doc.ideas.length>scoutPace.ideas){const k=doc.ideas.findIndex(i=>i.used&&!i.seed);doc.ideas.splice(k<0?0:k,1)}
-  await save(db,ideasKey(worn),{ideas:doc.ideas,known:doc.known.slice(-scoutPace.known)})
+  await save(db,ideasKey(worn),{...doc,known:doc.known.slice(-scoutPace.known)})
 }
+
+// Mes propres habits vendus, les plus vendus d'abord : qui vend la même pièce la prend souvent au même endroit. Relus une fois par
+// jour ; sans réponse de la base, la recherche continue avec le reste.
+async function myIdeas(db,doc,now){
+  if(now-(Date.parse(doc.mine_at||'')||0)<day)return
+  doc.mine_at=iso(now)
+  const rows=await Promise.resolve(db.from('scalency_records').select('title:payload->>title,sku:payload->>sku').eq('kind','items').eq('payload->>sold','true').order('seen_at',{ascending:false}).limit(600)).then(check).catch(()=>[])
+  const sold=new Map()
+  for(const r of list(rows))if(r?.title&&isClothing(r)){const k=r.sku||keyOf(r.title),s=sold.get(k)||{n:0,title:r.title};s.n++;sold.set(k,s)}
+  for(const {title} of [...sold.values()].sort((a,b)=>b.n-a.n).slice(0,scoutPace.mine).reverse()){
+    const q=queryOf(title),key=q&&keyOf(q)
+    if(key&&!doc.ideas.some(i=>i.key===key))doc.ideas.push({q,key,mine:true})
+  }
+}
+// Un bon compte montré par l'utilisateur : ses habits les plus aimés deviennent des recherches.
+export async function exampleIdeas(db,ads){
+  const doc=await readIdeas(db,true)
+  for(const i of ads.filter(i=>i?.title&&isClothing(i)).sort((a,b)=>(b.likes||0)-(a.likes||0)).slice(0,scoutPace.example)){
+    const q=queryOf(i.title),key=q&&keyOf(q),words=titleKey(i.title).join(' ')
+    if(key&&!doc.ideas.some(x=>x.key===key))doc.ideas.push({q,key})
+    if(words.split(' ').length>=4&&!doc.known.includes(words))doc.known.push(words)
+  }
+  await save(db,ideasKey(true),{...doc,known:doc.known.slice(-scoutPace.known)})
+}
+const knownWords=async(db,worn)=>(await readIdeas(db,worn)).known.map(k=>k.split(' '))
 
 // Le robot demande quoi chercher. busy : des comptes suivis attendent leur lecture, la recherche ne prend alors qu'une page de
 // temps en temps. Rend null quand il n'y a rien à faire ou que le quota de l'heure est atteint.
@@ -91,13 +122,17 @@ export async function scoutJob(db,{busy,now,closetUrl,itemUrl,clothes=false}){
   if(!scout.on)return null
   const slot=Math.floor(now/hour),pages=scout.hour.slot===slot?scout.hour.pages:0
   if(pages>=scoutPace.hour||busy&&now-(Date.parse(scout.last_at||'')||0)<scoutPace.gap)return null
+  // Pas encore entraîné, et assez de comptes attendent un avis : chercher plus ne servirait à rien.
+  if(clothes){const train=await readTrain(db);if(train.waiting.length>=trainPace.ask&&!learn(train.answers).ready)return null}
   let job
   if(!scout.sellers.length&&!scout.ads.length)scout.sellers.push(...(await handedOver(db,clothes)).map(id=>({id,q:''})))
   if(scout.sellers.length){const s=scout.sellers.shift();job={kind:'seller',id:s.id,url:closetUrl(s.id),limit:scoutPace.read,q:s.q,ready:s.ready===true}}
   else if(scout.ads.length){const a=scout.ads.shift();job={kind:'ad',id:a.id,url:itemUrl(a.id),q:a.q}}
   else{
-    const doc=await readIdeas(db,clothes),idea=nextIdea(doc,now)
-    if(!idea)return null
+    const doc=await readIdeas(db,clothes)
+    if(clothes)await myIdeas(db,doc,now)
+    const idea=nextIdea(doc,now)
+    if(!idea){if(clothes)await save(db,ideasKey(true),doc);return null}
     idea.used=iso(now)
     await save(db,ideasKey(clothes),doc)
     job={kind:'search',text:idea.q};scout.query={q:idea.q,sellers:0}
@@ -128,8 +163,10 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
   else if(job.kind==='search'){
     seen=await readSeen(db,clothes)
     tick(scout,now,'searches')
-    // Les objets d'abord (annonces sans taille), puis les plus aimés. Le robot des vêtements n'ouvre que des vêtements.
-    const fresh=items.filter(i=>i.price>=scoutPace.price&&!i.sold&&!seen.ads.includes(i.id)&&(!clothes||isClothing(i))).sort((a,b)=>!clothes&&!b.size-!a.size||b.likes-a.likes).slice(0,scoutPace.ads)
+    // Les objets d'abord (annonces sans taille), puis les plus aimés. Le robot des vêtements n'ouvre que des vêtements, jamais
+    // une vraie marque, et les habits neufs d'abord : c'est là que sont les vendeurs SHEIN.
+    const worn=i=>/^neuf/i.test(i.state||'')
+    const fresh=items.filter(i=>i.price>=scoutPace.price&&!i.sold&&!seen.ads.includes(i.id)&&(!clothes||isClothing(i)&&(!brandOf(i.brand)||/shein/i.test(i.brand)))).sort((a,b)=>(clothes?worn(b)-worn(a):!b.size-!a.size)||b.likes-a.likes).slice(0,scoutPace.ads)
     scout.ads.push(...fresh.map(i=>({id:i.id,q:job.text})))
     seen.ads.push(...fresh.map(i=>i.id))
   }else if(job.kind==='ad'){
@@ -141,10 +178,31 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
       if(scout.query?.q===job.q&&++scout.query.sellers>=scoutPace.sellers)scout.ads=scout.ads.filter(a=>a.q!==job.q)
     }
     seen=null
+  }else if(clothes){
+    seen=await readSeen(db,true)
+    const model=learn((await readTrain(db)).answers),r=judgeClothes({items,reviews:body.reviews,ready:job.ready},model,await knownWords(db,true)),mine=await taken(job.id)
+    let verdict=r.verdict
+    tick(scout,now,'sellers')
+    if(!mine&&(verdict==='drop'||verdict==='doubt')){
+      // Suivi tout seul : l'entraînement est fini, la note est nette, et l'IA a vraiment vu les photos. Sinon l'utilisateur dit.
+      const view=model.ready&&r.sure&&room?await look(items,r.note):null
+      if(view?.answer==='out')verdict='photos'
+      else if(view?.answer==='follow'&&!view.waiting){
+        verdict='followed'
+        follow={id:job.id,login,added_at:iso(now),found:{at:iso(now),note:r.note,sales:r.sales,likes:r.likes,objects:r.objects,why:r.why.slice(0,5),q:job.q||'',auto:true}}
+        tick(scout,now,'added')
+        if(swap)tick(scout,now,'retired')
+      }
+      else verdict=await askAbout(db,{id:job.id,login,items,judged:r,q:job.q},now)?'ask':'later'
+    }
+    // Pas de place pour demander son avis : le compte n'est pas noté comme vu, une autre recherche le retrouvera.
+    if(verdict==='later')seen=null
+    else seen.sellers.push([job.id,verdict])
+    if(!mine)scout.recent=[{id:job.id,login,verdict,note:r.note,sales:r.sales,likes:r.likes,at:iso(now)},...scout.recent.filter(x=>x.id!==job.id)].slice(0,scoutPace.recent)
   }else{
-    seen=await readSeen(db,clothes)
-    const doc=await readIdeas(db,clothes),r=dropScore({items,reviews:body.reviews,ready:job.ready},doc.known.map(k=>k.split(' ')))
-    let verdict=items.length<scoutPace.min?'small':r.verdict!=='drop'?r.verdict:clothes?mostlyClothes(items)?'drop':'objects':r.objects<scoutPace.objects?'clothes':'drop'
+    seen=await readSeen(db,false)
+    const doc=await readIdeas(db,false),r=dropScore({items,reviews:body.reviews,ready:job.ready},doc.known.map(k=>k.split(' ')))
+    let verdict=items.length<scoutPace.min?'small':r.verdict!=='drop'?r.verdict:r.objects<scoutPace.objects?'clothes':'drop'
     const full=(scout.today.day===parisDay(now)?scout.today.added||0:0)>=scoutPace.added||!room,mine=await taken(job.id)
     tick(scout,now,'sellers')
     const view=verdict==='drop'&&!mine&&!full?await look(items,r.note):null
@@ -165,8 +223,8 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
   return {saved:true,follow}
 }
 
-export async function scoutView(db,now){
-  const s=await readScout(db),t=s.today.day===parisDay(now)?s.today:{}
+export async function scoutView(db,now,worn=false){
+  const s=await readScout(db,worn),t=s.today.day===parisDay(now)?s.today:{}
   return {on:s.on,searches:t.searches||0,sellers:t.sellers||0,added:t.added||0,retired:t.retired||0,waiting:s.ads.length+s.sellers.length,recent:s.recent}
 }
 export async function setScout(db,on){for(const worn of [false,true])await save(db,scoutKey(worn),{...await readScout(db,worn),on})}

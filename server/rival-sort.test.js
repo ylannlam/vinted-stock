@@ -10,6 +10,7 @@ function base(){
   const rows=new Map()
   const fetch=async(url,init={})=>{
     const u=new URL(url),headers=new Headers(init.headers),answer=(data,status=200)=>new Response(data===null?null:JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
+    if(/(catalog_collectors|scalency_records)$/.test(u.pathname))return answer([])
     if((init.method||'GET')==='POST'){for(const r of [].concat(JSON.parse(init.body)))rows.set(r.id,r.value);return answer(null,201)}
     const filter=u.searchParams.get('id'),ids=filter.startsWith('eq.')?[filter.slice(3)]:filter.slice(4,-1).split(',').map(s=>s.replace(/^"|"$/g,''))
     const found=ids.filter(id=>rows.has(id)).map(id=>({id,value:structuredClone(rows.get(id))}))
@@ -84,7 +85,7 @@ test('tri des comptes : un compte validé par l’utilisateur n’est jamais ret
   assert.deepEqual([mine.rows.get('rival-config').accounts.map(a=>a.id),mine.rows.get('rival-config').rejected,mine.rows.get('rival-config').kept],[['70'],[],['70']])
 })
 test('accès au tri : l’administrateur seul, pour la liste comme pour le bouton',async()=>{
-  const catalog=await readFile(new URL('../api/catalog.js',import.meta.url),'utf8'),route=catalog.slice(catalog.indexOf("['rivals','rival-reviews','rival-sort']"))
-  assert.ok(route.indexOf("if(role!=='admin')throw")>0&&route.indexOf("if(role!=='admin')throw")<Math.min(route.indexOf('rivals.listSort'),route.indexOf('rivals.saveRivals')))
-  assert.ok(route.slice(0,300).includes("'rival-keep'"))
+  const catalog=await readFile(new URL('../api/catalog.js',import.meta.url),'utf8'),route=catalog.slice(catalog.indexOf("['rivals','rival-reviews','rival-sort','rival-train']"))
+  assert.ok(route.indexOf("if(role!=='admin')throw")>0&&route.indexOf("if(role!=='admin')throw")<Math.min(route.indexOf('rivals.listSort'),route.indexOf('rivals.listTrain'),route.indexOf('rivals.saveRivals')))
+  assert.ok(route.slice(0,320).includes("'rival-keep','rival-train','rival-train-add'"))
 })

@@ -123,6 +123,11 @@
 .rso-photos span{color:var(--soft);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .rso-tools{margin:12px 0 0}.rso-tools button{min-height:44px;flex:1 1 150px}
 .sc-work .rso-tools button.rso-out{color:var(--late)}
+.rt-ask{margin:14px 0 0;font-size:16px;font-weight:650}
+.rt-links{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:18px 0 0}
+.rt-links label{flex:1 1 260px;display:grid;gap:6px;font-size:14px}.rt-links input{min-height:44px;width:100%;font-size:16px}.rt-links button{min-height:44px}
+.rt-call{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin:0 0 14px;padding:12px 14px;border-radius:10px;background:var(--tone)}
+.rt-call p{margin:0;flex:1 1 260px}.rt-call button{min-height:44px}
 .rv-robots{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:4px;font-size:14px}
 .rv-robots li{display:flex;gap:8px;align-items:baseline}
 .rv-robots li::before{content:'';flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok);transform:translateY(-1px)}

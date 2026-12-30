@@ -9,6 +9,7 @@ function base(slow=0){
   const rows=new Map()
   const fetch=async(url,init={})=>{
     const u=new URL(url),headers=new Headers(init.headers),answer=(data,status=200)=>new Response(data===null?null:JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
+    if(/(catalog_collectors|scalency_records)$/.test(u.pathname))return answer([])
     if(slow)await new Promise(r=>setTimeout(r,Math.random()*slow))
     if((init.method||'GET')==='POST'){for(const r of [].concat(JSON.parse(init.body)))rows.set(r.id,r.value);return answer(null,201)}
     const filter=u.searchParams.get('id'),ids=filter.startsWith('eq.')?[filter.slice(3)]:filter.slice(4,-1).split(',').map(s=>s.replace(/^"|"$/g,''))
@@ -118,6 +119,9 @@ test('recherche de comptes : chacun la sienne ; un vendeur de robes écarté par
   assert.deepEqual(rows.get('rival-scout-seen').sellers,[['600','clothes']])
   assert.deepEqual((await rivalNext(db,vps,can,t0+3*m)).scout,{kind:'seller',id:'600',url:link(600),limit:120})
   await rivalScout(db,vps,{kind:'seller',login:'robes',items:many(dress,6000),reviews},t0+3*m,yes)
+  // Un vendeur de robes n'est plus suivi sans son avis : il attend dans l'entraînement, « Bon compte » le suit.
+  assert.deepEqual([(await listRivals(db,'today',t0+4*m)).accounts,rows.get('rival-scout-seen-clothes').sellers],[[],[['600','ask']]])
+  await saveRivals(db,{action:'rival-train',id:'600',good:true},t0+3*m)
   const [account]=(await listRivals(db,'today',t0+4*m)).accounts
   assert.equal(account.id,'600')
   assert.equal((await rivalNext(db,vps,can,t0+3*m+3000)).closet.id,'600')
@@ -126,14 +130,14 @@ test('recherche de comptes : chacun la sienne ; un vendeur de robes écarté par
   await rivalScout(db,pc,{kind:'search',items:[]},t0+4*m)
   // Puis sa propre recherche : des vêtements seulement.
   const {scout}=await rivalNext(db,vps,can,t0+6*m)
-  assert.deepEqual(scout,{kind:'search',text:'robe longue satin dos nu'})
+  assert.deepEqual(scout,{kind:'search',text:'robe longue satinée dos'},'le bon compte donne ses recherches')
   await rivalScout(db,vps,{kind:'search',items:[lamp(20,{likes:99}),dress(21),dress(22,{price:12}),dress(23,{likes:40})]},t0+6*m)
   assert.deepEqual(rows.get('rival-scout-clothes').ads.map(a=>a.id),['23','21'])
   // L'autre sens : un vendeur d'objets trouvé par le robot des vêtements.
   await rivalNext(db,vps,can,t0+7*m);await rivalScout(db,vps,{kind:'ad',seller:'601',text:''},t0+7*m)
   await rivalNext(db,vps,can,t0+8*m);await rivalScout(db,vps,{kind:'seller',login:'lampes',items:many(lamp,6100),reviews},t0+8*m,yes)
   assert.deepEqual(rows.get('rival-scout-seen').sellers,[['600','clothes']])
-  assert.deepEqual(rows.get('rival-scout-seen-clothes').sellers,[['600','followed'],['601','objects']])
+  assert.deepEqual(rows.get('rival-scout-seen-clothes').sellers,[['600','ask'],['601','objects']])
   assert.equal((await rivalNext(db,pc,can,t0+9*m)).scout.id,'601')
   await rivalScout(db,pc,{kind:'seller',items:[],problem:'account_missing'},t0+9*m)
   assert.equal((await rivalNext(db,pc,can,t0+10*m)).scout.kind,'search','compte introuvable : jamais redonné')
@@ -171,6 +175,32 @@ test('téléphones : seul, le portable cherche tout ; dès que celui du VPS tour
   await read(db,pc,'78',[...many(dress,7800).slice(2),dress(7801,{sold:true,title:'Jupe longue tulle noire'})],now+3*h)
   await phoneNext(db,pc,{},now+3*h)
   assert.ok(rows.get('rival-phone').queue.some(q=>q.id==='7801'))
+})
+
+test('seconde fenêtre du portable : elle fait les vêtements, l’autre les articles ; jamais deux robots des vêtements à la fois',async()=>{
+  const {db,rows}=await two(),later=t0+3*h,lane={lane:'clothes'}
+  assert.equal((await rivalNext(db,pc,lane,later)).closet.id,'78');assert.equal((await rivalNext(db,pc,{},later)).closet.id,'77')
+  assert.equal(rows.get('rival-state').clothes_by,'pc')
+  assert.deepEqual([(await rivalStatus(db,pc,lane,later)).accounts,(await rivalStatus(db,pc,{},later)).accounts],[1,1])
+  // Le VPS rallumé pendant ce temps attend ; la fenêtre muette depuis un quart d'heure, il prend la suite, et elle attend à son tour.
+  assert.deepEqual(await rivalNext(db,vps,{},later+5*m),{wait:600})
+  assert.equal((await rivalNext(db,vps,{},later+3*h)).closet.id,'78');assert.deepEqual(await rivalNext(db,pc,lane,later+3*h+m),{wait:600})
+  assert.equal(rows.get('rival-state').clothes_by,'vps')
+})
+test('Vinted refuse une page : les deux fenêtres s’arrêtent, puis une seule réessaie ; la fenêtre des vêtements refusée trois fois se repose',async()=>{
+  const {db,rows}=await two(),lane={lane:'clothes'};let now=t0+3*h
+  await rivalNext(db,pc,lane,now);await rivalReport(db,pc,{id:'78',problem:'refused',...lane},now)
+  assert.equal(rows.get('rival-state').clothes_refused,1)
+  assert.equal((await rivalNext(db,pc,{},now+m)).paused,true);assert.equal((await rivalNext(db,pc,lane,now+m)).paused,true)
+  now+=11*m
+  assert.deepEqual(await rivalNext(db,pc,lane,now),{wait:60},'elle laisse la première essayer')
+  assert.equal((await rivalNext(db,pc,{},now)).closet.id,'77');await read(db,pc,'77',many(lamp,7700),now)
+  assert.equal((await rivalNext(db,pc,lane,now+m)).paused,undefined)
+  for(let k=0;k<2;k++){now+=3*h;assert.equal((await rivalNext(db,pc,lane,now)).closet.id,'78');await rivalReport(db,pc,{id:'78',problem:'refused',...lane},now)}
+  assert.ok(Date.parse(rows.get('rival-state').clothes_rest)>now+5*h)
+  // Pendant ce repos, la première fenêtre lit aussi les vêtements.
+  const ids=[];for(let k=0;k<2;k++)ids.push((await rivalNext(db,pc,{},now+3*h+k*m)).closet.id)
+  assert.deepEqual(ids.sort(),['77','78'])
 })
 
 test('les deux robots parlent en même temps : aucune écriture ne se perd, chaque compte est lu une seule fois',async()=>{

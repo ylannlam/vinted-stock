@@ -10,6 +10,7 @@ import {claudeLine} from '../lib/claudeCost'
 import {board,firstStage} from '../lib/rivalBoard'
 import RivalSpread,{Accounts} from './RivalSpread'
 import RivalSort from './RivalSort'
+import RivalTrain,{trainLine} from './RivalTrain'
 import {PostPanel,Prepared,Stages} from './RivalPost'
 import {FilterTabs,PageBar} from './ShopControls'
 import SmallPhoto from './SmallPhoto'
@@ -58,7 +59,10 @@ export function statusLine(data){
 export function robotLine(r,queues,now=Date.now()){
   const left=queues?.[r.role]||0,word=r.role==='clothes'?['vêtement à chercher','vêtements à chercher']:['article à chercher','articles à chercher']
   const when=sameDay(r.seen_at,now)?hour(r.seen_at):'le '+moment(r.seen_at)
-  return r.name+' : '+(r.online?'en marche':r.closed?'arrêté, sa fenêtre noire a été fermée '+(sameDay(r.seen_at,now)?'à '+when:when):'muet depuis '+when)+' · '+(left?plural(left,...word):'rien en attente')+'.'
+  const tail=' · '+(left?plural(left,...word):'rien en attente')+'.'
+  // Les vêtements lus par la seconde fenêtre du robot du portable : rien à relancer ailleurs.
+  if(r.window)return r.name+' : '+(r.online?'en marche dans Chrome, sur le PC portable':'à l’arrêt depuis '+when)+tail+(r.online?'':' La fenêtre des articles lit ses comptes en attendant.')
+  return r.name+' : '+(r.online?'en marche':r.closed?'arrêté, sa fenêtre noire a été fermée '+(sameDay(r.seen_at,now)?'à '+when:when):'muet depuis '+when)+tail
     +(r.online?'':r.closed?' Sur son PC, relance « run.bat ».':' Sur son PC, vérifie que sa fenêtre noire est ouverte.')
 }
 // Le contrôle que le robot fait à chaque démarrage : ce qui ne marche pas, sinon ce qu'il faut savoir.
@@ -71,7 +75,7 @@ export function robotCheckLine(r,now=Date.now()){
 }
 const total=items=>items.reduce((sum,i)=>sum+(i.price||0),0)
 // Recherche automatique : ce que le robot a examiné aujourd'hui, et pourquoi un vendeur a été gardé ou écarté.
-const verdicts={followed:'Ajouté au suivi',later:'À revoir plus tard : photos pas encore contrôlées',photos:'Écarté : ses photos montrent de vraies marques, de l’ancien ou de l’occasion',cheap:'Écarté : trop d’articles sous 25 €',mixed:'Écarté : compte mélangé (vraies marques ou objets anciens)',
+const verdicts={followed:'Ajouté au suivi',ask:'En attente de ton avis',later:'À revoir plus tard : photos pas encore contrôlées',photos:'Écarté : ses photos montrent de vraies marques, de l’ancien ou de l’occasion',cheap:'Écarté : trop d’articles sous 25 €',mixed:'Écarté : compte mélangé (vraies marques ou objets anciens)',
   dead:'Écarté : il ne vend pas et ses annonces ne plaisent pas',clothes:'Écarté : surtout des vêtements',objects:'Écarté : surtout des objets',small:'Écarté : trop peu d’annonces',doubt:'Écarté : pas assez de signes de drop',no:'Écarté : pas du drop'}
 const numbers=v=>[plural(v.sales||0,'vente','ventes')+' en 30 jours',String(v.likes||0).replace('.',',')+' ♥ par annonce'].join(' · ')
 export function scoutLine(scout,on=true){
@@ -151,7 +155,7 @@ function GroupCard({group,made,onPost}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[match,setMatch]=useState(''),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[sorting,setSorting]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState('')
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[match,setMatch]=useState(''),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[sorting,setSorting]=useState(false),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState('')
   const asked=useRef(0)
   // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
   const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
@@ -209,7 +213,8 @@ export default function Rivals(){
   const pick=next=>{setPart(next);try{localStorage.setItem('stock-vinted:rival-part',next)}catch{}}
   // Mes annonces, étape par étape : le bandeau du haut les compte, la partie « Mes annonces » en montre une.
   const mine=board(prepared?.articles,photos,kind),current=stage||firstStage(mine.counts)
-  const badge={mine:mine.total?' · '+mine.total:'',sales:data?' · '+sales.length:'',setup:data?.unsorted?' · '+data.unsorted+' à trier':''}
+  const badge={mine:mine.total?' · '+mine.total:'',sales:data?' · '+sales.length:'',setup:kind==='clothes'?data?.train?.left?' · '+data.train.left+' à juger':'':data?.unsorted?' · '+data.unsorted+' à trier':''}
+  const scout=kind==='clothes'?data?.scout_clothes||data?.scout:data?.scout
   return <main className="shop-work rv">
     <header className="shop-header"><div><h1>Concurrents</h1>
       <p>Ce que d’autres comptes Vinted ont vendu, et tes annonces faites à partir de leurs ventes.</p></div>
@@ -225,6 +230,9 @@ export default function Rivals(){
       {temuAlert&&<p className="shop-hidden-intro" role="status">{temuLine(data.temu,dayHour)}
         {data.temu.on&&(data.temu.paused_until||data.temu.phone?.paused.length>0)&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',temu_resume:true},'temu-resume')}>Réessayer maintenant</button></>}</p>}
       {silent.length>0&&part!=='setup'&&<p className="rv-silent" role="status">{silent.map(r=>r.name).join(' et ')} : {silent.length>1?'à relancer':silent[0].online?'contrôle de démarrage à corriger':silent[0].closed?'arrêté':'muet'}. <button type="button" className="shop-link" onClick={()=>pick('setup')}>Voir quoi faire</button></p>}
+      {kind==='clothes'&&data.train&&(training?<RivalTrain train={data.train} onClose={()=>{setTraining(false);load()}}/>
+        :(data.train.left>0||!data.train.ready)&&<div className="rt-call"><p><strong>Entraînement du robot.</strong> {trainLine(data.train)}</p>
+          <button type="button" className="shop-primary" onClick={()=>setTraining(true)}>{data.train.left?'Juger '+plural(data.train.left,'compte','comptes'):'Montrer un bon compte'}</button></div>)}
       <Stages counts={mine.counts} current={part==='mine'?current:''} onPick={s=>{setStage(s);pick('mine')}}/>
       <div className="rv-parts" role="group" aria-label="Parties de l’onglet Concurrents">{Object.entries(parts).map(([key,label])=><button type="button" key={key} aria-pressed={part===key} onClick={()=>pick(key)}>{label}{badge[key]||''}</button>)}</div>
       {notice&&<p className="shop-sku-notice rv-notice" role="status"><span>{notice}</span> <button type="button" className="shop-link" onClick={()=>setNotice('')}>Fermer</button></p>}
@@ -245,10 +253,10 @@ export default function Rivals(){
             :<p className="ra-note">Aucun robot n’a encore donné de nouvelles.</p>}
           {!alert&&<p className="shop-hidden-intro" role="status">{statusLine(data)}</p>}
           {data.temu&&!temuAlert&&<p className="shop-hidden-intro" role="status">{temuLine(data.temu,dayHour)}</p>}
-          {data.scout&&<p className="shop-hidden-intro" role="status">{scoutLine(data.scout,data.on)}
-            {data.scout.recent.length>0&&<> <button type="button" className="shop-link" aria-expanded={seen} onClick={()=>setSeen(!seen)}>{seen?'Masquer les vendeurs examinés':'Voir les '+plural(data.scout.recent.length,'dernier vendeur examiné','derniers vendeurs examinés')}</button></>}</p>}
-          {data.scout&&seen&&<ul className="shop-hidden-intro" aria-label="Derniers vendeurs examinés" style={{paddingLeft:18,listStyle:'disc'}}>
-            {data.scout.recent.map(v=><li key={v.id}><a className="shop-link" href={'https://www.vinted.fr/member/'+v.id} target="_blank" rel="noreferrer">{v.login||v.id} ↗</a> — <strong>{verdicts[v.verdict]||verdicts.no}</strong> · {numbers(v)}</li>)}</ul>}
+          {scout&&<p className="shop-hidden-intro" role="status">{scoutLine(scout,data.on)}
+            {scout.recent.length>0&&<> <button type="button" className="shop-link" aria-expanded={seen} onClick={()=>setSeen(!seen)}>{seen?'Masquer les vendeurs examinés':'Voir les '+plural(scout.recent.length,'dernier vendeur examiné','derniers vendeurs examinés')}</button></>}</p>}
+          {scout&&seen&&<ul className="shop-hidden-intro" aria-label="Derniers vendeurs examinés" style={{paddingLeft:18,listStyle:'disc'}}>
+            {scout.recent.map(v=><li key={v.id}><a className="shop-link" href={'https://www.vinted.fr/member/'+v.id} target="_blank" rel="noreferrer">{v.login||v.id} ↗</a> — <strong>{verdicts[v.verdict]||verdicts.no}</strong> · {numbers(v)}</li>)}</ul>}
           <div className="rv-switches">
             <label><input type="checkbox" checked={data.on} disabled={!!working} onChange={e=>send({action:'rival-config',on:e.target.checked},'on')}/><span>Suivi allumé</span></label>
             {data.scout&&<label><input type="checkbox" checked={data.scout.on} disabled={!!working||!data.on} onChange={e=>send({action:'rival-config',scout:e.target.checked},'scout')}/><span>Recherche automatique</span></label>}

@@ -65,7 +65,7 @@ test('dressing lu en entier en descendant, puis chaque annonce disparue : vendue
     '/items/101':itemHtml('sold'),'/items/102':itemHtml('online'),'/items/103':itemHtml('reserved'),'/items/105':itemHtml('')}})
   const [report]=reports(r.calls)
   assert.equal(report.items.length,47);assert.equal(report.count,47);assert.equal(report.login,'vendeuse')
-  assert.deepEqual(report.items[0],{id:'1',title:'Robe longue à bretelles, dos nu',brand:'Lyva',size:'XL',price:1046,image:'https://images1.vinted.net/t/1/310x430/a.jpeg?s=1',likes:7,sold:false})
+  assert.deepEqual(report.items[0],{id:'1',title:'Robe longue à bretelles, dos nu',brand:'Lyva',size:'XL',price:1046,image:'https://images1.vinted.net/t/1/310x430/a.jpeg?s=1',likes:7,sold:false,state:'Très bon état'})
   assert.deepEqual(report.items.filter(i=>i.sold).map(i=>i.id),['47'])
   // « Vendu » sur une autre annonce du vendeur, plus bas dans la page, ne compte pas (105).
   assert.deepEqual(r.calls.at(-1),{action:'rival_checked',id:'77',results:[{id:'101',state:'sold'},{id:'102',state:'online'},{id:'103',state:'reserved'},{id:'104',state:'gone'},{id:'105',state:'unknown'}]})
@@ -209,6 +209,18 @@ test('Vinted bloque : une seule page, aucun clic, puis un nouvel essai dix minut
   assert.deepEqual(visits.slice(0,4),[[0,'77'],[10,'78'],[20,'79'],[30,'80']])
   assert.equal(calls.filter(a=>a==='rival_next').length,4,'rien n’est demandé entre deux essais')
   assert.match(logs[0],/refuse la page\. Nouvel essai dans dix minutes ; SHEIN continue/)
+})
+
+test('fenêtre des vêtements : chaque demande au site le dit ; si elle ne s’ouvre pas, rien n’est demandé et l’autre continue',async()=>{
+  let stop=false,opens=true;const calls=[],logs=[]
+  const page={isClosed:()=>false,goto:async()=>({status:()=>404}),evaluate:async()=>false}
+  const make=()=>createVintedWatch({lane:'clothes',open:async()=>{if(!opens)throw Error('la fenêtre ne s’ouvre pas.');return {page,close:async()=>{}}},log:m=>logs.push(m),wait:async()=>{},
+    api:async body=>{calls.push(body);return body.action==='rival_next'?{closet:{id:'77',url:'https://www.vinted.fr/member/77'}}:{saved:true}}})
+  await make().turn()
+  assert.deepEqual(calls.map(c=>[c.action,c.lane]),[['rival_next','clothes'],['rival_report','clothes']]);assert.match(logs[0],/^Vêtements · Concurrents : /)
+  calls.length=0;opens=false;let turns=0
+  await make().run(()=>++turns>2||stop)
+  assert.deepEqual(calls,[]);assert.match(logs.at(-1),/Vêtements · Concurrents à reprendre dans 5 minutes : la fenêtre ne s’ouvre pas/)
 })
 
 test('contrôle de démarrage : une recherche publique lue dans la fenêtre du robot, sans rien dire au site, puis le suivi reprend la même fenêtre',{skip:!chrome},async()=>{

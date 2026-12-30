@@ -47,6 +47,20 @@ test('présence : le contrôle de démarrage du robot et sa fenêtre fermée sui
   const broken={from:name=>name==='catalog_collectors'?db.from(name):{select:()=>({in:()=>Promise.resolve({error:{message:'panne'},data:null})})}}
   assert.deepEqual(await readRobots(broken,noon),[{role:'articles',name:'Robot des articles',seen_at:ago(noon,1),online:true},{role:'clothes',name:'Robot des vêtements',seen_at:seen,online:false}])
 })
+test('vêtements lus par la seconde fenêtre du portable : son état suit celui du portable, et une seule alerte part',async()=>{
+  const devices=[robot('Robot Windows SHEIN',ago(noon,1)),robot('Robot vêtements',ago(noon,170))],lane=minutes=>({'rival-state':{clothes_by:'Robot Windows SHEIN',clothes_at:ago(noon,minutes)}})
+  assert.deepEqual((await readRobots(base(devices,lane(4)),noon))[1],{role:'clothes',name:'Robot des vêtements',seen_at:ago(noon,1),online:true,window:true},'le VPS éteint ne compte plus')
+  // Fenêtre qui ne demande plus rien depuis une heure : dite à l'arrêt, sans alerte sur le téléphone.
+  const stuck=base(devices,{...lane(90),...keys,'push-device:1':phone()})
+  assert.deepEqual([(await readRobots(stuck,noon))[1].online,(await readRobots(stuck,noon))[1].seen_at],[false,ago(noon,90)])
+  assert.deepEqual(await watchRobots(stuck,{now:noon,send:async()=>({ok:true})}),[])
+  // Portable éteint : une alerte, celle du robot des articles.
+  const off=[robot('Robot Windows SHEIN',ago(noon,40)),robot('Robot vêtements',ago(noon,170))]
+  assert.deepEqual((await readRobots(base(off,lane(41)),noon)).map(r=>r.online),[false,false])
+  assert.deepEqual(await watchRobots(base(off,{...lane(41),...keys,'push-device:1':phone()}),{now:noon,send:async()=>({ok:true})}),['articles'])
+  // Le VPS a repris les vêtements : c'est de nouveau lui.
+  assert.equal((await readRobots(base(devices,{'rival-state':{clothes_by:'Robot vêtements',clothes_at:ago(noon,1)}}),noon))[1].window,undefined)
+})
 test('robot muet depuis une demi-heure : une notification sur chaque téléphone, une seule fois par silence',async()=>{
   const a=phone(),b=phone('lea'),sent=[]
   const db=base([robot('Robot Windows SHEIN',ago(noon,2)),robot('Robot vêtements',ago(noon,31))],{...keys,'push-device:a':a,'push-device:b':b})

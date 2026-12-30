@@ -12,7 +12,7 @@
 import {AppError} from './dotb.js'
 import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
-import {scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
+import {exampleIdeas,scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
 import {isClothing,mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
 import {oneByOne} from './rival-log.js'
@@ -20,6 +20,7 @@ import {isClothesRobot} from '../src/lib/collector.js'
 import {lookAt,readReviews,reviewNext,reviewVerdict,sampleAds} from './rival-review.js'
 import {notifyCollector} from './collector-wake.js'
 import {readRobots} from './robot-watch.js'
+import {answer,readExample,readTrain,signsOf,trainView} from './clothes-train.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
@@ -34,8 +35,11 @@ const hour=3600000,day=24*hour
 // (décembre 2026), les listes arrivaient incomplètes et Vinted refusait vite les pages.
 // Deux robots : celui des vêtements lit les comptes qui vendent surtout des vêtements, l'autre tous les autres. Celui des
 // vêtements muet depuis « helper », l'autre relit tout : aucun compte n'est oublié. Vinted en refuse un : les deux s'arrêtent.
+// Le robot du portable a deux fenêtres : la seconde ne fait que les vêtements et le dit à chaque demande (« lane »). Elle est
+// alors le robot des vêtements. Un seul à la fois : l'autre attend tant que le premier a travaillé depuis « alone ».
 // tired, rest : refusé plusieurs fois de suite, le robot des vêtements se repose longtemps au lieu d'arrêter l'autre sans fin.
-export const pace={helper:hour,tired:3,rest:6*hour,every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
+export const pace={helper:hour,alone:900000,tired:3,rest:6*hour,every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
+const forClothes=(device,body)=>isClothesRobot(device)||body?.lane==='clothes'
 const iso=time=>new Date(time).toISOString(),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
 const isAd=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
@@ -116,7 +120,9 @@ export function adSheet(v){
 function ad(v){
   if(!v||typeof v!=='object'||!isAd(v.id))return null
   return {id:v.id,title:text(v.title,200),brand:text(v.brand,80),size:size(v.size),price:Number.isFinite(v.price)&&v.price>0&&v.price<100000?v.price:null,
-    image:image(v.image),likes:Number.isInteger(v.likes)&&v.likes>=0?v.likes:0,sold:v.sold===true}
+    image:image(v.image),likes:Number.isInteger(v.likes)&&v.likes>=0?v.likes:0,sold:v.sold===true,
+    // L'état (neuf, très bon état…) : le robot l'envoie depuis la version 1.21.
+    ...(conditions.test(text(v.state,40))&&{state:text(v.state,40)})}
 }
 
 // Les liens collés par l'utilisateur : « https://www.vinted.fr/member/3152003743-pseudo », un par ligne ou à la suite.
@@ -173,7 +179,7 @@ export const rivalStatus=(db,device,body,now=Date.now())=>oneByOne(async()=>{
   if(!device?.enabled)return {enabled:false}
   let state=await readState(db,[])
   if(state.v!==3||now-(Date.parse(state.synced_at||'')||0)>pace.sync)state=await sync(db,now)
-  const clothes=isClothesRobot(device),until=Date.parse(state.paused_until||''),rest=clothes?Date.parse(state.clothes_rest||''):0
+  const clothes=forClothes(device,body),until=Date.parse(state.paused_until||''),rest=clothes?Date.parse(state.clothes_rest||''):0
   const refused=until>now&&until-now<=pace.pause,shared=helped(state,now)
   const list=Object.values(state.due||{}).filter(v=>clothes?v[2]===1:!shared||v[2]!==1)
   return {enabled:true,on:!!state.on,accounts:list.length,due:list.filter(v=>v[0]<=now/1000).length,
@@ -189,9 +195,15 @@ async function nextWork(db,device,body,now){
   const until=Date.parse(state.paused_until||'')
   // Une pause plus longue vient d'avant ce réglage (deux ou six heures) : elle ne compte plus.
   if(until>now&&until-now<=pace.pause)return {wait:seconds(until-now),paused:true}
-  const clothes=isClothesRobot(device),rest=Date.parse(state.clothes_rest||'')
+  const clothes=forClothes(device,body),rest=Date.parse(state.clothes_rest||'')
   if(clothes&&rest>now)return {wait:Math.min(600,seconds(rest-now)),paused:true}
-  if(clothes&&now-(Date.parse(state.clothes_at||'')||0)>5*60000){state={...state,clothes_at:iso(now)};await saveState(db,state,now)}
+  if(clothes){
+    const last=now-(Date.parse(state.clothes_at||'')||0),mine=!state.clothes_by||state.clothes_by===device.id
+    if(!mine&&last<pace.alone)return {wait:600}
+    // Fin d'une pause : la première fenêtre du portable essaie une page seule, la seconde ne la suit que si elle est passée.
+    if(body?.lane&&state.reason&&now-until<3*60000)return {wait:60}
+    if(!mine||last>5*60000){state={...state,clothes_at:iso(now),clothes_by:device.id};await saveState(db,state,now)}
+  }
   const shared=helped(state,now),list=Object.entries(state.due).filter(([,v])=>clothes?v[2]===1:!shared||v[2]!==1),at=now/1000
   const due=list.filter(([,v])=>v[0]<=at).map(([id,v])=>[(at-v[0])/(v[1]*3600),id]).sort((x,y)=>y[0]-x[0]||(x[1]<y[1]?-1:1)).map(x=>x[1])
   // Un robot qui sait chercher (version 1.12) le dit : entre deux dressings, il reçoit une recherche de nouveaux comptes.
@@ -268,8 +280,8 @@ async function undo(db,id,back){
     if(log.sold.some(i=>ids.has(i.id)))await saveSetting(db,logKey(id,day),{...log,sold:log.sold.filter(i=>!ids.has(i.id))})
   }
 }
-async function stop(db,state,problem,now,device){
-  const refused=isClothesRobot(device)?(state.clothes_refused||0)+1:0,tired=refused>=pace.tired
+async function stop(db,state,problem,now,clothes){
+  const refused=clothes?(state.clothes_refused||0)+1:0,tired=refused>=pace.tired
   await saveState(db,{...state,paused_until:iso(now+pace.pause),reason:problem,...(refused&&{clothes_refused:tired?0:refused}),...(tired&&{clothes_rest:iso(now+pace.rest)})},now)
   return {saved:true,paused:true,check:[]}
 }
@@ -280,8 +292,8 @@ export const rivalReport=(db,device,body,now=Date.now())=>oneByOne(()=>closetRea
 async function closetRead(db,device,body,now){
   const id=isAd(body?.id)?body.id:'',state=id?await readState(db,[id]):null
   if(!followed(state?.accounts[id]))return {saved:false,check:[]}
-  const problem=text(body.problem,40)
-  if(blocked(problem))return stop(db,state,problem,now,device)
+  const problem=text(body.problem,40),clothes=forClothes(device,body)
+  if(blocked(problem))return stop(db,state,problem,now,clothes)
   const before=problem?null:await readSetting(db,rowKey(id))
   const items=[...new Map((Array.isArray(body.items)?body.items.slice(0,pace.ads):[]).map(ad).filter(Boolean).map(i=>[i.id,i])).values()]
   const count=Number.isInteger(body.count)&&body.count>=0?body.count:null
@@ -292,7 +304,7 @@ async function closetRead(db,device,body,now){
     await saveState(db,state,now)
     return {saved:true,check:[]}
   }
-  if(isClothesRobot(device)&&state.clothes_refused)state.clothes_refused=0
+  if(clothes&&state.clothes_refused)state.clothes_refused=0
   const {row,sold,back}=compareCloset(before,{login:text(body.login,80),count,items},now)
   if(back.length)await undo(db,id,back)
   // Le jour de vente d'abord, puis les ventes : si une écriture échoue ensuite, la vente reste visible, et la prochaine
@@ -306,6 +318,8 @@ async function closetRead(db,device,body,now){
   await saveState(db,state,now)
   // Tout est enregistré : une panne de la recherche de nouveaux comptes ne coûte jamais une vente.
   await scoutIdeas(db,Object.values(row.ads),sold).catch(()=>{})
+  // Un bon compte montré par l'utilisateur, lu pour la première fois : il entre dans l'entraînement et donne ses recherches.
+  if(!before&&await readExample(db,id,items,now).catch(()=>false))await exampleIdeas(db,items).catch(()=>{})
   // Le regard sur les photos se fait à côté : le robot n'attend pas l'IA.
   void rivalReview(db,now).catch(e=>console.warn('rival_review_failed',e.message))
   const list=Object.values(row.missing).sort((a,b)=>a.tries-b.tries||(a.since<b.since?-1:a.since>b.since?1:0)).slice(0,pace.checks)
@@ -319,7 +333,7 @@ export async function rivalReview(db,now=Date.now(),tools){
   const {accounts,kept}=await readConfig(db),r=await reviewNext(db,{accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools})
   // Suivi sans avoir été regardé (l'IA ne répondait pas ce jour-là) : ce n'était pas du drop, il ressort de lui-même.
   // Sauf si l'utilisateur l'a validé lui-même dans le tri : son avis passe avant celui de l'IA.
-  if(r?.verdict==='out'&&accounts.find(a=>a.id===r.id)?.found?.waiting&&!kept.includes(r.id))await saveRivals(db,{action:'rival-reject',id:r.id},now)
+  if(r?.verdict==='out'&&accounts.find(a=>a.id===r.id)?.found?.waiting&&!kept.includes(r.id))await saveRivals(db,{action:'rival-reject',id:r.id,auto:true},now)
   return r
 }
 // Les avis, avec les annonces montrées à l'IA.
@@ -336,7 +350,8 @@ const sortRank={out:0,doubt:1,unknown:2,drop:3}
 export async function listSort(db,{limit=6,skip=''}={}){
   const [config,state,reviews]=await Promise.all([readConfig(db),readState(db),readReviews(db)])
   const later=new Set(String(skip||'').split(',').filter(isAd).slice(0,200)),kept=new Set(config.kept)
-  const waiting=config.accounts.filter(a=>!kept.has(a.id)).map(a=>({a,review:reviews.accounts[a.id]||null}))
+  // Les comptes de vêtements se jugent dans l'entraînement (listTrain), pas ici.
+  const waiting=config.accounts.filter(a=>!kept.has(a.id)&&!state.accounts[a.id]?.clothes).map(a=>({a,review:reviews.accounts[a.id]||null}))
     .map(x=>({...x,verdict:x.review?reviewVerdict(x.review):'unknown'}))
     .sort((x,y)=>sortRank[x.verdict]-sortRank[y.verdict]||(x.a.found?.note??9)-(y.a.found?.note??9)||(x.a.id<y.a.id?-1:1))
   const accounts=await Promise.all(waiting.filter(x=>!later.has(x.a.id)).slice(0,Math.min(12,Math.max(1,Number(limit)||6))).map(async({a,review,verdict})=>{
@@ -348,10 +363,35 @@ export async function listSort(db,{limit=6,skip=''}={}){
   }))
   return {left:waiting.length,kept:config.accounts.filter(a=>kept.has(a.id)).length,accounts}
 }
+// L'entraînement du robot des vêtements : les vendeurs qu'il vient de trouver, puis les comptes de vêtements déjà suivis que
+// l'utilisateur n'a pas encore jugés. Chacun avec ses photos ; il répond « Bon compte » ou « Pas bon » (action rival-train).
+const cards=list=>list.map(p=>({title:text(p.title,90),price:Number.isFinite(p.price)?p.price:null,image:image(p.image)})).filter(p=>p.image).slice(0,8)
+export async function listTrain(db,{limit=6,skip=''}={}){
+  const [config,state,doc]=await Promise.all([readConfig(db),readState(db),readTrain(db)])
+  const later=new Set(String(skip||'').split(',').filter(isAd).slice(0,200)),max=Math.min(12,Math.max(1,Number(limit)||6))
+  const fresh=doc.waiting.map(w=>({id:w.id,login:w.login||w.id,url:closetUrl(w.id),fresh:true,online:null,sales:w.sales,sold_at:null,why:w.why||[],photos:cards(w.photos||[])}))
+  const old=toTrain(config,state).sort((a,b)=>(state.accounts[b.id].sold_at||'')<(state.accounts[a.id].sold_at||'')?-1:1)
+  const accounts=await Promise.all([...fresh,...old].filter(a=>!later.has(a.id)).slice(0,max).map(async a=>{
+    if(a.fresh)return a
+    const s=state.accounts[a.id]
+    return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),fresh:false,online:s.online??null,sales:null,sold_at:s.sold_at||null,why:[],photos:cards(sampleAds(await adsOf(db,a.id)))}
+  }))
+  return {...trainView(doc),left:fresh.length+old.length,accounts}
+}
+const adsOf=async(db,id)=>Object.values((await readSetting(db,rowKey(id)))?.ads||{})
+// Un compte suivi tout seul après l'entraînement (auto) n'est pas redemandé : « Pas du drop » reste dans la liste des comptes.
+const toTrain=(config,state)=>{const kept=new Set(config.kept);return config.accounts.filter(a=>!kept.has(a.id)&&!a.found?.auto&&state.accounts[a.id]?.clothes)}
+// Son avis sur un compte de vêtements suivi, d'où qu'il vienne, sert aussi à l'entraînement.
+async function teach(db,id,good,now){
+  const ads=await adsOf(db,id)
+  if(ads.length<4||!mostlyClothes(ads))return
+  await answer(db,{id,good,signs:signsOf(ads)},now)
+  if(good)await exampleIdeas(db,ads)
+}
 
 // Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
 export async function rivalScout(db,device,body,now=Date.now(),look=lookAt){
-  const problem=text(body?.problem,40),head=await readState(db,[]),clothes=isClothesRobot(device)
+  const problem=text(body?.problem,40),head=await readState(db,[]),clothes=forClothes(device,body)
   const items=[...new Map((Array.isArray(body?.items)?body.items.slice(0,300):[]).map(ad).filter(Boolean).map(i=>[i.id,i])).values()]
   // Garde-fou atteint : un nouveau compte drop n'entre que si un compte sans vente peut lui laisser sa place. C'est le seul cas
   // où toute la liste est relue ; sinon une page de recherche ne lit que le paquet du vendeur concerné.
@@ -360,7 +400,7 @@ export async function rivalScout(db,device,body,now=Date.now(),look=lookAt){
   const known=async id=>taken((await readState(db,[id])).accounts[id])
   const {saved,follow}=await scoutReport(db,{taken:known,room:!full||!!idle,swap:full,look,body:{...body,problem},items,login:text(body?.login,80),now,clothes})
   // Relu ici : l'autre robot a pu écrire pendant que l'IA regardait les photos.
-  if(blocked(problem))return oneByOne(async()=>stop(db,await readState(db,[]),problem,now,device))
+  if(blocked(problem))return oneByOne(async()=>stop(db,await readState(db,[]),problem,now,clothes))
   if(clothes&&!problem&&head.clothes_refused)await oneByOne(async()=>saveState(db,{...await readState(db,[]),clothes_refused:0},now))
   if(follow)await oneByOne(async()=>{
     // Relu juste avant d'écrire : un compte ajouté à la main pendant la lecture n'est pas perdu.
@@ -408,7 +448,7 @@ async function pagesRead(db,device,body,now){
   await addSheets(db,id,now,sheets)
   await saveSetting(db,rowKey(id),{...row,missing,closed:closed.slice(-pace.closed)})
   if(state.accounts[id])state.accounts[id]={...state.accounts[id],waiting:Object.keys(missing).length}
-  if(blocked(body.problem))return stop(db,state,body.problem,now,device)
+  if(blocked(body.problem))return stop(db,state,body.problem,now,forClothes(device,body))
   await saveState(db,state,now)
   // Un article qui vient de se vendre : la recherche de nouveaux comptes ira voir qui d'autre le vend.
   await scoutIdeas(db,[],sold).catch(()=>{})
@@ -453,13 +493,13 @@ export const temuReport=async(db,device,body,now=Date.now(),tools={})=>device?.e
 
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
 export async function listRivals(db,period,now=Date.now()){
-  const days=periodDays(period,now),[config,state,scout,temu,robots]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now),readRobots(db,now).catch(()=>[])])
+  const days=periodDays(period,now),[config,state,scout,temu,robots,worn,train]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now),readRobots(db,now).catch(()=>[]),scoutView(db,now,true),readTrain(db)])
   const logs=await readLogs(db,config,state,days)
   const paused=Date.parse(state.paused_until||'')>now
   // En retard : pas relu depuis plus de deux fois son rythme. Avec beaucoup de comptes, le robot lit d'abord ceux qui vendent.
   const late=config.accounts.filter(a=>{const s=state.accounts[a.id]||{},last=Date.parse(s.read_at||a.added_at||'')||0;return !s.problem&&last&&now-last>2*readEvery(s,now)+hour}).length
   const sorted=new Set(config.kept)
-  return {on:config.on,scout,temu:temu.status,robots,unsorted:config.accounts.filter(a=>!sorted.has(a.id)).length,max:pace.accounts,late,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
+  return {on:config.on,scout,scout_clothes:worn,train:{...trainView(train),left:train.waiting.length+toTrain(config,state).length},temu:temu.status,robots,unsorted:config.accounts.filter(a=>!sorted.has(a.id)&&!state.accounts[a.id]?.clothes).length,max:pace.accounts,late,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
     accounts:config.accounts.map(a=>{
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
@@ -472,6 +512,13 @@ export async function listRivals(db,period,now=Date.now()){
 async function leave(db,id,rejected,now){
   const state=await readState(db,[id])
   state.accounts[id]={...state.accounts[id],off:true,...(rejected&&{rejected:true})}
+  await saveState(db,state,now)
+}
+// Des comptes de vêtements entrent dans le suivi : chacun reçoit son résumé.
+async function follow(db,accounts,now){
+  if(!accounts.length)return
+  const state=await readState(db,accounts.map(a=>a.id))
+  for(const a of accounts){const {off,rejected,...kept}=state.accounts[a.id]||{};state.accounts[a.id]={...kept,added_at:a.added_at,clothes:true}}
   await saveState(db,state,now)
 }
 export const saveRivals=(db,body,now=Date.now(),wake=notifyCollector)=>oneByOne(()=>change(db,body,now,wake))
@@ -502,6 +549,7 @@ async function change(db,body,now,wake){
     // « Drop : je garde » : le compte reste suivi et ne revient plus dans le tri.
     if(!config.accounts.some(a=>a.id===body.id))throw new AppError('Ce compte n’est plus suivi.',409)
     await saveSetting(db,configKey,{...config,kept:[...config.kept.filter(id=>id!==body.id),body.id]})
+    await teach(db,body.id,true,now)
     return {kept:1}
   }
   if(body?.action==='rival-reject'){
@@ -509,7 +557,46 @@ async function change(db,body,now,wake){
     if(!config.accounts.some(a=>a.id===body.id))throw new AppError('Ce compte n’est plus suivi.',409)
     await saveSetting(db,configKey,{...config,accounts:config.accounts.filter(a=>a.id!==body.id),rejected:[...config.rejected.filter(id=>id!==body.id),body.id]})
     await leave(db,body.id,true,now)
+    // auto : c'est l'IA qui l'écarte, pas l'utilisateur. L'entraînement n'apprend que de lui.
+    if(!body.auto)await teach(db,body.id,false,now)
     return {removed:1}
+  }
+  if(body?.action==='rival-train'){
+    if(!isAd(body.id)||typeof body.good!=='boolean')throw new AppError('Réponse invalide.')
+    const found=(await readTrain(db)).waiting.find(w=>w.id===body.id)
+    // Un compte déjà suivi : gardé, ou sorti du suivi pour de bon.
+    if(!found)return change(db,{action:body.good?'rival-keep':'rival-reject',id:body.id},now,wake)
+    const others=config.accounts.filter(a=>a.id!==body.id),rejected=config.rejected.filter(id=>id!==body.id)
+    if(body.good){
+      if(others.length>=pace.accounts)throw new AppError('Tu peux suivre '+pace.accounts+' comptes au plus.')
+      const account={id:body.id,login:found.login,added_at:iso(now),found:{at:iso(now),note:found.note,sales:found.sales,likes:found.likes,why:found.why,q:found.q}}
+      await saveSetting(db,configKey,{...config,rejected,accounts:[...others,account],kept:[...config.kept.filter(id=>id!==body.id),body.id]})
+      await follow(db,[account],now)
+    }else{
+      await saveSetting(db,configKey,{...config,accounts:others,rejected:[...rejected,body.id]})
+      await leave(db,body.id,true,now)
+    }
+    // La réponse en dernier : si une écriture échoue avant, le compte est encore à juger et le même clic recommence tout.
+    if(body.good)await exampleIdeas(db,found.photos||[])
+    await answer(db,{id:body.id,good:body.good,signs:found.signs},now)
+    return body.good?{kept:1}:{removed:1}
+  }
+  if(body?.action==='rival-train-add'){
+    // De bons comptes que l'utilisateur connaît : suivis, validés, et montrés en exemple au robot.
+    const {accounts,error}=rivalLinks(body.links)
+    if(error)throw new AppError('« '+error+' » n’est pas un lien de profil Vinted. Ouvre le profil du vendeur et copie son adresse (vinted.fr/member/…).')
+    if(!accounts.length)throw new AppError('Colle le lien d’un bon compte Vinted.')
+    const ids=new Set(accounts.map(a=>a.id)),added=accounts.filter(a=>!config.accounts.some(b=>b.id===a.id)).map(a=>({...a,added_at:iso(now)}))
+    if(config.accounts.length+added.length>pace.accounts)throw new AppError('Tu peux suivre '+pace.accounts+' comptes au plus.')
+    await saveSetting(db,configKey,{...config,accounts:[...config.accounts,...added],rejected:config.rejected.filter(id=>!ids.has(id)),kept:[...config.kept.filter(id=>!ids.has(id)),...ids]})
+    await follow(db,added,now)
+    const waiting=(await readTrain(db)).waiting
+    for(const {id} of accounts){
+      const ads=await adsOf(db,id),seen=waiting.find(w=>w.id===id)?.signs||(ads.length>=4?signsOf(ads):null)
+      await answer(db,{id,good:true,signs:seen},now)
+      if(ads.length)await exampleIdeas(db,ads)
+    }
+    return {added:added.length,examples:accounts.length}
   }
   if(body?.scout!==undefined){
     if(typeof body.scout!=='boolean')throw new AppError('Réglage invalide.')
