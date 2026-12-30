@@ -20,7 +20,7 @@ import {ago,iso,keyOf,list,locked,phoneKey,read,readLog,save,seconds,small,text,
 const minute=60000,hour=60*minute
 // deep : produits lus à la seconde passe. queue : articles gardés en file à la fois (les suivants entrent au remplissage d'après).
 // extra : recherches de rattrapage par jour et par téléphone.
-export const phonePace={fill:10*minute,idle:300,login:3*hour,check:6*hour,missing:hour,unread:hour,ai:hour,aiShort:10*minute,tries:3,cards:8,deep:16,queue:300,extra:200,active:hour}
+export const phonePace={fill:10*minute,idle:300,login:3*hour,check:6*hour,missing:hour,unread:hour,ai:hour,aiShort:10*minute,tries:3,cards:8,deep:16,queue:300,extra:80,active:hour}
 const shops=['shein','temu']
 
 // Un vêtement ? La rubrique de l'annonce le dit. Sans elle (annonce déjà masquée), les mots du titre.
@@ -70,13 +70,15 @@ async function fill(db,s,now,sales,mine){
       const other=second(sale),kept=old.get(sale.id)
       queue.push(kept?{...kept,...(!kept.image2&&other&&{image2:other})}:{id:sale.id,day:sale.day,title:text(sale.title,200),image:sale.image,...(other&&{image2:other}),order:shopOrder(sale),done:[],...((again||best)&&{pass:2})})
     }
-    // Un article déjà commencé passe devant les nouveaux ; ceux de plus de sept jours sortent de la file.
-    const begun=q=>q.done.length>0||q.begun===true
-    s.queue=[...queue.filter(begun),...queue.filter(q=>!begun(q))].slice(0,phonePace.queue)
+    // Un article déjà commencé passe devant les nouveaux ; le rattrapage vient après ; plus de sept jours : hors de la file.
+    const late=lateAt(now),begun=q=>q.done.length>0
+    s.queue=[...queue.filter(begun),...queue.filter(q=>!begun(q)&&!late(q)),...queue.filter(q=>!begun(q)&&late(q))].slice(0,phonePace.queue)
     for(const day of changed)await writeLog(db,day,logs.get(day))
   })
   s.filled_at=iso(now)
 }
+// Rattrapage : une seconde passe, ou une vente d'avant-hier et plus.
+const lateAt=now=>{const yesterday=parisDay(now-24*hour);return q=>q.pass===2||q.day<yesterday}
 const nextShop=(s,item,now)=>item.order.find(shop=>!item.done.includes(shop)&&!closed(s,shop,now))
 
 // Le robot demande quelle photo chercher, et dans quelle appli.
@@ -90,10 +92,10 @@ export async function phoneJob(db,{now,on,sales,clothes:worn=false}){
     const shared=!worn&&phoneActive(await read(db,laneKey(true)),now)
     await fill(db,s,now,sales,sale=>worn?isClothing(sale):!shared||!isClothing(sale))
   }
-  // Rattrapage : une seconde passe, ou une vente d'avant-hier et plus. Son compte du jour atteint, il attend demain.
-  const yesterday=parisDay(now-24*hour),late=q=>q.pass===2||q.day<yesterday
-  const spare=(s.today.day===parisDay(now)?s.today.extra||0:0)<phonePace.extra
-  const item=s.queue.find(q=>nextShop(s,q,now)&&(spare||!late(q)))
+  // Le quota gratuit de l'IA est compté : un article commencé d'abord, puis les ventes d'aujourd'hui et d'hier jamais
+  // cherchées, et seulement ensuite le rattrapage, tant que son compte du jour n'est pas atteint.
+  const late=lateAt(now),spare=(s.today.day===parisDay(now)?s.today.extra||0:0)<phonePace.extra,ready=q=>nextShop(s,q,now)&&(spare||!late(q))
+  const item=s.queue.find(q=>ready(q)&&(q.done.length>0||!late(q)))||s.queue.find(ready)
   if(!item)return rest(phonePace.idle)
   if(late(item))tick(s,now,'extra')
   const shop=nextShop(s,item,now)
@@ -126,7 +128,7 @@ async function settle(db,s,item,shop,hit,now){
   if(hit&&(!item.best||hit.sure&&!item.best.sure))item.best=hit
   if(!item.best?.sure&&item.order.some(o=>!item.done.includes(o)))return
   // Rien de sûr dans les deux applis : l'article repart pour une seconde passe, une seule.
-  if(!item.best?.sure&&item.pass!==2){item.pass=2;item.done=[];item.begun=true;return}
+  if(!item.best?.sure&&item.pass!==2){item.pass=2;item.done=[];return}
   const state=item.best?'found':'none'
   await locked(async()=>{
     const items=await readLog(db,item.day)
