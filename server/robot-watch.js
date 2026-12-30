@@ -1,0 +1,64 @@
+// Présence des robots des Concurrents. Deux rôles : le robot des articles (PC portable) et celui des vêtements (VPS).
+// Un robot qui se tait plus d'une demi-heure : une notification part sur les téléphones abonnés au résumé du matin, une
+// seule fois par silence, jamais la nuit (elle attend 8 h). La page Concurrents montre le même état.
+//   robot-alert-v1   pour chaque rôle, le silence déjà signalé (l'heure du dernier signe de vie du robot)
+import {isClothesRobot} from '../src/lib/collector.js'
+import {pushKeys,readDevices} from './morning-summary.js'
+import {sendPush} from './web-push.js'
+
+const check=r=>{if(r.error)throw r.error;return r.data}
+const alertKey='robot-alert-v1',subject='https://vinted-stock.vercel.app'
+// quiet : silence qui déclenche l'alerte. live : au-delà, la page dit « muet ». forget : un robot plus vu depuis une
+// semaine est un ancien PC, il ne compte plus.
+export const watchPace={quiet:30*60000,live:10*60000,forget:7*86400000,from:8,to:22}
+const roles={articles:{name:'Robot des articles',place:'le PC portable'},clothes:{name:'Robot des vêtements',place:'le VPS'}}
+
+// Un état par rôle : celui du robot vu le plus récemment.
+export async function readRobots(db,now=Date.now()){
+  const rows=check(await db.from('catalog_collectors').select('id,name,last_seen_at,enabled,expires_at').is('revoked_at',null))
+  const seen=new Map()
+  for(const d of rows){
+    const at=Date.parse(d.last_seen_at||'')
+    if(!d.enabled||!Number.isFinite(at)||now-at>watchPace.forget||!(Date.parse(d.expires_at)>now))continue
+    const role=isClothesRobot(d)?'clothes':'articles'
+    if(!seen.has(role)||at>Date.parse(seen.get(role).seen_at))seen.set(role,{role,name:roles[role].name,seen_at:new Date(at).toISOString(),online:now-at<watchPace.live})
+  }
+  return ['articles','clothes'].filter(role=>seen.has(role)).map(role=>seen.get(role))
+}
+// L'heure de Paris, en nombre : en français elle s'écrit « 23 h », d'où la lecture par morceaux.
+const parisHour=now=>Number(new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',hour:'numeric',hourCycle:'h23'}).formatToParts(new Date(now)).find(p=>p.type==='hour').value)
+const clock=at=>new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(at)).replace(/,? (?=\d\d:\d\d$)/,' à ')
+export const silenceText=robot=>({title:robot.name+' muet',
+  body:'Il ne répond plus depuis le '+clock(robot.seen_at)+'. Sur '+roles[robot.role].place+', vérifie que sa fenêtre noire est ouverte, sinon relance « run.bat ».'})
+
+// Un tour de garde. Renvoie les rôles signalés à ce tour.
+export async function watchRobots(db,{now=Date.now(),send=sendPush}={}){
+  const hour=parisHour(now)
+  if(hour<watchPace.from||hour>=watchPace.to)return []
+  const [robots,saved]=await Promise.all([readRobots(db,now),db.from('scalency_settings').select('value').eq('id',alertKey).maybeSingle().then(check)])
+  const told=saved?.value&&typeof saved.value==='object'?saved.value:{}
+  const silent=robots.filter(r=>now-Date.parse(r.seen_at)>=watchPace.quiet&&told[r.role]!==r.seen_at)
+  if(!silent.length)return []
+  const [devices,keys]=await Promise.all([readDevices(db),pushKeys(db)])
+  if(!devices.length||!keys)return []
+  const done=[]
+  for(const robot of silent){
+    const text=silenceText(robot)
+    const results=await Promise.all(devices.map(async device=>{
+      try{
+        const result=await send(device.value,{...text,url:'/#concurrents',tag:'robot-'+robot.role},keys,{subject,now})
+        if(!result.ok&&result.gone)await db.from('scalency_settings').delete().eq('id',device.id)
+        return !!result.ok
+      }catch{return false}
+    }))
+    // Aucun téléphone ne l'a reçue : elle sera retentée au tour suivant.
+    if(results.some(Boolean))done.push(robot.role)
+  }
+  if(done.length){
+    const next={...told}
+    for(const robot of silent)if(done.includes(robot.role))next[robot.role]=robot.seen_at
+    check(await db.from('scalency_settings').upsert({id:alertKey,value:next},{onConflict:'id'}))
+    console.log('robot-watch',JSON.stringify({told:done}))
+  }
+  return done
+}

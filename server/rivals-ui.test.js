@@ -44,7 +44,7 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
        b.onResolve({filter:/^(\.\.\/lib|\.)\/api$/},()=>({path:'api',namespace:'fixture'}))
        b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const catalogRequest=globalThis.rivalRequest'}))
        // Le bouton « Poster » a ses propres tests (rival-post-ui.test.js) : ici, aucune annonce préparée, pas d'extension.
-       b.onResolve({filter:/^(\.\.\/lib\/(scalency|rivalPhotos)|\.\/RealArticles)$/},a=>({path:a.path.split('/').pop(),namespace:'poster'}))
+       b.onResolve({filter:/^((\.\.\/lib|\.)\/(scalency|rivalPhotos)|\.\/RealArticles)$/},a=>({path:a.path.split('/').pop(),namespace:'poster'}))
        b.onLoad({filter:/.*/,namespace:'poster'},a=>({contents:{
          scalency:'export const query=async()=>({accounts:[],articles:[]});export const act=async()=>{throw Error("aucune action attendue")};export const formatMoney=v=>v+" €";export const formatDate=v=>String(v)',
          rivalPhotos:'export const watchRivalPhotos=notify=>{notify({extension:null,usable:false,jobs:{},states:{}});return ()=>{}};export const startRivalPhotos=async()=>{};export const cancelRivalPhotos=async()=>{};export const recoverRivalPhotos=async()=>{}',

@@ -270,7 +270,7 @@ test('article sans taille : l’état de l’article n’est pas pris pour une t
 
 test('accès : la page et ses boutons pour l’administrateur seul, les appels du robot pour un appareil associé',async()=>{
   const [catalog,collector]=await Promise.all(['../api/catalog.js','../api/collector.js'].map(p=>readFile(new URL(p,import.meta.url),'utf8')))
-  const route=catalog.slice(catalog.indexOf("query?.view==='rivals'")),allowed=/deviceActions=new Set\(\[(.*?)\]\)/.exec(collector)[1]
+  const route=catalog.slice(catalog.indexOf("['rivals','rival-reviews','rival-sort'].includes(req.query?.view)")),allowed=/deviceActions=new Set\(\[(.*?)\]\)/.exec(collector)[1]
   assert.ok(route.indexOf("if(role!=='admin')throw")<Math.min(route.indexOf('rivals.listRivals'),route.indexOf('rivals.listReviews')))
   for(const action of ['rival-add','rival-remove','rival-reject','rival-config'])assert.ok(route.slice(0,300).includes("'"+action+"'"),action)
   for(const action of ['rival_next','rival_report','rival_checked','rival_scout'])assert.ok(allowed.includes("'"+action+"'")&&collector.includes(action+':rivals.'),action)

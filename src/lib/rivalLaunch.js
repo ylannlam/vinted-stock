@@ -1,0 +1,74 @@
+// Répartition des Concurrents : la création des annonces d'une liste, l'une après l'autre. Le bouton « Lancer la répartition »
+// et la répartition du matin passent tous deux par ici.
+import {catalogRequest} from './api'
+import {act,query} from './scalency'
+import {startRivalPhotos} from './rivalPhotos'
+import {marginDefault,marginSteps,postable,shownPrice,sourceOf,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
+
+// Réglages gardés dans ce navigateur, un jeu par côté (articles, vêtements).
+const read=name=>{try{return localStorage.getItem(name)}catch{return null}}
+const write=(name,value)=>{try{value===null?localStorage.removeItem(name):localStorage.setItem(name,value)}catch{}}
+const key=(name,kind)=>'stock-vinted:rival-'+name+(kind==='clothes'?'-clothes':'')
+export const savedSize=kind=>{const n=Number(read(key('spread-size',kind)));return spreadSizes.includes(n)?n:10}
+export const saveSize=(kind,n)=>write(key('spread-size',kind),String(n))
+export const savedMargin=kind=>{const raw=read(key('margin',kind)),n=Number(raw);return raw!==null&&marginSteps.includes(n)?n:marginDefault}
+export const saveMargin=(kind,n)=>write(key('margin',kind),String(n))
+
+// Ce qu'il faut pour proposer une liste : les ventes des concurrents sur 30 jours, les comptes et leurs places du jour.
+export async function readSpread(kind,{now=new Date(),margin=savedMargin(kind)}={}){
+  const window=spreadDay(now)
+  const [rivals,drop]=await Promise.all([catalogRequest('GET',undefined,'?view=rivals&period=month'),query('drop-articles',{day:window.day})])
+  return {...postable(rivals.accounts,{kind,margin}),rivals:rivals.accounts||[],accounts:drop.accounts||[],articles:drop.articles||[],window,kind,margin}
+}
+// La même lecture avec une autre marge minimum, sans rien redemander au site.
+export const withMargin=(inputs,margin)=>({...inputs,...postable(inputs.rivals,{kind:inputs.kind,margin}),margin})
+// La liste proposée, avec le prix de l'annonce vendue comme prix de départ.
+export const planRows=(inputs,limit)=>spreadPlan({groups:inputs.ready,accounts:inputs.accounts,prepared:inputs.articles,limit,window:inputs.window,kind:inputs.kind})
+  .map(r=>({...r,price:shownPrice(r.item.price)}))
+
+// Crée chaque annonce de la liste : texte, annonce avec son compte et son heure, puis photos dans ChatGPT.
+// note(row,texte,état) : où en est chaque ligne. stopped() : vrai quand il faut s'arrêter après l'annonce en cours.
+// idOf(clé) : le même numéro d'annonce si la même ligne est relancée (jamais deux annonces pour une ligne).
+export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>false,idOf=()=>crypto.randomUUID()}={}){
+  let made=0,failed=0,halted=false
+  for(const row of rows){
+    if(halted||stopped())break
+    const item=row.item,say=(text,state='run')=>note(row,text,state)
+    try{
+      say('Écriture du titre et de la description…')
+      const text=await catalogRequest('POST',{action:'rival-text',title:item.title,description:item.description||'',category:(item.category||[]).join(' › '),color:item.color||'',condition:item.condition||''})
+      say('Création de l’annonce…')
+      const article=await act('drop-create',{id:idOf(row.key),sale:String(item.id),title:text.title,description:text.description,price:String(row.price).trim().replace(',','.'),condition:text.condition,
+        catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:item.temu?.price>0?item.temu.price:0,source:sourceOf(item),plan:{account:row.account,at:new Date(row.at).toISOString()},
+        ...(kind==='clothes'?{clothes:true,size:String(item.size||'').trim()}:{})})
+      say('Envoi à ChatGPT…')
+      try{await startRivalPhotos(article);say('Photos en cours dans ChatGPT','ok');made++}
+      // L'extension ne répond plus : inutile de créer les annonces suivantes sans leurs photos.
+      catch(e){say('Annonce créée, mais ses photos n’ont pas pu être lancées : '+e.message,'bad');failed++;halted=true}
+    }catch(e){say(e.message||'Échec.','bad');failed++}
+  }
+  return {made,failed,halted}
+}
+
+// Répartition du matin : une fois par jour, le site prépare la liste et la lance seul, sur le navigateur où l'extension
+// photo est installée. Éteinte tant que tu ne l'allumes pas ; elle se règle de chaque côté.
+const pad=n=>String(n).padStart(2,'0'),dayOf=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())
+export const autoOn=kind=>read(key('auto',kind))==='1'
+export const setAuto=(kind,on)=>write(key('auto',kind),on?'1':null)
+export const autoLast=kind=>{try{const v=JSON.parse(read(key('auto-last',kind)));return v&&typeof v==='object'?v:null}catch{return null}}
+// Entre 9 h et 20 h, une seule fois par jour. Un jour sans rien à lancer (aucune place, aucun article) n'est pas retenté.
+export const autoDue=(kind,now=new Date())=>autoOn(kind)&&now.getHours()>=9&&now.getHours()<20&&autoLast(kind)?.day!==dayOf(now)
+// usable : l'extension photo répond dans ce navigateur. Sans elle, ou si le site ne répond pas, rien n'est noté : le prochain
+// passage réessaie. null : rien n'a été tenté.
+export async function runAuto(kind,{now=new Date(),usable=false}={}){
+  if(!autoDue(kind,now)||!usable)return null
+  const stamp=result=>{const done={day:dayOf(now),at:now.toISOString(),...result};write(key('auto-last',kind),JSON.stringify(done));return done}
+  let inputs
+  try{inputs=await readSpread(kind,{now})}catch{return null}
+  const issue=spreadIssue(inputs),rows=issue?[]:planRows(inputs,savedSize(kind))
+  if(!rows.length)return stamp({made:0,failed:0,why:issue||'Rien à répartir : tout est déjà préparé.'})
+  // Noté avant de lancer : la liste du jour ne part qu'une fois, même si la page est fermée en cours de route.
+  stamp({running:true,planned:rows.length})
+  const {made,failed}=await launchRows(rows,{kind})
+  return stamp({made,failed})
+}

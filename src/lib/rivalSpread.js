@@ -1,12 +1,17 @@
-// Répartition des Concurrents : quels articles vendus par les concurrents vont sur quels comptes Articles, et à quelle heure.
+// Répartition des Concurrents : quels articles vendus par les concurrents vont sur quels comptes, et à quelle heure.
+// Deux côtés qui ne se mélangent jamais : les articles vont sur les comptes Articles, les vêtements sur les comptes Vêtements.
 // Ici, rien que du calcul : la page propose la liste, et le serveur refait ses contrôles à chaque création et à chaque envoi.
 import {groupSales} from './rivalGroups.js'
 import {rivalFilesIssue} from './rivalPost.js'
 import {dropSource} from './realArticles.js'
 
-// Un même article part sur 2 comptes au plus.
+// Un même article est en ligne sur 2 comptes au plus. Une de tes annonces vendue libère sa place : l'article repart.
 export const perArticle=2
 export const spreadSizes=[5,10,20]
+// Marge minimum entre le prix de vente et le prix du fournisseur (Temu ou SHEIN), en euros.
+export const marginSteps=[0,3,5,10,15],marginDefault=5
+// En ligne chez toi depuis ce nombre de jours sans une seule vente : l'article n'est plus reposté.
+export const staleDays=10
 // Départs entre 9 h et 21 h 30, à 45 minutes d'écart au moins sur un même compte. Le premier attend 40 minutes : le temps
 // que ChatGPT crée les photos.
 const opens=9*60,closes=21*60+30,lead=40,gap=45,wide=120
@@ -40,59 +45,81 @@ export const sourceOf=item=>({temu:item?.temu?.image||'',sold:soldPhotos(item)})
 // Une vente qu'on peut reprendre sans y regarder : le robot est sûr du produit, son prix est lu, on ne vend pas à perte, et
 // les photos nécessaires sont là.
 const sure=item=>item?.temu?.state==='found'&&item.temu.sure===true
-const sound=item=>item?.price>0&&!(item.temu?.price>0&&item.price<=item.temu.price)&&!rivalFilesIssue(sourceOf(item))&&String(item.title||'').trim().length>=3
-// Les articles à répartir, les plus vendus d'abord. Jamais un vêtement : ses comptes et ses tailles se gèrent à part.
-// unsure : ceux où le robot hésite, laissés au bouton « Poster ».
-export function postable(accounts){
-  const sales=(accounts||[]).flatMap(a=>(a.sold||[]).filter(i=>!i.clothes).map(i=>({...i,login:a.login})))
-  const ready=[];let unsure=0
+// Un vêtement part avec la taille de l'annonce vendue : sans elle, l'annonce resterait « à compléter ».
+const sound=(item,clothes)=>item?.price>0&&!(item.temu?.price>0&&item.price<=item.temu.price)&&!rivalFilesIssue(sourceOf(item))&&String(item.title||'').trim().length>=3&&(!clothes||!!String(item.size||'').trim())
+// Ce qu'il reste entre le prix de vente et le prix du fournisseur. null : le prix du fournisseur n'est pas connu.
+export const marginOf=(item,price=item?.price)=>{const n=Number(String(price??'').replace(',','.'));return item?.temu?.price>0&&n>0?Math.round((n-item.temu.price)*100)/100:null}
+const rich=(item,margin)=>!(margin>0)||marginOf(item)!==null&&marginOf(item)>=margin
+// Les articles à répartir, les plus vendus d'abord. kind : « articles » (tout sauf les vêtements) ou « clothes ».
+// margin : marge minimum en euros ; au-dessus de 0, un article dont le prix d'achat n'est pas connu attend aussi.
+// unsure : ceux où le robot hésite, laissés au bouton « Poster ». thin : ceux écartés pour leur marge.
+export function postable(accounts,{kind='articles',margin=0}={}){
+  const clothes=kind==='clothes'
+  const sales=(accounts||[]).flatMap(a=>(a.sold||[]).filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login})))
+  const ready=[];let unsure=0,thin=0
   for(const group of groupSales(sales)){
-    const item=group.items.find(i=>sure(i)&&sound(i))
+    const good=group.items.filter(i=>sure(i)&&sound(i,clothes)),item=good.find(i=>rich(i,margin))
     if(item)ready.push({...group,item})
-    else if(group.items.some(i=>(i.temu?.state==='found'||i.temu?.state==='maybe')&&sound(i)))unsure++
+    else if(good.length)thin++
+    else if(group.items.some(i=>(i.temu?.state==='found'||i.temu?.state==='maybe')&&sound(i,clothes)))unsure++
   }
-  return {ready,unsure}
+  return {ready,unsure,thin}
 }
-// Ce qui est déjà préparé ou parti pour chaque article : combien d'annonces, et sur quels comptes.
-export function usage(groups,prepared){
+// Ce qui est déjà préparé ou parti pour chaque article. count, accounts : les annonces encore en jeu (pas vendues) et leurs
+// comptes. sold : combien de tes annonces de cet article se sont vendues. stale : en ligne depuis longtemps sans aucune vente.
+export function usage(groups,prepared,now=Date.now()){
   const bySale=new Map()
   for(const a of prepared||[]){
     const sale=a?.fields?.drop?.sale
-    if(sale)bySale.set(sale,[...(bySale.get(sale)||[]),a.fields.account_id||a.fields.drop.plan?.account||''])
+    if(sale)bySale.set(sale,[...(bySale.get(sale)||[]),a])
   }
   return new Map(groups.map(g=>{
-    const accounts=g.items.flatMap(i=>bySale.get(String(i.id))||[])
-    return [g.key,{count:accounts.length,accounts:new Set(accounts.filter(Boolean))}]
+    const mine=g.items.flatMap(i=>bySale.get(String(i.id))||[]),live=mine.filter(a=>!a.sold),sold=mine.length-live.length
+    const old=live.some(a=>a.state==='published'&&now-Date.parse(a.published_at||'')>staleDays*86400000)
+    return [g.key,{count:live.length,accounts:new Set(live.map(a=>a.fields.account_id||a.fields.drop.plan?.account||'').filter(Boolean)),sold,stale:!sold&&old}]
   }))
 }
-// Les articles qui peuvent encore recevoir une annonce : pas déjà sur 2 comptes.
-export const stillOpen=(groups,prepared)=>{const used=usage(groups,prepared);return groups.filter(g=>(used.get(g.key)?.count||0)<perArticle)}
-// La liste proposée : chaque article va sur le compte Articles le moins servi qui a encore une place et ne l'a pas déjà.
-// accounts : ceux de « drop-articles » ({id,login,kind,free}). limit : nombre d'annonces voulu.
-export function spreadPlan({groups,accounts,prepared,limit=10,now=new Date(),random=Math.random,window=spreadDay(now)}){
-  const used=usage(groups,prepared),room=slotRoom(window)
-  const open=(accounts||[]).filter(a=>a.kind==='articles'&&a.free>0).map(a=>({...a,left:Math.min(a.free,room),got:[]}))
-  for(const group of groups){
+const closed=seen=>!!seen&&(seen.count>=perArticle||seen.stale)
+// Les articles qui peuvent encore recevoir une annonce : pas déjà sur 2 comptes, pas arrêtés faute de vente.
+export const stillOpen=(groups,prepared,now=Date.now())=>{const used=usage(groups,prepared,now);return groups.filter(g=>!closed(used.get(g.key)))}
+// La liste proposée : chaque article va sur le compte le moins servi qui a encore une place et ne l'a pas déjà. Ceux que tu
+// as déjà vendus passent en premier, puis les plus vendus par les concurrents.
+// accounts : ceux de « drop-articles » ({id,login,kind,free}). limit : nombre d'annonces voulu. kind : le côté réparti.
+export function spreadPlan({groups,accounts,prepared,limit=10,now=new Date(),random=Math.random,window=spreadDay(now),kind='articles'}){
+  const used=usage(groups,prepared,now.getTime()),room=slotRoom(window),none={count:0,accounts:new Set(),sold:0,stale:false}
+  const open=(accounts||[]).filter(a=>a.kind===kind&&a.free>0).map(a=>({...a,left:Math.min(a.free,room),got:[]}))
+  const winners=groups.filter(g=>used.get(g.key)?.sold>0)
+  for(const group of [...winners,...groups.filter(g=>!winners.includes(g))]){
     if(open.reduce((n,a)=>n+a.got.length,0)>=limit||!open.some(a=>a.left>0))break
-    const seen=used.get(group.key)||{count:0,accounts:new Set()}
-    if(seen.count>=perArticle)continue
+    const seen=used.get(group.key)||none
+    if(closed(seen))continue
     const target=open.filter(a=>a.left>0&&!seen.accounts.has(a.id)).sort((x,y)=>x.got.length-y.got.length||y.left-x.left||x.login.localeCompare(y.login,'fr'))[0]
     if(!target)continue
     target.left--;target.got.push(group)
   }
   return open.flatMap(a=>{
     const times=slotTimes(a.got.length,window,random)
-    return a.got.slice(0,times.length).map((group,i)=>({key:group.key+'@'+a.id,group,item:group.item,account:a.id,login:a.login,at:times[i]}))
+    return a.got.slice(0,times.length).map((group,i)=>({key:group.key+'@'+a.id,group,item:group.item,account:a.id,login:a.login,at:times[i],mine:used.get(group.key)?.sold||0}))
   }).sort((x,y)=>x.at-y.at||x.login.localeCompare(y.login,'fr'))
 }
+const sideName=kind=>kind==='clothes'?'Vêtements':'Articles'
 // Pourquoi il n'y a rien à répartir, en une phrase. '' quand la liste peut se faire.
-export function spreadIssue({ready,accounts}){
-  const mine=(accounts||[]).filter(a=>a.kind==='articles')
-  if(!mine.length)return 'Aucun compte Articles : coche d’abord les comptes qui reçoivent des articles.'
+export function spreadIssue({ready,accounts,kind='articles',thin=0}){
+  const mine=(accounts||[]).filter(a=>a.kind===kind),clothes=kind==='clothes'
+  if(!mine.length)return clothes?'Aucun compte Vêtements disponible : un compte neuf, bloqué ou coché « Articles » ne reçoit pas de vêtements.':'Aucun compte Articles : coche d’abord les comptes qui reçoivent des articles.'
   if(mine.every(a=>a.free===null))return 'Les places du jour sont indisponibles pour le moment. Actualise dans un instant.'
-  if(!mine.some(a=>a.free>0))return 'Tes comptes Articles n’ont plus de place ce jour-là.'
-  if(!ready.length)return 'Aucun article sûr à répartir pour l’instant : le robot continue de chercher.'
+  if(!mine.some(a=>a.free>0))return 'Tes comptes '+sideName(kind)+' n’ont plus de place ce jour-là.'
+  if(!ready.length)return thin?(clothes?'Aucun vêtement':'Aucun article')+' n’atteint ta marge minimum : baisse-la pour en voir.':clothes?'Aucun vêtement sûr à répartir pour l’instant : le robot continue de chercher.':'Aucun article sûr à répartir pour l’instant : le robot continue de chercher.'
   return ''
+}
+// Tes annonces venues des Concurrents, d'un côté : en ligne, vendues, et celles qui traînent sans vente.
+// prepared : les annonces de « drop-articles ». Une annonce d'avant les deux côtés (sans genre) compte avec les articles.
+export function myResults(prepared,kind='articles',now=Date.now()){
+  const mine=(prepared||[]).filter(a=>a?.fields?.drop&&(a.fields.drop.kind||'articles')===kind&&a.state==='published')
+  const sold=mine.filter(a=>a.sold),online=mine.filter(a=>!a.sold),days=a=>Math.max(0,Math.floor((now-Date.parse(a.published_at||''))/86400000))
+  const gain=a=>a.fields.drop.cost>0&&Number(a.fields.price)>0?Math.round((Number(a.fields.price)-a.fields.drop.cost)*100)/100:null
+  return {online:online.length,sold:sold.map(a=>({id:a.id,title:a.fields.title,price:Number(a.fields.price)||0,login:a.login||'',photo:a.photo||null,gain:gain(a)})),
+    slow:online.filter(a=>days(a)>=staleDays).map(a=>({id:a.id,title:a.fields.title,price:Number(a.fields.price)||0,login:a.login||'',photo:a.photo||null,days:days(a)}))}
 }
 // Prix écrit comme sur Vinted (39,90 et non 39,9).
 export const shownPrice=value=>{const n=Number(value);return n>0?(Number.isInteger(n)?String(n):n.toFixed(2).replace('.',',')):''}

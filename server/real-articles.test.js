@@ -578,6 +578,39 @@ test('répartition : les annonces réparties qui attendent leurs photos occupent
   assert.equal((await dropArticles(db,user,health,{day:'2026-12-30',capacities:async()=>[{account:'objets',remaining:3}]})).accounts[0].free,3)
   assert.equal((await dropArticles(db,user,health,{day:'2027-01-01',capacities:async()=>[{account:'objets',remaining:3}]})).accounts[0].free,1)
 })
+test('tes ventes : une annonce vendue est dite vendue, et l’article peut repartir sur le même compte ; pas vendue, elle le bloque toujours',async()=>{
+  const {db,me}=await dropDb(),at=new Date(Date.now()+3600000).toISOString()
+  await createDrop(db,me,{id:uuid(91),...sheet,plan:{account:'objets',at}})
+  const first=db.tables.listing_drafts[0]
+  Object.assign(first,{state:'published',vinted_id:'555',published_at:at});first.fields.account_id='objets'
+  // En ligne sur « objets », pas vendue (ou inconnue de la copie locale) : toujours refusée.
+  await assert.rejects(createDrop(db,me,{id:uuid(92),...sheet,plan:{account:'objets',at}}),e=>e.status===409)
+  db.tables.scalency_records=[{kind:'items',account:'objets',remote_id:'555',payload:{sold:false}},{kind:'orders',account:'objets',remote_id:'555',payload:{sold:true}}]
+  await assert.rejects(createDrop(db,me,{id:uuid(92),...sheet,plan:{account:'objets',at}}),e=>e.status===409)
+  // Vendue : le même article repart sur le même compte. La nouvelle annonce, pas vendue, le bloque à son tour.
+  db.tables.scalency_records[0].payload.sold=true
+  assert.equal((await createDrop(db,me,{id:uuid(92),...sheet,plan:{account:'objets',at}})).fields.drop.plan.account,'objets')
+  await assert.rejects(createDrop(db,me,{id:uuid(93),...sheet,plan:{account:'objets',at}}),e=>e.status===409)
+  const health=async()=>({accounts:[{id:'objets',login:'deco',linked:true,kind:'articles',block:{kind:'articles'}}]})
+  const {articles}=await dropArticles(db,me,health,{capacities:async()=>[]})
+  assert.deepEqual(articles.map(a=>[a.id,a.sold===true]).sort(),[[uuid(91),true],[uuid(92),false]])
+  // Une annonce encore en attente n'est jamais dite vendue, même si son numéro Vinted traîne.
+  Object.assign(first,{state:'scheduled'})
+  assert.equal((await dropArticles(db,me,health,{capacities:async()=>[]})).articles.some(a=>a.sold),false)
+})
+test('un vêtement des concurrents garde la taille de l’annonce vendue ; un article n’en reçoit jamais',async()=>{
+  const {db,me}=await dropDb(),stamp=new Date().toISOString()
+  db.tables.scalency_settings.push({id:'category-options-fr:1',value:{at:stamp,options}})
+  db.tables.scalency_settings.find(r=>r.id==='listing-catalogs-fr').value.rows.push({id:1,title:'Robes',parent_id:null})
+  const dress=await createDrop(db,me,{id:uuid(94),...sheet,sale:'81',catalog_id:'1',clothes:true,size:' M '})
+  assert.deepEqual([dress.fields.size_text,dress.fields.size_id,dress.fields.drop.kind],['M',9,'clothes'])
+  assert.equal(dress.missing.includes('Taille Vinted'),false)
+  // Taille inconnue de la rubrique : l'annonce le dit, elle ne part pas sans.
+  const odd=await createDrop(db,me,{id:uuid(95),...sheet,sale:'82',catalog_id:'1',clothes:true,size:'Géante'})
+  assert.ok(odd.missing.includes('Taille Vinted'))
+  assert.equal((await createDrop(db,me,{id:uuid(96),...sheet,sale:'83',size:'M'})).fields.size_text,'')
+  await assert.rejects(createDrop(db,me,{id:uuid(97),...sheet,sale:'84',clothes:true,size:'x'.repeat(41)}),/Taille/)
+})
 // Une annonce répartie, prête, sur un compte Articles (« neuf », repassé en normal puis coché Articles).
 function plannedDb(plan,{payload={missing:[]},clothes=false,articles=true,old=false}={}){
   const db=starterDb({mode:'normal'})

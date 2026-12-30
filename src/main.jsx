@@ -12,6 +12,8 @@ import {connectPhotoBridge} from './lib/chatPhotoExtension'
 connectPhotoBridge()
 // Des photos d'annonces « Poster » en cours de création dans ChatGPT : leur suivi reprend, quelle que soit la page ouverte.
 try{if(localStorage.getItem('stock-vinted:rival-jobs'))import('./lib/rivalPhotos').then(m=>m.resumeRivalPhotos()).catch(()=>{})}catch{}
+// Répartition du matin allumée dans ce navigateur : le site regarde s'il reste la liste du jour à lancer.
+try{if(localStorage.getItem('stock-vinted:rival-auto')||localStorage.getItem('stock-vinted:rival-auto-clothes'))import('./lib/rivalAuto').then(m=>m.startRivalAuto()).catch(()=>{})}catch{}
 if(import.meta.env.PROD)startPhotoCache()
 window.addEventListener('vite:preloadError',event=>{if(reloadStaleScreen(event.payload))event.preventDefault()})
 

@@ -17,8 +17,9 @@ import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
 import {isClothing,mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
 import {oneByOne} from './rival-log.js'
 import {isClothesRobot} from '../src/lib/collector.js'
-import {lookAt,readReviews,reviewNext,reviewVerdict} from './rival-review.js'
+import {lookAt,readReviews,reviewNext,reviewVerdict,sampleAds} from './rival-review.js'
 import {notifyCollector} from './collector-wake.js'
+import {readRobots} from './robot-watch.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
@@ -47,7 +48,9 @@ async function readConfig(db){
   // rejected : les comptes marqués « Pas du drop ». La recherche automatique ne les reprend jamais.
   return {on:v?.on!==false,accounts:(Array.isArray(v?.accounts)?v.accounts:[]).filter(a=>isAd(a?.id)).slice(0,pace.accounts),rejected:(Array.isArray(v?.rejected)?v.rejected:[]).filter(isAd).slice(-3000),
     // retired : comptes sans vente sortis du suivi par le robot pour faire de la place.
-    retired:(Array.isArray(v?.retired)?v.retired:[]).filter(isAd).slice(-3000)}
+    retired:(Array.isArray(v?.retired)?v.retired:[]).filter(isAd).slice(-3000),
+    // kept : les comptes que l'utilisateur a validés « Drop » dans le tri. Ils ne lui sont plus remontrés.
+    kept:(Array.isArray(v?.kept)?v.kept:[]).filter(isAd).slice(-pace.accounts)}
 }
 // Le résumé des comptes est rangé en 64 paquets. ids : ne lire que les paquets de ces comptes (sinon tous). Seuls les paquets
 // qui ont changé sont réécrits.
@@ -301,9 +304,10 @@ async function closetRead(db,device,body,now){
 // Un compte pas encore regardé : quelques photos de son dressing passent devant l'IA (rival-review.js).
 export async function rivalReview(db,now=Date.now(),tools){
   if(!tools&&!process.env.gemini_vinted)return null
-  const accounts=(await readConfig(db)).accounts,r=await reviewNext(db,{accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools})
+  const {accounts,kept}=await readConfig(db),r=await reviewNext(db,{accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools})
   // Suivi sans avoir été regardé (l'IA ne répondait pas ce jour-là) : ce n'était pas du drop, il ressort de lui-même.
-  if(r?.verdict==='out'&&accounts.find(a=>a.id===r.id)?.found?.waiting)await saveRivals(db,{action:'rival-reject',id:r.id},now)
+  // Sauf si l'utilisateur l'a validé lui-même dans le tri : son avis passe avant celui de l'IA.
+  if(r?.verdict==='out'&&accounts.find(a=>a.id===r.id)?.found?.waiting&&!kept.includes(r.id))await saveRivals(db,{action:'rival-reject',id:r.id},now)
   return r
 }
 // Les avis, avec les annonces montrées à l'IA.
@@ -311,6 +315,26 @@ export async function listReviews(db){
   const [config,state,reviews]=await Promise.all([readConfig(db),readState(db),readReviews(db)])
   return {until:reviews.until,left:config.accounts.filter(a=>!reviews.accounts[a.id]).length,
     accounts:config.accounts.filter(a=>reviews.accounts[a.id]).map(a=>({id:a.id,login:state.accounts[a.id]?.login||a.login||a.id,url:closetUrl(a.id),note:a.found?.note??null,...reviews.accounts[a.id],verdict:reviewVerdict(reviews.accounts[a.id])}))}
+}
+
+// Tri des comptes par l'utilisateur : les comptes suivis qu'il n'a pas encore validés, quelques-uns à la fois, avec des photos
+// de leur dressing. Ceux que l'IA juge hors sujet passent d'abord, puis les douteux, puis ceux qu'elle n'a pas regardés.
+// skip : les comptes remis à plus tard pendant ce tri.
+const sortRank={out:0,doubt:1,unknown:2,drop:3}
+export async function listSort(db,{limit=6,skip=''}={}){
+  const [config,state,reviews]=await Promise.all([readConfig(db),readState(db),readReviews(db)])
+  const later=new Set(String(skip||'').split(',').filter(isAd).slice(0,200)),kept=new Set(config.kept)
+  const waiting=config.accounts.filter(a=>!kept.has(a.id)).map(a=>({a,review:reviews.accounts[a.id]||null}))
+    .map(x=>({...x,verdict:x.review?reviewVerdict(x.review):'unknown'}))
+    .sort((x,y)=>sortRank[x.verdict]-sortRank[y.verdict]||(x.a.found?.note??9)-(y.a.found?.note??9)||(x.a.id<y.a.id?-1:1))
+  const accounts=await Promise.all(waiting.filter(x=>!later.has(x.a.id)).slice(0,Math.min(12,Math.max(1,Number(limit)||6))).map(async({a,review,verdict})=>{
+    // Pas encore regardé par l'IA : quelques annonces prises d'un bout à l'autre de son dressing.
+    const shown=review?.shown?.length?review.shown:sampleAds(Object.values((await readSetting(db,rowKey(a.id)))?.ads||{}))
+    const s=state.accounts[a.id]||{}
+    return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),verdict,n:review?.n||0,other:review?.other||0,found:!!a.found,online:s.online??null,sold_at:s.sold_at||null,
+      photos:shown.map(p=>({title:text(p.title,90),price:Number.isFinite(p.price)?p.price:null,image:image(p.image)})).filter(p=>p.image).slice(0,8)}
+  }))
+  return {left:waiting.length,kept:config.accounts.filter(a=>kept.has(a.id)).length,accounts}
 }
 
 // Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
@@ -413,12 +437,13 @@ export const temuReport=async(db,device,body,now=Date.now(),tools={})=>device?.e
 
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
 export async function listRivals(db,period,now=Date.now()){
-  const days=periodDays(period,now),[config,state,scout,temu]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now)])
+  const days=periodDays(period,now),[config,state,scout,temu,robots]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now),readRobots(db,now).catch(()=>[])])
   const logs=await readLogs(db,config,state,days)
   const paused=Date.parse(state.paused_until||'')>now
   // En retard : pas relu depuis plus de deux fois son rythme. Avec beaucoup de comptes, le robot lit d'abord ceux qui vendent.
   const late=config.accounts.filter(a=>{const s=state.accounts[a.id]||{},last=Date.parse(s.read_at||a.added_at||'')||0;return !s.problem&&last&&now-last>2*readEvery(s,now)+hour}).length
-  return {on:config.on,scout,temu:temu.status,max:pace.accounts,late,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
+  const sorted=new Set(config.kept)
+  return {on:config.on,scout,temu:temu.status,robots,unsorted:config.accounts.filter(a=>!sorted.has(a.id)).length,max:pace.accounts,late,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
     accounts:config.accounts.map(a=>{
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
@@ -456,6 +481,12 @@ async function change(db,body,now,wake){
     await saveSetting(db,configKey,{...config,accounts:config.accounts.filter(a=>a.id!==body.id)})
     await leave(db,body.id,false,now)
     return {removed:1}
+  }
+  if(body?.action==='rival-keep'){
+    // « Drop : je garde » : le compte reste suivi et ne revient plus dans le tri.
+    if(!config.accounts.some(a=>a.id===body.id))throw new AppError('Ce compte n’est plus suivi.',409)
+    await saveSetting(db,configKey,{...config,kept:[...config.kept.filter(id=>id!==body.id),body.id]})
+    return {kept:1}
   }
   if(body?.action==='rival-reject'){
     // « Pas du drop » : le compte sort du suivi et la recherche automatique ne le reprendra pas.

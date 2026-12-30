@@ -175,7 +175,8 @@ export async function phoneView(db,now){
   for(const {s} of known)if(s.today.day===day)for(const [k,n] of Object.entries(s.today))if(k!=='day')today[k]=(today[k]||0)+n
   const running=known.some(l=>l.active)?known.filter(l=>l.active):known,ids=[...new Set(known.flatMap(l=>l.s.queue.map(q=>q.id)))]
   const paused=shops.flatMap(shop=>running.filter(l=>closed(l.s,shop,now)).slice(0,1).map(l=>({shop,...l.s.shops[shop]})))
-  return {active:known.some(l=>l.active),paused,ids,queue:ids.length,today,ai_late:running.some(l=>Date.parse(l.s.ai_until||'')>now)}
+  // Ce qu'il reste à chercher de chaque côté : le robot des articles, puis celui des vêtements.
+  return {active:known.some(l=>l.active),paused,ids,queue:ids.length,queues:{articles:lanes[0]?.s.queue.length||0,clothes:lanes[1]?.s.queue.length||0},today,ai_late:running.some(l=>Date.parse(l.s.ai_until||'')>now)}
 }
 export async function resumePhone(db){
   for(const key of [laneKey(false),laneKey(true)])if(await read(db,key))await save(db,key,{...await readState(db,key),shops:{},ai_until:null,bad:0,filled_at:null})

@@ -162,9 +162,12 @@ async function start(){
   const {createClient}=await import('@supabase/supabase-js')
   const db=createClient(process.env.VITE_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}})
   const tickets=startTickets(()=>takeTickets(db,ticket=>consumeLotTicket(db,ticket,prepareScalencyPublication,saveRecords)))
-  let morning=null
+  let morning=null,watched=0
+  const {watchRobots}=await import('../../server/robot-watch.js')
   // Tant que l'ancien site sert encore, c'est lui qui envoie le résumé : l'adresse publique n'est posée qu'à la bascule.
   const clock=setInterval(async()=>{
+    // Toutes les 5 minutes : un robot des Concurrents muet depuis une demi-heure est signalé sur le téléphone.
+    if(Date.now()-watched>=5*60000){watched=Date.now();watchRobots(db).catch(error=>console.error('robot-watch',{code:error.code||error.name}))}
     if(!process.env.STOCK_VINTED_SITE)return
     const day=morningDue(Date.now(),morning)
     if(!day)return

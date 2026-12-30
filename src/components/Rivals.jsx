@@ -7,6 +7,7 @@ import {act,query} from '../lib/scalency'
 import {watchRivalPhotos} from '../lib/rivalPhotos'
 import {goAll,plannedReady} from '../lib/rivalGo'
 import RivalSpread from './RivalSpread'
+import RivalSort from './RivalSort'
 import {PostPanel,Prepared} from './RivalPost'
 import {FilterTabs,PageBar} from './ShopControls'
 import SmallPhoto from './SmallPhoto'
@@ -46,6 +47,12 @@ export function statusLine(data){
   if(!data.accounts.length)return 'Aucun compte suivi pour l’instant. Colle un lien de profil ci-dessous.'
   return plural(data.accounts.length,'compte suivi','comptes suivis')+'. Quand il est allumé, le robot lit chaque heure ceux qui vendent, et les autres moins souvent.'
     +(data.late>=3?' Le robot a du retard sur '+data.late+' comptes : il lit d’abord ceux qui vendent.':'')
+}
+// Un robot par côté : en marche ou muet, et ce qu'il lui reste à chercher sur Temu et SHEIN.
+export function robotLine(r,queues,now=Date.now()){
+  const left=queues?.[r.role]||0,word=r.role==='clothes'?['vêtement à chercher','vêtements à chercher']:['article à chercher','articles à chercher']
+  return r.name+' : '+(r.online?'en marche':'muet depuis '+(sameDay(r.seen_at,now)?hour(r.seen_at):'le '+dayHour(r.seen_at).replace(/,? (?=\d\d:\d\d$)/,' à ')))+' · '+(left?plural(left,...word):'rien en attente')+'.'
+    +(r.online?'':' Sur son PC, vérifie que sa fenêtre noire est ouverte.')
 }
 const total=items=>items.reduce((sum,i)=>sum+(i.price||0),0)
 // Recherche automatique : ce que le robot a examiné aujourd'hui, et pourquoi un vendeur a été gardé ou écarté.
@@ -129,7 +136,7 @@ function GroupCard({group,made,onPost}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[open,setOpen]=useState(false),[match,setMatch]=useState(''),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles')
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[open,setOpen]=useState(false),[match,setMatch]=useState(''),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[sorting,setSorting]=useState(false)
   const asked=useRef(0)
   // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
   const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
@@ -194,8 +201,12 @@ export default function Rivals(){
         {data.on&&data.paused_until&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',resume:true},'resume')}>Reprendre maintenant</button></>}</p>}
       {data.temu&&<p className="shop-hidden-intro" role="status">{temuLine(data.temu,dayHour)}
         {data.temu.on&&(data.temu.paused_until||data.temu.phone?.paused.length>0)&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',temu_resume:true},'temu-resume')}>Réessayer maintenant</button></>}</p>}
+      {data.robots?.length>0&&<ul className="rv-robots" aria-label="Robots">{data.robots.map(r=><li key={r.role} className={r.online?'':'off'}>{robotLine(r,data.temu?.queues)}</li>)}</ul>}
       {/* Les comptes et leurs réglages restent repliés : ce sont les articles qui comptent. */}
-      <p style={{margin:'0 0 12px'}}><button type="button" className="shop-button" aria-expanded={unfolded} aria-controls="comptes-suivis" onClick={()=>setOpen(!unfolded)}>{unfolded?'Masquer les comptes suivis':'Comptes suivis ('+accounts.length+')'}</button></p>
+      <p style={{margin:'0 0 12px',display:'flex',flexWrap:'wrap',gap:8}}><button type="button" className="shop-button" aria-expanded={unfolded} aria-controls="comptes-suivis" onClick={()=>setOpen(!unfolded)}>{unfolded?'Masquer les comptes suivis':'Comptes suivis ('+accounts.length+')'}</button>
+        {data.unsorted>0&&<button type="button" className="shop-button" aria-expanded={sorting} onClick={()=>{setSorting(!sorting);if(sorting)load()}}>{sorting?'Fermer le tri':'Trier les comptes ('+data.unsorted+' à vérifier)'}</button>}</p>
+      {/* La page n'est relue qu'à la fermeture du tri : chaque clic reste immédiat, même avec des centaines de comptes. */}
+      {sorting&&<RivalSort total={data.unsorted||0} onClose={()=>{setSorting(false);load()}}/>}
       {unfolded&&<section id="comptes-suivis" aria-label="Comptes suivis" style={{marginBottom:20}}>
         {!alert&&<p className="shop-hidden-intro" role="status">{statusLine(data)}</p>}
         {data.scout&&<p className="shop-hidden-intro" role="status">{scoutLine(data.scout,data.on)}
@@ -228,7 +239,7 @@ export default function Rivals(){
       {notice&&<p className="shop-sku-notice" role="status">{notice}</p>}
       {posting&&<PostPanel key={posting.login+posting.id} item={posting} login={posting.login} photos={photos} onClose={()=>setPosting(null)}
         onDone={text=>{setPosting(null);setNotice(text);loadPrepared().then(()=>document.getElementById('annonces-preparees')?.scrollIntoView?.({block:'start',behavior:'smooth'}))}}/>}
-      {kind==='articles'&&<RivalSpread prepared={prepared} photos={photos} reload={loadPrepared} say={setNotice}/>}
+      <RivalSpread key={kind} kind={kind} prepared={prepared} photos={photos} reload={loadPrepared} say={setNotice}/>
       <Prepared data={prepared} photos={photos} reload={loadPrepared} say={setNotice}/>
       {accounts.length>0&&<>
         {/* Deux groupes de boutons : sur téléphone, le second passe à la ligne au lieu de déborder. */}

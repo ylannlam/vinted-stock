@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,stillOpen,usage,validPrice} from './rivalSpread.js'
+import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,staleDays,stillOpen,usage,validPrice} from './rivalSpread.js'
 import {goAll,goPlanned,plannedReady} from './rivalGo.js'
 
 const temu=n=>'https://img.kwcdn.com/product/fancy/abc-'+n+'.jpg',shot=n=>'https://images1.vinted.net/t/0'+n+'/a.webp?s=1'
@@ -47,7 +47,60 @@ test('articles à répartir : sûrs seulement, jamais un vêtement, jamais à pe
   // La lampe : 3 ventes sur 3 comptes. La plus récente est celle où le robot hésite : c'est la vente sûre la plus récente qui sert de modèle. Le miroir (à vérifier) et l'horloge (le robot hésite) restent au bouton « Poster ».
   assert.deepEqual(ready.map(g=>[g.item.title,g.items.length]),[['Lampe champignon chromée tactile',3]])
   assert.equal(unsure,2)
-  assert.deepEqual(postable([]).ready,[]);assert.deepEqual(postable(undefined),{ready:[],unsure:0})
+  assert.deepEqual(postable([]).ready,[]);assert.deepEqual(postable(undefined),{ready:[],unsure:0,thin:0})
+})
+test('marge minimum : un article sous la marge, ou dont le prix d’achat n’est pas lu, attend ; il est compté à part',()=>{
+  const sold=[account('a',[sale('Lampe champignon chromée'),sale('Vase céramique blanc',{price:12}),sale('Tapis berbère rond',{temu:{state:'found',sure:true,price:null,image:temu(5)}}),
+    sale('Miroir soleil doré',{price:11,at:'2026-12-29T12:00:00Z'}),sale('Miroir soleil doré rond',{price:20,at:'2026-12-29T09:00:00Z'})])]
+  // Sans marge demandée : tout ce qui n'est pas à perte passe, prix d'achat lu ou non.
+  assert.equal(postable(sold).ready.length,4)
+  // 5 € : la lampe (30 - 8 = 22) passe ; le vase (12 - 8 = 4) et le tapis (prix d'achat inconnu) attendent. Le miroir a une
+  // vente trop juste et une autre à 20 € : c'est celle-là qui sert de modèle.
+  const five=postable(sold,{margin:5})
+  assert.deepEqual(five.ready.map(g=>[g.item.title,g.item.price]),[['Miroir soleil doré rond',20],['Lampe champignon chromée',30]])
+  assert.deepEqual([five.thin,five.unsure],[2,0])
+  assert.deepEqual([postable(sold,{margin:15}).ready.length,postable(sold,{margin:15}).thin],[1,3])
+  assert.deepEqual([marginOf(sale('x')),marginOf(sale('x'),'12,50'),marginOf(sale('x',{temu:{price:null}})),marginOf(sale('x'),'abc')],[22,4.5,null,null])
+  assert.match(spreadIssue({ready:[],thin:2,accounts:[articles('x',2)]}),/marge minimum/)
+})
+test('côté Vêtements : seulement les vêtements, avec leur taille, sur les comptes Vêtements',()=>{
+  const sold=[account('a',[sale('Robe longue fleurie',{clothes:true,size:'M'}),sale('Pull torsadé beige',{clothes:true,size:''}),sale('Lampe champignon chromée')])]
+  const {ready}=postable(sold,{kind:'clothes'})
+  // Le pull n'a pas de taille lue : son annonce resterait « à compléter », il attend.
+  assert.deepEqual(ready.map(g=>g.item.title),['Robe longue fleurie'])
+  assert.deepEqual(postable(sold).ready.map(g=>g.item.title),['Lampe champignon chromée'])
+  const window=spreadDay(new Date(2026,11,30,10,0)),accounts=[articles('x',5),{id:'robes',login:'robes',kind:'clothes',free:3}]
+  assert.deepEqual(spreadPlan({groups:ready,accounts,prepared:[],window,kind:'clothes'}).map(r=>r.account),['robes'])
+  // Jamais un vêtement sur un compte Articles, ni l'inverse.
+  assert.deepEqual(spreadPlan({groups:ready,accounts:[articles('x',5)],prepared:[],window,kind:'clothes'}),[])
+  assert.deepEqual(spreadPlan({groups:postable(sold).ready,accounts:[accounts[1]],prepared:[],window}),[])
+  assert.match(spreadIssue({ready,kind:'clothes',accounts:[articles('x',2)]}),/Aucun compte Vêtements/)
+  assert.match(spreadIssue({ready:[],kind:'clothes',accounts:[accounts[1]]}),/Aucun vêtement sûr/)
+  assert.equal(spreadIssue({ready,kind:'clothes',accounts}),'')
+})
+test('tes ventes : une annonce vendue libère sa place et son compte, et l’article passe devant les autres ; sans vente au bout de 10 jours, il n’est plus reposté',()=>{
+  const {ready}=postable([account('a',[sale('Lampe champignon chromée'),sale('Lampe champignon chromée rétro',{at:'2026-12-29T08:00:00Z'}),sale('Vase céramique blanc'),sale('Tapis berbère rond'),sale('Horloge murale dorée')])])
+  const lamp=ready.find(g=>/Lampe/.test(g.item.title)),vase=ready.find(g=>/Vase/.test(g.item.title)),rug=ready.find(g=>/Tapis/.test(g.item.title)),clock=ready.find(g=>/Horloge/.test(g.item.title))
+  const now=new Date(2026,11,30,10,0),window=spreadDay(now),ago=days=>new Date(now.getTime()-days*86400000).toISOString()
+  const posted=(group,account,more={})=>({state:'published',published_at:ago(2),fields:{account_id:account,drop:{sale:group.item.id}},...more})
+  const prepared=[posted(vase,'x',{sold:true}),posted(vase,'y'),posted(rug,'x',{published_at:ago(staleDays+1)}),posted(clock,'x',{published_at:ago(staleDays+3)}),posted(clock,'y',{sold:true,published_at:ago(staleDays+3)})]
+  const used=usage(ready,prepared,now.getTime())
+  // Le vase : vendu sur x, encore en ligne sur y. Une seule annonce en jeu, et x redevient possible.
+  assert.deepEqual([used.get(vase.key).count,[...used.get(vase.key).accounts],used.get(vase.key).sold,used.get(vase.key).stale],[1,['y'],1,false])
+  // Le tapis traîne sans vente : arrêté. L'horloge traîne aussi, mais elle s'est déjà vendue : elle continue.
+  assert.deepEqual([used.get(rug.key).stale,used.get(clock.key).stale,used.get(lamp.key).stale],[true,false,false])
+  assert.deepEqual(stillOpen(ready,prepared,now.getTime()).map(g=>g.item.title).sort(),[clock.item.title,lamp.item.title,vase.item.title].sort())
+  const plan=spreadPlan({groups:ready,accounts:[articles('x',1),articles('y',1)],prepared,limit:10,now,window,random:()=>0})
+  // 2 places seulement : elles vont aux deux articles déjà vendus chez toi, avant la lampe pourtant la plus vendue ailleurs.
+  assert.deepEqual(plan.map(r=>[r.item.title,r.account,r.mine]).sort(),[[clock.item.title,'y',1],[vase.item.title,'x',1]].sort())
+  assert.equal(spreadPlan({groups:ready,accounts:[articles('x',5),articles('y',5)],prepared,limit:10,now,window}).some(r=>r.group===rug),false)
+  // Résultats : ce qui est en ligne, vendu, et ce qui traîne.
+  const mine=[{id:'1',state:'published',sold:true,login:'x',published_at:ago(3),fields:{title:'Vase',price:'30',drop:{sale:'1',kind:'articles',cost:8}}},
+    {id:'2',state:'published',login:'y',published_at:ago(12),fields:{title:'Tapis',price:'20',drop:{sale:'2'}}},{id:'3',state:'published',login:'y',published_at:ago(1),fields:{title:'Lampe',price:'25',drop:{sale:'3',kind:'articles'}}},
+    {id:'4',state:'draft',fields:{title:'Brouillon',price:'9',drop:{sale:'4',kind:'articles'}}},{id:'5',state:'published',sold:true,login:'r',published_at:ago(2),fields:{title:'Robe',price:'22',drop:{sale:'5',kind:'clothes'}}}]
+  const r=myResults(mine,'articles',now.getTime())
+  assert.deepEqual([r.online,r.sold.map(a=>[a.title,a.gain]),r.slow.map(a=>[a.title,a.days])],[2,[['Vase',22]],[['Tapis',12]]])
+  assert.deepEqual([myResults(mine,'clothes',now.getTime()).sold.length,myResults(undefined).online],[1,0])
 })
 test('répartition : le compte le moins servi d’abord, un article jamais deux fois sur le même compte, 2 comptes au plus par article',()=>{
   const {ready}=postable([account('a',[sale('Lampe champignon chromée'),sale('Vase céramique blanc'),sale('Tapis berbère rond'),sale('Horloge murale dorée'),sale('Plaid polaire gris')])])

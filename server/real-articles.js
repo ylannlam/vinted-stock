@@ -208,6 +208,13 @@ function plannedOn(value){
   if(!Number.isFinite(at.getTime())||at.getTime()-Date.now()>30*86400000)fail('Heure de départ invalide.')
   return {account:remoteId(value.account),at:at.toISOString()}
 }
+// Lesquelles de ces annonces en ligne se sont vendues, d'après la copie locale des annonces Vinted (jamais Scalency).
+async function soldOnes(db,drafts){
+  const ids=[...new Set(drafts.filter(d=>d.state==='published'&&d.vinted_id).map(d=>String(d.vinted_id)))]
+  if(!ids.length)return new Set()
+  const rows=checked(await db.from('scalency_records').select('remote_id,payload').eq('kind','items').in('remote_id',ids))
+  return new Set(rows.filter(r=>r.payload?.sold===true).map(r=>String(r.remote_id)))
+}
 export async function createDrop(db,user,b){
   if(!isId(b.id))fail('Article invalide.')
   const known=checked(await db.from('listing_drafts').select(columns).eq('id',b.id).eq('owner_id',user.id).maybeSingle())
@@ -225,10 +232,15 @@ export async function createDrop(db,user,b){
   const source=dropSource(b.source),plan=plannedOn(b.plan)
   // Répartition : jamais deux fois la même vente sur le même compte, même si la page redemande.
   if(plan){
-    const twins=checked(await db.from('listing_drafts').select('id,fields').eq('owner_id',user.id).eq('fields->drop->>sale',String(b.sale)))
-    if(twins.some(d=>d.fields?.account_id===plan.account||d.fields?.drop?.plan?.account===plan.account))fail('Cet article est déjà prévu sur ce compte.',409)
+    const twins=checked(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',user.id).eq('fields->drop->>sale',String(b.sale)))
+      .filter(d=>d.fields?.account_id===plan.account||d.fields?.drop?.plan?.account===plan.account)
+    // Sauf si celle d'avant s'y est vendue : un article qui se vend peut repartir sur le même compte.
+    const sold=twins.length?await soldOnes(db,twins):new Set()
+    if(twins.some(d=>!sold.has(String(d.vinted_id||''))))fail('Cet article est déjà prévu sur ce compte.',409)
   }
-  let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:'',color_ids:colorIds(b.color),title,description,notes:'',item_attributes:[]},{scalency:true})
+  // Vêtement : la taille de l'annonce vendue, que la rubrique traduit en taille Vinted.
+  const size=b.clothes===true?text(b.size,40,'Taille').replace(/\s+/g,' '):''
+  let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:size,color_ids:colorIds(b.color),title,description,notes:'',item_attributes:[]},{scalency:true})
   fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),kind:b.clothes===true?'clothes':'articles',...(plan?{plan}:{}),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{}),...(source.temu||source.sold.length?{source}:{})},
     catalog_id:Number.isSafeInteger(wanted)&&wanted>0?wanted:guessCategory(title,catalogs)}
   let options=await optionsOf(db,fields.catalog_id)
@@ -284,6 +296,8 @@ export async function dropArticles(db,user,read=readStoredHealth,{day,capacities
   const [health,drafts,places]=await Promise.all([read(db),
     db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
     capacities(db,user.id,wanted).catch(()=>null)])
+  // Vendue : la place de l'article se libère, et la page le compte dans tes résultats.
+  const sold=await soldOnes(db,drafts).catch(()=>new Set())
   const room=new Map((places||[]).map(c=>[c.account,c]))
   // Une annonce répartie pour un jour plus tard n'occupe pas encore de place ; en retard, elle partira ce jour-là.
   const waiting=id=>drafts.filter(d=>d.state==='draft'&&d.fields?.drop?.plan?.account===id&&!d.fields.drop.plan.stopped&&parisDay(d.fields.drop.plan.at)<=wanted).length
@@ -296,6 +310,7 @@ export async function dropArticles(db,user,read=readStoredHealth,{day,capacities
       return {id:a.id,login:a.login||a.id,kind:a.kind==='articles'?'articles':'clothes',free:c&&Number.isFinite(left)?Math.max(0,left-waiting(a.id)):null}
     }).sort((a,b)=>a.login.localeCompare(b.login,'fr')),
     articles:drafts.filter(d=>d.fields?.drop).map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id||'',
+      ...(d.state==='published'&&sold.has(String(d.vinted_id||''))?{sold:true}:{}),
       ...(d.state==='draft'&&d.fields.drop.plan?{plan_login:byId.get(d.fields.drop.plan.account)?.login||d.fields.drop.plan.account}:{})}))}
 }
 
