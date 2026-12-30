@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {handleListingStudio,soldCatalogIds,accountManualMessage,manualRestoredMessage,listingStep} from './listing-studio.js'
 import {catalogRoots,scheduleResult,generateListingText,listingFields,dressCatalogId} from './listing-studio-core.js'
 import {readListingSettings,saveListingSettings,reserveListingSlot,listingTitleExamples} from './listing-settings.js'
-import {cleanListingSettings,effectiveListingSettings,applyListingPresets,tidyListingTitle,composeListingDescription,DEFAULT_LISTING_SETTINGS} from '../src/lib/listingSettings.js'
+import {cleanListingSettings,effectiveListingSettings,applyListingPresets,calmListingTitle,tidyListingTitle,composeListingDescription,DEFAULT_LISTING_SETTINGS} from '../src/lib/listingSettings.js'
 import {listingIssues} from '../src/lib/listingStudio.js'
 import {readListingPicker} from './listing-picker.js'
 
@@ -81,6 +81,16 @@ test('presets fill the missing choices from the category options and keep a choi
  assert.equal(applyListingPresets({...fields(),catalog_id:11},options,DEFAULT_LISTING_SETTINGS).status_id,null)
  // Every saved listing is already « Sans marque » (Vinted bans), even with the preset off.
  assert.equal(applyListingPresets({...fields(),catalog_id:10},options,{...DEFAULT_LISTING_SETTINGS,no_brand:false}).brand_id,1)
+})
+
+test('titre refusé par Scalency : plus de 6 majuscules en tout, il passe en minuscules sauf sigles et taille',()=>{
+ const calm=calmListingTitle
+ assert.equal(calm('Compteur de Vélo Filaire Noir LCD'),'Compteur de vélo filaire noir LCD')
+ assert.equal(calm('Sac à Main Rétro Femme Style Intemporel Effet Daim Cour/Fac 2000s'),'Sac à main rétro femme style intemporel effet daim cour/fac 2000s')
+ assert.equal(calm('Chapeau Cowboy Marron Tête De Taureau Western Style Hat – Taille M'),'Chapeau cowboy marron tête de taureau western style hat – taille M')
+ assert.equal(calm('LAMPE DE CHEVET LED USB NEUVE'),'Lampe de chevet led usb neuve')
+ // Six majuscules passent : le titre n'est pas touché.
+ assert.equal(calm('Lampe De Chevet LED'),'Lampe De Chevet LED');assert.equal(calm(''),'')
 })
 
 test('titles follow Vinted limits and the team footer is kept whole',()=>{

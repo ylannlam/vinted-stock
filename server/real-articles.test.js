@@ -331,6 +331,24 @@ test('article Temu : un colis choisi est gardé, un colis hors rubrique est sign
   // Un article réel garde sa règle : petit colis ou autre rubrique.
   assert.match(realIssues({...saved.fields,drop:undefined,package_size_id:2},lamp).join(),/n’accepte pas le petit colis/)
 })
+test('article Temu : taille demandée par la rubrique reprise de la vente, couleur lue dans le titre, titre calmé',async()=>{
+  const {db,me,path}=await dropDb(),at=new Date().toISOString()
+  const cushion={...lamp,catalog:{id:1974,title:'Coussins décoratifs'},size_groups:[{sizes:[{id:1366,title:'40 x 40 cm'},{id:1372,title:'Autre'}]}]}
+  db.tables.scalency_settings.push({id:'category-options-fr:1974',value:{at,options:cushion}})
+  const made=async(n,more)=>createDrop(db,me,{id:uuid(n),...sheet,sale:'90'+n,catalog_id:'1974',...more})
+  const first=await made(71,{size:'Autre',color:'',title:'Coussin De Sol Rond Vert Style Bohème Patchwork',photos:[{path}]})
+  assert.deepEqual([first.fields.size_id,first.fields.size_text,first.fields.color_ids],[1372,'',[10]]);assert.deepEqual(first.missing,[])
+  assert.equal(first.fields.title,'Coussin de sol rond vert style bohème patchwork')
+  assert.equal((await made(72,{size:'40 x 40 cm'})).fields.size_id,1366)
+  // La couleur de la vente passe avant celle du titre ; une taille inconnue ou absente n'est jamais inventée.
+  const other=await made(73,{size:'110 cm',color:'Rouge',title:'Coussin vert'})
+  assert.deepEqual(other.fields.color_ids,[7]);assert.ok(other.missing.includes('Taille Vinted'));assert.ok((await made(74,{})).missing.includes('Taille Vinted'))
+  // Rubrique sans taille : rien n'est ajouté.
+  assert.equal((await createDrop(db,me,{id:uuid(75),...sheet,sale:'9075',size:'Autre'})).fields.size_id,null)
+  // Fiche préparée avant la règle : son titre est corrigé au premier enregistrement.
+  const old=db.tables.listing_drafts[0];old.fields.title='Coussin De Sol Rond Vert Style Bohème Patchwork'
+  assert.equal((await saveReal(db,me,{id:old.id,version:old.version,fields:old.fields})).fields.title,'Coussin de sol rond vert style bohème patchwork')
+})
 test('article Temu : sans photo il attend dans la réserve ; lien, coût, prix ou vente invalides ne passent pas',async()=>{
   const {db,me}=await dropDb()
   const row=await createDrop(db,me,{id:uuid(33),...sheet,temu:'https://www.temu.com.faux.fr/x',cost:-3,color:'Fluo',condition:'Comme neuf'})

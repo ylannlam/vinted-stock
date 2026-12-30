@@ -488,7 +488,7 @@ test('comptes Articles : le nombre d’annonces par jour de chaque compte se rè
 const clothesSpread=p=>p.region('Répartir les vêtements'),side=(p,label)=>p.all('[aria-label="Genre"] button').find(x=>x.textContent===label)
 const days=n=>new Date(Date.now()-n*86400000).toISOString()
 test('répartir les vêtements : seulement les vêtements avec leur taille, sur les comptes Vêtements, jamais sur un compte Articles',async()=>{
-  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(3,'Robe longue fleurie',{clothes:true,size:'M'}),sure(5,'Pull torsadé beige',{clothes:true,size:''})]})
+  const p=await page({sold:[sure(1,'Lampe champignon chromée',{size:'Autre'}),sure(3,'Robe longue fleurie',{clothes:true,size:'M'}),sure(5,'Pull torsadé beige',{clothes:true,size:''})]})
   try{
     await p.click(side(p,'Vêtements'))
     const box=()=>clothesSpread(p)
@@ -513,7 +513,7 @@ test('répartir les vêtements : seulement les vêtements avec leur taille, sur 
     assert.deepEqual(planRows(p).map(li=>li.querySelector('.ra-name b').textContent),['Lampe champignon chromée'])
     await p.click(p.within(spread(p),'Lancer la répartition (1 annonce)'));await p.settle(24)
     const lamp=p.calls.find(c=>c[0]==='drop-create')[1]
-    assert.deepEqual(['clothes' in lamp,'size' in lamp,['a1','a2'].includes(lamp.plan.account)],[false,false,true])
+    assert.deepEqual(['clothes' in lamp,lamp.size,['a1','a2'].includes(lamp.plan.account)],[false,'Autre',true])
   }finally{await p.close()}
 })
 test('répartir sans compte Vêtements : c’est dit, et rien ne se lance',async()=>{

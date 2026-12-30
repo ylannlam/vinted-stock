@@ -49,7 +49,7 @@ export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>f
       say('Création de l’annonce…')
       const article=await act('drop-create',{id:idOf(row.key),sale:String(item.id),title:text.title,description:text.description,price:String(row.price).trim().replace(',','.'),condition:text.condition,
         catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:item.temu?.price>0?item.temu.price:0,source:sourceOf(item),plan:{account:row.account,at:new Date(row.at).toISOString()},
-        ...(kind==='clothes'?{clothes:true,size:String(item.size||'').trim()}:{})})
+        ...(item.size?{size:String(item.size).trim()}:{}),...(kind==='clothes'?{clothes:true}:{})})
       say('Envoi à '+name+'…')
       try{await startRivalPhotos(article,{series});series=true;say('Photos en cours '+(engine==='muse'?'avec Muse':'dans ChatGPT'),'ok');made++}
       // L'extension ne répond plus, ou Muse n'a plus de crédit : inutile de créer les annonces suivantes sans leurs photos.

@@ -44,7 +44,7 @@ export function PostPanel({item,login,photos,onClose,onDone}){
       const text=written.current
       setStep('Création de l’annonce…')
       const article=await act('drop-create',{id:id.current,sale:String(item.id),title:text.title,description:text.description,price:amountText.trim().replace(',','.'),condition:text.condition,
-        catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:cost||0,source,...(item.clothes===true?{clothes:true}:{})})
+        catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:cost||0,source,...(item.size?{size:String(item.size).trim()}:{}),...(item.clothes===true?{clothes:true}:{})})
       let note='« '+article.fields.title+' » est dans « Mes annonces ».'
       if(!shoot.able)note+=' '+(shoot.muse?shoot.problem||'Lance ses photos depuis la liste.':photos.extension?'L’extension photo est trop ancienne : mets-la à jour, puis lance les photos.':'Lance ses photos depuis le navigateur où l’extension ChatGPT est installée.')
       else{

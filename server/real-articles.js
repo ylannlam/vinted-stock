@@ -9,10 +9,11 @@ import {parisDay,validDay} from '../src/lib/publications.js'
 import {listingFields,verifiedPhotos,generateListingText} from './listing-studio-core.js'
 import {listingCatalogs,workspaceCategoryOptions,CatalogTemporarilyUnavailable} from './scalency-catalogs.js'
 import {listingCovers} from './listing-covers.js'
-import {applyListingPresets,tidyListingTitle} from '../src/lib/listingSettings.js'
+import {applyListingPresets,calmListingTitle,tidyListingTitle} from '../src/lib/listingSettings.js'
 import {listingSizeLabel} from '../src/lib/library.js'
 import {listingColors} from '../src/lib/scalencyQuick.js'
-import {MAX_LISTING_PHOTOS} from '../src/lib/listingStudio.js'
+import {MAX_LISTING_PHOTOS,matchingSize} from '../src/lib/listingStudio.js'
+import {colorsInText} from './listing-local-copy.js'
 import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos,distinctPhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
@@ -49,6 +50,8 @@ function complete(fields,options){
   const parcel=fields.drop?((options.package_sizes||[]).some(p=>p.id===fields.package_size_id)?fields.package_size_id:dropParcel(options)):smallParcel(options)
   // Titres écrits avant que « Taille unique » en soit retirée.
   fields={...fields,title:String(fields.title||'').replace(/ taille taille unique(?![\p{L}])/iu,'')}
+  // Article des concurrents : un titre plein de majuscules serait refusé par Scalency, même préparé avant cette règle.
+  if(fields.drop)fields.title=calmListingTitle(fields.title)
   const next={...applyListingPresets(fields,options,{condition:fields.real.condition,package:realParcel}),status_id:status,package_size_id:parcel}
   const unique=next.size_id?null:oneSize(next,options)
   if(!unique)return next
@@ -238,14 +241,18 @@ export async function createDrop(db,user,b){
     const sold=twins.length?await soldOnes(db,twins):new Set()
     if(twins.some(d=>!sold.has(String(d.vinted_id||''))))fail('Cet article est déjà prévu sur ce compte.',409)
   }
-  // Vêtement : la taille de l'annonce vendue, que la rubrique traduit en taille Vinted.
-  const size=b.clothes===true?text(b.size,40,'Taille').replace(/\s+/g,' '):''
-  let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:size,color_ids:colorIds(b.color),title,description,notes:'',item_attributes:[]},{scalency:true})
+  // La taille de l'annonce vendue, que la rubrique traduit en taille Vinted (« M », « 40 x 40 cm », « Autre »).
+  const said=text(b.size,40,'Taille').replace(/\s+/g,' '),size=b.clothes===true?said:''
+  // Couleur absente de l'annonce vendue : la première nommée dans son titre.
+  const named=colorIds(b.color),colors=named.length?named:colorsInText(listingColors,title).map(c=>c.id)
+  let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:size,color_ids:colors,title,description,notes:'',item_attributes:[]},{scalency:true})
   fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),kind:b.clothes===true?'clothes':'articles',...(plan?{plan}:{}),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{}),...(source.temu||source.sold.length?{source}:{})},
     catalog_id:Number.isSafeInteger(wanted)&&wanted>0?wanted:guessCategory(title,catalogs)}
   let options=await optionsOf(db,fields.catalog_id)
   // Rubrique de l'annonce vendue inconnue ici : celle que le titre laisse deviner, sinon elle reste à choisir.
   if(!options){fields.catalog_id=guessCategory(title,catalogs);options=await optionsOf(db,fields.catalog_id)}
+  // Un objet n'a pas de taille à lui : seule compte celle que sa rubrique demande.
+  if(!size&&said)fields.size_id=matchingSize(said,options)
   fields=complete(fields,options)
   if(photos.length)await claimPhotos(db,b.id,fields.title,photos)
   const saved=await db.from('listing_drafts').insert({id:b.id,owner_id:user.id,state:'draft',fields,photos,payload:{scalency_source:'stock-vinted',...noted(fields,options,photos.length)}}).select(columns).single()

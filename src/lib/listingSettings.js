@@ -88,6 +88,15 @@ export function tidyListingTitle(value){
  if(title.length>100){const cut=title.slice(0,100);title=title[100]===' '?cut:(cut.replace(/\s+\S*$/,'')||cut);title=title.trim()}
  return title
 }
+// Scalency compte TOUTES les majuscules, celles du début des mots comprises : au-delà de 6, il refuse l'annonce. Le titre passe
+// alors en minuscules, sauf sa première lettre, les sigles (LCD, LED, 3D) et une taille d'une lettre.
+const capitals=text=>[...text].filter(c=>c!==c.toLocaleLowerCase('fr')).length
+export function calmListingTitle(value){
+ const title=String(value||''),first=t=>t.charAt(0).toLocaleUpperCase('fr')+t.slice(1)
+ if(capitals(title)<=6)return title
+ const calm=first(title.split(' ').map(w=>/^(?:[SML]|[A-Z0-9]{2,4})$/.test(w)?w:w.toLocaleLowerCase('fr')).join(' '))
+ return capitals(calm)<=6?calm:first(title.toLocaleLowerCase('fr'))
+}
 export const titleCapitalsOk=title=>extraCapitals(String(title||''))<=6
 
 // La fin de description choisie par l'équipe est ajoutée telle quelle, sans dépasser 2 000 caractères.
