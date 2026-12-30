@@ -67,23 +67,25 @@ export function scalencyPurchaseCart(sales,day,{only=false,packed=false,today=da
 // Ce que sont devenues les ventes d’un jour : le panier explique une vente absente au lieu de rester vide.
 // `remaining` = les ventes après déduction des pièces en stock affectées et des achats SHEIN en route.
 export function cartDaySummary(sales,remaining,day){
-  const left=new Map(remaining.map(s=>[saleId(s),s]))
   const out={sold:0,order:0,covered:0,ready:0,packed:0,sent:0,closed:0,other:0}
+  for(const {fate} of cartDaySales(sales,remaining,day)){out.sold++;out[fate]++}
+  return out
+}
+// Les ventes d’un jour, une par une, avec ce que chacune est devenue (fate) : à commander (order), couverte par le stock ou un
+// achat SHEIN en route (covered), prête chez Scalency (ready), emballée (packed), expédiée (sent), annulée ou en incident
+// (closed), à vérifier (other). Celles qui restent à commander d’abord, puis de la plus récente à la plus ancienne.
+const fates=['order','covered','ready','packed','sent','closed','other']
+export function cartDaySales(sales,remaining,day){
+  const left=new Map(remaining.map(s=>[saleId(s),s])),out=[]
   for(const sale of sales){
     if(!dated(sale)||purchaseDay(sale.date)!==day)continue
-    out.sold++
     const bucket=saleBucket(sale),rest=left.get(saleId(sale))
-    if(bucket==='closed')out.closed++
-    else if(bucket==='other')out.other++
-    else if(bucket!=='dispatch')out.sent++
-    else if(isPacked(sale))out.packed++
-    else if(!rest)out.covered++
-    else if(rest.lines.length?rest.lines.some(l=>pending(l.state||rest.state)):pending(rest.state))out.order++
-    // Il ne reste que des lignes annulées ou prêtes : ce qui était à commander a été couvert.
-    else if((sale.lines||[]).some(l=>pending(l.state||sale.state)))out.covered++
-    else out.ready++
+    out.push({sale,fate:bucket==='closed'?'closed':bucket==='other'?'other':bucket!=='dispatch'?'sent':isPacked(sale)?'packed':!rest?'covered':
+      (rest.lines.length?rest.lines.some(l=>pending(l.state||rest.state)):pending(rest.state))?'order':
+      // Il ne reste que des lignes annulées ou prêtes : ce qui était à commander a été couvert.
+      (sale.lines||[]).some(l=>pending(l.state||sale.state))?'covered':'ready'})
   }
-  return out
+  return out.sort((a,b)=>fates.indexOf(a.fate)-fates.indexOf(b.fate)||Date.parse(b.sale.date)-Date.parse(a.sale.date))
 }
 
 // Répartit les pièces physiques disponibles entre les lignes du panier, chaque pièce ne servant qu’une fois :

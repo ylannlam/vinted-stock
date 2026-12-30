@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {scalencyPurchaseCart,cartStock,cartDaySummary} from '../src/lib/scalencyPurchaseCart.js'
+import {scalencyPurchaseCart,cartStock,cartDaySales,cartDaySummary} from '../src/lib/scalencyPurchaseCart.js'
 import {shopBoard} from './shop-board.js'
 import {transitUnits,uncoveredSales} from '../src/lib/parcelLogistics.js'
 
@@ -98,6 +98,15 @@ test('les ventes du jour choisi passent avant les retards, et le résumé expliq
   assert.deepEqual(cart.groups.map(g=>[g.sales[0].id,g.fresh,g.late]),[['jour',true,false],['vieux',false,true],['moyen',false,true]])
   assert.deepEqual(cartDaySummary(sales,remaining,day),{sold:6,order:1,covered:1,ready:1,packed:1,sent:1,closed:1,other:0})
   assert.deepEqual(cartDaySummary(sales,remaining,'2026-11-27'),{sold:0,order:0,covered:0,ready:0,packed:0,sent:0,closed:0,other:0})
+  // 30/12/2026 : le jour choisi montre ses ventes une par une, pas seulement leur nombre. Celle à commander d'abord ; les
+  // ventes des autres jours (retards) n'y sont pas.
+  assert.deepEqual(cartDaySales(sales,remaining,day).map(v=>[v.sale.id,v.fate]),
+    [['jour','order'],['couverte','covered'],['prete','ready'],['emballee','packed'],['partie','sent'],['annulee','closed']])
+  assert.deepEqual(cartDaySales(sales,remaining,'2026-11-23').map(v=>[v.sale.id,v.fate]),[['moyen','order']])
+  assert.deepEqual(cartDaySales(sales,remaining,'2026-11-27'),[])
+  // À sort égal, la vente la plus récente d'abord.
+  const two=[sale('matin',[{...line,id:'m'}],{date:'2026-11-26T08:00:00Z'}),sale('soir',[{...line,id:'s'}],{date:'2026-11-26T20:00:00Z'})]
+  assert.deepEqual(cartDaySales(two,two,day).map(v=>v.sale.id),['soir','matin'])
 })
 
 test('un lot dont la ligne à commander est couverte et l’autre annulée compte comme couvert, pas comme prêt',()=>{

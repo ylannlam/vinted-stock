@@ -167,6 +167,11 @@ test('dressing, sélection, fiches à imprimer et bordereaux sur demande',async(
     await act(async()=>root.render(React.createElement(mod.exports.SalesDesk,{params:{section:'panier'}})))
     assert.equal(document.querySelectorAll('.shop-cart-row').length,1)
     assert.match(document.querySelector('.shop-cart-row').textContent,/Quantité 2/)
+    // Le jour choisi montre ses ventes une par une, avec ce que chacune est devenue et un lien vers la vente.
+    assert.match(document.querySelector('.shop-cart-sales summary').textContent,/^Ventes du \d\d\/\d\d\/\d{4} \(1\)$/)
+    const sold=[...document.querySelectorAll('.shop-cart-sale')]
+    assert.equal(sold.length,1);assert.match(sold[0].textContent,/Robe du jour.*Taille XL · Exemple · vendue à \d\d:\d\d.*À commander.*Voir la vente/)
+    assert.match(sold[0].querySelector('a').getAttribute('href'),/^#ventes\?.*id=du-jour.*depuis=panier/)
     assert.equal(document.querySelector('.shop-cart-row a[target="_blank"]').getAttribute('href'),'https://fr.shein.com/pdsearch/sz-test/')
     await click(button('Copier la liste'))
     assert.match(copies.at(-1),/2 × Robe du jour · Taille XL/)

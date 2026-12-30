@@ -1,6 +1,6 @@
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react'
 import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
-import {scalencyPurchaseCart,cartStock,cartDaySummary} from '../lib/scalencyPurchaseCart'
+import {scalencyPurchaseCart,cartStock,cartDaySales,cartDaySummary} from '../lib/scalencyPurchaseCart'
 import {uncoveredSales,returnInfo} from '../lib/parcelLogistics'
 import {logisticsRequest} from '../lib/logisticsRequest'
 import {copyText} from '../lib/copyText'
@@ -20,6 +20,22 @@ function daySentence(s){
   return [s.order&&plural(s.order,'à commander','à commander'),s.covered&&plural(s.covered,'déjà couverte','déjà couvertes')+' par le stock ou un achat SHEIN en route',
     s.ready&&plural(s.ready,'prête','prêtes')+' chez Scalency, rien à acheter',s.packed&&plural(s.packed,'emballée','emballées'),s.sent&&plural(s.sent,'expédiée','expédiées'),
     s.closed&&plural(s.closed,'annulée ou en incident','annulées ou en incident'),s.other&&plural(s.other,'à vérifier dans Ventes','à vérifier dans Ventes')].filter(Boolean).join(' · ')
+}
+// Ce qu’une vente du jour est devenue, en clair, et la couleur de son étiquette.
+const fateLabels={order:['À commander','dispatch'],covered:['Couverte : stock ou achat SHEIN en route','complete'],ready:['Prête chez Scalency, rien à acheter','complete'],packed:['Emballée','complete'],
+  sent:['Expédiée','transit'],closed:['Annulée ou en incident','closed'],other:['À vérifier dans Ventes','dispatch']}
+const timeLabel=at=>new Date(at).toLocaleTimeString('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'})
+// Les ventes du jour choisi, une ligne par vente : c’est ce que « Jour de vente » promet. Le panier à commander vient après.
+function DaySales({list,day,back}){
+  return <details className="shop-cart-sales" open><summary>Ventes du {dayLabel(day)} ({list.length})</summary>
+    {list.map(({sale,fate})=>{
+      const lines=sale.lines?.length?sale.lines:[{title:sale.title}],first=lines[0],[label,tone]=fateLabels[fate]
+      return <article key={[sale.accountId,sale.id].join('/')} className="shop-cart-sale"><div className="shop-mini"><ShopCover src={first.photo} title={first.title||sale.title||'Article vendu'} small/></div>
+        <div><strong>{first.title||sale.title||'Article vendu'}{lines.length>1?' + '+(lines.length-1)+' autre'+(lines.length>2?'s':'')+' article'+(lines.length>2?'s':''):''}</strong>
+          <p>{[first.size&&'Taille '+first.size,sale.account,'vendue à '+timeLabel(sale.date)+(sale.estimated?' (heure estimée)':'')].filter(Boolean).join(' · ')}</p>
+          <span className={'shop-badge '+tone}>{label}</span></div>
+        <a className="shop-link" href={saleLink(sale,null,back)}>Voir la vente</a></article>})}
+  </details>
 }
 const hourLabel=at=>new Date(at).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})
 // Le robot ajoute au panier SHEIN ; l'utilisateur garde le paiement.
@@ -82,6 +98,7 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
   const day=chosen||today
   const cart=useMemo(()=>scalencyPurchaseCart(outstanding,day,{only,today}),[outstanding,day,only,today])
   const summary=useMemo(()=>cartDaySummary(sales,outstanding,day),[sales,outstanding,day])
+  const daySales=useMemo(()=>cartDaySales(sales,outstanding,day),[sales,outstanding,day])
   const yesterday=shiftPurchaseDay(today,-1),pick=value=>setChosen(value===today?'':value)
   const coming=useMemo(()=>outstanding===received?0:scalencyPurchaseCart(received,day,{only,today}).units-cart.units,[outstanding,received,cart,day,only,today])
   // Colis marqués emballés sans achat retrouvé : à part, pour ne pas laisser une robe jamais commandée passer inaperçue.
@@ -125,6 +142,7 @@ export default function ScalencyPurchaseCart({sales,params={},checkedAt,refresh,
     <p className="shop-cart-summary" role="status">{summary.sold?<><strong>{plural(summary.sold,'vente','ventes')} le {dayLabel(day)}</strong> : {daySentence(summary)}.</>:
       <><strong>Aucune vente connue le {dayLabel(day)}.</strong>{checkedAt?' Dernière lecture de Scalency : '+new Date(checkedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'.':''}</>}
       {refresh&&<> <button type="button" className="shop-link" disabled={busy} onClick={()=>{refresh(true);readStock.current?.()}}>{busy?'Lecture des ventes…':'Relire les ventes sur Scalency'}</button></>}</p>
+    {daySales.length>0&&<DaySales list={daySales} day={day} back={back()}/>}
     {robot&&<RobotBar robot={robot} busy={robotBusy} onAuto={on=>command([{op:'cart_auto',on}])}/>}
     {params.maj==='sku'&&<p className="shop-alert" role="status">SKU enregistré sur Scalency. Le panier se met à jour à la prochaine synchronisation des ventes.</p>}
     {stockError&&<p className="shop-alert" role="status">Stock physique indisponible. Vérifie les pièces disponibles avant de commander.</p>}
