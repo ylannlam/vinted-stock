@@ -301,6 +301,33 @@ test('des milliers de comptes : le garde-fou est à 5000, et la page ne lit que 
   assert.deepEqual(await mine(t0+2*h),['1','9'])
 })
 
+// 30/12/2026 : une trentaine de comptes vides ou fermés étaient relus chaque heure (18 secondes perdues à chaque fois), et une
+// page mal chargée faisait attendre le compte jusqu'à douze heures.
+test('page illisible : nouvel essai un quart d’heure après, trois fois ; dressing vide trois fois de suite : deux passages par jour',async()=>{
+  const d=24*h,iso=t=>new Date(t).toISOString(),s={since:iso(t0-9*d),sold_at:iso(t0-d)}
+  const every=more=>readEvery({...s,...more},t0)/h
+  assert.deepEqual([every({problem:'page_unavailable',fails:1}),every({problem:'page_unavailable',fails:2}),every({problem:'page_unavailable',fails:3}),every({problem:'page_unavailable'})],[.25,.25,1,.25])
+  assert.deepEqual([every({problem:'empty',fails:2}),every({problem:'empty',fails:3}),every({problem:'account_missing',fails:5}),every({problem:'empty'}),every({fails:9})],[1,12,12,1,1])
+  const {db,rows}=base();await follow(db)
+  await rivalNext(db,pc,{},t0);await rivalReport(db,pc,closet([1,2,3,4]),t0)
+  // Page illisible à 9 h : relue à 9 h 15, pas à 11 h (compte suivi depuis moins de trois jours : toutes les 2 heures).
+  assert.equal((await rivalNext(db,pc,{},t0+2*h)).closet.id,'77');await rivalReport(db,pc,{id:'77',problem:'page_unavailable'},t0+2*h)
+  assert.deepEqual([acc(rows,77).problem,acc(rows,77).fails],['page_unavailable',1])
+  assert.deepEqual(await rivalNext(db,pc,{},t0+2*h+14*60000),{wait:60})
+  assert.equal((await rivalNext(db,pc,{},t0+2*h+15*60000)).closet.id,'77')
+  // Lue pour de bon : le compteur repart de zéro et le rythme redevient normal.
+  await rivalReport(db,pc,closet([1,2,3,4]),t0+2*h+15*60000)
+  assert.deepEqual([acc(rows,77).problem,'fails' in acc(rows,77)],[null,false])
+  assert.deepEqual(await rivalNext(db,pc,{},t0+3*h),{wait:600})
+  // Dressing vide trois fois de suite : il n'est plus relu que toutes les douze heures. Une vraie lecture efface tout.
+  let at=t0+5*h
+  for(let k=1;k<=3;k++){assert.equal((await rivalNext(db,pc,{},at)).closet.id,'77','passage '+k);await rivalReport(db,pc,closet([]),at);assert.equal(acc(rows,77).fails,k);at+=2*h}
+  assert.equal((await listRivals(db,'today',at)).accounts[0].every,12)
+  assert.deepEqual(await rivalNext(db,pc,{},at),{wait:600});assert.equal((await rivalNext(db,pc,{},at+10*h)).closet.id,'77')
+  await rivalReport(db,pc,closet([1,2,3,4]),at+10*h)
+  assert.deepEqual([(await listRivals(db,'today',at+10*h)).accounts[0].problem,(await listRivals(db,'today',at+10*h)).accounts[0].every],[null,2])
+})
+
 test('rythme selon les ventes : chaque heure tant que le compte vend, toutes les 2 heures les trois premiers jours, puis toutes les 6 ou 12 heures',async()=>{
   const d=24*h,iso=t=>new Date(t).toISOString(),s=(since,sold)=>({since:iso(t0-since),...(sold&&{sold_at:iso(t0-sold)})})
   assert.deepEqual([undefined,s(2*d),s(9*d,d),s(9*d,3*d),s(30*d,8*d),s(30*d,22*d),s(4*d)].map(v=>readEvery(v,t0)/h),[1,2,1,2,6,12,12])

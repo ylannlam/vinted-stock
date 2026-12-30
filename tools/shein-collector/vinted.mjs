@@ -45,8 +45,10 @@ export function readCloset(){
       sold:[...card.querySelectorAll('*')].some(e=>!e.children.length&&/^vendu$/i.test(e.textContent.trim()))})
   }
   const total=(document.querySelector('main')||document.body).innerText.match(/^\s*(\d[\d\s\u00a0\u202f]*) articles?\s*$/m)
+  // Dressing vide (vacances, compte vidé) : Vinted n'écrit pas « 0 article » mais « Aucune annonce pour le moment ».
+  const none=!found.size&&!!document.querySelector('[data-testid="closet-empty-state"]')
   return {login:clean(document.querySelector('[data-testid="profile-username"]')?.textContent,80),
-    count:total?Number(total[1].replace(/\D/g,'')):null,items:[...found.values()]}
+    count:total?Number(total[1].replace(/\D/g,'')):none?0:null,items:[...found.values()]}
 }
 // Une annonce qui n'est plus dans le dressing : vendue (bandeau « Vendu »), réservée, ou encore en vente.
 export function readItemState(){
@@ -129,7 +131,8 @@ export function createVintedWatch({open,api:ask,lane,log:say=console.log,now=()=
       const v=await tab.evaluate(readCloset);return v.login&&(v.items.length||v.count===0)?v:null
     },patience)
     if(first?.check)return {problem:'human_check'}
-    if(!first)return {problem:vintedPage(tab.url(),'closet')?'empty':'page_unavailable'}
+    // Ni annonces ni message « dressing vide » : la page n'a pas fini de se charger. Ce n'est pas un dressing vide.
+    if(!first)return {problem:'page_unavailable'}
     // Le choix le plus discret du bandeau de cookies, pour que la page défile normalement.
     await tab.evaluate(()=>document.getElementById('onetrust-reject-all-handler')?.click()).catch(()=>{})
     // La liste se charge en descendant. On s'arrête au nombre d'articles annoncé, ou quand plus rien n'arrive.

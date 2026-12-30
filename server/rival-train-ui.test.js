@@ -27,7 +27,7 @@ test('entraînement : un compte à la fois, « Bon compte » ou « Pas bon », u
     const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/components/RivalTrain.jsx',import.meta.url))],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'},
       plugins:[{name:'api',setup(b){b.onResolve({filter:/\/api$/},()=>({path:'api',namespace:'f'}));b.onLoad({filter:/.*/,namespace:'f'},()=>({contents:'export const catalogRequest=globalThis.rivalRequest'}))}}]})
     const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
-    const {trainLine}=mod.exports
+    const {trainLine,accountFacts}=mod.exports
     await act(async()=>root.render(createElement(mod.exports.default,{train:{goal:10,good:0,bad:0,agree:0,ready:false,left:3},onClose(){}})));await wait()
     assert.match(text(),/0 réponse sur 10/);assert.match(text(),/v1 ↗/);assert.match(text(),/8 ventes en 30 jours/);assert.match(text(),/Le robot a vu : presque tout est neuf/)
     await click(button('Bon compte'),2)
@@ -43,5 +43,8 @@ test('entraînement : un compte à la fois, « Bon compte » ou « Pas bon », u
     // Ce qu'il dit à chaque étape.
     const line=more=>trainLine({goal:10,good:5,bad:5,agree:100,ready:false,...more})
     assert.match(line({ready:true}),/^Robot entraîné \(10 réponses\)/);assert.match(line({good:2,bad:9}),/au moins 3 bons/);assert.match(line({agree:60}),/60 % tout seul/)
+    assert.match(line({good:1,bad:2}),/^3 réponses sur 10\. En attendant, le robot ne suit seul que les comptes drop qui vendent beaucoup\.$/)
+    assert.equal(accountFacts({fresh:false,busy:true,sales:20,pace:100,online:40}),'suivi d’office : il vend beaucoup · environ 100 ventes en 30 jours, d’après ses évaluations · 40 annonces en ligne')
+    assert.equal(accountFacts({fresh:true,sales:12,online:null}),'trouvé par le robot · 12 ventes en 30 jours');assert.match(accountFacts({fresh:false,sales:null,online:3}),/^déjà suivi · aucune vente vue · 3 annonces/)
   }finally{await act(async()=>root.unmount())}
 })

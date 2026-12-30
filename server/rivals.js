@@ -38,7 +38,7 @@ const hour=3600000,day=24*hour
 // Le robot du portable a deux fenêtres : la seconde ne fait que les vêtements et le dit à chaque demande (« lane »). Elle est
 // alors le robot des vêtements. Un seul à la fois : l'autre attend tant que le premier a travaillé depuis « alone ».
 // tired, rest : refusé plusieurs fois de suite, le robot des vêtements se repose longtemps au lieu d'arrêter l'autre sans fin.
-export const pace={helper:hour,alone:900000,tired:3,rest:6*hour,every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
+export const pace={fails:3,helper:hour,alone:900000,tired:3,rest:6*hour,every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
 const forClothes=(device,body)=>isClothesRobot(device)||body?.lane==='clothes'
 const iso=time=>new Date(time).toISOString(),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
@@ -139,8 +139,12 @@ export function rivalLinks(value){
 // Rythme d'un compte : chaque heure tant qu'il a vendu ces deux derniers jours ; toutes les 2 heures pendant ses trois
 // premiers jours ou s'il a vendu cette semaine ; puis toutes les 6 ou 12 heures à mesure que sa dernière vente s'éloigne.
 // Avec des centaines de comptes, le temps du robot va là où ça se vend : une vente est vue de toute façon, seulement plus tard.
+// Page illisible : nouvel essai un quart d'heure après, trois fois au plus, pour ne pas voir une vente douze heures trop tard.
+// Dressing vide ou compte fermé trois fois de suite : deux passages par jour suffisent pour voir son retour.
 export function readEvery(s,now){
-  const ago=t=>now-(Date.parse(t||'')||0)
+  const ago=t=>now-(Date.parse(t||'')||0),fails=s?.fails||0
+  if(s?.problem==='page_unavailable'&&fails<pace.fails)return pace.every/4
+  if((s?.problem==='empty'||s?.problem==='account_missing')&&fails>=pace.fails)return 12*pace.every
   if(!s?.since||ago(s.sold_at)<2*day)return pace.every
   if(ago(s.since)<3*day||ago(s.sold_at)<7*day)return 2*pace.every
   return (ago(s.sold_at)<21*day?6:12)*pace.every
@@ -300,7 +304,7 @@ async function closetRead(db,device,body,now){
   // Un dressing soudain vide (vacances, compte bloqué, page mal chargée) n'est pas une journée où tout s'est vendu.
   const failed=problem||(!items.length&&Object.keys(before?.ads||{}).length>=3?'empty':'')
   if(failed){
-    state.accounts[id]={...state.accounts[id],problem:failed}
+    state.accounts[id]={...state.accounts[id],problem:failed,fails:(state.accounts[id].fails||0)+1}
     await saveState(db,state,now)
     return {saved:true,check:[]}
   }
@@ -312,7 +316,7 @@ async function closetRead(db,device,body,now){
   if(sold.length){state.accounts[id]=mark(state.accounts[id],true,now);await saveState(db,state,now)}
   await addSales(db,id,now,sold)
   await saveSetting(db,rowKey(id),row)
-  state.accounts[id]={...mark(state.accounts[id],false,now),login:row.login,read_at:row.read_at,online:row.online,complete:row.complete,problem:null,
+  state.accounts[id]={...mark(state.accounts[id],false,now),login:row.login,read_at:row.read_at,online:row.online,complete:row.complete,problem:null,fails:undefined,
     since:state.accounts[id]?.since||row.read_at,waiting:Object.keys(row.missing).length,
     clothes:items.length?mostlyClothes(items)||undefined:state.accounts[id]?.clothes}
   await saveState(db,state,now)
@@ -369,12 +373,15 @@ const cards=list=>list.map(p=>({title:text(p.title,90),price:Number.isFinite(p.p
 export async function listTrain(db,{limit=6,skip=''}={}){
   const [config,state,doc]=await Promise.all([readConfig(db),readState(db),readTrain(db)])
   const later=new Set(String(skip||'').split(',').filter(isAd).slice(0,200)),max=Math.min(12,Math.max(1,Number(limit)||6))
-  const fresh=doc.waiting.map(w=>({id:w.id,login:w.login||w.id,url:closetUrl(w.id),fresh:true,online:null,sales:w.sales,sold_at:null,why:w.why||[],photos:cards(w.photos||[])}))
-  const old=toTrain(config,state).sort((a,b)=>(state.accounts[b.id].sold_at||'')<(state.accounts[a.id].sold_at||'')?-1:1)
+  // Ceux qui vendent le plus d'abord. Parmi les comptes déjà suivis : ceux suivis d'office parce qu'ils vendent beaucoup, puis
+  // par dernière vente vue.
+  const fresh=doc.waiting.map(w=>({id:w.id,login:w.login||w.id,url:closetUrl(w.id),fresh:true,online:null,sales:w.sales,...(w.pace>w.sales&&{pace:w.pace}),sold_at:null,why:w.why||[],photos:cards(w.photos||[])}))
+    .sort((a,b)=>(b.pace||b.sales||0)-(a.pace||a.sales||0))
+  const old=toTrain(config,state).sort((a,b)=>Number(!!b.found?.busy)-Number(!!a.found?.busy)||((state.accounts[b.id].sold_at||'')<(state.accounts[a.id].sold_at||'')?-1:1))
   const accounts=await Promise.all([...fresh,...old].filter(a=>!later.has(a.id)).slice(0,max).map(async a=>{
     if(a.fresh)return a
     const s=state.accounts[a.id]
-    return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),fresh:false,online:s.online??null,sales:null,sold_at:s.sold_at||null,why:[],photos:cards(sampleAds(await adsOf(db,a.id)))}
+    return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),fresh:false,online:s.online??null,sales:a.found?.busy?a.found.sales:null,...(a.found?.busy&&{busy:true,...(a.found.pace>a.found.sales&&{pace:a.found.pace})}),sold_at:s.sold_at||null,why:a.found?.busy?a.found.why||[]:[],photos:cards(sampleAds(await adsOf(db,a.id)))}
   }))
   return {...trainView(doc),left:fresh.length+old.length,accounts}
 }

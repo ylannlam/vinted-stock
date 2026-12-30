@@ -26,16 +26,21 @@ export const brandOf=brand=>real.has(plain(brand).trim())
 
 // Les lignes de l'onglet « Évaluations » d'un profil : une date par évaluation, la ligne suivante dit si la vente a abouti.
 // Vinted écrit « il y a 1 mois » de 30 à 60 jours : ces ventes-là ne sont plus dans les 30 derniers jours.
+// pace : ventes par 30 jours, estimées. La page n'en montre qu'une vingtaine : quand toutes ont moins d'un mois, vingt ventes en
+// six jours font cent par mois. « 1 semaine » va de 7 à 13 jours : l'âge le plus long est pris, pour ne pas surestimer.
 export function readReviews(lines){
-  const list=(Array.isArray(lines)?lines:[]).filter(l=>typeof l==='string').slice(0,200);let sales=0,done=0,failed=0
+  const list=(Array.isArray(lines)?lines:[]).filter(l=>typeof l==='string').slice(0,200);let sales=0,done=0,failed=0,oldest=0
   list.forEach((line,k)=>{
     const m=line.trim().match(/^il y a (\d+|une?) (minute|heure|jour|semaine|mois|an)/i)
     if(!m)return
     if(/n['’]a pas abouti/i.test(list[k+1]||''))return void failed++
     done++
-    if((/^un/i.test(m[1])?1:Number(m[1]))*{minute:0,heure:0,jour:1,semaine:7,mois:31,an:365}[m[2].toLowerCase()]<=30)sales++
+    const n=/^un/i.test(m[1])?1:Number(m[1]),unit=m[2].toLowerCase()
+    if(n*{minute:0,heure:0,jour:1,semaine:7,mois:31,an:365}[unit]>30)return
+    sales++
+    oldest=Math.max(oldest,unit==='semaine'?n*7+6:unit==='jour'?n:1)
   })
-  return {sales,done,failed}
+  return {sales,done,failed,pace:sales>=5&&sales===done?Math.max(sales,Math.round(sales*30/oldest)):sales}
 }
 
 // Le texte d'une annonce : hashtags, émojis et tournures de fiche produit en nombre = description toute faite.

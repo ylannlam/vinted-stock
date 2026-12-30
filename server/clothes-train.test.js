@@ -97,6 +97,51 @@ test('avant l’entraînement : un vendeur trouvé attend son avis, sans être s
   await assert.rejects(saveRivals(b.db,{action:'rival-train',id:'600',good:'oui'},t0),/invalide/)
 })
 
+// 31/12/2026, sa consigne : « je veux qu'il suive en priorité les comptes drop qui font beaucoup de ventes, fie-toi aux commentaires ».
+test('compte drop qui vend beaucoup (évaluations) : suivi tout de suite, sans entraînement ni IA, et encore montré pour son avis',async()=>{
+  const b=base(),never=async()=>{throw Error('aucune IA pour un compte qui vend beaucoup')},busy=Array(20).fill('il y a 6 jours')
+  await find(b,700,shein(7000),t0,never,busy)
+  assert.deepEqual([ids(config(b).accounts),config(b).kept||[],verdictOf(b,700)],[['700'],[],'followed'])
+  const found=config(b).accounts[0].found
+  assert.deepEqual([found.busy,found.auto,found.sales,found.pace],[true,undefined,20,100])
+  assert.equal(b.rows.get('rival-scout-clothes').today.added,1)
+  // Il lui est montré en premier parmi les comptes déjà suivis, avec ses ventes ; « Pas bon » le retire.
+  let view=await listTrain(b.db)
+  assert.deepEqual(view.accounts.map(a=>[a.id,a.fresh,a.busy,a.sales,a.pace]),[['700',false,true,20,100]]);assert.match(view.accounts[0].why.join(),/beaucoup de ventes/)
+  // Lu par la fenêtre des vêtements dès maintenant.
+  b.rows.set('rival-scout-clothes',{on:false});assert.equal((await rivalNext(b.db,pc,lane,t0+m)).closet?.id,'700')
+  // Dix ventes seulement : comme avant, il attend son avis. Beaucoup de ventes mais de vraies marques portées : jamais suivi.
+  await find(b,701,shein(7100),t0+2*m,never)
+  await find(b,702,own(7200),t0+3*m,never,busy)
+  assert.deepEqual([ids(config(b).accounts),verdictOf(b,701),verdictOf(b,702)],[['700'],'ask','no'])
+  // De vraies marques sur des habits neufs en série : la note peut rester haute, mais il n'est jamais suivi d'office.
+  const start=learn([]),branded=judgeClothes({items:shein(1).map(i=>({...i,brand:'Zara'})),reviews:busy},start),worn=judgeClothes({items:shein(1).map(i=>({...i,state:'Bon état'})),reviews:busy},start)
+  assert.deepEqual([branded.verdict,branded.hot,worn.verdict,worn.hot,judgeClothes({items:shein(1),reviews:busy},start).hot,judgeClothes({items:shein(1),reviews},start).hot],['drop',false,'drop',false,true,false])
+  // Dans les comptes à juger : celui qui vend le plus passe devant.
+  await find(b,703,shein(7300).map(i=>({...i,price:19.99})),t0+4*m,never,busy)
+  assert.equal(verdictOf(b,703),'cheap','beaucoup de ventes à petits prix : pas de marge, pas suivi')
+  b.rows.get('rival-train-clothes').waiting.push({v:3,id:'704',login:'v704',sales:20,pace:300,photos:[]},{v:3,id:'705',login:'v705',sales:14,photos:[]})
+  view=await listTrain(b.db,{limit:12})
+  assert.deepEqual(view.accounts.map(a=>a.id),['704','705','701','700'])
+  await saveRivals(b.db,{action:'rival-train',id:'700',good:false},t0+5*m)
+  assert.deepEqual([ids(config(b).accounts),config(b).rejected],[[],['700']])
+})
+
+test('comptes en attente qui vendent beaucoup, mis de côté avant cette consigne : relus une fois, puis suivis',async()=>{
+  const b=base(),waiting=(id,busy)=>({v:2,id,login:'v'+id,q:'robe',sales:busy?20:10,photos:[],signs:{busy,ready:false}})
+  b.rows.set('rival-train-clothes',{answers:[],waiting:[waiting('801',true),waiting('802',false)]});b.rows.set('rival-scout-seen-clothes',{v:3,ads:[],sellers:[['801','ask'],['802','ask']]})
+  const {scout}=await rivalNext(b.db,pc,lane,t0);assert.deepEqual([scout.kind,scout.id],['seller','801'])
+  await rivalScout(b.db,pc,{kind:'seller',lane:'clothes',login:'v801',items:shein(8000),reviews:Array(20).fill('il y a 3 jours')},t0)
+  assert.deepEqual([ids(config(b).accounts),b.rows.get('rival-train-clothes').waiting.map(w=>w.id)],[['801'],['802']])
+  assert.notEqual((await rivalNext(b.db,pc,lane,t0+m)).scout?.kind,'seller','802 n’est pas relu')
+  // Relu, mais pas suivi d'office (de vraies marques) : il retourne attendre son avis, et n'est plus jamais relu pour ça.
+  const c=base();c.rows.set('rival-train-clothes',{answers:[],waiting:[waiting('803',true)]});c.rows.set('rival-scout-seen-clothes',{v:3,ads:[],sellers:[['803','ask']]})
+  assert.equal((await rivalNext(c.db,pc,lane,t0)).scout.id,'803')
+  await rivalScout(c.db,pc,{kind:'seller',lane:'clothes',login:'v803',items:shein(8100).map(i=>({...i,brand:'Zara'})),reviews:Array(20).fill('il y a 3 jours')},t0)
+  assert.deepEqual([config(c),c.rows.get('rival-train-clothes').waiting.map(w=>[w.id,w.v,w.pace])],[undefined,[['803',3,200]]])
+  assert.notEqual((await rivalNext(c.db,pc,lane,t0+m)).scout?.kind,'seller','relu une seule fois')
+})
+
 test('« Pas bon » : jamais suivi, jamais redemandé, même trouvé par l’autre recherche',async()=>{
   const b=base()
   await find(b,600,shein(6000),t0)

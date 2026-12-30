@@ -188,12 +188,15 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
     let verdict=r.verdict
     tick(scout,now,'sellers')
     if(!mine&&(verdict==='drop'||verdict==='doubt')){
-      // Suivi tout seul : l'entraînement est fini, la note est nette, et l'IA a vraiment vu les photos. Sinon l'utilisateur dit.
-      const view=model.ready&&r.sure&&room?await look(items,r.note):null
+      // Il vend beaucoup (évaluations) : suivi tout de suite, entraînement fini ou non, sans attendre l'IA. L'utilisateur garde
+      // le dernier mot : sans la marque « auto », le compte lui est encore montré dans l'entraînement.
+      const fast=r.hot&&room
+      // Sinon, suivi tout seul quand l'entraînement est fini, la note nette, et que l'IA a vraiment vu les photos. Ou l'utilisateur dit.
+      const view=!fast&&model.ready&&r.sure&&room?await look(items,r.note):null
       if(view?.answer==='out')verdict='photos'
-      else if(view?.answer==='follow'&&!view.waiting){
+      else if(fast||view?.answer==='follow'&&!view.waiting){
         verdict='followed'
-        follow={id:job.id,login,added_at:iso(now),found:{at:iso(now),note:r.note,sales:r.sales,likes:r.likes,objects:r.objects,why:r.why.slice(0,5),q:job.q||'',auto:true}}
+        follow={id:job.id,login,added_at:iso(now),found:{at:iso(now),note:r.note,sales:r.sales,likes:r.likes,objects:r.objects,why:r.why.slice(0,5),q:job.q||'',...(fast?{pace:r.pace,busy:true}:{auto:true})}}
         tick(scout,now,'added')
         if(swap)tick(scout,now,'retired')
       }

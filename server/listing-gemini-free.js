@@ -110,7 +110,7 @@ export async function pickTemuMatch({sold,title,candidates,shop='Temu',key=proce
   const schema={type:'object',properties:{match:{type:'integer'},sure:{type:'boolean'},words:{type:'string'}},required:['match','sure','words'],additionalProperties:false}
   const {reply}=await requestListing({messages:[{role:'user',content:[{type:'text',text:prompt},{type:'text',text:'Article vendu sur Vinted :'},{type:'image_url',image_url:{url:sold,detail:'low'}},
     ...candidates.flatMap(c=>[{type:'text',text:'Résultat '+c.n+' — « '+String(c.title||'').slice(0,120)+' » :'},{type:'image_url',image_url:{url:c.image,detail:'low'}}])]}],
-    max_tokens:120,reasoning_effort:'minimal',response_format:{type:'json_schema',json_schema:{name:'temu_match',strict:true,schema}}},key,fetcher,wait)
+    max_tokens:120,reasoning_effort:'minimal',response_format:{type:'json_schema',json_schema:{name:'temu_match',strict:true,schema}}},key,fetcher,wait,{spare:true})
   const {match,sure,words}=generatedCopy(reply)
   return {match:Number.isInteger(match)&&candidates.some(c=>c.n===match)?match:0,sure:sure===true,words:typeof words==='string'?words.slice(0,80):''}
 }

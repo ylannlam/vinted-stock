@@ -1,7 +1,8 @@
 // Entraînement du robot des vêtements. La note des objets (drop-score.js) ne marche pas pour les habits : ici, l'utilisateur
 // dit « Bon compte » ou « Pas bon » et chaque signe d'un dressing prend le poids que ses réponses lui donnent. Peu de réponses :
-// les poids de départ comptent surtout. Tant qu'il n'y en a pas assez, ou que la note se trompe trop, aucun compte n'est
-// suivi tout seul : il attend un avis. Ensuite, seuls les comptes hésitants attendent.
+// les poids de départ comptent surtout. Tant qu'il n'y en a pas assez, ou que la note se trompe trop, un compte attend son
+// avis ; ensuite, seuls les comptes hésitants attendent. Une exception, à sa demande : le compte drop qui vend beaucoup (« hot »)
+// est suivi tout de suite, et reste à juger dans l'entraînement.
 //   rival-train-clothes   réponses (signes du dressing et avis), comptes à juger avec leurs photos, exemples pas encore lus
 import {isClothing,mostlyClothes} from './rival-phone.js'
 import {brandOf,plain,readReviews,titleKey} from './drop-score.js'
@@ -75,10 +76,12 @@ export function learn(answers){
 // L'avis sur un vendeur. Ce qui ne s'apprend pas : assez d'annonces, surtout des habits, pas que des petits prix, et des ventes.
 export function judgeClothes({items,reviews,ready},model,known=[]){
   const worn=list(items).filter(isClothing),dear=worn.filter(i=>i.price>=25).length/(worn.length||1),n=list(items).length||1
-  const {sales}=readReviews(reviews),seen=signsOf(items,{ready:ready===true,known,sales}),note=noteOf(seen,model.weights)
+  const {sales,pace}=readReviews(reviews),seen=signsOf(items,{ready:ready===true,known,sales}),note=noteOf(seen,model.weights)
   const verdict=list(items).length<4?'small':!mostlyClothes(items)?'objects':dear<trainPace.dear?'cheap':sales<trainPace.sales?'dead'
     :note>=model.limit?'drop':note>=model.limit-trainPace.near?'doubt':'no'
-  return {verdict,note:round(note),sure:note>=model.limit+trainPace.sure,signs:seen,sales,likes:round(list(items).reduce((s,i)=>s+(i.likes||0),0)/n),objects:Math.round((1-worn.length/n)*100)/100,
+  // hot : sa consigne du 31/12/2026, « suivre en priorité les comptes drop qui font beaucoup de ventes, fie-toi aux
+  // commentaires ». Un compte jugé drop, qui vend beaucoup d'après ses évaluations, sans vraies marques ni habits portés.
+  return {verdict,note:round(note),sure:note>=model.limit+trainPace.sure,hot:verdict==='drop'&&seen.busy===true&&seen.brands!==true&&seen.used!==true,signs:seen,sales,pace,likes:round(list(items).reduce((s,i)=>s+(i.likes||0),0)/n),objects:Math.round((1-worn.length/n)*100)/100,
     why:Object.keys(signs).filter(k=>seen[k]===true&&model.weights[k]>0).sort((a,b)=>model.weights[b]-model.weights[a]).map(k=>signs[k].why)}
 }
 
@@ -88,14 +91,16 @@ const photosOf=items=>sampleAds(items).map(i=>({title:text(i.title,90),price:i.p
 // Un compte à montrer à l'utilisateur. false : trop de comptes attendent déjà.
 export const askAbout=(db,{id,login,items,judged,q},now)=>change(db,doc=>{
   if(doc.waiting.length>=trainPace.ask||doc.waiting.some(w=>w.id===id))return false
-  doc.waiting.push({v:2,id,login,q:q||'',at:iso(now),note:judged.note,sales:judged.sales,likes:judged.likes,count:items.length,why:judged.why.slice(0,5),signs:judged.signs,photos:photosOf(items.filter(isClothing))})
+  doc.waiting.push({v:3,id,login,q:q||'',at:iso(now),note:judged.note,sales:judged.sales,pace:judged.pace,likes:judged.likes,count:items.length,why:judged.why.slice(0,5),signs:judged.signs,photos:photosOf(items.filter(isClothing))})
   return true
 })
-// Les comptes mis en attente quand les ventes étaient mal comptées (« 1 mois ») : retirés de la liste, le robot les relit.
+// Les comptes mis en attente quand les ventes étaient mal comptées (« 1 mois »), et ceux qui vendent beaucoup, mis en attente
+// avant que ces comptes-là soient suivis d'office : retirés de la liste, le robot les relit une fois.
+const stale=w=>w.v!==3&&(w.v!==2||w.signs?.busy===true)
 export const recheck=db=>change(db,doc=>{
-  const old=doc.waiting.filter(w=>w.v!==2)
+  const old=doc.waiting.filter(stale)
   if(!old.length)return false
-  doc.waiting=doc.waiting.filter(w=>w.v===2)
+  doc.waiting=doc.waiting.filter(w=>!stale(w))
   return old
 })
 // Sa réponse. signs : null pour un exemple collé dont le dressing n'a pas encore été lu, elle comptera à la première lecture.

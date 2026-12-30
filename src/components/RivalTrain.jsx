@@ -3,17 +3,17 @@ import {catalogRequest} from '../lib/api'
 import './RivalPost.css'
 
 // Entraînement du robot des vêtements : un compte à la fois, ses photos, et une réponse, « Bon compte » ou « Pas bon ». Le
-// robot en tire ce qui fait un bon compte. Avant dix réponses, il n'ajoute aucun compte de vêtements tout seul.
+// robot en tire ce qui fait un bon compte. Avant dix réponses, il ne suit seul que les comptes drop qui vendent beaucoup.
 const plural=(n,one,many)=>n+' '+(n>1?many:one)
 const euros=value=>Number(value).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €'
 export function trainLine(t){
   const n=t.good+t.bad
   if(t.ready)return 'Robot entraîné ('+plural(n,'réponse','réponses')+') : il suit seul les comptes évidents et te demande les autres.'
-  if(n<t.goal)return n+' réponse'+(n>1?'s':'')+' sur '+t.goal+'. Avant, le robot n’ajoute aucun compte de vêtements tout seul.'
+  if(n<t.goal)return n+' réponse'+(n>1?'s':'')+' sur '+t.goal+'. En attendant, le robot ne suit seul que les comptes drop qui vendent beaucoup.'
   if(t.good<3)return plural(n,'réponse','réponses')+', dont '+plural(t.good,'bon compte','bons comptes')+'. Il en faut au moins 3 bons pour qu’il sache quoi chercher.'
   return plural(n,'réponse','réponses')+'. Le robot en retrouve '+t.agree+' % tout seul : encore quelques-unes, il lui en faut 80 %.'
 }
-export const accountFacts=a=>[a.fresh?'trouvé par le robot':'déjà suivi',a.sales!=null?plural(a.sales,'vente','ventes')+' en 30 jours':a.sold_at?'dernière vente vue le '+new Date(a.sold_at).toLocaleDateString('fr-FR',{day:'numeric',month:'short'}):'aucune vente vue',
+export const accountFacts=a=>[a.fresh?'trouvé par le robot':a.busy?'suivi d’office : il vend beaucoup':'déjà suivi',a.pace>a.sales?'environ '+a.pace+' ventes en 30 jours, d’après ses évaluations':a.sales!=null?plural(a.sales,'vente','ventes')+' en 30 jours':a.sold_at?'dernière vente vue le '+new Date(a.sold_at).toLocaleDateString('fr-FR',{day:'numeric',month:'short'}):'aucune vente vue',
   a.online!=null?plural(a.online,'annonce en ligne','annonces en ligne'):''].filter(Boolean).join(' · ')
 
 export default function RivalTrain({train,onClose}){

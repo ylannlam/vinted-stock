@@ -8,8 +8,14 @@ const closet=(n,more)=>Array.from({length:n},(_,k)=>lamp(k+1,typeof more==='func
 const recent=['il y a 2 jours','il y a 1 semaine','il y a 3 semaines','il y a 5 jours','il y a 6 jours']
 
 test('évaluations : une date par vente, celles de moins de trente jours comptent, les ventes annulées à part',()=>{
-  assert.deepEqual(readReviews([...recent,'il y a 1 mois','il y a un mois','il y a 2 mois','il y a 4 jours','la vente n’a pas abouti','il y a une heure','Super vendeuse','il y a 1 an']),{sales:6,done:10,failed:1})
-  assert.deepEqual(readReviews(null),{sales:0,done:0,failed:0})
+  assert.deepEqual(readReviews([...recent,'il y a 1 mois','il y a un mois','il y a 2 mois','il y a 4 jours','la vente n’a pas abouti','il y a une heure','Super vendeuse','il y a 1 an']),{sales:6,done:10,failed:1,pace:6})
+  assert.deepEqual(readReviews(null),{sales:0,done:0,failed:0,pace:0})
+  // 31/12/2026, « fie-toi aux commentaires » : la page ne montre qu'une vingtaine d'évaluations. Toutes de moins d'un mois :
+  // le rythme par mois s'en déduit. Vingt ventes en six jours : cent par mois ; en « 1 semaine » (jusqu'à 13 jours) : 46.
+  const pace=lines=>readReviews(lines).pace
+  assert.deepEqual([pace(Array(20).fill('il y a 6 jours')),pace([...Array(19).fill('il y a 2 heures'),'il y a 1 semaine']),pace(Array(20).fill('il y a 3 heures'))],[100,46,600])
+  // Une évaluation plus vieille qu'un mois dans la page : le compte est exact, rien à estimer. Moins de cinq ventes : pareil.
+  assert.deepEqual([pace([...Array(12).fill('il y a 2 jours'),'il y a 2 mois']),pace(Array(4).fill('il y a 1 jour')),pace(Array(20).fill('il y a 4 semaines'))],[12,4,20])
 })
 
 test('compte drop : objets à 25 € ou plus, titres longs, marques inventées ; les raisons sont dites en clair',()=>{

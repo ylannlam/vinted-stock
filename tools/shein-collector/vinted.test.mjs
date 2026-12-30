@@ -104,6 +104,22 @@ test('liste qui ne se charge pas jusqu’au bout : le nombre affiché est transm
   assert.deepEqual([report.items.length,report.count],[25,60])
 })
 
+// 30/12/2026, vu sur le vrai Vinted : un dressing vide n'écrit pas « 0 article ». Le robot attendait 15 secondes puis le disait
+// « illisible » ; une page restée sans annonces était dite « vide » à tort.
+test('dressing vide : reconnu tout de suite, lu comme zéro annonce ; page restée sans annonces : illisible, pas « vide »',{skip:!chrome},async()=>{
+  const profile=body=>'<html><head><title>vendeuse</title></head><body><main><h1 data-testid="profile-username">vendeuse</h1>'+body+'</main></body></html>'
+  const none=profile('<p>Publie régulièrement au moins 5 articles.</p><div data-testid="closet-empty-state"><h2 data-testid="closet-empty-state--title">Aucune annonce pour le moment</h2></div>')
+  const t=Date.now(),empty=await run({plans:[job()],pages:{'/member/77':none}})
+  assert.deepEqual(reports(empty.calls)[0],{action:'rival_report',id:'77',login:'vendeuse',count:0,items:[]})
+  assert.ok(Date.now()-t<6000,'pas d’attente inutile');assert.match(empty.logs.join('|'),/vendeuse, 0 annonce\(s\) lue\(s\) sur 0/)
+  const blank=await run({plans:[job()],pages:{'/member/77':profile('<p>Chargement…</p>')}})
+  assert.deepEqual(reports(blank.calls)[0],{action:'rival_report',id:'77',problem:'page_unavailable'})
+  assert.match(blank.logs.join('|'),/dressing illisible \(page_unavailable\)/)
+  // Des annonces à l'écran : le message « vide » d'un autre bloc ne compte pas.
+  const full=await run({plans:[job()],pages:{'/member/77':closetHtml(list(3),{count:'x'}).replace('</main>','<div data-testid="closet-empty-state"></div></main>')}})
+  assert.deepEqual([reports(full.calls)[0].items.length,reports(full.calls)[0].count],[3,null])
+})
+
 test('vérification « humain » : le robot s’arrête sans y toucher et laisse la fenêtre ouverte ; refus et compte fermé sont signalés',{skip:!chrome},async()=>{
   const wall='<html><head><title>Un instant…</title></head><body><button onclick="fetch(\'/clic\',{method:\'POST\'})">Je suis humain</button> Vérification de sécurité</body></html>'
   const human=await run({plans:[job(),{wait:600,paused:true}],pages:{'/member/77':{status:403,html:wall}}})

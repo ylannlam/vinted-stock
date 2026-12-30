@@ -248,6 +248,13 @@ test('comparaison des photos : la demande à Gemini porte la photo vendue puis l
   // Un numéro hors de la liste vaut « aucun ».
   assert.equal((await pickTemuMatch({sold:'data:image/jpeg;base64,SSSS',title:'t',candidates,key:'cle',fetcher})).match,0)
   assert.equal(await pickTemuMatch({sold:'x',title:'t',candidates,key:'',fetcher}),null);assert.equal(sent.length,2)
+  // 30/12/2026 : quota gratuit du premier modèle atteint, 174 articles attendaient. Le second modèle a son propre quota : il
+  // est essayé avant d'abandonner. Les deux épuisés : l'erreur dit « quota » (429), et la recherche attend.
+  const models=[],quota=out=>async(url,init)=>{const model=JSON.parse(init.body).model;models.push(model)
+    return out.includes(model)?new Response('{}',{status:429}):new Response(JSON.stringify(reply({match:1,sure:false,words:'miroir'})),{status:200,headers:{'content-type':'application/json'}})}
+  const ask=fetcher=>pickTemuMatch({sold:'data:image/jpeg;base64,SSSS',title:'t',candidates,key:'cle',fetcher,wait:async()=>{}})
+  assert.deepEqual(await ask(quota(['gemini-3.5-flash-lite'])),{match:1,sure:false,words:'miroir'});assert.deepEqual(models,['gemini-3.5-flash-lite','gemini-3.1-flash-lite'])
+  await assert.rejects(ask(quota(['gemini-3.5-flash-lite','gemini-3.1-flash-lite'])),e=>e.status===429)
 })
 
 test('écran : prix Temu, marge, et l’état de la recherche dits en une ligne',()=>{
