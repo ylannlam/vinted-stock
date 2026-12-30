@@ -1,10 +1,10 @@
 // Bouton « Poster » de l'onglet Concurrents : préparer notre annonce pour un article qu'un concurrent a vendu.
-// - le texte : une nouvelle annonce écrite par l'IA (Gemini, quota gratuit), jamais le titre du concurrent. Sans elle, rien n'est créé ;
+// - le texte : une nouvelle annonce écrite par l'IA (Claude, sinon Gemini gratuit), jamais le titre du concurrent. Sans elle, rien n'est créé ;
 // - les photos : créées dans ChatGPT par l'extension photo, à partir de la photo du produit chez le fournisseur (Temu) et des
 //   photos de l'annonce vendue, jointes comme inspiration. Le site ne fait que relayer ces photos jusqu'à la page.
 import {AppError} from './dotb.js'
 import {download,imageKind} from './muse-photos.js'
-import {rewriteSoldListing} from './listing-gemini-free.js'
+import {writeSoldListing} from './listing-claude.js'
 import {calmListingTitle,tidyListingTitle} from '../src/lib/listingSettings.js'
 import {copiedPhrase,copiedTitle,inventedMeasure,soldFacts,withFacts} from '../src/lib/soldText.js'
 import {realConditions,supplierPhoto,temuPhoto,vintedPhoto} from '../src/lib/realArticles.js'
@@ -32,7 +32,7 @@ const others=async(db,user,sale)=>{
   if(error)throw error
   return data.map(d=>d.fields?.title).filter(Boolean)
 }
-export async function rivalText(body,{rewrite=rewriteSoldListing,db,user}={}){
+export async function rivalText(body,{rewrite=writeSoldListing,db,user}={}){
   const title=line(body?.title,200),condition=realConditions.includes(body?.condition)?body.condition:'Neuf sans étiquette'
   if(title.length<3)throw new AppError('Cette annonce vendue n’a pas de titre.')
   const source=String(body?.description||'').slice(0,3000),size=line(body?.size,40),facts=soldFacts(source,size)
