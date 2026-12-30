@@ -21,6 +21,7 @@ import {createPhone,createPhoneSearch} from './phone.mjs'
 import {preparePhone} from './phone-setup.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {journalEvents,journalTail,keepActive,keepAwake,pageVisibility,pcFacts,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
+import {calmConsole,checkLines,ensureAutostart,singleInstance,startupCheck} from './startup-check.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/api/collector'
@@ -196,6 +197,12 @@ async function main() {
   await mkdir(dataDir,{recursive:true})
   const journal=startJournal(dataDir)
   const startedAt=Date.now()
+  // Un seul robot par dossier : lancé une deuxième fois, il le dit et se referme sans toucher au premier.
+  if(!process.argv.includes('--once')&&!await singleInstance(dataDir)){
+    console.log('Le robot tourne déjà dans une autre fenêtre noire sur ce PC : celle-ci se ferme toute seule, il n’y a rien à faire.')
+    await journal.flush();await wait(Number(process.env.STOCK_SHEIN_TWICE_MS)||15000)
+    return
+  }
   let unhandled=0
   process.on('unhandledRejection',e=>{console.log('Étape abandonnée : '+(e?.message||e));if(++unhandled>=25)process.exit(75)})
   // Un plantage après dix minutes de travail redémarre le robot ; au départ, le lanceur attend avant de réessayer.
@@ -216,6 +223,8 @@ async function main() {
     connection={token,...(beat.clothes===true&&{clothes:true})};await saveJSON('connection.json',connection)
     console.log('PC associé. Garde ce dossier pour les prochains lancements.')
   }
+  // Le code est collé : la fenêtre noire ne se fige plus au clic (réglage fait après, il gêne le collage par clic droit).
+  void calmConsole().catch(()=>{})
   // Robot des vêtements (son code le dit) : Vinted et le téléphone seulement. SHEIN n'est jamais ouvert, sa fenêtre est remplacée
   // par une page vide qui n'existe pas à l'écran.
   const clothes=connection.clothes===true,alone=clothes||process.argv.includes('--once')
@@ -298,7 +307,8 @@ async function main() {
   // La même recherche par photo, dans les applis Temu et SHEIN d'un téléphone Android installé sur ce PC. Pas de téléphone : rien.
   // L'installateur du téléphone et son icône : seulement pour le vrai robot (dossier « .data »), pas pendant les essais.
   if(path.basename(dataDir)==='.data')void preparePhone({dataDir}).catch(e=>console.log('Icône du téléphone non posée : '+e.message))
-  const phone=process.argv.includes('--once')?null:createPhoneSearch({phone:createPhone({dataDir}),api:body=>apiCall(connection.token,body)})
+  const phoneBox=process.argv.includes('--once')?null:createPhone({dataDir})
+  const phone=phoneBox&&createPhoneSearch({phone:phoneBox,api:body=>apiCall(connection.token,body)})
   const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();temu?.soon();phone?.soon()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
@@ -378,8 +388,17 @@ async function main() {
     journalSent=mark
   }
   sendJournal().catch(()=>{})
+  // Les premières minutes partent vite : un robot qui s'arrêtait avant dix minutes ne laissait aucune trace sur le site.
+  if(!process.argv.includes('--once'))for(const ms of [60000,180000])setTimeout(()=>sendJournal().catch(()=>{}),ms).unref()
+  // Fenêtre noire fermée : Windows laisse quelques secondes. Le robot le dit au site, qui affiche « fenêtre fermée » au lieu
+  // d'un silence sans raison.
+  process.once('SIGHUP',()=>{
+    console.log('Fenêtre noire fermée : le robot s’arrête.')
+    void Promise.all([within(apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,attention:attention(),bye:'closed'}),4000),within(sendJournal(),4000)]).catch(()=>{})
+    stop()
+  })
   const journalWatch=process.argv.includes('--once')?null:setInterval(()=>sendJournal().catch(()=>{}),Number(process.env.STOCK_SHEIN_JOURNAL_MS)||600000)
-  let lastBeat=0,told=null
+  let lastBeat=0,told=null,checked=null
   // Photo generation asked from a phone: this PC opens the page in the browser that holds the photo extension.
   let photoBrowser=null,photoLookup=0
   const lookForPhotos=async()=>{
@@ -397,12 +416,15 @@ async function main() {
     if(heartbeatBusy||stopping)return
     const now=attention()
     // Idle: one beat a minute is enough to stay « joignable » (2 min). A reading keeps its lease every 30 s.
-    if(!currentJob&&now===told&&Date.now()-lastBeat<55000)return
+    // Le contrôle de démarrage part avec le battement suivant, et repart tant que le site ne l'a pas reçu.
+    if(!checked&&!currentJob&&now===told&&Date.now()-lastBeat<55000)return
     lastBeat=Date.now()
     heartbeatBusy=true
     try{
       await lookForPhotos()
-      const beat=await apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,attention:now,...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})
+      const sent=checked
+      const beat=await apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,attention:now,...(sent&&{check:{steps:sent}}),...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})
+      if(sent&&checked===sent)checked=null
       told=now
       if(beat?.open_photos&&photoBrowser)await openInBrowser(photoBrowser)
         .then(()=>console.log('Génération des photos demandée à distance : page ouverte dans '+photoBrowser.name+'.'))
@@ -410,10 +432,23 @@ async function main() {
     }
     catch(e){if([401,403].includes(e.status))await dissociated()}
     finally{heartbeatBusy=false}
-  },30000)
+  },Number(process.env.STOCK_SHEIN_PULSE_MS)||30000)
   if(clothes)console.log('Robot des vêtements '+version+' prêt. Il suit les comptes Vinted qui vendent des vêtements et cherche leurs articles avec le téléphone. Il n’ouvre pas SHEIN.\nGarde ce programme ouvert et le PC éveillé. Pour l’arrêter, ferme cette fenêtre-ci.')
   else console.log('Robot Windows '+version+' prêt ('+(browserMode==='opera'?'Opera GX':'navigateur du robot')+'). Colle des SKU ou liens sur ton site.\nLe catalogue fournisseur est revérifié toutes les 4 h. Les échéances passées sont rattrapées au démarrage.\nGarde ce programme ouvert et le PC éveillé. '+(browserMode==='opera'?'Ferme l’onglet du robot pour arrêter.':'Si tu fermes sa fenêtre Edge, il la rouvre 10 minutes plus tard. Pour l’arrêter, ferme cette fenêtre-ci.'))
-  rivals?.run(()=>stopping)
+  // Contrôle de démarrage : chaque point vérifié s'écrit ici et part vers le site. Le suivi Vinted ne commence qu'après, pour
+  // que la fenêtre Vinted ne s'ouvre qu'une fois.
+  const robotRoot=path.basename(dataDir)==='.data'?path.dirname(dataDir):null
+  const checkUp=async()=>{
+    const steps=await startupCheck({api:body=>apiCall(connection.token,body),clothes,
+      vinted:rivals&&(()=>rivals.probe(clothes?'robe':'vase')),phone:phoneBox&&(()=>phoneBox.installed()),
+      // Le robot des vêtements pose lui-même son raccourci de démarrage ; l'autre dit seulement s'il manque.
+      autostart:robotRoot&&(()=>ensureAutostart({root:robotRoot,create:clothes}))})
+    for(const line of checkLines(steps))console.log(line)
+    checked=steps
+    await sendJournal().catch(()=>{})
+  }
+  if(rivals)within(checkUp(),Number(process.env.STOCK_SHEIN_CHECK_MS)||4*60000).catch(e=>console.log('Contrôle de démarrage interrompu : '+(e?.message||e)))
+    .finally(()=>{if(!stopping)rivals.run(()=>stopping)})
   temu?.run(()=>stopping)
   phone?.run(()=>stopping)
   try {

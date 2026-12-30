@@ -56,6 +56,16 @@ async function noteRobot(db,device,patch){
   const old=(await db.from('scalency_settings').select('value').eq('id',key).maybeSingle()).data?.value||{}
   await db.from('scalency_settings').upsert({id:key,value:{...old,...patch}},{onConflict:'id'})
 }
+// Contrôle de démarrage du robot : chaque point vérifié (site, travail, fenêtre Vinted, Vinted, téléphone, démarrage
+// automatique), son résultat et une phrase courte. La page Concurrents l'affiche à côté du robot.
+const checkSteps=['site','work','window','vinted','phone','autostart'],checkStates=['ok','warn','fail','skip']
+export function robotCheck(input){
+  const steps=(Array.isArray(input?.steps)?input.steps:[]).filter(s=>s&&checkSteps.includes(s.k)&&checkStates.includes(s.s)).slice(0,8)
+    .map(s=>({k:s.k,s:s.s,t:(shortText(s.t,220)||'').replace(/svpc_\S+/g,'svpc_…')}))
+  return steps.length?{at:new Date().toISOString(),ok:!steps.some(s=>s.s==='fail'),steps}:null
+}
+// Dernier mot du robot avant de s'arrêter : sa fenêtre noire a été fermée, ou il redémarre de lui-même.
+export const robotBye=v=>['closed','stopped'].includes(v)?{why:v,at:new Date().toISOString()}:null
 // Les dernières lignes du journal du robot, pour comprendre une panne depuis le site. Lignes courtes, ni jeton ni adresse e-mail.
 const journalKey=id=>'collector-journal:'+id
 // lines : les dernières lignes. events : les faits marquants des dernières 24 h (démarrages, redémarrages, vérifications).
@@ -74,7 +84,7 @@ export function robotDiagnostic(input,job){
   return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
-const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','temu_next','temu_report','phone_next','phone_report'])
+const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','rival_status','temu_next','temu_report','phone_next','phone_report'])
 // Le robot des vêtements n'a pas de session SHEIN : il ne prend ni fiche, ni commande, ni retour, ni panier. Ce que tout robot
 // demande au passage reçoit une réponse vide, le reste est refusé.
 const clothesWork=/^(?:wake_config|heartbeat|journal|temu_\w+|phone_\w+|rival_\w+)$/,clothesIdle={claim:{paused:false,job:null},retry_missing_colors:{queued:0},preparation_tick:{ok:true}}
@@ -137,7 +147,7 @@ async function handler(req,res) {
       }
       if(body.action.startsWith('rival_')){
         const rivals=await import('../server/rivals.js')
-        return res.json(await ({rival_next:rivals.rivalNext,rival_report:rivals.rivalReport,rival_checked:rivals.rivalChecked,rival_scout:rivals.rivalScout})[body.action](db,device,body))
+        return res.json(await ({rival_next:rivals.rivalNext,rival_report:rivals.rivalReport,rival_checked:rivals.rivalChecked,rival_scout:rivals.rivalScout,rival_status:rivals.rivalStatus})[body.action](db,device,body))
       }
       if(body.action.startsWith('cart_')){
         const [cart,{readCartContext}]=await Promise.all([import('../server/shein-cart.js'),import('../server/parcel-logistics.js')])
@@ -175,10 +185,14 @@ async function handler(req,res) {
         // The robot's version and last contact are for display: one write every 5 minutes is enough (2 requests saved per heartbeat).
         const noted=robotNotes.get(device.id)
         const needs=robotNeeds(body.attention)
-        if(typeof body.version==='string'&&(noted?.version!==body.version||noted.needs!==needs||noted.photos!==(body.photos===true)||Date.now()-noted.at>300000)){
+        // Un battement qui ne porte que le contrôle de démarrage ou le dernier mot ne touche pas au reste de la fiche.
+        if((typeof body.photos==='boolean'||!body.check&&!body.bye)&&typeof body.version==='string'&&(noted?.version!==body.version||noted.needs!==needs||noted.photos!==(body.photos===true)||Date.now()-noted.at>300000)){
           await noteRobot(db,device,{version:shortText(body.version,20),seen_at:new Date().toISOString(),photos:body.photos===true,needs})
             .then(()=>robotNotes.set(device.id,{version:body.version,photos:body.photos===true,needs,at:Date.now()})).catch(()=>{})
         }
+        // Contrôle de démarrage et dernier mot : écrits tout de suite, ils ne passent qu'une fois.
+        const told={...(body.check&&{check:robotCheck(body.check)}),...(body.bye&&{bye:robotBye(body.bye)})}
+        if(Object.values(told).some(Boolean))await noteRobot(db,device,Object.fromEntries(Object.entries(told).filter(([,v])=>v))).catch(()=>{})
         // A failure here must not cost the robot its heartbeat: the request stays for the next one.
         const open_photos=body.photos===true&&device.enabled&&!clothes?await claimChainOpen(db).catch(()=>false):false
         return res.json({enabled:device.enabled,...(clothes&&{clothes}),...(open_photos&&{open_photos})})

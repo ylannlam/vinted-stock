@@ -17,7 +17,7 @@ const others='<div data-testid="item-page-other_user_items-plugin"><div data-tes
 const itemHtml=(state,extra='')=>`<html><body><main><h1>Robe</h1><div data-testid="item-page-summary-plugin">Robe longue, presque vendue</div>${state==='sold'?'<div><div>Vendu</div></div>':state==='reserved'?'<div>Réservé</div>':state==='online'?'<button data-testid="item-buy-button" onclick="fetch(\'/achat\',{method:\'POST\'})">Acheter</button>':''}${extra}${others}</main></body></html>`
 const list=(n,from=1)=>Array.from({length:n},(_,i)=>({id:String(from+i)}))
 
-async function run({plans,pages,turns=plans.length}){
+async function run({plans,pages,turns=plans.length,probe}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
   const calls=[],writes=[],visits=[],queries=[],logs=[],waits=[];let opened=0,closed=0,shift=0,k=0,tabs=0
   try{
@@ -42,10 +42,10 @@ async function run({plans,pages,turns=plans.length}){
         calls.push(structuredClone(body))
         return body.action==='rival_next'?plans[k++]||{wait:600}:body.action==='rival_report'?plans[k-1].answer||{saved:true,check:[]}:{saved:true}
       }})
-    const results=[]
+    const results=[],probed=probe?await watch.probe(probe):null
     for(let i=0;i<turns;i++){results.push(await watch.turn());shift+=600000}
     const before={opened,closed};await watch.close()
-    return {calls,writes,visits,queries,logs,results,...before,tabs,waits,watch}
+    return {calls,writes,visits,queries,logs,results,...before,tabs,waits,watch,probed}
   }finally{await app.close()}
 }
 const job=(answer)=>({closet:{id:'77',url:'https://www.vinted.fr/member/77'},answer})
@@ -209,6 +209,33 @@ test('Vinted bloque : une seule page, aucun clic, puis un nouvel essai dix minut
   assert.deepEqual(visits.slice(0,4),[[0,'77'],[10,'78'],[20,'79'],[30,'80']])
   assert.equal(calls.filter(a=>a==='rival_next').length,4,'rien n’est demandé entre deux essais')
   assert.match(logs[0],/refuse la page\. Nouvel essai dans dix minutes ; SHEIN continue/)
+})
+
+test('contrôle de démarrage : une recherche publique lue dans la fenêtre du robot, sans rien dire au site, puis le suivi reprend la même fenêtre',{skip:!chrome},async()=>{
+  const r=await run({probe:'robe',plans:[job()],pages:{'/catalog':closetHtml(list(5)).replace(/<h1.*?<\/h1>/,''),'/member/77':closetHtml(list(3))}})
+  assert.equal(r.probed.items.length,5);assert.equal(r.probed.problem,undefined)
+  assert.deepEqual(r.queries,['?search_text=robe']);assert.deepEqual(r.visits,['/catalog','/member/77'])
+  assert.deepEqual(r.calls.map(c=>c.action),['rival_next','rival_report'],'la page d’essai n’est pas un travail donné par le site')
+  assert.deepEqual([r.opened,r.tabs,[...new Set(r.writes)]],[1,1,['/requis']],'une seule fenêtre, un seul onglet, le seul clic est « Cookies requis uniquement »')
+  // Page d'essai vide : ce n'est pas une panne.
+  const empty=await run({probe:'robe',plans:[],pages:{'/catalog':'<html><body><main><p>Aucun résultat</p></main></body></html>'}})
+  assert.deepEqual(empty.probed,{items:[]})
+})
+test('contrôle de démarrage : Vinted refuse la page d’essai, le robot attend dix minutes avant sa première vraie page ; fenêtre impossible à ouvrir : c’est dit',async()=>{
+  let t=1e9;const visits=[],calls=[]
+  const page={isClosed:()=>false,goto:async url=>{visits.push(url);return {status:()=>403}},evaluate:async()=>false}
+  const watch=createVintedWatch({open:async()=>({page,close:async()=>{}}),log:()=>{},wait:async()=>{},now:()=>t,
+    api:async body=>{calls.push(body.action);return {wait:600}}})
+  assert.deepEqual(await watch.probe('robe'),{problem:'refused'})
+  assert.deepEqual(visits,['https://www.vinted.fr/catalog?search_text=robe'])
+  t+=9*60000;assert.equal(await watch.turn(),false);assert.deepEqual(calls,[],'rien n’est demandé pendant les dix minutes')
+  t+=2*60000;await watch.turn();assert.deepEqual(calls,['rival_next'])
+  // La vérification « humain » est reconnue, la fenêtre reste ouverte et personne n'y clique.
+  const check=createVintedWatch({open:async()=>({page:{...page,evaluate:async()=>true},close:async()=>{}}),log:()=>{},wait:async()=>{},now:()=>t,api:async()=>({wait:600})})
+  assert.deepEqual(await check.probe('robe'),{problem:'human_check'})
+  // Ni Edge ni Chrome : la fenêtre ne s'ouvre pas.
+  const none=createVintedWatch({open:async()=>{throw Error('la fenêtre Vinted ne s’ouvre pas.')},log:()=>{},wait:async()=>{},now:()=>t,api:async()=>({wait:600})})
+  assert.deepEqual(await none.probe('robe'),{problem:'window',detail:'la fenêtre Vinted ne s’ouvre pas.'})
 })
 
 test('« Reprendre maintenant » : prévenu par le site, le robot redemande du travail sans finir ses dix minutes, une fois par minute au plus',async()=>{

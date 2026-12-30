@@ -79,6 +79,7 @@
 .rv-robots li{display:flex;gap:8px;align-items:baseline}
 .rv-robots li::before{content:'';flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok);transform:translateY(-1px)}
 .rv-robots li.off{color:var(--late);font-weight:600}.rv-robots li.off::before{background:var(--late)}
+.rv-robots small{display:block;font-size:13px;font-weight:400;color:var(--soft)}.rv-robots small.bad{color:var(--late);font-weight:600}
 @media(max-width:820px){
   .rs .rs-rows>li{grid-template-columns:104px minmax(0,1fr)}
   .rs-rows .rs-price{grid-column:1}.rs-rows .rs-where{grid-column:2}

@@ -538,6 +538,25 @@ test('robots : une ligne par robot, en marche ou muet, avec ce qu’il lui reste
   const r=await page()
   try{assert.equal(r.region('Robots'),null)}finally{await r.close()}
 })
+test('robots : le contrôle de démarrage s’affiche sous chaque robot, en alerte s’il y a un point à corriger ; fenêtre noire fermée : c’est dit',async()=>{
+  const at=new Date().toISOString(),old='2026-12-29T17:39:00.000Z'
+  const p=await page({extra:{robots:[{...robots[0],check:{at,ok:true,fails:[],notes:['Pas de téléphone Android sur ce PC.']}},
+    {role:'clothes',name:'Robot des vêtements',seen_at:at,online:true,check:{at:old,ok:false,fails:['Vinted refuse les pages de ce PC.','Autre point.'],notes:['À savoir.']}}]}})
+  try{
+    const [a,c]=[...p.region('Robots').querySelectorAll('li')]
+    assert.match(a.querySelector('small').textContent,/^Contrôle de démarrage de \d\d:\d\d : tout marche\. À savoir : Pas de téléphone Android sur ce PC\.$/)
+    assert.deepEqual([a.className,a.querySelector('small').className],['',''])
+    assert.match(c.querySelector('small').textContent,/^Contrôle de démarrage du 29 déc\.,? (à )?\d\d:39 : à corriger\. Vinted refuse les pages de ce PC\. Autre point\.$/)
+    assert.deepEqual([c.className,c.querySelector('small').className],['off','bad'],'en marche, mais un point à corriger : la ligne passe en alerte')
+    assert.match(c.textContent,/^Robot des vêtements : en marche · rien en attente\.Contrôle/)
+  }finally{await p.close()}
+  const q=await page({extra:{robots:[{...robots[1],closed:true,check:{at:old,ok:true,fails:[],notes:[]}}]}})
+  try{
+    const li=q.region('Robots').querySelector('li')
+    assert.match(li.firstChild.firstChild.textContent,/^Robot des vêtements : arrêté, sa fenêtre noire a été fermée le 29 déc\.,? (à )?\d\d:45 · rien en attente\. Sur son PC, relance « run\.bat »\.$/)
+    assert.match(li.querySelector('small').textContent,/: tout marche\.$/);assert.equal(li.className,'off')
+  }finally{await q.close()}
+})
 const toSort=(id,login,verdict,more={})=>({id,login,url:'https://www.vinted.fr/member/'+id,verdict,n:8,other:verdict==='out'?6:verdict==='doubt'?2:0,found:true,online:14,sold_at:null,
   photos:Array.from({length:4},(_,k)=>({title:'Photo '+id+'-'+k,price:10+k,image:'https://images1.vinted.net/t/'+id+k+'.jpeg?s=1'})),...more})
 const sorting=p=>p.region('Trier les comptes'),sortButton=p=>p.all('button').find(b=>/^Trier les comptes \(|^Fermer le tri$/.test(b.textContent))

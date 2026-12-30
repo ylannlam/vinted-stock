@@ -137,7 +137,7 @@ test('la recherche n’ouvre que des résultats de recherche et des fiches produ
 })
 test('dans le robot, la recherche ne passe que lorsque la file est vide, jamais après un refus de SHEIN ni en lecture unique',async()=>{
   const source=await readFile(new URL('./collector.mjs',import.meta.url),'utf8')
-  assert.match(source,/const scout=process\.argv\.includes\('--once'\)\?null:createScoutRobot\(/)
+  assert.match(source,/alone=clothes\|\|process\.argv\.includes\('--once'\)/);assert.match(source,/const scout=alone\?null:createScoutRobot\(/)
   const idle=source.slice(source.indexOf('if(!job){'),source.indexOf('currentJob=job'))
   assert.match(idle,/if\(paused\)\{await wait\(30000\);continue\}\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if\(!refusals&&!attention\(\)\)await turnOf\(scout,'Recherche de robes',3\*60000\)/)
   assert.equal(source.split('turnOf(scout').length,2,'un seul endroit lance la recherche')

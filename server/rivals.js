@@ -167,6 +167,18 @@ function mark(s,sold,now){
 const helped=(state,now)=>now-(Date.parse(state.clothes_at||'')||0)<pace.helper&&!(Date.parse(state.clothes_rest||'')>now)
 // Le robot demande quels dressings lire : les plus en retard sur leur propre rythme d'abord.
 export const rivalNext=(db,device,body,now=Date.now())=>oneByOne(()=>nextWork(db,device,body,now))
+// Contrôle de démarrage du robot : ce que le site a pour lui. Rien n'est donné à lire, aucun compte n'est marqué.
+// paused : secondes avant le prochain essai, après un refus de Vinted (reason) ou pendant le repos du robot des vêtements.
+export const rivalStatus=(db,device,body,now=Date.now())=>oneByOne(async()=>{
+  if(!device?.enabled)return {enabled:false}
+  let state=await readState(db,[])
+  if(state.v!==3||now-(Date.parse(state.synced_at||'')||0)>pace.sync)state=await sync(db,now)
+  const clothes=isClothesRobot(device),until=Date.parse(state.paused_until||''),rest=clothes?Date.parse(state.clothes_rest||''):0
+  const refused=until>now&&until-now<=pace.pause,shared=helped(state,now)
+  const list=Object.values(state.due||{}).filter(v=>clothes?v[2]===1:!shared||v[2]!==1)
+  return {enabled:true,on:!!state.on,accounts:list.length,due:list.filter(v=>v[0]<=now/1000).length,
+    ...(refused?{paused:seconds(until-now),reason:state.reason||'refused'}:rest>now?{paused:seconds(rest-now),reason:'rest'}:{})}
+})
 async function nextWork(db,device,body,now){
   if(!device?.enabled)return {wait:1800}
   // Seule la petite fiche du calendrier est lue : le robot peut demander son travail à chaque page sans que le site relise

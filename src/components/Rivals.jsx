@@ -20,6 +20,7 @@ const plural=(n,one,many)=>n+' '+(n>1?many:one)
 const hour=value=>new Date(value).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})
 const dayHour=value=>new Date(value).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
 const sameDay=(a,b)=>new Date(a).toDateString()===new Date(b).toDateString()
+const moment=value=>dayHour(value).replace(/,? (?=\d\d:\d\d$)/,' à ')
 const periods={today:'Aujourd’hui',yesterday:'Hier',week:'7 jours',month:'30 jours'}
 const sorts={recent:'Vendus récemment',fast:'Vendus le plus vite',price:'Prix',likes:'Favoris',margin:'Marge'}
 const size=60,top=10,tabs=12
@@ -51,8 +52,17 @@ export function statusLine(data){
 // Un robot par côté : en marche ou muet, et ce qu'il lui reste à chercher sur Temu et SHEIN.
 export function robotLine(r,queues,now=Date.now()){
   const left=queues?.[r.role]||0,word=r.role==='clothes'?['vêtement à chercher','vêtements à chercher']:['article à chercher','articles à chercher']
-  return r.name+' : '+(r.online?'en marche':'muet depuis '+(sameDay(r.seen_at,now)?hour(r.seen_at):'le '+dayHour(r.seen_at).replace(/,? (?=\d\d:\d\d$)/,' à ')))+' · '+(left?plural(left,...word):'rien en attente')+'.'
-    +(r.online?'':' Sur son PC, vérifie que sa fenêtre noire est ouverte.')
+  const when=sameDay(r.seen_at,now)?hour(r.seen_at):'le '+moment(r.seen_at)
+  return r.name+' : '+(r.online?'en marche':r.closed?'arrêté, sa fenêtre noire a été fermée '+(sameDay(r.seen_at,now)?'à '+when:when):'muet depuis '+when)+' · '+(left?plural(left,...word):'rien en attente')+'.'
+    +(r.online?'':r.closed?' Sur son PC, relance « run.bat ».':' Sur son PC, vérifie que sa fenêtre noire est ouverte.')
+}
+// Le contrôle que le robot fait à chaque démarrage : ce qui ne marche pas, sinon ce qu'il faut savoir.
+export function robotCheckLine(r,now=Date.now()){
+  const c=r.check
+  if(!c)return ''
+  const at=sameDay(c.at,now)?'de '+hour(c.at):'du '+moment(c.at)
+  if(c.fails?.length)return 'Contrôle de démarrage '+at+' : à corriger. '+c.fails.join(' ')
+  return 'Contrôle de démarrage '+at+' : tout marche.'+(c.notes?.length?' À savoir : '+c.notes.join(' '):'')
 }
 const total=items=>items.reduce((sum,i)=>sum+(i.price||0),0)
 // Recherche automatique : ce que le robot a examiné aujourd'hui, et pourquoi un vendeur a été gardé ou écarté.
@@ -201,7 +211,7 @@ export default function Rivals(){
         {data.on&&data.paused_until&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',resume:true},'resume')}>Reprendre maintenant</button></>}</p>}
       {data.temu&&<p className="shop-hidden-intro" role="status">{temuLine(data.temu,dayHour)}
         {data.temu.on&&(data.temu.paused_until||data.temu.phone?.paused.length>0)&&<> <button className="shop-link" disabled={!!working} onClick={()=>send({action:'rival-config',temu_resume:true},'temu-resume')}>Réessayer maintenant</button></>}</p>}
-      {data.robots?.length>0&&<ul className="rv-robots" aria-label="Robots">{data.robots.map(r=><li key={r.role} className={r.online?'':'off'}>{robotLine(r,data.temu?.queues)}</li>)}</ul>}
+      {data.robots?.length>0&&<ul className="rv-robots" aria-label="Robots">{data.robots.map(r=><li key={r.role} className={r.online&&r.check?.ok!==false?'':'off'}><span>{robotLine(r,data.temu?.queues)}{r.check&&<small className={r.check.ok?'':'bad'}>{robotCheckLine(r)}</small>}</span></li>)}</ul>}
       {/* Les comptes et leurs réglages restent repliés : ce sont les articles qui comptent. */}
       <p style={{margin:'0 0 12px',display:'flex',flexWrap:'wrap',gap:8}}><button type="button" className="shop-button" aria-expanded={unfolded} aria-controls="comptes-suivis" onClick={()=>setOpen(!unfolded)}>{unfolded?'Masquer les comptes suivis':'Comptes suivis ('+accounts.length+')'}</button>
         {data.unsorted>0&&<button type="button" className="shop-button" aria-expanded={sorting} onClick={()=>{setSorting(!sorting);if(sorting)load()}}>{sorting?'Fermer le tri':'Trier les comptes ('+data.unsorted+' à vérifier)'}</button>}</p>

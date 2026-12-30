@@ -7,13 +7,15 @@ import {pushKeys,readDevices} from './morning-summary.js'
 import {sendPush} from './web-push.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
-const alertKey='robot-alert-v1',subject='https://vinted-stock.vercel.app'
+const alertKey='robot-alert-v1',subject='https://vinted-stock.vercel.app',statusKey=id=>'collector-status:'+id
 // quiet : silence qui déclenche l'alerte. live : au-delà, la page dit « muet ». forget : un robot plus vu depuis une
 // semaine est un ancien PC, il ne compte plus.
 export const watchPace={quiet:30*60000,live:10*60000,forget:7*86400000,from:8,to:22}
 const roles={articles:{name:'Robot des articles',place:'le PC portable'},clothes:{name:'Robot des vêtements',place:'le VPS'}}
 
 // Un état par rôle : celui du robot vu le plus récemment.
+// check : son dernier contrôle de démarrage (fails : ce qui ne marche pas, notes : ce qu'il faut savoir).
+// closed : sa fenêtre noire a été fermée (son dernier mot, dit au moment de son dernier signe de vie).
 export async function readRobots(db,now=Date.now()){
   const rows=check(await db.from('catalog_collectors').select('id,name,last_seen_at,enabled,expires_at').is('revoked_at',null))
   const seen=new Map()
@@ -21,15 +23,24 @@ export async function readRobots(db,now=Date.now()){
     const at=Date.parse(d.last_seen_at||'')
     if(!d.enabled||!Number.isFinite(at)||now-at>watchPace.forget||!(Date.parse(d.expires_at)>now))continue
     const role=isClothesRobot(d)?'clothes':'articles'
-    if(!seen.has(role)||at>Date.parse(seen.get(role).seen_at))seen.set(role,{role,name:roles[role].name,seen_at:new Date(at).toISOString(),online:now-at<watchPace.live})
+    if(!seen.has(role)||at>Date.parse(seen.get(role).seen_at))seen.set(role,{id:d.id,role,name:roles[role].name,seen_at:new Date(at).toISOString(),online:now-at<watchPace.live})
   }
-  return ['articles','clothes'].filter(role=>seen.has(role)).map(role=>seen.get(role))
+  const list=['articles','clothes'].filter(role=>seen.has(role)).map(role=>seen.get(role))
+  // La fiche de chaque robot (contrôle, dernier mot). Illisible : la présence et l'alerte marchent quand même.
+  const notes=list.length?await (async()=>check(await db.from('scalency_settings').select('id,value').in('id',list.map(r=>statusKey(r.id)))))().catch(()=>[]):[]
+  return list.map(({id,...robot})=>{
+    const status=notes.find(n=>n.id===statusKey(id))?.value,steps=Array.isArray(status?.check?.steps)?status.check.steps:[]
+    const texts=state=>steps.filter(s=>s?.s===state&&typeof s.t==='string'&&s.t).map(s=>s.t.slice(0,220))
+    const bye=status?.bye,last=Math.abs(Date.parse(bye?.at||'')-Date.parse(robot.seen_at))<2*60000
+    return {...robot,...(steps.length&&{check:{at:status.check.at,ok:!texts('fail').length,fails:texts('fail'),notes:texts('warn')}}),...(!robot.online&&last&&bye.why==='closed'&&{closed:true})}
+  })
 }
 // L'heure de Paris, en nombre : en français elle s'écrit « 23 h », d'où la lecture par morceaux.
 const parisHour=now=>Number(new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',hour:'numeric',hourCycle:'h23'}).formatToParts(new Date(now)).find(p=>p.type==='hour').value)
 const clock=at=>new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(at)).replace(/,? (?=\d\d:\d\d$)/,' à ')
 export const silenceText=robot=>({title:robot.name+' muet',
-  body:'Il ne répond plus depuis le '+clock(robot.seen_at)+'. Sur '+roles[robot.role].place+', vérifie que sa fenêtre noire est ouverte, sinon relance « run.bat ».'})
+  body:(robot.closed?'Sa fenêtre noire a été fermée le '+clock(robot.seen_at)+'. Sur '+roles[robot.role].place+', relance « run.bat ».'
+    :'Il ne répond plus depuis le '+clock(robot.seen_at)+'. Sur '+roles[robot.role].place+', vérifie que sa fenêtre noire est ouverte, sinon relance « run.bat ».')})
 
 // Un tour de garde. Renvoie les rôles signalés à ce tour.
 export async function watchRobots(db,{now=Date.now(),send=sendPush}={}){

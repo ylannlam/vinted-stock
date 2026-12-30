@@ -336,7 +336,7 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
     throw Error('lien non copié')
   })
   return {
-    search,link,
+    search,link,installed,
     // Le téléphone est-il utilisable sur ce PC ? Rien n'est démarré ici.
     ready:async()=>{
       if(await busy()){mine=false;return false}

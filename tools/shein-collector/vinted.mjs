@@ -241,6 +241,14 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     await wait(closetGap)
     return true
   }
+  // Contrôle de démarrage : la fenêtre s'ouvre, puis une recherche publique est lue, une seule fois. Vinted refuse : le robot
+  // attend dix minutes avant sa première vraie page, comme après tout refus.
+  async function probe(text='robe'){
+    try{await page()}catch(e){return {problem:'window',detail:e.message}}
+    const found=await safely(()=>scout({kind:'search',text}))
+    if(blocked(found.problem))next=now()+retry
+    return found
+  }
   // Tourne à côté de SHEIN. Une erreur n'arrête jamais le reste du robot.
   async function run(stopped){
     while(!stopped()){
@@ -258,5 +266,5 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
   // Le site prévient qu'il y a du nouveau (« Reprendre maintenant », par exemple) : le robot redemande du travail sans finir
   // son attente, mais jamais plus d'une fois par minute. Si la pause tient toujours, le site le redit et l'attente reprend.
   const soon=()=>{next=Math.min(next,Math.max(now(),asked+60000))}
-  return {turn,run,close:end,soon}
+  return {turn,run,close:end,soon,probe}
 }

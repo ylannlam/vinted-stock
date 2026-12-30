@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {listRivals,pace,phoneNext,phoneReport,rivalChecked,rivalNext,rivalReport,rivalScout,saveRivals} from './rivals.js'
+import {listRivals,pace,phoneNext,phoneReport,rivalChecked,rivalNext,rivalReport,rivalScout,rivalStatus,saveRivals} from './rivals.js'
 import {isClothing} from './rival-phone.js'
 import {clothesRobotName,isClothesRobot} from '../src/lib/collector.js'
 
@@ -54,6 +54,30 @@ test('chacun lit ses comptes ; le robot des vêtements arrêté une heure, l’a
   assert.deepEqual(ids.sort(),['77','78'])
 })
 
+test('contrôle de démarrage : le site dit à chaque robot ce qu’il a pour lui, sans lui donner de compte ni rien marquer',async()=>{
+  const {db,rows}=await two(),later=t0+3*h,photo=()=>JSON.stringify([...rows].sort())
+  const before=photo()
+  assert.deepEqual(await rivalStatus(db,vps,{},later),{enabled:true,on:true,accounts:1,due:1})
+  // Le robot des vêtements n'a rien demandé depuis une heure : l'autre a les deux comptes à lire.
+  assert.deepEqual(await rivalStatus(db,pc,{},later),{enabled:true,on:true,accounts:2,due:2})
+  assert.equal(photo(),before,'rien n’est écrit : aucun compte marqué, le robot des vêtements n’est pas compté comme présent')
+  // Dès qu'il travaille, chacun ses comptes ; un compte lu n'est plus « à lire maintenant ».
+  assert.equal((await rivalNext(db,vps,{},later)).closet.id,'78')
+  assert.deepEqual(await rivalStatus(db,pc,{},later+m),{enabled:true,on:true,accounts:1,due:1})
+  assert.deepEqual(await rivalStatus(db,vps,{},later+m),{enabled:true,on:true,accounts:1,due:0})
+  // Vinted refuse : la pause est dite avec sa raison, pour les deux robots.
+  await rivalReport(db,vps,{id:'78',problem:'human_check'},later+m)
+  assert.deepEqual(await rivalStatus(db,vps,{},later+2*m),{enabled:true,on:true,accounts:1,due:0,paused:540,reason:'human_check'})
+  assert.equal((await rivalStatus(db,pc,{},later+2*m)).paused,540)
+  assert.equal((await rivalStatus(db,pc,{},later+12*m)).paused,undefined,'dix minutes plus tard : plus de pause')
+  // Repos du robot des vêtements : lui seul est en pause.
+  rows.set('rival-state',{...rows.get('rival-state'),clothes_rest:new Date(later+6*h).toISOString()})
+  assert.deepEqual([(await rivalStatus(db,vps,{},later+h)).reason,(await rivalStatus(db,vps,{},later+h)).paused,(await rivalStatus(db,pc,{},later+h)).paused],['rest',5*3600,undefined])
+  // Suivi éteint, robot coupé sur le site.
+  await saveRivals(db,{action:'rival-config',on:false},later+h)
+  assert.equal((await rivalStatus(db,pc,{},later+h)).on,false)
+  assert.deepEqual(await rivalStatus(db,{...vps,enabled:false},{},later+h),{enabled:false})
+})
 test('Vinted refuse un robot : les deux s’arrêtent ; refusé trois fois de suite, celui des vêtements se repose et l’autre reprend tout',async()=>{
   const {db,rows}=await two();let now=t0+3*h
   for(let k=1;k<=3;k++){

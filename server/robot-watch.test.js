@@ -8,7 +8,7 @@ function base(devices,settings={}){
   const rows=new Map(Object.entries(settings))
   return {rows,devices,from(name){
     let list=name==='catalog_collectors'?devices.map(d=>({...d})):[...rows].map(([id,value])=>({id,value})),single=false,gone=false
-    const q={select:()=>q,is(k,v){list=list.filter(r=>(r[k]??null)===v);return q},eq(k,v){list=list.filter(r=>r[k]===v);return q},like(k,v){list=list.filter(r=>r[k].startsWith(v.slice(0,-1)));return q},
+    const q={select:()=>q,is(k,v){list=list.filter(r=>(r[k]??null)===v);return q},eq(k,v){list=list.filter(r=>r[k]===v);return q},in(k,v){list=list.filter(r=>v.includes(r[k]));return q},like(k,v){list=list.filter(r=>r[k].startsWith(v.slice(0,-1)));return q},
       maybeSingle(){single=true;return q},delete(){gone=true;return q},upsert(row){rows.set(row.id,structuredClone(row.value));list=[];return q},
       then(ok,ko){if(gone)for(const r of list)rows.delete(r.id);return Promise.resolve({error:null,data:single?list[0]??null:list}).then(ok,ko)}}
     return q
@@ -33,6 +33,19 @@ test('présence : un état par rôle, celui du robot vu le plus récemment ; un 
   assert.equal((await readRobots(base([robot('PC',ago(noon,9))]),noon))[0].online,true)
   assert.equal((await readRobots(base([robot('PC',ago(noon,11))]),noon))[0].online,false)
   assert.deepEqual(await readRobots(base([robot('PC',ago(noon,7*24*60+1))]),noon),[])
+})
+test('présence : le contrôle de démarrage du robot et sa fenêtre fermée suivent son état ; une fiche illisible ne casse rien',async()=>{
+  const seen=ago(noon,45),check={at:ago(noon,300),ok:false,steps:[{k:'site',s:'ok',t:'Le site répond.'},{k:'vinted',s:'fail',t:'Vinted refuse les pages de ce PC.'},{k:'phone',s:'warn',t:'Pas de téléphone.'},{k:'x',s:'fail',t:42}]}
+  const db=base([robot('Robot Windows SHEIN',ago(noon,1)),robot('Robot vêtements',seen)],{'collector-status:Robot vêtements':{version:'1.19.0',check,bye:{why:'closed',at:seen}},'collector-status:Robot Windows SHEIN':{version:'1.19.0'}})
+  const [articles,clothes]=await readRobots(db,noon)
+  assert.deepEqual(articles,{role:'articles',name:'Robot des articles',seen_at:ago(noon,1),online:true},'pas de contrôle connu : rien de plus')
+  assert.deepEqual(clothes,{role:'clothes',name:'Robot des vêtements',seen_at:seen,online:false,check:{at:check.at,ok:false,fails:['Vinted refuse les pages de ce PC.'],notes:['Pas de téléphone.']},closed:true})
+  assert.match(silenceText(clothes).body,/^Sa fenêtre noire a été fermée le 30 déc\. à 13:15\. Sur le VPS, relance « run\.bat »\.$/)
+  // Un « fermée » plus ancien que le dernier signe de vie ne compte pas ; la base qui refuse la lecture non plus.
+  db.rows.set('collector-status:Robot vêtements',{check,bye:{why:'closed',at:ago(noon,200)}})
+  assert.equal((await readRobots(db,noon))[1].closed,undefined)
+  const broken={from:name=>name==='catalog_collectors'?db.from(name):{select:()=>({in:()=>Promise.resolve({error:{message:'panne'},data:null})})}}
+  assert.deepEqual(await readRobots(broken,noon),[{role:'articles',name:'Robot des articles',seen_at:ago(noon,1),online:true},{role:'clothes',name:'Robot des vêtements',seen_at:seen,online:false}])
 })
 test('robot muet depuis une demi-heure : une notification sur chaque téléphone, une seule fois par silence',async()=>{
   const a=phone(),b=phone('lea'),sent=[]
