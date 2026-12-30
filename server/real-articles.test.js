@@ -349,6 +349,16 @@ test('article Temu : taille demandée par la rubrique reprise de la vente, coule
   const old=db.tables.listing_drafts[0];old.fields.title='Coussin De Sol Rond Vert Style Bohème Patchwork'
   assert.equal((await saveReal(db,me,{id:old.id,version:old.version,fields:old.fields})).fields.title,'Coussin de sol rond vert style bohème patchwork')
 })
+test('article Temu : un titre recopié du concurrent bloque l’annonce, réécrit il la libère',async()=>{
+  const {db,me,path}=await dropDb(),copied='Titre trop proche de celui de l’annonce vendue'
+  const row=await createDrop(db,me,{id:uuid(81),...sheet,sold:sheet.title,photos:[{path}]})
+  assert.equal(row.fields.drop.sold,sheet.title);assert.deepEqual(row.missing,[copied]);assert.equal(row.ready,false)
+  const saved=await saveReal(db,me,{id:uuid(81),version:1,fields:{...row.fields,title:'Veilleuse ronde pour table de nuit'},sold:'autre titre'})
+  assert.equal(saved.fields.drop.sold,sheet.title,'le titre vendu est noté une fois pour toutes');assert.deepEqual(saved.missing,[])
+  // Annonce préparée avant cette règle : le titre vendu peut être noté à l'enregistrement.
+  const old=await createDrop(db,me,{id:uuid(82),...sheet,sale:'82'});assert.ok(!('sold' in old.fields.drop))
+  assert.ok((await saveReal(db,me,{id:uuid(82),version:1,fields:old.fields,sold:sheet.title})).missing.includes(copied))
+})
 test('article Temu : sans photo il attend dans la réserve ; lien, coût, prix ou vente invalides ne passent pas',async()=>{
   const {db,me}=await dropDb()
   const row=await createDrop(db,me,{id:uuid(33),...sheet,temu:'https://www.temu.com.faux.fr/x',cost:-3,color:'Fluo',condition:'Comme neuf'})

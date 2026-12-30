@@ -42,7 +42,7 @@ async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},stora
   p.storage=new Map(Object.entries(storage));p.sort=sort;p.sorts=[]
   globalThis.localStorage={getItem:k=>p.storage.has(k)?p.storage.get(k):null,setItem:(k,v)=>{p.storage.set(k,String(v))},removeItem:k=>{p.storage.delete(k)}}
   const data={...extra,on:true,max:20,last_at:new Date().toISOString(),paused_until:null,reason:null,accounts:[{id:'7',login:'lea',url:'https://www.vinted.fr/member/7',read_at:new Date().toISOString(),since:new Date().toISOString(),online:12,complete:true,problem:null,waiting:0,sold}]}
-  const gate=async name=>{if(p.wait?.[name])await p.wait[name];if(p.fail[name])throw Error(p.fail[name])}
+  const gate=async name=>{if(p.wait?.[name])await p.wait[name];if(p.fail[name])throw p.fail[name] instanceof Error?p.fail[name]:Error(p.fail[name])}
   globalThis.fx={
     async catalog(method,body,query=''){
       if(method==='GET'&&query.includes('view=rival-sort')){p.sorts.push(query);await gate('rival-sort');return structuredClone({...p.sort,accounts:p.sort.accounts.filter(a=>!query.includes(a.id)).slice(0,6)})}
@@ -116,10 +116,10 @@ test('« Poster » : une vente devient une annonce préparée — texte écrit u
     const go=p.within(panel,'Créer l’annonce et les photos')
     await p.act(async()=>{go.dispatchEvent(new window.Event('click',{bubbles:true}));go.dispatchEvent(new window.Event('click',{bubbles:true}))});await p.settle()
     assert.deepEqual(p.names(),['rival-text','drop-create','photos'])
-    assert.deepEqual(p.calls[0][1],{action:'rival-text',title:'Lampe champignon chromée',description:'Lampe champignon.\nEnvoi rapide',category:'Maison › Décoration › Luminaires',color:'Argenté',condition:'Neuf sans étiquette'})
+    assert.deepEqual(p.calls[0][1],{size:'',sale:'1',action:'rival-text',title:'Lampe champignon chromée',description:'Lampe champignon.\nEnvoi rapide',category:'Maison › Décoration › Luminaires',color:'Argenté',condition:'Neuf sans étiquette'})
     const made=p.calls[1][1]
     assert.match(made.id,/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
-    assert.deepEqual(made,{id:made.id,sale:'1',title:'Lampe champignon tactile chromée',description:'Jolie lampe, neuve.\n\nEnvoi soigné.',price:'40',condition:'Neuf sans étiquette',catalog_id:'1960',color:'Argenté',
+    assert.deepEqual(made,{id:made.id,sale:'1',sold:'Lampe champignon chromée',title:'Lampe champignon tactile chromée',description:'Jolie lampe, neuve.\n\nEnvoi soigné.',price:'40',condition:'Neuf sans étiquette',catalog_id:'1960',color:'Argenté',
       temu:'https://www.temu.com/fr/lampe-g-601.html',cost:8.47,source:{temu:temu+'?imageView2/2/w/800',sold:shots(3)}})
     // Les photos partent pour l'annonce que le serveur vient de créer.
     assert.equal(p.calls[2][1].id,made.id);assert.deepEqual(p.calls[2][1].fields.drop.source,made.source)
@@ -187,7 +187,7 @@ test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; s
     assert.match(panel.textContent,/Le robot n’a pas trouvé ce produit sur Temu ni sur SHEIN\./);assert.match(panel.textContent,/cette photo sert d’inspiration/);assert.doesNotMatch(panel.textContent,/Acheté/)
     assert.ok(go().disabled);assert.match(p.alerts(panel).join(),/Ajoute l’adresse de la photo du produit/)
     await p.set(p.field(panel,'Adresse de la photo'),temu);await p.click(go())
-    assert.deepEqual(p.calls[1][1],{id:p.calls[1][1].id,sale:'2',title:'Lampe champignon tactile chromée',description:'Jolie lampe, neuve.\n\nEnvoi soigné.',price:'40',condition:'Neuf sans étiquette',catalog_id:'1960',color:'Argenté',temu:'',cost:0,source:{temu,sold:shots(1)}})
+    assert.deepEqual(p.calls[1][1],{id:p.calls[1][1].id,sale:'2',sold:'Miroir soleil',title:'Lampe champignon tactile chromée',description:'Jolie lampe, neuve.\n\nEnvoi soigné.',price:'40',condition:'Neuf sans étiquette',catalog_id:'1960',color:'Argenté',temu:'',cost:0,source:{temu,sold:shots(1)}})
     // Fermer sans rien créer.
     p.calls.length=0;await p.click(p.all('button').find(b=>b.getAttribute('aria-label')==='Poster encore : Miroir soleil'))
     await p.click(p.within(p.panel(),'Annuler'));assert.equal(p.panel(),null);assert.deepEqual(p.calls,[])
@@ -348,6 +348,14 @@ test('répartir les articles : un bouton fait la liste (articles sûrs, comptes 
     // Ils ne sont plus proposés tant que leur annonce attend, et c'est dit.
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     assert.equal(planRows(p).length,0);assert.match(spread(p).textContent,/tout ce qui est sûr est déjà en attente ou en ligne/);assert.match(spread(p).textContent,/2 articles déjà en attente ne sont plus proposés : annonce préparée ou programmée\./)
+  }finally{await p.close()}
+})
+test('répartir les articles : quota de l’IA atteint, rien n’est créé avec le titre du concurrent et la suite s’arrête',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié')]})
+  try{
+    p.fail['rival-text']=Object.assign(Error('Quota gratuit de l’IA atteint.'),{status:503})
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'));await p.click(p.within(spread(p),'Lancer la répartition'));await p.settle(24)
+    assert.deepEqual(p.names(),['rival-text']);assert.match(spread(p).textContent,/Quota gratuit de l’IA atteint\./)
   }finally{await p.close()}
 })
 test('répartir les articles : photos impossibles à lancer, la suite s’arrête ; sans extension ou sans compte Articles, rien ne se lance',async()=>{

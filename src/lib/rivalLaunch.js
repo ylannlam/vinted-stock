@@ -39,15 +39,19 @@ export const planRows=(inputs,limit)=>spreadPlan({groups:inputs.ready,accounts:i
 // idOf(clé) : le même numéro d'annonce si la même ligne est relancée (jamais deux annonces pour une ligne).
 export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>false,idOf=()=>crypto.randomUUID()}={}){
   let made=0,failed=0,halted=false,series=false
+  // Le même article sur deux comptes : deux titres différents, comme pour deux vendeurs.
+  const titles=new Map()
   const engine=rivalEngine(),name=rivalEngines[engine]
   for(const row of rows){
     if(halted||stopped())break
     const item=row.item,say=(text,state='run')=>note(row,text,state)
     try{
       say('Écriture du titre et de la description…')
-      const text=await catalogRequest('POST',{action:'rival-text',title:item.title,description:item.description||'',category:(item.category||[]).join(' › '),color:item.color||'',condition:item.condition||''})
+      const text=await catalogRequest('POST',{action:'rival-text',title:item.title,description:item.description||'',category:(item.category||[]).join(' › '),color:item.color||'',condition:item.condition||'',size:String(item.size||'').trim(),sale:String(item.id),avoid:titles.get(String(item.id))||[]})
+        .catch(e=>{if(e.status===503)halted=true;throw e})
+      titles.set(String(item.id),[...(titles.get(String(item.id))||[]),text.title])
       say('Création de l’annonce…')
-      const article=await act('drop-create',{id:idOf(row.key),sale:String(item.id),title:text.title,description:text.description,price:String(row.price).trim().replace(',','.'),condition:text.condition,
+      const article=await act('drop-create',{id:idOf(row.key),sale:String(item.id),sold:String(item.title||'').slice(0,200),title:text.title,description:text.description,price:String(row.price).trim().replace(',','.'),condition:text.condition,
         catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:item.temu?.price>0?item.temu.price:0,source:sourceOf(item),plan:{account:row.account,at:new Date(row.at).toISOString()},
         ...(item.size?{size:String(item.size).trim()}:{}),...(kind==='clothes'?{clothes:true}:{})})
       say('Envoi à '+name+'…')

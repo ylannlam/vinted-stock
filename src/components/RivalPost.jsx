@@ -39,11 +39,11 @@ export function PostPanel({item,login,photos,onClose,onDone}){
       // Une seule demande à l'IA par article, même si la suite échoue et qu'on recommence.
       if(!written.current){
         setStep('Écriture du titre et de la description…')
-        written.current=await catalogRequest('POST',{action:'rival-text',title:item.title,description:item.description||'',category:(item.category||[]).join(' › '),color:item.color||'',condition:item.condition||''})
+        written.current=await catalogRequest('POST',{action:'rival-text',title:item.title,description:item.description||'',category:(item.category||[]).join(' › '),color:item.color||'',condition:item.condition||'',size:String(item.size||'').trim(),sale:String(item.id)})
       }
       const text=written.current
       setStep('Création de l’annonce…')
-      const article=await act('drop-create',{id:id.current,sale:String(item.id),title:text.title,description:text.description,price:amountText.trim().replace(',','.'),condition:text.condition,
+      const article=await act('drop-create',{id:id.current,sale:String(item.id),sold:String(item.title||'').slice(0,200),title:text.title,description:text.description,price:amountText.trim().replace(',','.'),condition:text.condition,
         catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:cost||0,source,...(item.size?{size:String(item.size).trim()}:{}),...(item.clothes===true?{clothes:true}:{})})
       let note='« '+article.fields.title+' » est dans « Mes annonces ».'
       if(!shoot.able)note+=' '+(shoot.muse?shoot.problem||'Lance ses photos depuis la liste.':photos.extension?'L’extension photo est trop ancienne : mets-la à jour, puis lance les photos.':'Lance ses photos depuis le navigateur où l’extension ChatGPT est installée.')

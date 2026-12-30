@@ -43,19 +43,36 @@ test('relais des photos : photo absente, trop lourde ou qui n’est pas une imag
     await assert.rejects(rivalImage(temu,{request:network(reply).request}),e=>e.status===502&&/photo du produit est inaccessible/.test(e.message))
   }
 })
-test('texte : l’IA réécrit l’annonce ; sans elle le site écrit le sien, jamais la description du concurrent',async()=>{
-  const body={title:'Lampe champignon LED',description:'Texte du vendeur à ne pas recopier.',category:'Maison › Luminaires',color:'Blanc',condition:'Neuf avec étiquette'}
+test('texte : l’IA réécrit l’annonce ; le titre du concurrent n’est jamais repris, même quand l’IA est en panne',async()=>{
+  const body={title:'Lampe champignon LED',description:'Texte du vendeur à ne pas recopier.\n📏 Dimensions : 20 x 15 cm\nEnvoi sous 24h',category:'Maison › Luminaires',color:'Blanc',condition:'Neuf avec étiquette',size:'Taille unique',sale:'12'}
+  const text='Petite lampe d’ambiance.\n\n\n\nElle se pose sur une table de nuit.'
   let asked
-  const ai=await rivalText(body,{rewrite:async facts=>{asked=facts;return {title:'  Lampe de chevet champignon  ',description:'Petite lampe d’ambiance.\n\n\n\nElle se pose sur une table de nuit.'}}})
-  assert.deepEqual(ai,{title:'Lampe de chevet champignon',description:'Petite lampe d’ambiance.\n\nElle se pose sur une table de nuit.',condition:'Neuf avec étiquette',by:'ai'})
-  assert.equal(asked.condition,'Neuf avec étiquette');assert.equal(asked.category,'Maison › Luminaires')
-  for(const rewrite of [async()=>null,async()=>{throw Error('panne')},async()=>({title:'Ok',description:'trop court'})]){
-    const own=await rivalText(body,{rewrite})
-    assert.equal(own.by,'site');assert.equal(own.title,'Lampe champignon LED')
-    assert.match(own.description,/^Lampe champignon LED\.\n\nCouleur : Blanc\nÉtat : Neuf avec étiquette/)
-    assert.ok(!own.description.includes('vendeur'))
+  const ai=await rivalText(body,{rewrite:async facts=>{asked=facts;return {title:'  Veilleuse ronde de chevet, forme champignon  ',description:text}}})
+  // La taille et les mesures oubliées par l'IA sont ajoutées, jamais la promesse d'envoi.
+  assert.deepEqual(ai,{title:'Veilleuse ronde de chevet, forme champignon',description:'Petite lampe d’ambiance.\n\nElle se pose sur une table de nuit.\n\nTaille : Taille unique\nDimensions : 20 x 15 cm',condition:'Neuf avec étiquette',by:'ai'})
+  assert.equal(asked.condition,'Neuf avec étiquette');assert.equal(asked.category,'Maison › Luminaires');assert.deepEqual(asked.facts,['Taille : Taille unique','Dimensions : 20 x 15 cm'])
+  // Même titre, mots mélangés, phrase recopiée, mesure inventée, réponse vide : deux essais, puis rien n'est créé.
+  const good='Veilleuse ronde de chevet'
+  for(const copy of [{title:'LAMPE champignon led',description:text},{title:'Champignon lampe à LED',description:text},{title:good,description:'Belle pièce. Elle mesure 45 cm de haut.'},{title:'Ok',description:'trop court'}]){
+    let turns=0
+    await assert.rejects(rivalText(body,{rewrite:async()=>{turns++;return copy}}),e=>e.status===502&&/pas créée/.test(e.message));assert.equal(turns,2)
   }
-  // Un état inconnu de Vinted devient « Neuf sans étiquette ».
-  assert.equal((await rivalText({...body,condition:'Comme neuf'},{rewrite:async()=>null})).condition,'Neuf sans étiquette')
+  const long='voici une phrase assez longue du vendeur que personne ne doit jamais retrouver telle quelle chez nous'
+  await assert.rejects(rivalText({...body,description:long},{rewrite:async()=>({title:good,description:'Bonjour, '+long+'.'})}),/pas créée/)
+  // Un premier essai trop proche, le second est bon.
+  let n=0;assert.equal((await rivalText(body,{rewrite:async()=>({title:n++?good:body.title,description:text})})).title,good)
+  // Quota atteint : dit clairement, et un seul essai.
+  let calls=0
+  await assert.rejects(rivalText(body,{rewrite:async()=>{calls++;throw Object.assign(Error('quota'),{status:429})}}),e=>e.status===503&&/Quota gratuit/.test(e.message));assert.equal(calls,1)
+  await assert.rejects(rivalText(body,{rewrite:async()=>null}),/pas créée/)
+  assert.equal((await rivalText({...body,condition:'Comme neuf'},{rewrite:async()=>({title:good,description:text})})).condition,'Neuf sans étiquette')
   await assert.rejects(rivalText({title:' a '},{rewrite:async()=>assert.fail('pas demandé')}),/pas de titre/)
+})
+test('texte : le même article sur deux comptes reçoit deux titres différents',async()=>{
+  const seen=[],db={from:()=>{const q={select:()=>q,eq:(...a)=>{seen.push(a);return q},then:ok=>ok({data:[{fields:{title:'Veilleuse ronde de chevet'}}],error:null})};return q}}
+  const text={description:'Petite lampe d’ambiance toute douce.'},body={title:'Lampe champignon LED',sale:'12',avoid:['Luminaire de table rétro']}
+  for(const title of ['Veilleuse ronde de chevet','Luminaire de table rétro'])await assert.rejects(rivalText(body,{db,user:{id:'moi'},rewrite:async()=>({title,...text})}),/pas créée/)
+  assert.deepEqual(seen.slice(0,2),[['owner_id','moi'],['fields->drop->>sale','12']])
+  let avoid;assert.equal((await rivalText(body,{db,user:{id:'moi'},rewrite:async f=>{avoid=f.avoid;return {title:'Petit champignon lumineux blanc',...text}}})).by,'ai')
+  assert.deepEqual(avoid,['Veilleuse ronde de chevet','Luminaire de table rétro'])
 })

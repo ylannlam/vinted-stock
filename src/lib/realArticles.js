@@ -1,4 +1,5 @@
 import {vintedSizeMatches,WRONG_VINTED_SIZE} from './sizeMeasures.js'
+import {copiedTitle,COPIED_TITLE} from './soldText.js'
 
 // Un article réel est à l'utilisateur : une seule pièce, sa vraie marque, son vrai état. Sa référence commence par REEL-
 // et le suit jusqu'à la vente : il n'est donc jamais racheté sur SHEIN.
@@ -57,6 +58,8 @@ export function realIssues(fields,options,photos=1){
   if(!photos)missing.push('Photos')
   if(!(Number(fields.price)>0))missing.push('Prix')
   if(!(fields.title?.trim().length>=5))missing.push('Titre')
+  // Le titre du concurrent recopié peut faire bannir le compte : l'annonce ne part pas tant qu'il n'est pas réécrit.
+  else if(fields.drop?.sold&&copiedTitle(fields.title,fields.drop.sold))missing.push(COPIED_TITLE)
   if(!(fields.description?.trim().length>=5))missing.push('Description')
   else{
     const said=fields.description.match(/(?:^|\n)[ÉE]tat\s*:\s*([^\n|]+)/i)?.[1].trim()

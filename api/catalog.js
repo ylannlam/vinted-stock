@@ -137,7 +137,7 @@ async function handler(req, res) {
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       const post=await import('../server/rival-post.js')
       res.setHeader('Cache-Control','private, no-store')
-      if(req.method==='POST')return res.json(await post.rivalText(req.body))
+      if(req.method==='POST')return res.json(await post.rivalText(req.body,{db,user}))
       const image=await post.rivalImage(req.query.url)
       res.setHeader('Content-Type',image.type);res.setHeader('X-Content-Type-Options','nosniff')
       return res.status(200).send(image.data)

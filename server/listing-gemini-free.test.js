@@ -120,3 +120,12 @@ test('14/12/2026 : un cardigan reste en Cardigans même si Gemini propose une ro
   assert.match(prompt,/194 Cardigans/)
   assert.equal(generated.catalog_id,194)
 })
+test('annonce d’un concurrent : quota du premier modèle atteint, le second écrit ; les titres interdits et les mesures sont demandés',async()=>{
+  const {rewriteSoldListing,primaryModel,secondaryModel}=await import('./listing-gemini-free.js'),asked=[]
+  const answer=ok=>async(url,options)=>{const body=JSON.parse(options.body);asked.push(body);return ok(body)?new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:'Veilleuse ronde',description:'Douce lumière.'})}}]})):new Response('{}',{status:429})}
+  const sold={title:'Lampe champignon',description:'20 cm',facts:['Hauteur : 20 cm'],avoid:['Lampe ronde'],key:'cle',wait:async()=>{}}
+  assert.equal((await rewriteSoldListing({...sold,fetcher:answer(b=>b.model===secondaryModel)})).title,'Veilleuse ronde')
+  assert.deepEqual(asked.map(b=>b.model),[primaryModel,secondaryModel])
+  const text=asked[0].messages[0].content;for(const part of ['"titres_interdits":["Lampe champignon","Lampe ronde"]','"a_reprendre":["Hauteur : 20 cm"]'])assert.ok(text.includes(part),part)
+  asked.length=0;await assert.rejects(rewriteSoldListing({...sold,fetcher:answer(()=>false)}),e=>e.status===429);assert.equal(asked.length,2)
+})

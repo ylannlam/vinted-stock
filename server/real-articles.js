@@ -181,7 +181,9 @@ export async function saveReal(db,user,b){
   const row=await ownReal(db,user,b.id),old=row.fields
   if(row.state!=='draft'||row.version!==b.version)fail('Cet article a changé. Rouvre-le avant de continuer.',409)
   const f=b.fields||{},real=realFacts({...old.real,...f.real})
-  let fields={...listingFields({...f,account_id:old.account_id,sku:old.sku,notes:'',item_attributes:f.item_attributes||[]},{scalency:true}),real,brand_title:real.brand||'Sans marque',...(old.drop?{drop:old.drop}:{})}
+  let fields={...listingFields({...f,account_id:old.account_id,sku:old.sku,notes:'',item_attributes:f.item_attributes||[]},{scalency:true}),real,brand_title:real.brand||'Sans marque',
+    // Titre de l'annonce vendue : noté une fois pour toutes, il sert à refuser un titre recopié.
+    ...(old.drop?{drop:{...old.drop,...(!old.drop.sold&&b.sold?{sold:text(b.sold,200,'Titre vendu')}:{})}}:{})}
   const options=await optionsOf(db,fields.catalog_id)
   fields=follow(old,complete(fields,options))
   let photos=row.photos,claimed=null
@@ -246,7 +248,7 @@ export async function createDrop(db,user,b){
   // Couleur absente de l'annonce vendue : la première nommée dans son titre.
   const named=colorIds(b.color),colors=named.length?named:colorsInText(listingColors,title).map(c=>c.id)
   let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:size,color_ids:colors,title,description,notes:'',item_attributes:[]},{scalency:true})
-  fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),kind:b.clothes===true?'clothes':'articles',...(plan?{plan}:{}),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{}),...(source.temu||source.sold.length?{source}:{})},
+  fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),...(b.sold?{sold:text(b.sold,200,'Titre vendu')}:{}),kind:b.clothes===true?'clothes':'articles',...(plan?{plan}:{}),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{}),...(source.temu||source.sold.length?{source}:{})},
     catalog_id:Number.isSafeInteger(wanted)&&wanted>0?wanted:guessCategory(title,catalogs)}
   let options=await optionsOf(db,fields.catalog_id)
   // Rubrique de l'annonce vendue inconnue ici : celle que le titre laisse deviner, sinon elle reste à choisir.

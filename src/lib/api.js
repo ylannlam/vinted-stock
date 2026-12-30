@@ -45,7 +45,7 @@ export async function catalogRequest(method = 'GET', body, query = '') {
     method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw Object.assign(new Error(result.error || 'Le catalogue est indisponible. Réessayez.'), {down: siteDown(response, result)})
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Le catalogue est indisponible. Réessayez.'), {status: response.status, down: siteDown(response, result)})
   return result
 }
 
