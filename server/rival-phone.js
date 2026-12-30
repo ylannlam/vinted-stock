@@ -1,5 +1,9 @@
 // Recherche par photo des articles vendus par les concurrents, dans les applis SHEIN et Temu du téléphone Android du robot.
 // Un vêtement : SHEIN d'abord, Temu s'il n'y est pas. Tout le reste : Temu d'abord, puis SHEIN. Aucune limite de nombre.
+// Rien de sûr dans les deux applis : une seconde passe, avec une autre photo de l'annonce et deux fois plus de produits lus.
+// Les ventes des sept derniers jours sont cherchées, les plus récentes d'abord. Celles d'aujourd'hui et d'hier : sans limite.
+// Le rattrapage (ventes plus anciennes, secondes passes) a un nombre de recherches par jour, pour laisser du quota gratuit
+// de l'IA aux textes des annonces ; ce qui dépasse attend le lendemain, rien n'est abandonné.
 // Le robot rend les premiers produits (photo, titre, prix) ; une IA (Gemini, quota gratuit) dit lequel est le même ; le robot
 // copie alors son lien, et la photo officielle vient de ce lien. Rien trouvé dans les deux applis : l'ancienne recherche par
 // mots (rival-temu.js) essaie à son tour.
@@ -7,13 +11,16 @@
 //   rival-phone-clothes      la même chose pour le téléphone du robot des vêtements. Tant qu'il cherche, il prend tous les
 //                            vêtements et l'autre téléphone garde le reste ; s'il s'arrête une heure, l'autre reprend tout
 //   rival-temu-log:<jour>    les résultats, les mêmes que ceux de la recherche par mots
+import {parisDay} from './allocation-performance.js'
 import {plain} from './drop-score.js'
 import {pickTemuMatch} from './listing-gemini-free.js'
 import {sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
 import {ago,iso,keyOf,list,locked,phoneKey,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 
 const minute=60000,hour=60*minute
-export const phonePace={fill:10*minute,idle:300,login:3*hour,check:6*hour,missing:hour,unread:hour,ai:hour,aiShort:10*minute,tries:3,cards:8,active:hour}
+// deep : produits lus à la seconde passe. queue : articles gardés en file à la fois (les suivants entrent au remplissage d'après).
+// extra : recherches de rattrapage par jour et par téléphone.
+export const phonePace={fill:10*minute,idle:300,login:3*hour,check:6*hour,missing:hour,unread:hour,ai:hour,aiShort:10*minute,tries:3,cards:8,deep:16,queue:300,extra:200,active:hour}
 const shops=['shein','temu']
 
 // Un vêtement ? La rubrique de l'annonce le dit. Sans elle (annonce déjà masquée), les mots du titre.
@@ -38,24 +45,34 @@ async function readState(db,key){
 export const phoneActive=(v,now)=>!!v?.seen_at&&v.off!==true&&ago(now,v.seen_at)<phonePace.active
 const closed=(s,shop,now)=>Date.parse(s.shops[shop]?.until||'')>now
 
-// Les ventes d'hier et d'aujourd'hui, les plus récentes d'abord. Celles que la recherche par mots n'a pas trouvées, ou pas à
+// Les ventes des sept derniers jours, les plus récentes d'abord. Celles que la recherche par mots n'a pas trouvées, ou pas à
 // coup sûr, sont reprises. Le même article vendu deux fois n'est cherché qu'une fois : son résultat est recopié.
+// Un article resté introuvable avant la seconde passe (« deep ») y a droit une fois. Classé pour de bon : trouvé, ou
+// introuvable après la seconde passe ou après la recherche par mots.
+const settled=e=>e.state==='found'||e.deep===true||e.web===true
+const rank=e=>e.state==='found'?2:settled(e)?1:0
+const second=sale=>list(sale.photos).find((p,k)=>k>0&&typeof p==='string'&&p&&p!==sale.image)||''
 async function fill(db,s,now,sales,mine){
   const all=(await sales()).filter(i=>i?.id&&i.day&&i.title&&i.image&&mine(i)).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)
   await locked(async()=>{
     const days=[...new Set(all.map(i=>i.day))],logs=new Map(await Promise.all(days.map(async day=>[day,await readLog(db,day)])))
     const known=new Map(),changed=new Set(),old=new Map(s.queue.map(q=>[q.id,q])),queue=[],keys=new Set()
-    for(const items of logs.values())for(const e of Object.values(items))if(e?.key&&e.phone&&!known.has(e.key))known.set(e.key,e)
+    // Pour un même titre, le meilleur résultat connu : trouvé, sinon introuvable pour de bon, sinon introuvable à revoir.
+    for(const items of logs.values())for(const e of Object.values(items))if(e?.key&&e.phone&&(!known.has(e.key)||rank(e)>rank(known.get(e.key))))known.set(e.key,e)
     for(const sale of all){
-      const items=logs.get(sale.day),entry=items[sale.id],key=keyOf(sale.title)
-      if(entry&&(entry.phone||entry.state==='found'&&entry.sure))continue
-      if(key&&known.has(key)){items[sale.id]={...known.get(key),copy:true};changed.add(sale.day);continue}
+      const items=logs.get(sale.day),entry=items[sale.id],key=keyOf(sale.title),best=key?known.get(key):null
+      const again=!!entry?.phone&&!settled(entry)
+      if(entry&&!again&&(entry.phone||entry.state==='found'&&entry.sure))continue
+      if(best&&rank(best)>0){items[sale.id]={...best,copy:true};changed.add(sale.day);continue}
       if(key&&keys.has(key))continue
       keys.add(key)
-      queue.push(old.get(sale.id)||{id:sale.id,day:sale.day,title:text(sale.title,200),image:sale.image,order:shopOrder(sale),done:[]})
+      // Déjà cherché une fois sans succès (lui-même, ou le même article vendu une autre fois) : directement la seconde passe.
+      const other=second(sale),kept=old.get(sale.id)
+      queue.push(kept?{...kept,...(!kept.image2&&other&&{image2:other})}:{id:sale.id,day:sale.day,title:text(sale.title,200),image:sale.image,...(other&&{image2:other}),order:shopOrder(sale),done:[],...((again||best)&&{pass:2})})
     }
-    // Un article déjà commencé passe devant les nouveaux ; ceux d'avant-hier sortent de la file.
-    s.queue=[...queue.filter(q=>q.done.length),...queue.filter(q=>!q.done.length)]
+    // Un article déjà commencé passe devant les nouveaux ; ceux de plus de sept jours sortent de la file.
+    const begun=q=>q.done.length>0||q.begun===true
+    s.queue=[...queue.filter(begun),...queue.filter(q=>!begun(q))].slice(0,phonePace.queue)
     for(const day of changed)await writeLog(db,day,logs.get(day))
   })
   s.filled_at=iso(now)
@@ -73,12 +90,18 @@ export async function phoneJob(db,{now,on,sales,clothes:worn=false}){
     const shared=!worn&&phoneActive(await read(db,laneKey(true)),now)
     await fill(db,s,now,sales,sale=>worn?isClothing(sale):!shared||!isClothing(sale))
   }
-  const item=s.queue.find(q=>nextShop(s,q,now))
+  // Rattrapage : une seconde passe, ou une vente d'avant-hier et plus. Son compte du jour atteint, il attend demain.
+  const yesterday=parisDay(now-24*hour),late=q=>q.pass===2||q.day<yesterday
+  const spare=(s.today.day===parisDay(now)?s.today.extra||0:0)<phonePace.extra
+  const item=s.queue.find(q=>nextShop(s,q,now)&&(spare||!late(q)))
   if(!item)return rest(phonePace.idle)
+  if(late(item))tick(s,now,'extra')
   const shop=nextShop(s,item,now)
-  s.current={id:item.id,shop};tick(s,now,'pages')
+  // Seconde passe : l'autre photo de l'annonce quand elle en a une, et deux fois plus de produits lus.
+  const deep=item.pass===2
+  s.current={id:item.id,shop,...(deep&&{deep:true})};tick(s,now,'pages')
   await save(db,key,s)
-  return {job:{id:item.id,shop,image:item.image}}
+  return {job:{id:item.id,shop,image:deep&&item.image2||item.image,...(deep&&{cards:phonePace.deep})}}
 }
 
 // Le lien de partage mène à la fiche : son numéro et la photo officielle du produit s'y lisent, sans rien ouvrir d'autre.
@@ -102,10 +125,12 @@ async function settle(db,s,item,shop,hit,now){
   item.done=[...new Set([...item.done,shop])];item.tries=0;s.current=null
   if(hit&&(!item.best||hit.sure&&!item.best.sure))item.best=hit
   if(!item.best?.sure&&item.order.some(o=>!item.done.includes(o)))return
+  // Rien de sûr dans les deux applis : l'article repart pour une seconde passe, une seule.
+  if(!item.best?.sure&&item.pass!==2){item.pass=2;item.done=[];item.begun=true;return}
   const state=item.best?'found':'none'
   await locked(async()=>{
     const items=await readLog(db,item.day)
-    items[item.id]={...(item.best||{}),state,phone:true,key:keyOf(item.title),at:iso(now)}
+    items[item.id]={...(item.best||{}),state,phone:true,key:keyOf(item.title),at:iso(now),...(item.pass===2&&{deep:true})}
     await writeLog(db,item.day,items)
   })
   s.queue=s.queue.filter(q=>q.id!==item.id)
@@ -146,11 +171,11 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,
     return done()
   }
   s.bad=0
-  const cards=list(body.cards).slice(0,phonePace.cards).map(c=>({title:text(c?.title,200),price:amount(c?.price),from:c?.from===true,image:picture(c?.image)})).filter(c=>c.title&&c.image)
+  const cards=list(body.cards).slice(0,cur.deep?phonePace.deep:phonePace.cards).map(c=>({title:text(c?.title,200),price:amount(c?.price),from:c?.from===true,image:picture(c?.image)})).filter(c=>c.title&&c.image)
   if(!cards.length){await settle(db,s,item,shop,null,now);return done()}
   let verdict=null
   try{
-    const sold=await small(item.image,request)
+    const sold=await small(cur.deep&&item.image2||item.image,request)
     if(sold)verdict=await pick({sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates:cards.map((c,k)=>({n:k+1,title:c.title,image:c.image}))})
     item.ai=0
   }catch(error){

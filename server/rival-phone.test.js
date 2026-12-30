@@ -4,6 +4,7 @@ import {createClient} from '@supabase/supabase-js'
 import {listRivals,phoneNext,phoneReport,rivalReport,saveRivals,temuNext,temuReport} from './rivals.js'
 import {isClothing,phonePace,readShare,shopOrder} from './rival-phone.js'
 import {temuPace} from './rival-temu.js'
+import {keyOf} from './rival-log.js'
 import {temuLine,temuNote} from '../src/lib/rivalTemu.js'
 import {dropSource,sheinPhoto} from '../src/lib/realArticles.js'
 
@@ -42,6 +43,19 @@ function tools(answers){
 }
 const seen=async(db,now)=>{const v=await listRivals(db,'today',now);return {...Object.fromEntries(v.accounts[0].sold.map(i=>[i.id,i.temu])),status:v.temu}}
 const yes={match:2,sure:true,words:''},no={match:0,sure:false,words:'tapis tigre vert'},perhaps={match:1,sure:false,words:''}
+// La seconde passe d'un article resté sans produit sûr : les deux applis encore, 16 produits demandés. Rend les deux demandes.
+async function again(db,ai,id,now){
+  const jobs=[]
+  for(const k of [0,1]){
+    const {job}=await phoneNext(db,pc,{},now+k*m);jobs.push(job)
+    assert.deepEqual([job.id,job.cards],[id,16])
+    await phoneReport(db,pc,{id,shop:job.shop,cards:[card('Rien à voir '+k)]},now+k*m+1000,ai)
+  }
+  return jobs
+}
+// Les autres photos de l'annonce vendue, comme le robot les lit sur sa fiche.
+const otherPhoto=id=>'https://images1.vinted.net/t/'+id+'/f800/b.jpeg?s=2'
+const withPhotos=rows=>{for(const [k,v] of rows)if(Array.isArray(v?.sold))rows.set(k,{...v,sold:v.sold.map(i=>({...i,photos:[i.image.replace('310x430','f800'),otherPhoto(i.id)]}))})}
 
 test('vêtement ou objet : la rubrique décide, sinon les mots du titre ; l’ordre des applis suit',()=>{
   const sale=(title,category)=>({title,category})
@@ -79,27 +93,33 @@ test('vêtement : SHEIN d’abord, puis Temu quand SHEIN ne l’a pas',async()=>
 
 test('produit seulement probable : l’autre appli est essayée ; le sûr gagne, sinon le premier est gardé',async()=>{
   for(const [second,shop,sure] of [[yes,'shein',true],[no,'temu',false],[perhaps,'temu',false]]){
-    const {db}=base(),ai=tools([perhaps,second])
+    const {db,rows}=base(),ai=tools([perhaps,second,no,no])
     await sales(db,[1])
     await phoneNext(db,pc,{},t0+h);await phoneReport(db,pc,{id:'1',shop:'temu',cards:[card('Tapis proche')]},t0+h+m,ai);await phoneReport(db,pc,{id:'1',shop:'temu',link:links.temu},t0+h+m,ai)
     assert.deepEqual((await phoneNext(db,pc,{},t0+h+2*m)).job.shop,'shein')
     const more=await phoneReport(db,pc,{id:'1',shop:'shein',cards:[card('X'),card('Tapis exact')]},t0+h+3*m,ai)
     if(more.open)await phoneReport(db,pc,{id:'1',shop:'shein',link:links.shein},t0+h+4*m,ai)
-    const r=(await seen(db,t0+h+5*m))['1']
+    // Rien de sûr : la seconde passe a lieu, et le produit probable de la première est gardé si elle ne trouve pas mieux.
+    if(!sure){assert.deepEqual((await seen(db,t0+h+4*m))['1'],{state:'waiting'});await again(db,ai,'1',t0+h+4*m)}
+    const r=(await seen(db,t0+h+7*m))['1']
     assert.deepEqual([r.shop,r.sure,r.image],[shop,sure,official[shop]])
+    assert.deepEqual([ai.asked.length,rows.get(log).items['1'].deep],sure?[2,undefined]:[4,true])
+    assert.deepEqual(await phoneNext(db,pc,{},t0+h+8*m),{wait:300})
   }
 })
 
 test('rien dans les deux applis : l’ancienne recherche par mots prend la suite, et seulement pour ceux-là',async t=>{
   temuPace.words=true;t.after(()=>{temuPace.words=false})
-  const {db,rows}=base(),ai=tools([no,no,{match:1,sure:true,words:''}])
+  const {db,rows}=base(),ai=tools([no,no,no,no,{match:1,sure:true,words:''}])
   await sales(db,[1,3])
   const job=(await phoneNext(db,pc,{},t0+h)).job
   assert.deepEqual(await temuNext(db,pc,{},t0+h,ai),{wait:600},'pendant la recherche par photo, les mots attendent')
   await phoneReport(db,pc,{id:job.id,shop:'temu',cards:[card('A')]},t0+h+m,ai)
   assert.deepEqual([(await phoneNext(db,pc,{},t0+h+2*m)).job.id,(await phoneNext(db,pc,{},t0+h+2*m)).job.shop],[job.id,'shein'],'l’article commencé est fini d’abord')
   await phoneReport(db,pc,{id:job.id,shop:'shein',cards:[card('B')]},t0+h+3*m,ai)
-  assert.equal(rows.get(log).items[job.id].state,'none')
+  assert.equal(rows.get(log)?.items?.[job.id],undefined,'pas encore classé : la seconde passe d’abord')
+  await again(db,ai,job.id,t0+h+3*m+2000)
+  assert.deepEqual([rows.get(log).items[job.id].state,rows.get(log).items[job.id].deep],['none',true])
   const now=t0+h+temuPace.fill+m,words=await temuNext(db,pc,{},now,ai)
   assert.equal(words.job.id,job.id)
   assert.deepEqual((await seen(db,now))[job.id],{state:'waiting'})
@@ -112,13 +132,14 @@ test('rien dans les deux applis : l’ancienne recherche par mots prend la suite
 })
 
 test('recherche par mots coupée : plus de page Temu, l’article non reconnu est classé ; téléphone éteint, les autres attendent',async()=>{
-  const {db,rows}=base(),ai=tools([no,no])
+  const {db,rows}=base(),ai=tools([no,no,no,no])
   await sales(db,[1,3])
   // Ce que la recherche par mots avait en file, en cours et en pause ne compte plus.
   rows.set('rival-temu',{on:true,queue:[{id:'9',day,title:'Vieux titre',image:'https://images1.vinted.net/t/9/a.jpeg'}],current:{id:'9'},paused_until:new Date(t0+9*h).toISOString(),reason:'login'})
   const job=(await phoneNext(db,pc,{},t0+h)).job
   await phoneReport(db,pc,{id:job.id,shop:'temu',cards:[card('A')]},t0+h+m,ai)
   await phoneNext(db,pc,{},t0+h+2*m);await phoneReport(db,pc,{id:job.id,shop:'shein',cards:[card('B')]},t0+h+3*m,ai)
+  await again(db,ai,job.id,t0+h+3*m+2000)
   for(const now of [t0+h+4*m,t0+h+temuPace.fill+5*m,t0+9*h])assert.deepEqual(await temuNext(db,pc,{},now,ai),{wait:600})
   const other=job.id==='1'?'3':'1',end=await seen(db,t0+h+4*m)
   assert.deepEqual([end[job.id],end[other]],[{state:'none'},{state:'waiting'}])
@@ -225,4 +246,153 @@ test('affichage : le nom de l’appli, « dès » pour un prix de départ ; « P
   assert.equal(temuNote({price:30,temu:{state:'found',sure:true,price:9,url:'u'}}).link,'Temu : 9,00 €')
   assert.equal(dropSource({temu:official.shein}).temu,official.shein)
   for(const bad of ['http://img.ltwebstatic.com/v4/j/spmp/aaaa.jpg','https://img.ltwebstatic.com.pirate.example/v4/j/aaaa.jpg','https://img.ltwebstatic.com/v4/aaaaa.svg',''])assert.equal(sheinPhoto(bad),'')
+})
+
+test('seconde passe : rien de sûr dans les deux applis, l’article est recherché avec une autre photo de l’annonce et 16 produits lus',async()=>{
+  const {db,rows}=base(),ai=tools([no,no,{match:14,sure:true,words:''}])
+  await sales(db,[1]);withPhotos(rows)
+  const first=await phoneNext(db,pc,{},t0+h)
+  assert.deepEqual(first,{job:{id:'1',shop:'temu',image:'https://images1.vinted.net/t/1/310x430/a.jpeg?s=1'}},'première passe : la photo de la liste, 8 produits')
+  // Le robot en envoie trop : 8 seulement sont regardés à la première passe.
+  await phoneReport(db,pc,{id:'1',shop:'temu',cards:Array.from({length:12},(_,k)=>card('Tapis '+k))},t0+h+m,ai)
+  assert.equal(ai.asked[0].candidates.length,8)
+  await phoneNext(db,pc,{},t0+h+2*m);await phoneReport(db,pc,{id:'1',shop:'shein',cards:[card('Autre')]},t0+h+3*m,ai)
+  assert.equal(rows.get(log)?.items?.['1'],undefined);assert.deepEqual((await seen(db,t0+h+3*m))['1'],{state:'waiting'})
+  // Seconde passe : l'autre photo, 16 produits, la même appli d'abord.
+  assert.deepEqual(await phoneNext(db,pc,{},t0+h+4*m),{job:{id:'1',shop:'temu',image:otherPhoto(1),cards:16}})
+  const more=await phoneReport(db,pc,{id:'1',shop:'temu',cards:Array.from({length:20},(_,k)=>card('Tapis n°'+(k+1),9+k))},t0+h+5*m,ai)
+  assert.deepEqual(more,{saved:true,open:'Tapis n°14'})
+  assert.equal(ai.asked[2].candidates.length,16,'16 produits montrés à l’IA, pas plus')
+  assert.ok(ai.opened.includes(otherPhoto(1)),'l’IA compare avec la photo qui a été cherchée')
+  await phoneReport(db,pc,{id:'1',shop:'temu',link:links.temu},t0+h+6*m,ai)
+  const end=await seen(db,t0+h+7*m)
+  assert.deepEqual([end['1'].state,end['1'].sure,end['1'].title,end['1'].price,end.status.found,end.status.none,end.status.queue],['found',true,'Tapis n°14',22,1,0,0])
+  assert.equal(rows.get(log).items['1'].deep,true)
+  assert.deepEqual(await phoneNext(db,pc,{},t0+h+phonePace.fill+8*m),{wait:300},'trouvé : plus jamais cherché')
+})
+
+test('seconde passe sans autre photo : la même photo, 16 produits ; toujours rien, l’article est classé et n’est plus cherché',async()=>{
+  const {db,rows}=base(),ai=tools([no,no,no,no])
+  await sales(db,[1])
+  await phoneNext(db,pc,{},t0+h);await phoneReport(db,pc,{id:'1',shop:'temu',cards:[card('A')]},t0+h+m,ai)
+  await phoneNext(db,pc,{},t0+h+2*m);await phoneReport(db,pc,{id:'1',shop:'shein',cards:[card('B')]},t0+h+3*m,ai)
+  const jobs=await again(db,ai,'1',t0+h+4*m)
+  assert.deepEqual(jobs.map(j=>[j.shop,j.image]),[['temu','https://images1.vinted.net/t/1/310x430/a.jpeg?s=1'],['shein','https://images1.vinted.net/t/1/310x430/a.jpeg?s=1']])
+  const end=await seen(db,t0+h+6*m)
+  assert.deepEqual([end['1'],end.status.none,end.status.queue],[{state:'none'},1,0])
+  assert.deepEqual([rows.get(log).items['1'].deep,ai.asked.length],[true,4])
+  for(const now of [t0+h+7*m,t0+h+phonePace.fill+8*m,t0+30*h])assert.deepEqual(await phoneNext(db,pc,{},now),{wait:300})
+  assert.equal(ai.asked.length,4)
+})
+
+test('photo de l’annonce introuvable à la seconde passe : l’article est classé avec ce qu’il a, sans tourner en rond',async()=>{
+  const {db,rows}=base(),ai=tools([no,no])
+  await sales(db,[1]);withPhotos(rows)
+  await phoneNext(db,pc,{},t0+h);await phoneReport(db,pc,{id:'1',shop:'temu',cards:[card('A')]},t0+h+m,ai)
+  await phoneNext(db,pc,{},t0+h+2*m);await phoneReport(db,pc,{id:'1',shop:'shein',cards:[card('B')]},t0+h+3*m,ai)
+  assert.equal((await phoneNext(db,pc,{},t0+h+4*m)).job.cards,16)
+  await phoneReport(db,pc,{id:'1',shop:'temu',problem:'no_photo'},t0+h+5*m,ai)
+  assert.deepEqual([rows.get(log).items['1'].state,rows.get(log).items['1'].deep],['none',true])
+  assert.deepEqual(await phoneNext(db,pc,{},t0+h+6*m),{wait:300})
+})
+
+test('article resté introuvable avant la seconde passe : il y a droit une fois ; classé par les mots ou déjà revu : jamais',async()=>{
+  const {db,rows}=base(),ai=tools([no,no])
+  await sales(db,[1,3])
+  rows.set(log,{items:{1:{state:'none',phone:true,key:'ancien',at:'2026-12-28T09:00:00.000Z'},3:{state:'none',phone:true,web:true,key:'mots'}}})
+  const jobs=await again(db,ai,'1',t0+2*h)
+  assert.deepEqual(jobs.map(j=>j.shop),['temu','shein'],'directement la seconde passe, dans le même ordre d’applis')
+  assert.deepEqual((await seen(db,t0+2*h))['3'],{state:'none'})
+  assert.equal(rows.get(log).items['1'].deep,true)
+  for(const now of [t0+2*h+5*m,t0+2*h+phonePace.fill+5*m])assert.deepEqual(await phoneNext(db,pc,{},now),{wait:300})
+  assert.equal(ai.asked.length,2)
+})
+
+test('même article vendu deux fois : une seule recherche, seconde passe comprise ; le résultat est recopié sur l’autre',async()=>{
+  const {db,rows}=base(),ai=tools([no,no,no,no])
+  await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},t0)
+  const twin=(id,sold)=>({...ad(1,sold),id:String(id),image:'https://images1.vinted.net/t/'+id+'/310x430/a.jpeg?s=1'})
+  await rivalReport(db,pc,{id:'77',login:'v',count:2,items:[twin(1,false),twin(4,false)]},t0)
+  await rivalReport(db,pc,{id:'77',login:'v',count:2,items:[twin(1,true),twin(4,true)]},t0+h)
+  const {job}=await phoneNext(db,pc,{},t0+h),twinId=job.id==='1'?'4':'1'
+  await phoneReport(db,pc,{id:job.id,shop:'temu',cards:[card('A')]},t0+h+m,ai)
+  await phoneNext(db,pc,{},t0+h+2*m);await phoneReport(db,pc,{id:job.id,shop:'shein',cards:[card('B')]},t0+h+3*m,ai)
+  await again(db,ai,job.id,t0+h+4*m)
+  assert.deepEqual(await phoneNext(db,pc,{},t0+h+phonePace.fill+6*m),{wait:300})
+  const items=rows.get(log).items
+  assert.deepEqual([items[job.id].state,items[job.id].deep,items[twinId].state,items[twinId].deep,items[twinId].copy],['none',true,'none',true,true])
+  assert.equal(ai.asked.length,4,'le jumeau n’a rien coûté')
+})
+
+test('ventes des sept derniers jours : une vente de cinq jours est encore cherchée, une de huit jours ne l’est plus',async()=>{
+  for(const [days,job] of [[1,true],[5,true],[6,true],[7,false],[8,false]]){
+    const {db}=base()
+    await sales(db,[1])
+    const plan=await phoneNext(db,pc,{},t0+h+days*24*h)
+    assert.equal(!!plan.job,job,days+' jour(s)');if(job)assert.equal(plan.job.id,'1')
+  }
+})
+
+test('file très longue : les plus récentes d’abord, 300 à la fois, les suivantes entrent ensuite',async()=>{
+  const {db,rows}=base()
+  await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},t0)
+  const word=k=>'bcdfglmnprst'[k%12]+'aeiou'[k%5]+'bcdfglmnprst'[Math.floor(k/12)%12]+'aeiou'[Math.floor(k/60)%5]+'r'
+  const many=sold=>Array.from({length:320},(_,k)=>({...ad(1,sold),id:String(1000+k),title:'Objet '+word(k)+' '+word(k+7),image:'https://images1.vinted.net/t/'+(1000+k)+'/310x430/a.jpeg?s=1'}))
+  await rivalReport(db,pc,{id:'77',login:'v',count:320,items:many(false)},t0)
+  await rivalReport(db,pc,{id:'77',login:'v',count:320,items:many(true)},t0+h)
+  assert.ok((await phoneNext(db,pc,{},t0+h)).job)
+  assert.equal(rows.get('rival-phone').queue.length,phonePace.queue)
+  assert.equal((await seen(db,t0+h)).status.queue,300)
+})
+
+test('rattrapage compté par jour : au-delà, les ventes anciennes et les secondes passes attendent demain, pas celles du jour',async t=>{
+  const usual=phonePace.extra;phonePace.extra=2;t.after(()=>{phonePace.extra=usual})
+  // Une vente de cinq jours : deux recherches aujourd'hui (les deux applis), la seconde passe demain.
+  const old=base(),ai=tools([no,no,no,no]),d=24*h,now=t0+h+5*d
+  await sales(old.db,[1])
+  for(const k of [0,1]){const {job}=await phoneNext(old.db,pc,{},now+k*m);await phoneReport(old.db,pc,{id:'1',shop:job.shop,cards:[card('A')]},now+k*m+1000,ai)}
+  assert.deepEqual(await phoneNext(old.db,pc,{},now+3*m),{wait:300},'compte du jour atteint')
+  assert.deepEqual((await phoneNext(old.db,pc,{},now+d)).job.cards,16,'le lendemain, la seconde passe reprend')
+  // Une vente du jour passe toujours, même le compte atteint ; sa seconde passe, elle, attend.
+  const fresh=base(),ai2=tools([no,no,no,no])
+  await sales(fresh.db,[1])
+  fresh.rows.set('rival-phone',{queue:[],today:{day,extra:2}})
+  for(const k of [0,1]){const {job}=await phoneNext(fresh.db,pc,{},t0+h+k*m);assert.equal(job.cards,undefined);await phoneReport(fresh.db,pc,{id:'1',shop:job.shop,cards:[card('A')]},t0+h+k*m+1000,ai2)}
+  assert.deepEqual(await phoneNext(fresh.db,pc,{},t0+h+3*m),{wait:300})
+  assert.equal(fresh.rows.get(log)?.items?.['1'],undefined,'pas classé introuvable avant sa seconde passe')
+  // Le lendemain matin, compte du jour déjà atteint : une vente de la veille n'est pas du rattrapage, elle passe.
+  const eve=base();await sales(eve.db,[1])
+  eve.rows.set('rival-phone',{queue:[],today:{day:'2026-12-29',extra:2}})
+  assert.equal((await phoneNext(eve.db,pc,{},t0+d)).job.id,'1')
+  assert.deepEqual((await seen(fresh.db,t0+h+3*m))['1'],{state:'waiting'})
+})
+
+test('article en attente de sa seconde passe : il passe avant une vente plus récente, comme tout article commencé',async()=>{
+  const {db}=base(),ai=tools([no,no])
+  await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},t0)
+  await rivalReport(db,pc,{id:'77',login:'v',count:3,items:[1,2,3].map(i=>ad(i,false))},t0)
+  await rivalReport(db,pc,{id:'77',login:'v',count:3,items:[ad(1,true),ad(2,false),ad(3,false)]},t0+h)
+  for(const k of [0,1]){const {job}=await phoneNext(db,pc,{},t0+h+k*m);await phoneReport(db,pc,{id:'1',shop:job.shop,cards:[card('A')]},t0+h+k*m+1000,ai)}
+  // Une autre vente arrive ensuite, plus récente.
+  await rivalReport(db,pc,{id:'77',login:'v',count:2,items:[ad(2,false),ad(3,true)]},t0+2*h)
+  assert.deepEqual(await phoneNext(db,pc,{},t0+2*h+phonePace.fill),{job:{id:'1',shop:'temu',image:ad(1).image,cards:16}})
+})
+
+test('même article déjà cherché une fois sans succès sous un autre numéro : la nouvelle vente va droit à la seconde passe',async()=>{
+  const {db,rows}=base(),ai=tools([no,no])
+  await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},t0)
+  const twin=(id,sold)=>({...ad(1,sold),id:String(id),image:'https://images1.vinted.net/t/'+id+'/310x430/a.jpeg?s=1'})
+  await rivalReport(db,pc,{id:'77',login:'v',count:2,items:[twin(1,false),twin(4,false)]},t0)
+  await rivalReport(db,pc,{id:'77',login:'v',count:2,items:[twin(1,true),twin(4,false)]},t0+h)
+  await phoneNext(db,pc,{},t0+h)
+  // Le premier avait été classé introuvable avant la seconde passe (ancienne version) ; son jumeau se vend ensuite.
+  rows.set('rival-phone',{queue:[]});rows.set(log,{items:{1:{state:'none',phone:true,key:keyOf(titles[1])}}})
+  await rivalReport(db,pc,{id:'77',login:'v',count:1,items:[twin(4,true)]},t0+2*h)
+  const {job}=await phoneNext(db,pc,{},t0+2*h)
+  assert.equal(job.cards,16,'pas de première passe refaite')
+  await phoneReport(db,pc,{id:job.id,shop:job.shop,cards:[card('A')]},t0+2*h+m,ai)
+  const next=(await phoneNext(db,pc,{},t0+2*h+2*m)).job;assert.deepEqual([next.id,next.cards],[job.id,16])
+  await phoneReport(db,pc,{id:job.id,shop:next.shop,cards:[card('B')]},t0+2*h+3*m,ai)
+  assert.deepEqual(await phoneNext(db,pc,{},t0+2*h+phonePace.fill+4*m),{wait:300})
+  const items=rows.get(log).items;assert.deepEqual([items['1'].deep,items['4'].deep,ai.asked.length],[true,true,2])
 })

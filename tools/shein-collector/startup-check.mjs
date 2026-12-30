@@ -17,7 +17,8 @@ const several=(n,one,many)=>n+' '+(n>1?many:one)
 // api : parle au site. vinted : ouvre la fenêtre Vinted et lit une page d'essai. phone : le téléphone est-il installé ici ?
 // autostart : le raccourci de démarrage ('present', 'created', 'missing', 'failed' ou 'unknown').
 // Rend les points vérifiés : {k, s: 'ok' | 'warn' | 'fail', t: la phrase}.
-export async function startupCheck({api,clothes=false,vinted,phone,autostart}){
+// Une page d'essai qui ne se charge pas est relue deux fois (wait, again) : au démarrage, le PC est souvent encore chargé.
+export async function startupCheck({api,clothes=false,vinted,phone,autostart,wait=ms=>new Promise(r=>setTimeout(r,ms)),again=20000}){
   const steps=[],add=(k,s,t)=>{steps.push({k,s,t})},kind=clothes?'de vêtements':'d’articles'
   // Une seule question au site : elle dit s'il répond, s'il reconnaît ce robot, et ce qu'il a pour lui.
   let status=null
@@ -31,28 +32,31 @@ export async function startupCheck({api,clothes=false,vinted,phone,autostart}){
     else{
       add('site','ok','Le site répond et reconnaît ce robot.')
       if(!status.on)add('work','fail','Le suivi des concurrents est éteint sur le site : rallume-le dans l’onglet Concurrents.')
-      else if(status.paused)add('work','warn',status.reason==='rest'?'Vinted a refusé ce PC plusieurs fois de suite : le robot se repose encore '+minutes(status.paused)+' min. L’autre robot lit ses comptes en attendant.'
-        :'Vinted a '+(status.reason==='human_check'?'demandé une vérification':'refusé une page')+' il y a peu : nouvel essai dans '+minutes(status.paused)+' min.')
+      else if(status.paused)steps.push({k:'work',s:'warn',pause:true,t:status.reason==='rest'?'Vinted a refusé ce PC plusieurs fois de suite : le robot se repose encore '+minutes(status.paused)+' min. L’autre robot lit ses comptes en attendant.'
+        :'Vinted a '+(status.reason==='human_check'?'demandé une vérification':'refusé une page')+' il y a peu : nouvel essai dans '+minutes(status.paused)+' min.'})
       else if(!status.accounts)add('work','warn','Aucun compte '+kind+' à suivre pour l’instant : le robot cherche de nouveaux comptes.')
       else add('work','ok',several(status.accounts,'compte','comptes')+' '+kind+' à suivre'+(status.due?', dont '+status.due+' à lire maintenant.':', tous lus il y a peu.'))
     }
   }
   // Suivi éteint, ou Vinted en pause après un refus : aucune page n'est demandée à Vinted.
   if(vinted&&status?.on&&!status.paused){
-    const read=await vinted().catch(e=>({problem:'window',detail:e?.message}))
+    const look=()=>vinted().catch(e=>({problem:'window',detail:e?.message}))
+    let read=await look()
+    // Un refus ou une vérification ne se retente pas : la page suivante attend dix minutes, comme toujours.
+    for(let k=0;k<2&&read?.problem&&!['window','human_check','refused'].includes(read.problem);k++){await wait(again);read=await look()}
     if(read?.problem==='window')add('window','fail','La fenêtre Vinted ne s’ouvre pas : installe Microsoft Edge ou Google Chrome sur ce PC, puis relance le robot.')
     else{
       add('window','ok','La fenêtre Vinted est ouverte.')
       if(read?.problem==='human_check')add('vinted','fail','Vinted demande une vérification sur ce PC. Le robot n’y touche pas : il réessaie une page toutes les dix minutes.')
       else if(read?.problem==='refused')add('vinted','fail','Vinted refuse les pages de ce PC. Le robot réessaie une page toutes les dix minutes.')
-      else if(read?.problem)add('vinted','fail','La page Vinted d’essai ne s’est pas chargée. Le robot réessaie dans quelques minutes.')
+      else if(read?.problem)add('vinted','warn','La page Vinted d’essai ne s’est pas chargée (3 essais). Le robot continue : cette ligne se corrige toute seule à sa première lecture réussie.')
       else if(!read?.items?.length)add('vinted','warn','Vinted a répondu, mais la page d’essai était vide.')
       else add('vinted','ok','Vinted répond : '+several(read.items.length,'annonce lue','annonces lues')+' sur la page d’essai.')
     }
   }
   if(phone){
     const here=await phone().catch(()=>false)
-    add('phone',here?'ok':'warn',here?'Le téléphone Android est installé : la recherche par photo se fait ici.'
+    add('phone',here?'ok':'warn',here?'Le téléphone Android est installé : il démarre à sa première recherche, et cette ligne dira s’il a démarré.'
       :'Pas de téléphone Android sur ce PC : la recherche par photo ne se fait pas ici.'+(clothes?' Le téléphone de l’autre robot cherche aussi les vêtements.':''))
   }
   if(autostart){
@@ -65,6 +69,45 @@ export async function startupCheck({api,clothes=false,vinted,phone,autostart}){
   return steps
 }
 const marks={ok:' OK  ',warn:' ??  ',fail:' !!  '}
+// Un point du contrôle a changé depuis le démarrage (la première lecture Vinted a réussi, le téléphone a démarré ou non) :
+// il remplace l'ancien, à la même place. Rend null si rien ne change.
+export function amendCheck(steps,step){
+  const at=steps.findIndex(s=>s.k===step.k)
+  if(at>=0&&steps[at].s===step.s&&steps[at].t===step.t)return null
+  return at>=0?steps.map((s,k)=>k===at?step:s):[...steps,step]
+}
+export const amendLines=(steps,step)=>['Contrôle de démarrage, mise à jour :',(marks[step.s]||' --  ')+step.t,checkLines(steps).at(-1)]
+// Le contrôle après le démarrage. Il se corrige tout seul quand le robot en apprend plus : première page Vinted lue (la
+// page d'essai n'avait pas chargé, ou Vinted était en pause), téléphone démarré ou non. Chaque changement est écrit (say)
+// et signalé (changed) pour repartir vers le site. Rien n'est dit deux fois.
+export function checkBook({clothes=false,say=console.log,changed=()=>{},hour=()=>new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}={}){
+  let steps=null,read=false,phone=null
+  const amend=step=>{
+    const next=steps&&amendCheck(steps,step)
+    if(!next)return
+    steps=next
+    for(const line of amendLines(next,step))say(line)
+    changed(next)
+  }
+  return {
+    // Le contrôle de démarrage vient de finir.
+    open(first){steps=first},
+    steps:()=>steps,
+    // Un dressing ou une recherche vient d'être lu sur Vinted.
+    vintedRead(){
+      if(read||!steps)return
+      read=true
+      if(steps.find(s=>s.k==='work')?.pause)amend({k:'work',s:'ok',t:'La pause Vinted est finie : le suivi a repris à '+hour()+'.'})
+      else if(steps.find(s=>s.k==='vinted')?.s!=='ok')amend({k:'vinted',s:'ok',t:'Vinted répond : première lecture réussie à '+hour()+'.'})
+    },
+    // Le téléphone répond à chaque recherche : la ligne ne bouge que s'il démarre ou cale.
+    phoneStarted(ok){
+      if(!steps||ok===phone)return
+      phone=ok
+      amend({k:'phone',s:ok?'ok':clothes?'warn':'fail',t:ok?'Le téléphone Android a démarré à '+hour()+' : la recherche par photo se fait ici.'
+        :'Le téléphone Android est installé mais ne démarre pas sur ce PC.'+(clothes?' Le téléphone de l’autre robot cherche aussi les vêtements.':' La recherche par photo ne se fait pas : ouvre « Téléphone du robot » sur le bureau pour voir ce qui bloque.')})
+    }}
+}
 // Le contrôle, tel qu'il s'écrit dans la fenêtre noire et dans le journal.
 export function checkLines(steps){
   const fails=steps.filter(s=>s.s==='fail').length,notes=steps.filter(s=>s.s==='warn').length
@@ -90,7 +133,7 @@ export function singleInstance(dataDir,{platform=process.platform}={}){
 const powershell=(script,env,options)=>new Promise(resolve=>{
   try{
     const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{env:{...process.env,...env},...options})
-    const timer=setTimeout(()=>child.kill(),20000)
+    const timer=setTimeout(()=>child.kill(),45000)
     child.once('error',()=>{clearTimeout(timer);resolve(1)});child.once('exit',code=>{clearTimeout(timer);resolve(code??1)})
   }catch{resolve(1)}
 })

@@ -93,7 +93,8 @@ export function readReviews(){
 }
 
 // open : ouvre la fenêtre Vinted et rend {page, close}. api : parle au site.
-export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),wait=pause,patience=15000,settle=6000}){
+// onRead : appelé à chaque page Vinted lue pour de bon (le contrôle de démarrage s'en sert pour se corriger).
+export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),wait=pause,patience=15000,settle=6000,onRead}){
   let next=0,asked=0,session=null,ended=false
   const close=async()=>{const old=session;session=null;await old?.close().catch(()=>{})}
   // Le robot s'arrête : la fenêtre ne se rouvre plus.
@@ -216,6 +217,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
         next=now()+retry
         return false
       }
+      if(!found.problem)onRead?.()
       log('Recherche de comptes : '+(found.problem?'page illisible ('+found.problem+').':task.kind==='search'?'« '+task.text+' », '+found.items.length+' annonce(s).'
         :task.kind==='ad'?'une annonce ouverte pour connaître son vendeur.':'dressing de '+found.login+' lu, '+found.items.length+' annonce(s).'))
       await wait(scoutGap+Math.random()*1000)
@@ -227,6 +229,7 @@ export function createVintedWatch({open,api,log=console.log,now=()=>Date.now(),w
     if(ended)return false
     const answer=await api({action:'rival_report',id:job.id,...read})
     if(blocked(read.problem)){log('Concurrents : '+refusal(read.problem));next=now()+retry;return false}
+    if(!read.problem)onRead?.()
     log('Concurrents : '+(read.problem?'dressing illisible ('+read.problem+').':read.login+', '+read.items.length+' annonce(s) lue(s) sur '+(read.count??'?')+'.'))
     const results=[];let problem=null
     for(const item of Array.isArray(answer?.check)?answer.check:[]){

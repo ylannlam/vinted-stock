@@ -21,7 +21,7 @@ import {createPhone,createPhoneSearch} from './phone.mjs'
 import {preparePhone} from './phone-setup.mjs'
 import {findPhotoBrowser,openInBrowser} from './photos-page.mjs'
 import {journalEvents,journalTail,keepActive,keepAwake,pageVisibility,pcFacts,purgeOld,releaseToInstall,saveFailure,startJournal,stuckTabs,within} from './diagnostics.mjs'
-import {calmConsole,checkLines,ensureAutostart,singleInstance,startupCheck} from './startup-check.mjs'
+import {calmConsole,checkBook,checkLines,ensureAutostart,singleInstance,startupCheck} from './startup-check.mjs'
 
 const root=path.dirname(fileURLToPath(import.meta.url)),dataDir=process.env.STOCK_SHEIN_DATA_DIR||path.join(root,'.data')
 const apiUrl='https://stock-site.stock-vinted-bd46f562da6a-pc.workers.dev/api/collector'
@@ -300,14 +300,18 @@ async function main() {
     if(!retry){await closeLeftovers(profile);return again(true)}
     throw Error('la fenêtre '+name+' ne s’ouvre pas.')
   }
-  const rivals=process.argv.includes('--once')?null:createVintedWatch({open:openSide('vinted','Vinted'),api:body=>apiCall(connection.token,body)})
+  // Le contrôle de démarrage, corrigé ensuite tout seul (première page Vinted lue, téléphone démarré ou non). « checked »
+  // est ce qui reste à dire au site : il part avec le battement suivant.
+  let checked=null
+  const book=checkBook({clothes,changed:steps=>{checked=steps}})
+  const rivals=process.argv.includes('--once')?null:createVintedWatch({open:openSide('vinted','Vinted'),api:body=>apiCall(connection.token,body),onRead:()=>book.vintedRead()})
   // Recherche Temu des articles vendus par les concurrents : encore une fenêtre à part, avec son profil (la connexion à Temu,
   // faite une fois par l'utilisateur, y reste). Une page toutes les 35 secondes au plus.
   const temu=alone?null:createTemuSearch({open:openSide('temu','Temu'),api:body=>apiCall(connection.token,body)})
   // La même recherche par photo, dans les applis Temu et SHEIN d'un téléphone Android installé sur ce PC. Pas de téléphone : rien.
   // L'installateur du téléphone et son icône : seulement pour le vrai robot (dossier « .data »), pas pendant les essais.
   if(path.basename(dataDir)==='.data')void preparePhone({dataDir}).catch(e=>console.log('Icône du téléphone non posée : '+e.message))
-  const phoneBox=process.argv.includes('--once')?null:createPhone({dataDir})
+  const phoneBox=process.argv.includes('--once')?null:createPhone({dataDir,onStart:ok=>book.phoneStarted(ok)})
   const phone=phoneBox&&createPhoneSearch({phone:phoneBox,api:body=>apiCall(connection.token,body)})
   const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();temu?.soon();phone?.soon()})
   let updateRequested=false
@@ -398,7 +402,7 @@ async function main() {
     stop()
   })
   const journalWatch=process.argv.includes('--once')?null:setInterval(()=>sendJournal().catch(()=>{}),Number(process.env.STOCK_SHEIN_JOURNAL_MS)||600000)
-  let lastBeat=0,told=null,checked=null
+  let lastBeat=0,told=null
   // Photo generation asked from a phone: this PC opens the page in the browser that holds the photo extension.
   let photoBrowser=null,photoLookup=0
   const lookForPhotos=async()=>{
@@ -423,7 +427,7 @@ async function main() {
     try{
       await lookForPhotos()
       const sent=checked
-      const beat=await apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,attention:now,...(sent&&{check:{steps:sent}}),...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})
+      const beat=await apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,attention:now,...(sent&&{check:{steps:sent.map(({k,s,t})=>({k,s,t}))}}),...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})
       if(sent&&checked===sent)checked=null
       told=now
       if(beat?.open_photos&&photoBrowser)await openInBrowser(photoBrowser)
@@ -444,13 +448,14 @@ async function main() {
       // Le robot des vêtements pose lui-même son raccourci de démarrage ; l'autre dit seulement s'il manque.
       autostart:robotRoot&&(()=>ensureAutostart({root:robotRoot,create:clothes}))})
     for(const line of checkLines(steps))console.log(line)
-    checked=steps
+    book.open(steps);checked=steps
     await sendJournal().catch(()=>{})
   }
-  if(rivals)within(checkUp(),Number(process.env.STOCK_SHEIN_CHECK_MS)||4*60000).catch(e=>console.log('Contrôle de démarrage interrompu : '+(e?.message||e)))
-    .finally(()=>{if(!stopping)rivals.run(()=>stopping)})
-  temu?.run(()=>stopping)
-  phone?.run(()=>stopping)
+  // Les recherches (Temu, téléphone) ne démarrent qu'après le contrôle : un PC occupé à allumer le téléphone faussait la
+  // page d'essai Vinted.
+  const work=()=>{if(stopping)return;rivals?.run(()=>stopping);temu?.run(()=>stopping);phone?.run(()=>stopping)}
+  if(rivals)within(checkUp(),Number(process.env.STOCK_SHEIN_CHECK_MS)||5*60000).catch(e=>console.log('Contrôle de démarrage interrompu : '+(e?.message||e))).finally(work)
+  else work()
   try {
     while(!stopping) {
       alive();connectWake()

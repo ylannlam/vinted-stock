@@ -4,7 +4,7 @@ import {inflateSync} from 'node:zlib'
 import {mkdtemp,readFile,rm,utimes,writeFile} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import {createPhone,createPhoneSearch,cutScreen,readCards,readDemand,readLink,readNodes,refused} from './phone.mjs'
+import {createPhone,createPhoneSearch,cutScreen,fitCards,readCards,readDemand,readLink,readNodes,refused} from './phone.mjs'
 import {phoneReader} from './phone-reader.mjs'
 import {phoneScript,preparePhone} from './phone-setup.mjs'
 
@@ -55,14 +55,15 @@ const album=y=>page(node('FrameLayout','','','Photo taken on Dec 29, 2026',[0,y,
 const sheet=page(node('TextView','temu','Copier le lien','',[0,2046,257,2089]))
 const product=page(node('FrameLayout','temu','','share',[959,76,1048,165]),node('TextView','','Tapis &amp; tigres','',[32,1553,1048,1649]),node('Button','','Ajouter au panier','',[40,2060,1040,2180]))
 async function fake(change={}){
-  const did=[],logs=[],s={at:'off',boot:true,left:false,reads:0,lost:0,...change}
+  const did=[],logs=[],starts=[],s={at:'off',boot:true,left:false,reads:0,lost:0,...change}
   const top={home:'com.einnovation.temu/.Home',menu:'com.einnovation.temu/.Menu',album:'com.google/.photopicker.PhotoPickerActivity',results:'com.einnovation.temu/.R',product:'com.einnovation.temu/.R',sheet:'com.einnovation.temu/.S',copied:'com.einnovation.temu/.R',login:'com.einnovation.temu/.LoginActivity'}
   const run=async args=>{
     const command=args.slice(2).join(' ');did.push(command)
     if(s.break?.(command,s))throw Error('adb 255')
     if(command.includes('getprop'))return Buffer.from(s.boot?'1':'')
-    if(command==='emu kill'){s.boot=false;s.at='off';return Buffer.alloc(0)}
-    if(args[2]==='push')return s.name=args[4].split('/').pop(),Buffer.alloc(0)
+    if(command==='emu kill'){s.boot=false;s.at='off';s.reader=!s.wiped&&s.reader;return Buffer.alloc(0)}
+    if(command.startsWith('shell ls '))return Buffer.from(s.reader?'/data/local/tmp/stockvinted.dex':'')
+    if(args[2]==='push'){if(args[4].endsWith('stockvinted.dex'))s.reader=true;return s.name=args[4].split('/').pop(),Buffer.alloc(0)}
     if(command.includes('content query'))return Buffer.from('Row: 0 _display_name='+s.photo)
     if(command.includes('touch /sdcard'))s.photo=s.name
     if(command.includes('pm path'))return Buffer.from(s.missing?'':'package:/a.apk')
@@ -71,7 +72,9 @@ async function fake(change={}){
     if(command.includes('monkey'))s.at=s.left?'album':s.login?'login':'home'
     if(command.includes('topResumed'))return Buffer.from('    topResumedActivity=ActivityRecord{1 u0 '+top[s.at]+' t24}')
     if(command==='exec-out screencap')return s.cut&&s.cut-->0?raw.subarray(0,9000):raw
-    if(command.includes('input swipe')&&s.at==='results')s.scrolled=(s.scrolled||0)+1
+    // Le doigt descend (700 → 1900) : la liste remonte d'un écran ; il monte : elle descend d'un écran.
+    const swipe=command.match(/input swipe \d+ (\d+) \d+ (\d+)/)
+    if(swipe&&s.at==='results'){s.scrolled=Math.max(0,(s.scrolled||0)+(+swipe[1]<+swipe[2]?-1:1));s.swipes=(s.swipes||0)+1}
     const tap=command.match(/input tap (\d+) (\d+)/)
     if(tap){
       const x=+tap[1],y=+tap[2]
@@ -96,9 +99,9 @@ async function fake(change={}){
   }
   let clock=1e6,launched=0
   const folder=await mkdtemp(path.join(os.tmpdir(),'android-'))
-  const phone=createPhone({folder,dataDir:await mkdtemp(path.join(os.tmpdir(),'phone-')),log:l=>logs.push(l),now:()=>clock,wait:async ms=>{clock+=ms},run,launch:()=>{launched++;const shut=s.shuts>0&&s.shuts--;s.boot=!s.dead&&!shut;return Object.assign(async()=>{s.forced=(s.forced||0)+1},{gone:()=>!!shut})},installed:async()=>true,
+  const phone=createPhone({folder,dataDir:await mkdtemp(path.join(os.tmpdir(),'phone-')),log:l=>logs.push(l),now:()=>clock,wait:async ms=>{clock+=ms},run,launch:()=>{launched++;const shut=s.shuts>0&&s.shuts--;s.boot=!s.dead&&!shut;return Object.assign(async()=>{s.forced=(s.forced||0)+1},{gone:()=>!!shut})},installed:async()=>true,onStart:ok=>starts.push(ok),
     get:async()=>new Response(Buffer.from('jpg'),{headers:{'content-type':'image/jpeg'}})})
-  return {phone,did,logs,s,folder,launched:()=>launched,later:ms=>{clock+=ms}}
+  return {phone,did,logs,s,starts,folder,launched:()=>launched,later:ms=>{clock+=ms}}
 }
 const job={shop:'temu',image:'https://images1.vinted.net/t/1/a.jpeg'},taps=did=>did.filter(d=>d.includes('input tap')).map(d=>d.match(/tap (\d+ \d+)/)[1])
 
@@ -216,4 +219,72 @@ test('installateur : posé à chaque démarrage, icône créée une seule fois, 
   // Seulement le site officiel de Google, et chaque fichier est vérifié.
   assert.deepEqual([...new Set(phoneScript.match(/https:\/\/[^/'"]+/g))].sort(),['https://developer.android.com','https://dl.google.com'])
   assert.equal(phoneScript.match(/sha1='[0-9a-f]{40}'/g).length,3)
+})
+
+test('article resté introuvable : 16 produits lus au lieu de 8, et la lecture s’arrête à la fin des résultats',async()=>{
+  const screenOf=from=>page(...[0,1,2,3].flatMap(i=>temuCard(i%2*547,300+Math.floor(i/2)*950,'Produit '+(from+i),(from+i+1)+',50€')))
+  const pages=[0,4,8,12,16,20].map(screenOf)
+  const usual=await fake({pages}),short=await usual.phone.search(job)
+  assert.deepEqual([short.cards.length,usual.s.scrolled],[8,1],'d’habitude : 8 produits, comme avant')
+  const f=await fake({pages}),{cards}=await f.phone.search({...job,cards:16})
+  assert.deepEqual([cards.length,cards[0].title,cards.at(-1).title,f.s.scrolled],[16,'Produit 0','Produit 15',3])
+  // 16 photos pèsent moins lourd que 8 d'habitude n'en pèseraient en double : elles sont découpées plus petites.
+  const weight=list=>list.reduce((n,c)=>n+c.image.length,0)
+  assert.ok(weight(cards)<1.3*weight(short.cards),'16 photos : '+weight(cards)+' contre '+weight(short.cards)+' pour 8')
+  // Jamais plus de 16, même si le site en demandait plus ; un nombre illisible : 8.
+  assert.equal((await (await fake({pages})).phone.search({...job,cards:99})).cards.length,16)
+  assert.equal((await (await fake({pages})).phone.search({...job,cards:'beaucoup'})).cards.length,8)
+  // Six produits en tout : deux défilements sans rien de neuf, et la lecture s'arrête là.
+  const few=await fake({pages:[screenOf(0),page(...temuCard(0,300,'Produit 4','5,50€'),...temuCard(547,300,'Produit 5','6,50€'))]})
+  const got=await few.phone.search({...job,cards:16})
+  assert.deepEqual([got.cards.length,few.s.scrolled],[6,3])
+  // Le lien du produit choisi se copie après une lecture longue, même s'il est tout en haut de la liste : elle est remontée.
+  const named=n=>pages.map(p=>p.replace('content-desc="Produit '+n+'"','content-desc="Tapis &amp; tigres"'))
+  const low=await fake({pages:named(12)});await low.phone.search({...job,cards:16})
+  assert.deepEqual(await low.phone.link({shop:'temu',title:'Tapis & tigres'}),{link:'https://share.temu.com/abcdEF12'});assert.equal(low.s.swipes,3,'déjà à l’écran : aucun défilement de plus')
+  const top=await fake({pages:named(1)});await top.phone.search({...job,cards:16})
+  assert.deepEqual(await top.phone.link({shop:'temu',title:'Tapis & tigres'}),{link:'https://share.temu.com/abcdEF12'})
+  assert.equal(top.s.swipes,6,'remontée d’autant d’écrans que la lecture en avait descendu')
+  // Deux produits par écran : sept défilements pour en lire 16, et le premier de la liste se retrouve quand même.
+  const pair=from=>page(...temuCard(0,300,from?'Produit '+from:'Tapis &amp; tigres',(from+1)+',50€'),...temuCard(547,300,'Produit '+(from+1),(from+2)+',50€'))
+  const long=await fake({pages:[0,2,4,6,8,10,12,14,16].map(pair)}),read=await long.phone.search({...job,cards:16})
+  assert.deepEqual([read.cards.length,long.s.scrolled],[16,7])
+  assert.deepEqual(await long.phone.link({shop:'temu',title:'Tapis & tigres'}),{link:'https://share.temu.com/abcdEF12'})
+})
+test('le lecteur d’écran et les réglages sont posés une fois par démarrage du téléphone, plus à chaque recherche',async()=>{
+  const f=await fake(),pushes=()=>f.did.filter(d=>d.includes('stockvinted.dex')&&d.startsWith('push')).length,sets=()=>f.did.filter(d=>d.includes('animator_duration_scale')).length
+  await f.phone.search(job);await f.phone.search(job);await f.phone.search(job)
+  assert.deepEqual([pushes(),sets()],[1,1])
+  // Le téléphone a été remis à neuf entre deux recherches : le lecteur n'y est plus, il est reposé.
+  f.s.reader=false;await f.phone.search(job);assert.deepEqual([pushes(),sets()],[2,2])
+  // Rallumé par le robot : reposé aussi.
+  const g=await fake({boot:false});await g.phone.search(job);g.later(16*60000);await g.phone.rest();await g.phone.search(job)
+  assert.equal(g.did.filter(d=>d.includes('animator_duration_scale')).length,2)
+})
+test('le téléphone dit s’il a démarré ; s’il ne démarre jamais, les essais s’espacent jusqu’à 6 heures au lieu d’insister',async()=>{
+  const ok=await fake({boot:false});await ok.phone.search(job);await ok.phone.search(job)
+  assert.deepEqual(ok.starts,[true,true],'démarré, puis déjà allumé')
+  const dead=await fake({boot:false,dead:true}),minutes=[]
+  for(let k=0;k<7;k++){
+    assert.deepEqual(await dead.phone.search(job),{problem:'phone_off'})
+    let waited=0;while(!await dead.phone.ready()){dead.later(60000);waited++}
+    minutes.push(waited)
+  }
+  assert.deepEqual(minutes,[15,30,60,120,240,360,360])
+  assert.deepEqual(dead.starts,Array(7).fill(false))
+  assert.deepEqual(dead.logs.filter(l=>l.startsWith('Recherche par photo')).slice(0,3),['Recherche par photo : le téléphone ne démarre pas.','Recherche par photo : le téléphone ne démarre pas, nouvel essai dans 30 min.','Recherche par photo : le téléphone ne démarre pas, nouvel essai dans 1 h.'])
+  // Il finit par démarrer : le compteur repart de zéro.
+  dead.s.dead=false;assert.equal((await dead.phone.search(job)).cards.length,2);assert.equal(dead.starts.at(-1),true)
+  dead.s.dead=true;dead.s.boot=false;dead.later(16*60000);await dead.phone.rest()
+  assert.deepEqual(await dead.phone.search(job),{problem:'phone_off'})
+  let waited=0;while(!await dead.phone.ready()){dead.later(60000);waited++}
+  assert.equal(waited,15)
+})
+test('envoi trop lourd pour le site : les derniers produits lus sont laissés, jamais les premiers',()=>{
+  const card=(k,size)=>({title:'Produit '+k,price:1,from:false,image:'x'.repeat(size)})
+  const light=Array.from({length:16},(_,k)=>card(k,150000));assert.equal(fitCards(light).length,16)
+  const heavy=Array.from({length:16},(_,k)=>card(k,400000)),kept=fitCards(heavy)
+  assert.deepEqual([kept.length,kept[0].title,kept.at(-1).title],[8,'Produit 0','Produit 7'])
+  assert.ok(JSON.stringify(kept).length<4.5*1024*1024-200000)
+  assert.deepEqual(fitCards([]),[])
 })

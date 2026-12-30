@@ -15,7 +15,14 @@ export const phoneFolder=path.join(process.env.USERPROFILE||os.homedir(),'androi
 // Le lecteur d'écran (source : phone-reader.java). L'outil d'Android attend que la page ne bouge plus : sur Temu, jamais.
 const readerThere='/data/local/tmp/stockvinted.dex'
 const serial='emulator-5580',apps={temu:'com.einnovation.temu',shein:'com.zzkko'}
-export const mostCards=8
+export const mostCards=8,deepCards=16
+// Le site refuse un envoi de plus de 4,5 Mo. Les photos des produits sont découpées plus petites quand il y en a 16, et si
+// l'envoi reste trop lourd (écran inhabituel), les derniers produits lus sont laissés.
+export function fitCards(cards,max=3600000){
+  const kept=[];let weight=0
+  for(const card of cards){weight+=card.image.length+400;if(weight>max)break;kept.push(card)}
+  return kept
+}
 
 // ——— Lecture de l'écran. ———
 const entities={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"}
@@ -103,7 +110,8 @@ const start=['-avd','robot-temu','-no-audio','-no-boot-anim','-no-metrics','-gpu
 const stop=(name,problem)=>Object.assign(Error(name),{problem})
 
 // run : lance adb et rend sa sortie. launch : démarre le téléphone. Remplacés dans les tests.
-export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>Date.now(),wait=pause,get=fetch,run,launch,installed}={}){
+// onStart(true | false) : le téléphone vient de démarrer, ou n'a pas réussi à démarrer.
+export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>Date.now(),wait=pause,get=fetch,run,launch,installed,onStart}={}){
   const adb=path.join(folder,'sdk','platform-tools','adb.exe')
   run||=(args,ms)=>new Promise((resolve,reject)=>{
     const child=spawn(adb,args,{stdio:['ignore','pipe','pipe'],windowsHide:true}),out=[];let error=''
@@ -128,7 +136,7 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
   installed||=()=>Promise.all([adb,path.join(folder,'sdk','emulator','emulator.exe'),path.join(folder,'avd','robot-temu.ini')].map(f=>access(f))).then(()=>true,()=>false)
   // Le téléphone est ouvert par l'icône du bureau (telephone.ps1), pour s'y connecter à la main : le robot n'y touche pas. Oublié plus de 3 heures, le signal ne compte plus.
   const busy=()=>stat(path.join(folder,'occupe')).then(s=>Date.now()-s.mtimeMs<10800000,()=>false)
-  let offUntil=0,mine=false,lastUse=0,lastLink='',shown=null,ended=false,failed=0,force=null,bootedAt=-1e9
+  let offUntil=0,mine=false,lastUse=0,lastLink='',shown=null,ended=false,failed=0,force=null,bootedAt=-1e9,offs=0,setFor=null,scrolls=0
   // La liaison avec le téléphone saute parfois une seconde : la commande est refaite.
   // Un appui (touch) n'est refait que si le téléphone était introuvable, donc sûrement pas appuyé : deux appuis de suite
   // pourraient tomber sur un bouton de la page suivante.
@@ -140,17 +148,18 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
   const shell=async(command,ms,touch)=>(await device(['shell',command+'; true'],ms,touch)).toString('utf8')
   const alive=async()=>(await run(['-s',serial,'shell','getprop sys.boot_completed'],8000).catch(()=>'')).toString().trim()==='1'
   async function wake(){
-    if(await alive())return
+    if(await alive()){offs=0;onStart?.(true);return}
     log('Téléphone Android : démarrage.')
     force=launch();mine=true
     // Relancé juste après un plantage, l'émulateur se croit encore ouvert et se referme aussitôt : il est relancé, trois fois au plus.
     let again=0
     for(const end=now()+240000;now()<end&&!ended;){
       await wait(3000)
-      if(await alive()){await wait(20000);bootedAt=now();return}
+      if(await alive()){await wait(20000);bootedAt=now();offs=0;onStart?.(true);return}
       if(force?.gone?.()){if(++again>3)break;await wait(8000);if(!ended)force=launch()}
     }
     if(!ended&&!await busy())await off()
+    if(!ended)onStart?.(false)
     throw stop('le téléphone ne démarre pas','phone_off')
   }
   const activity=async()=>(await shell('dumpsys activity activities | grep -m1 topResumedActivity')).match(/ u\d+ (\S+\/\S+)/)?.[1]||''
@@ -242,23 +251,32 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
     lastUse=now()
     try{const done=await work();failed=0;return done}
     catch(error){
-      if(error.problem==='phone_off')offUntil=now()+900000
-      if(!ended)log('Recherche par photo : '+error.message+'.')
+      // Il ne démarre pas : nouvel essai un quart d'heure plus tard, puis de plus en plus rarement (6 heures au plus). Sur un
+      // PC où il ne démarre jamais (un VPS sans virtualisation), le robot n'insiste pas.
+      const rest=error.problem==='phone_off'?Math.min(21600000,900000*2**offs++):0
+      if(rest)offUntil=now()+rest
+      if(!ended)log('Recherche par photo : '+error.message+(rest>900000?', nouvel essai dans '+(rest<3600000?Math.round(rest/60000)+' min':Math.round(rest/3600000)+' h'):'')+'.')
       // Deux échecs de suite sans rien de demandé : le téléphone est peut-être bloqué, il est éteint et rallumé au prochain.
       if(!error.problem&&++failed>=2&&mine&&!ended&&!await busy()){failed=0;log('Téléphone Android : redémarrage.');await off()}
       return {problem:error.problem||'page_unavailable'}
     }finally{lastUse=now()}
   }
   // Cherche la photo dans une appli. Rend les premiers produits : {title, price, from, image}.
-  const search=({shop,image})=>guarded(async()=>{
+  // cards : combien en lire (8 d'habitude ; 16 quand le site redemande un article resté introuvable).
+  const search=({shop,image,cards:wanted})=>guarded(async()=>{
     if(!apps[shop])throw Error('appli inconnue')
+    const most=Math.min(deepCards,Math.max(mostCards,Math.floor(Number(wanted))||mostCards)),deep=most>mostCards
     shown=null
     await wake()
-    // Sans animations, un bouton lu est déjà à sa place quand le doigt s'y pose.
-    const reader=path.join(dataDir,'telephone','lecteur.dex')
-    await mkdir(path.dirname(reader),{recursive:true});await writeFile(reader,Buffer.from(phoneReader,'base64'))
-    await device(['push',reader,readerThere],20000)
-    await shell(['window_animation_scale','transition_animation_scale','animator_duration_scale'].map(n=>'settings put global '+n+' 0').join('; ')+'; settings put global hide_error_dialogs 1')
+    // Sans animations, un bouton lu est déjà à sa place quand le doigt s'y pose. Le lecteur d'écran et ces réglages restent
+    // dans le téléphone : ils sont posés une fois par démarrage, plus à chaque recherche.
+    if(setFor!==bootedAt||!(await shell('ls '+readerThere+' 2>/dev/null')).includes(readerThere)){
+      const reader=path.join(dataDir,'telephone','lecteur.dex')
+      await mkdir(path.dirname(reader),{recursive:true});await writeFile(reader,Buffer.from(phoneReader,'base64'))
+      await device(['push',reader,readerThere],20000)
+      await shell(['window_animation_scale','transition_animation_scale','animator_duration_scale'].map(n=>'settings put global '+n+' 0').join('; ')+'; settings put global hide_error_dialogs 1')
+      setFor=bootedAt
+    }
     await send(image)
     const first=await home(shop)
     await press(...middle(first.value.box),first.nodes)
@@ -288,31 +306,37 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
     await wait(2500)
     const cards=new Map()
     // Un produit coupé par le bas de l'écran n'a pas encore son prix : un défilement de plus le montre.
-    for(let k=0;k<4&&(cards.size<mostCards||[...cards.values()].some(c=>c.price===null));k++){
-      if(k){await swipe(false);await wait(2000)}
-      const nodes=await screen(),raw=await capture()
+    // Lecture longue : jusqu'à sept défilements, arrêtée dès que deux défilements de suite n'apportent rien (fin des résultats).
+    scrolls=0
+    for(let k=0,dry=0;k<(deep?8:4)&&dry<2&&(cards.size<most||[...cards.values()].some(c=>c.price===null));k++){
+      if(k){await swipe(false);await wait(2000);scrolls=k}
+      const nodes=await screen(),raw=await capture(),before=cards.size
       for(const card of readCards(shop,nodes)){
         const old=cards.get(card.title),tall=card.photo[3]-card.photo[1]
-        if(!old&&cards.size>=mostCards)continue
-        const image=old&&old.tall>=tall?old.image:'data:image/png;base64,'+cutScreen(raw,card.photo).toString('base64')
+        if(!old&&cards.size>=most)continue
+        const image=old&&old.tall>=tall?old.image:'data:image/png;base64,'+cutScreen(raw,card.photo,deep?170:260).toString('base64')
         cards.set(card.title,{title:card.title,price:card.price??old?.price??null,from:card.price!==null?card.from:old?.from||false,image,tall:Math.max(tall,old?.tall||0)})
       }
+      dry=deep&&k&&cards.size===before?dry+1:0
     }
     shown=shop
-    return {cards:[...cards.values()].map(({tall,...card})=>card)}
+    return {cards:fitCards([...cards.values()].map(({tall,...card})=>card))}
   })
   // Ouvre le produit choisi par le site et copie son lien. À appeler juste après « search ».
   const link=({shop,title})=>guarded(async()=>{
     if(shown!==shop)throw Error('résultats fermés')
+    // Le produit choisi peut être plus haut que l'écran : la liste est remontée d'autant de fois qu'elle a été descendue
+    // (et un peu plus), puis redescendue.
     let spot=null
-    for(let k=0;k<9&&!spot;k++){
+    const up=Math.max(4,scrolls+2)
+    for(let k=0;k<2*up+1&&!spot;k++){
       const nodes=await screen(),card=readCards(shop,nodes).find(c=>c.title===title)
       if(card){
         // Le doigt vise la gauche de la photo, loin du panier qui flotte à droite.
         const top=Math.max(card.photo[1],560),low=Math.min(card.photo[3],1950),x=card.photo[0]+(card.photo[2]-card.photo[0])*.3
         for(const part of [.5,.3,.7])if(!spot&&low-top>120&&!refused(x,top+(low-top)*part,nodes))spot={x,y:top+(low-top)*part,nodes}
       }
-      if(!spot){await swipe(k<4);await wait(1500)}
+      if(!spot){await swipe(k<up);await wait(1500)}
     }
     if(!spot)throw Error('produit introuvable')
     await press(spot.x,spot.y,spot.nodes)

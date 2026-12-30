@@ -160,7 +160,11 @@ test('téléphones : seul, le portable cherche tout ; dès que celui du VPS tour
   assert.equal((await listRivals(db,'today',now+11*m)).temu.queue,2)
   // Chacun rend son propre résultat.
   assert.deepEqual(await phoneReport(db,pc,{id:'7800',shop:'shein',cards:[]},now+12*m),{saved:false})
-  for(const shop of ['shein','temu']){assert.equal((await phoneNext(db,vps,{},now+12*m)).job.shop,shop);await phoneReport(db,vps,{id:'7800',shop,cards:[]},now+12*m)}
+  // Rien dans les deux applis : la seconde passe (16 produits demandés) se fait sur le même téléphone, puis l'article est classé.
+  for(const cards of [undefined,16])for(const shop of ['shein','temu']){
+    const {job}=await phoneNext(db,vps,{},now+12*m);assert.deepEqual([job.shop,job.cards],[shop,cards])
+    await phoneReport(db,vps,{id:'7800',shop,cards:[]},now+12*m)
+  }
   const page=await listRivals(db,'today',now+13*m),state=id=>page.accounts.flatMap(a=>a.sold).find(i=>i.id===id).temu.state
   assert.deepEqual([state('7800'),state('7700'),page.temu.none],['none','waiting',1])
   // Le téléphone du VPS s'arrête : le portable reprend les vêtements.

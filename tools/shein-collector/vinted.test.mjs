@@ -19,7 +19,7 @@ const list=(n,from=1)=>Array.from({length:n},(_,i)=>({id:String(from+i)}))
 
 async function run({plans,pages,turns=plans.length,probe}){
   const {chromium}=await import('playwright-core'),app=await chromium.launch({executablePath:chrome,headless:true})
-  const calls=[],writes=[],visits=[],queries=[],logs=[],waits=[];let opened=0,closed=0,shift=0,k=0,tabs=0
+  const calls=[],writes=[],visits=[],queries=[],logs=[],waits=[];let opened=0,closed=0,shift=0,k=0,tabs=0,reads=0
   try{
     const open=async()=>{
       opened++
@@ -37,7 +37,7 @@ async function run({plans,pages,turns=plans.length,probe}){
       context.on('page',()=>tabs++)
       return {page:await context.newPage(),close:async()=>{closed++;await context.close()}}
     }
-    const watch=createVintedWatch({open,log:m=>logs.push(m),now:()=>Date.now()+shift,patience:1500,settle:900,wait:ms=>waits.push(ms)&&ms>1000?Promise.resolve():new Promise(r=>setTimeout(r,ms)),
+    const watch=createVintedWatch({open,log:m=>logs.push(m),onRead:()=>{reads++},now:()=>Date.now()+shift,patience:1500,settle:900,wait:ms=>waits.push(ms)&&ms>1000?Promise.resolve():new Promise(r=>setTimeout(r,ms)),
       api:async body=>{
         calls.push(structuredClone(body))
         return body.action==='rival_next'?plans[k++]||{wait:600}:body.action==='rival_report'?plans[k-1].answer||{saved:true,check:[]}:{saved:true}
@@ -45,7 +45,7 @@ async function run({plans,pages,turns=plans.length,probe}){
     const results=[],probed=probe?await watch.probe(probe):null
     for(let i=0;i<turns;i++){results.push(await watch.turn());shift+=600000}
     const before={opened,closed};await watch.close()
-    return {calls,writes,visits,queries,logs,results,...before,tabs,waits,watch,probed}
+    return {calls,writes,visits,queries,logs,results,...before,tabs,waits,watch,probed,reads}
   }finally{await app.close()}
 }
 const job=(answer)=>({closet:{id:'77',url:'https://www.vinted.fr/member/77'},answer})
@@ -217,6 +217,11 @@ test('contrôle de démarrage : une recherche publique lue dans la fenêtre du r
   assert.deepEqual(r.queries,['?search_text=robe']);assert.deepEqual(r.visits,['/catalog','/member/77'])
   assert.deepEqual(r.calls.map(c=>c.action),['rival_next','rival_report'],'la page d’essai n’est pas un travail donné par le site')
   assert.deepEqual([r.opened,r.tabs,[...new Set(r.writes)]],[1,1,['/requis']],'une seule fenêtre, un seul onglet, le seul clic est « Cookies requis uniquement »')
+  assert.equal(r.reads,1,'le vrai dressing lu est signalé (le contrôle s’en sert pour se corriger), la page d’essai non')
+  const refused=await run({plans:[job()],pages:{'/member/77':{status:403,html:'<html><body>Forbidden</body></html>'}}})
+  assert.equal(refused.reads,0,'une page refusée n’est pas une lecture réussie')
+  const broken=await run({plans:[job()],pages:{'/member/77':'<html><body><main><p>Page en travaux</p></main></body></html>'}})
+  assert.ok(broken.calls.find(c=>c.action==='rival_report').problem,'dressing illisible');assert.equal(broken.reads,0,'une page illisible non plus')
   // Page d'essai vide : ce n'est pas une panne.
   const empty=await run({probe:'robe',plans:[],pages:{'/catalog':'<html><body><main><p>Aucun résultat</p></main></body></html>'}})
   assert.deepEqual(empty.probed,{items:[]})

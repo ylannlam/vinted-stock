@@ -35,12 +35,15 @@ test('robot des vêtements : son code dit son travail, SHEIN n’est jamais ouve
     // Contrôle de démarrage : écrit en clair, envoyé au site, et le suivi Vinted ne commence qu'après.
     await first.until(/contrôle=/)
     const seen=first.out()
-    assert.match(seen,/Contrôle de démarrage :\n OK  Le site répond et reconnaît ce robot\.\n \?\?  Vinted a refusé une page il y a peu : nouvel essai dans 7 min\.\n (?:\?\?  Pas de téléphone Android sur ce PC|OK  Le téléphone Android est installé)[^\n]*\nRésultat : le robot marche\. (?:1 point|2 points) à savoir/)
+    assert.match(seen,/Contrôle de démarrage :\n OK  Le site répond et reconnaît ce robot\.\n \?\?  Vinted a refusé une page il y a peu : nouvel essai dans 7 min\.\n (?:\?\?  Pas de téléphone Android sur ce PC|OK  Le téléphone Android est installé : il démarre à sa première recherche)[^\n]*\nRésultat : le robot marche\. (?:1 point|2 points) à savoir/)
     assert.match(seen,/API heartbeat photos=false contrôle=site:ok,work:warn,phone:(?:warn|ok)\n/)
     assert.equal(seen.split('contrôle=').length,2,'reçu par le site : il n’est pas renvoyé')
     assert.equal(seen.split('API rival_status').length,2,'une seule question au site pour le contrôle')
     assert.ok(seen.indexOf('API rival_status')<seen.indexOf('Résultat :')&&seen.indexOf('Résultat :')<seen.indexOf('API rival_next'),'le suivi attend la fin du contrôle')
     assert.ok(seen.indexOf('Résultat :')<seen.lastIndexOf('API journal'),'le journal part juste après le contrôle')
+    // Le téléphone aussi attend la fin du contrôle : l'allumer pendant la page d'essai Vinted la faisait échouer.
+    await first.until(/API phone_next/)
+    assert.ok(first.out().indexOf('Résultat :')<first.out().indexOf('API phone_next'),'la recherche par photo attend la fin du contrôle')
     // Lancé une deuxième fois pendant que le premier tourne : il le dit, se referme, et ne touche à rien.
     const twice=run();robots.push(twice)
     await twice.until(/Le robot tourne déjà dans une autre fenêtre noire/)

@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises'
+import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import {calmConsole,checkLines,ensureAutostart,singleInstance,startupCheck,startupLink} from './startup-check.mjs'
+import {amendCheck,amendLines,calmConsole,checkBook,checkLines,ensureAutostart,singleInstance,startupCheck,startupLink} from './startup-check.mjs'
 
 const site=status=>{const asked=[];return {asked,api:async body=>{asked.push(body.action);if(body.action==='rival_status')return status;throw Error('inattendu')}}}
 const states=steps=>steps.map(s=>s.k+':'+s.s).join(' ')
@@ -24,14 +24,85 @@ test('contrôle de démarrage : tout marche, chaque point est vérifié une fois
   assert.equal(other[1].t,'1 compte d’articles à suivre, tous lus il y a peu.');assert.equal(states(other),'site:ok work:ok','rien d’autre à vérifier sans fenêtre ni téléphone')
 })
 test('contrôle : Vinted refuse ce PC ou demande une vérification, c’est dit comme un point à corriger',async()=>{
-  for(const [problem,words] of [['refused',/Vinted refuse les pages de ce PC/],['human_check',/Vinted demande une vérification sur ce PC\. Le robot n’y touche pas/],['page_unavailable',/ne s’est pas chargée/]]){
-    const steps=await startupCheck({api:site({enabled:true,on:true,accounts:4,due:4}).api,version:'1',clothes:true,vinted:async()=>({problem}),phone:async()=>false})
+  for(const [problem,words] of [['refused',/Vinted refuse les pages de ce PC/],['human_check',/Vinted demande une vérification sur ce PC\. Le robot n’y touche pas/]]){
+    let asked=0;const waits=[]
+    const steps=await startupCheck({api:site({enabled:true,on:true,accounts:4,due:4}).api,clothes:true,vinted:async()=>{asked++;return {problem}},phone:async()=>false,wait:async ms=>{waits.push(ms)}})
     assert.equal(states(steps),'site:ok work:ok window:ok vinted:fail phone:warn');assert.match(steps[3].t,words)
     assert.match(checkLines(steps).at(-1),/^Résultat : 1 point à corriger \(lignes « !! »\)\. Le robot reste ouvert et réessaie tout seul\.$/)
+    assert.deepEqual([asked,waits],[1,[]],'un refus ne se retente pas : la page suivante attend dix minutes')
   }
   // Page lue mais vide : pas une panne, un point à savoir.
   const empty=await startupCheck({api:site({enabled:true,on:true,accounts:4,due:0}).api,version:'1',vinted:async()=>({items:[]})})
   assert.equal(states(empty),'site:ok work:ok window:ok vinted:warn')
+})
+test('contrôle : page d’essai pas chargée (PC encore occupé au démarrage), relue deux fois avant de le dire, et jamais comme une panne',async()=>{
+  const run=async answers=>{
+    let asked=0;const waits=[]
+    const steps=await startupCheck({api:site({enabled:true,on:true,accounts:4,due:4}).api,vinted:async()=>answers[Math.min(asked++,answers.length-1)],wait:async ms=>{waits.push(ms)}})
+    return {steps,asked,waits}
+  }
+  const slow=await run([{problem:'page_unavailable'},{problem:'page_unavailable'},{items:[1,2,3]}])
+  assert.equal(states(slow.steps),'site:ok work:ok window:ok vinted:ok');assert.deepEqual([slow.asked,slow.waits],[3,[20000,20000]])
+  assert.equal(slow.steps[3].t,'Vinted répond : 3 annonces lues sur la page d’essai.')
+  const never=await run([{problem:'page_unavailable'}])
+  assert.equal(states(never.steps),'site:ok work:ok window:ok vinted:warn');assert.equal(never.asked,3)
+  assert.equal(never.steps[3].t,'La page Vinted d’essai ne s’est pas chargée (3 essais). Le robot continue : cette ligne se corrige toute seule à sa première lecture réussie.')
+  assert.match(checkLines(never.steps).at(-1),/^Résultat : le robot marche\. 1 point à savoir/)
+  // Refusée au deuxième essai : c'est dit, et le troisième essai n'a pas lieu.
+  const then=await run([{problem:'page_unavailable'},{problem:'refused'},{items:[1]}])
+  assert.equal(states(then.steps),'site:ok work:ok window:ok vinted:fail');assert.equal(then.asked,2)
+})
+test('contrôle corrigé après coup : la ligne change à sa place, le résultat suit ; rien de nouveau, rien n’est renvoyé',()=>{
+  const steps=[{k:'site',s:'ok',t:'Le site répond.'},{k:'vinted',s:'warn',t:'Pas chargée.'},{k:'phone',s:'ok',t:'Installé.'}]
+  const read={k:'vinted',s:'ok',t:'Vinted répond : première lecture réussie à 12:41.'},fixed=amendCheck(steps,read)
+  assert.deepEqual(fixed.map(s=>s.k+':'+s.s),['site:ok','vinted:ok','phone:ok']);assert.equal(fixed[1].t,read.t);assert.equal(steps[1].s,'warn','l’ancien contrôle n’est pas touché')
+  assert.deepEqual(amendLines(fixed,read),['Contrôle de démarrage, mise à jour :',' OK  Vinted répond : première lecture réussie à 12:41.','Résultat : tout marche, le robot travaille.'])
+  assert.equal(amendCheck(fixed,read),null)
+  // Le téléphone cale : le point passe en alerte ; un point absent du contrôle (Vinted en pause au démarrage) est ajouté.
+  const off={k:'phone',s:'fail',t:'Le téléphone ne démarre pas.'},broken=amendCheck(fixed,off)
+  assert.equal(amendLines(broken,off).at(-1),'Résultat : 1 point à corriger (lignes « !! »). Le robot reste ouvert et réessaie tout seul.')
+  assert.deepEqual(amendCheck([steps[0]],read).map(s=>s.k),['site','vinted'])
+})
+test('après le démarrage : la première lecture Vinted et le téléphone corrigent le contrôle, une fois, et le site est prévenu',async()=>{
+  const open=async(status,vinted,phone=async()=>true,clothes=false)=>{
+    const said=[],sent=[],book=checkBook({clothes,say:l=>said.push(l),changed:s=>sent.push(states(s)),hour:()=>'12:41'})
+    book.vintedRead();book.phoneStarted(true)
+    assert.deepEqual([said,sent,book.steps()],[[],[],null],'avant la fin du contrôle : rien à corriger')
+    book.open(await startupCheck({api:site(status).api,clothes,vinted,phone,wait:async()=>{}}))
+    return {book,said,sent}
+  }
+  const on={enabled:true,on:true,accounts:4,due:4}
+  // La fausse alerte du 30/12 : page d'essai pas chargée, puis les dressings se lisent.
+  const slow=await open(on,async()=>({problem:'page_unavailable'}))
+  assert.equal(states(slow.book.steps()),'site:ok work:ok window:ok vinted:warn phone:ok')
+  slow.book.vintedRead();slow.book.vintedRead()
+  assert.deepEqual(slow.said,['Contrôle de démarrage, mise à jour :',' OK  Vinted répond : première lecture réussie à 12:41.','Résultat : tout marche, le robot travaille.'])
+  assert.deepEqual(slow.sent,['site:ok work:ok window:ok vinted:ok phone:ok'])
+  // Tout allait bien : la première lecture ne dit rien.
+  const fine=await open(on,async()=>({items:[1,2]}));fine.book.vintedRead();assert.deepEqual([fine.said,fine.sent],[[],[]])
+  // Vinted était en pause au démarrage : la ligne de pause est remplacée quand la lecture reprend.
+  const paused=await open({...on,paused:420,reason:'refused'},async()=>{throw Error('jamais ouvert')})
+  assert.equal(states(paused.book.steps()),'site:ok work:warn phone:ok')
+  paused.book.vintedRead()
+  assert.equal(paused.said[1],' OK  La pause Vinted est finie : le suivi a repris à 12:41.');assert.deepEqual(paused.sent,['site:ok work:ok phone:ok'])
+  assert.equal(paused.book.steps()[1].pause,undefined)
+  // Le téléphone : démarré, c'est dit une fois ; il cale ensuite, c'est une alerte ; il repart, c'est redit.
+  for(const ok of [true,true,false,false,true])fine.book.phoneStarted(ok)
+  assert.deepEqual(fine.sent.map(s=>s.split(' ').at(-1)),['phone:ok','phone:fail','phone:ok'])
+  assert.deepEqual(fine.said.filter(l=>/téléphone/.test(l)),[' OK  Le téléphone Android a démarré à 12:41 : la recherche par photo se fait ici.',
+    ' !!  Le téléphone Android est installé mais ne démarre pas sur ce PC. La recherche par photo ne se fait pas : ouvre « Téléphone du robot » sur le bureau pour voir ce qui bloque.',
+    ' OK  Le téléphone Android a démarré à 12:41 : la recherche par photo se fait ici.'])
+  // Robot des vêtements (VPS) : son téléphone ne démarre pas, celui de l'autre robot fait le travail. À savoir, pas une panne.
+  const vps=await open(on,async()=>({items:[1]}),async()=>true,true);vps.book.phoneStarted(false);vps.book.phoneStarted(false)
+  assert.deepEqual(vps.said,['Contrôle de démarrage, mise à jour :',' ??  Le téléphone Android est installé mais ne démarre pas sur ce PC. Le téléphone de l’autre robot cherche aussi les vêtements.','Résultat : le robot marche. 1 point à savoir (lignes « ?? »).'])
+})
+test('le robot branche bien ces corrections : lecture Vinted, téléphone, envoi au site, et les recherches après le contrôle',async()=>{
+  const code=await readFile(new URL('./collector.mjs',import.meta.url),'utf8')
+  for(const piece of ['const book=checkBook({clothes,changed:steps=>{checked=steps}})','onRead:()=>book.vintedRead()','onStart:ok=>book.phoneStarted(ok)','book.open(steps);checked=steps',
+    'check:{steps:sent.map(({k,s,t})=>({k,s,t}))}','const work=()=>{if(stopping)return;rivals?.run(()=>stopping);temu?.run(()=>stopping);phone?.run(()=>stopping)}'])
+    assert.ok(code.includes(piece),piece)
+  assert.equal(code.split('phone?.run(').length,2,'le téléphone n’est lancé qu’à un endroit : après le contrôle')
+  assert.equal(code.split('temu?.run(').length,2)
 })
 test('contrôle : la fenêtre Vinted ne s’ouvre pas (ni Edge ni Chrome)',async()=>{
   for(const vinted of [async()=>({problem:'window'}),async()=>{throw Error('la fenêtre Vinted ne s’ouvre pas.')}]){

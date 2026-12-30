@@ -433,16 +433,20 @@ async function readLogs(db,config,state,days){
 }
 // Recherche Temu : le robot demande quel article vendu chercher. Les ventes d'hier et d'aujourd'hui alimentent la file.
 // tools : l'IA et le téléchargement des photos, remplacés dans les tests.
-const recentSales=(db,now)=>async()=>{
-  const [config,state]=await Promise.all([readConfig(db),readState(db)]),days=[...periodDays('today',now),...periodDays('yesterday',now)]
-  return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at,category:i.category||[],size:size(i.size)})))
+const salesOf=(db,days)=>async()=>{
+  const [config,state]=await Promise.all([readConfig(db),readState(db)])
+  return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at,category:i.category||[],size:size(i.size),
+    photos:(Array.isArray(i.photos)?i.photos:[]).map(image).filter(Boolean).slice(0,4)})))
 }
+const recentSales=(db,now)=>salesOf(db,[...periodDays('today',now),...periodDays('yesterday',now)])
+// Le téléphone cherche plus loin : les ventes des sept derniers jours, pour ne perdre aucun article quand la file est longue.
+const weekSales=(db,now)=>salesOf(db,periodDays('week',now))
 export async function temuNext(db,device,body,now=Date.now(),tools={}){
   return device?.enabled?temuJob(db,{...tools,now,sales:recentSales(db,now)}):{wait:1800}
 }
 // La même recherche par photo, dans les applis SHEIN et Temu du téléphone du robot. Le même interrupteur l'allume.
 export async function phoneNext(db,device,body,now=Date.now()){
-  return device?.enabled?phoneJob(db,{now,on:await temuOn(db),sales:recentSales(db,now),clothes:isClothesRobot(device)}):{wait:1800}
+  return device?.enabled?phoneJob(db,{now,on:await temuOn(db),sales:weekSales(db,now),clothes:isClothesRobot(device)}):{wait:1800}
 }
 export const phoneReport=async(db,device,body,now=Date.now(),tools={})=>device?.enabled?phoneResult(db,body,now,{...tools,clothes:isClothesRobot(device)}):{saved:false}
 export const temuReport=async(db,device,body,now=Date.now(),tools={})=>device?.enabled?temuResult(db,body,now,tools):{saved:false}
