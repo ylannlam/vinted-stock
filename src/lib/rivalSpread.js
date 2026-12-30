@@ -7,7 +7,8 @@ import {dropSource} from './realArticles.js'
 
 // Un même article est en ligne sur 2 comptes au plus. Une de tes annonces vendue libère sa place : l'article repart.
 export const perArticle=2
-export const spreadSizes=[5,10,20]
+// Nombre d'annonces d'une répartition. 0 : toutes les places du jour, chaque compte reçoit son nombre d'annonces par jour.
+export const spreadSizes=[0,5,10,20]
 // Marge minimum entre le prix de vente et le prix du fournisseur (Temu ou SHEIN), en euros.
 export const marginSteps=[0,3,5,10,15],marginDefault=5
 // En ligne chez toi depuis ce nombre de jours sans une seule vente : l'article n'est plus reposté.
@@ -84,13 +85,14 @@ const closed=seen=>!!seen&&(seen.count>=perArticle||seen.stale)
 export const stillOpen=(groups,prepared,now=Date.now())=>{const used=usage(groups,prepared,now);return groups.filter(g=>!closed(used.get(g.key)))}
 // La liste proposée : chaque article va sur le compte le moins servi qui a encore une place et ne l'a pas déjà. Ceux que tu
 // as déjà vendus passent en premier, puis les plus vendus par les concurrents.
-// accounts : ceux de « drop-articles » ({id,login,kind,free}). limit : nombre d'annonces voulu. kind : le côté réparti.
-export function spreadPlan({groups,accounts,prepared,limit=10,now=new Date(),random=Math.random,window=spreadDay(now),kind='articles'}){
-  const used=usage(groups,prepared,now.getTime()),room=slotRoom(window),none={count:0,accounts:new Set(),sold:0,stale:false}
+// accounts : ceux de « drop-articles » ({id,login,kind,free}). limit : nombre d'annonces voulu, 0 pour remplir les places
+// de chaque compte. kind : le côté réparti.
+export function spreadPlan({groups,accounts,prepared,limit=0,now=new Date(),random=Math.random,window=spreadDay(now),kind='articles'}){
+  const used=usage(groups,prepared,now.getTime()),room=slotRoom(window),none={count:0,accounts:new Set(),sold:0,stale:false},most=limit>0?limit:Infinity
   const open=(accounts||[]).filter(a=>a.kind===kind&&a.free>0).map(a=>({...a,left:Math.min(a.free,room),got:[]}))
   const winners=groups.filter(g=>used.get(g.key)?.sold>0)
   for(const group of [...winners,...groups.filter(g=>!winners.includes(g))]){
-    if(open.reduce((n,a)=>n+a.got.length,0)>=limit||!open.some(a=>a.left>0))break
+    if(open.reduce((n,a)=>n+a.got.length,0)>=most||!open.some(a=>a.left>0))break
     const seen=used.get(group.key)||none
     if(closed(seen))continue
     const target=open.filter(a=>a.left>0&&!seen.accounts.has(a.id)).sort((x,y)=>x.got.length-y.got.length||y.left-x.left||x.login.localeCompare(y.login,'fr'))[0]
@@ -101,6 +103,11 @@ export function spreadPlan({groups,accounts,prepared,limit=10,now=new Date(),ran
     const times=slotTimes(a.got.length,window,random)
     return a.got.slice(0,times.length).map((group,i)=>({key:group.key+'@'+a.id,group,item:group.item,account:a.id,login:a.login,at:times[i],mine:used.get(group.key)?.sold||0}))
   }).sort((x,y)=>x.at-y.at||x.login.localeCompare(y.login,'fr'))
+}
+// Les places qu'une répartition peut remplir ce jour-là : celles de chaque compte, sans dépasser les heures de la journée.
+export function spreadRoom({accounts,kind='articles',window}){
+  const room=slotRoom(window)
+  return {room,places:(accounts||[]).filter(a=>a.kind===kind&&a.free>0).reduce((n,a)=>n+Math.min(a.free,room),0)}
 }
 const sideName=kind=>kind==='clothes'?'Vêtements':'Articles'
 // Pourquoi il n'y a rien à répartir, en une phrase. '' quand la liste peut se faire.

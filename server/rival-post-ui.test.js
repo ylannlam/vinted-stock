@@ -4,6 +4,7 @@ import {build} from 'esbuild'
 import {parseHTML} from 'linkedom'
 import {Module,createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
+import {slotRoom,spreadDay} from '../src/lib/rivalSpread.js'
 
 // Bouton « Poster » de l'onglet Concurrents : le vrai écran, avec un faux serveur et une fausse extension photo.
 const file=fileURLToPath(import.meta.url),require=createRequire(file),rootDir=fileURLToPath(new URL('..',import.meta.url))
@@ -55,6 +56,7 @@ async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},stora
       p.calls.push([action,structuredClone(fields)]);await gate(action)
       if(action==='drop-create'){const made=prepared(0,{id:fields.id,fields:{title:fields.title,price:fields.price,drop:{sale:fields.sale,kind:fields.clothes?'clothes':'articles',source:fields.source,...(fields.plan?{plan:fields.plan}:{})}}});p.articles.unshift(made);return structuredClone(made)}
       if(action==='account-kind'){p.accounts.find(a=>a.id===fields.account).kind=fields.kind;return fields}
+      if(action==='cadence-save'){const a=p.accounts.find(x=>x.id===fields.account),n=fields.mode==='starter'?fields.starter:fields.normal;a.free=Math.max(0,a.free+n-a.cap.limit);a.cap={limit:n,mode:fields.mode,starter:fields.starter,normal:fields.normal};return {day_limit:n}}
       if(action==='drop-go')return {sent:false,waiting:true}
       if(action==='drop-source'){const a=p.articles.find(x=>x.id===fields.id);a.fields.drop.source={...(fields.temu?{temu:fields.temu}:{}),sold:a.fields.drop.source.sold};a.version++;return structuredClone(a)}
       if(action==='real-delete'){p.articles=p.articles.filter(x=>x.id!==fields.id);return {removed:fields.id}}
@@ -380,6 +382,73 @@ test('comptes Articles : une case par compte, enregistrée tout de suite ; sans 
   }finally{await p.close()}
 })
 
+const twelve=['Lampe champignon chromée','Vase céramique blanc strié','Miroir soleil doré bohème','Tapis berbère rond','Horloge murale dorée','Plaid polaire gris','Coussin velours côtelé','Bougie parfumée vanille','Panier osier tressé','Cadre photo bois','Statue bouddha résine','Plateau marbre rond']
+test('nombre d’annonces : sans choix, la répartition remplit les places de chaque compte ; un nombre choisi est gardé',async()=>{
+  // L'ancien réglage (10 d'office) n'est plus lu.
+  const p=await page({sold:twelve.map((title,i)=>sure(i+1,title)),storage:{'stock-vinted:rival-spread-size':'10'}})
+  try{
+    Object.assign(p.accounts[0],{free:6});Object.assign(p.accounts[1],{free:4})
+    await p.click(p.all('button').find(b=>b.textContent==='Actualiser'))
+    assert.match(spread(p).querySelector('.rs-sum').textContent,/2 comptes Articles · 10 places aujourd’hui$/)
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    // Un compte ne reçoit jamais plus d'annonces que la journée n'a d'heures de départ : le test tient à toute heure.
+    const room=slotRoom(spreadDay(new Date())),clea=Math.min(6,room),fleur=Math.min(4,room),size=()=>p.field(spread(p),'Nombre d’annonces')
+    const per=()=>planRows(p).reduce((n,li)=>{const login=li.querySelector('.rs-where b').textContent;return {...n,[login]:(n[login]||0)+1}},{})
+    assert.deepEqual([...size().querySelectorAll('option')].map(o=>o.textContent),['Toutes les places','5','10','20'])
+    assert.equal(size().value,'0');assert.deepEqual(per(),{clea,fleur},'chaque compte reçoit ses places')
+    assert.match(spread(p).querySelector('h3').textContent,new RegExp(' · '+(clea+fleur)+' annonces?$'))
+    assert.equal(/Un compte reçoit au plus/.test(spread(p).textContent),room<6,'journée trop courte : c’est dit')
+    assert.doesNotMatch(spread(p).textContent,/pas assez d’articles sûrs/)
+    // Un nombre choisi : la liste se réduit, et le choix est gardé dans ce navigateur.
+    await p.set(size(),'5');assert.equal(planRows(p).length,Math.min(5,clea+fleur));assert.equal(p.storage.get('stock-vinted:rival-spread-count'),'5')
+    assert.doesNotMatch(spread(p).textContent,/Un compte reçoit au plus/)
+    await p.set(size(),'0');assert.deepEqual(per(),{clea,fleur});assert.equal(p.storage.get('stock-vinted:rival-spread-count'),'0')
+    assert.equal(p.storage.get('stock-vinted:rival-spread-size'),'10','l’ancien réglage n’est pas touché')
+    assert.deepEqual(p.calls,[],'la liste ne crée rien')
+  }finally{await p.close()}
+})
+test('toutes les places, mais trop peu d’articles sûrs : les places qui restent libres sont dites',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée')]})
+  try{
+    Object.assign(p.accounts[0],{free:6});Object.assign(p.accounts[1],{free:4})
+    await p.click(p.all('button').find(b=>b.textContent==='Actualiser'));await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    const room=slotRoom(spreadDay(new Date())),places=Math.min(6,room)+Math.min(4,room)
+    assert.equal(planRows(p).length,1)
+    assert.match(spread(p).textContent,new RegExp('Il reste '+(places-1)+' places? libres? : pas assez d’articles sûrs pour tout remplir\\. Un même article ne va que sur un compte par répartition\\.'))
+    // Avec un nombre choisi, la remarque n'a plus lieu d'être.
+    await p.set(p.field(spread(p),'Nombre d’annonces'),'5');assert.doesNotMatch(spread(p).textContent,/pas assez d’articles sûrs/)
+  }finally{await p.close()}
+})
+test('comptes Articles : le nombre d’annonces par jour de chaque compte se règle sur place, sans toucher à son rythme',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée')]})
+  try{
+    Object.assign(p.accounts[0],{cap:{limit:3,mode:'starter',starter:3,normal:10}});Object.assign(p.accounts[1],{cap:{limit:2,mode:'normal',starter:4,normal:2}});Object.assign(p.accounts[2],{cap:{limit:5,mode:'normal',starter:4,normal:5}})
+    await p.click(p.all('button').find(b=>b.textContent==='Actualiser'));await p.click(p.within(spread(p),'Comptes Articles (2)'))
+    const input=login=>spread(p).querySelector('[aria-label="Annonces par jour de '+login+'"]'),form=login=>input(login).closest('form'),save=login=>p.within(form(login),'Enregistrer')
+    assert.match(spread(p).textContent,/règle son nombre d’annonces par jour : « Répartir » remplit ces places/)
+    // Un champ par compte Articles, avec son nombre du jour. Le compte Vêtements n'en a pas : il se règle dans Annonces.
+    assert.deepEqual([input('clea').getAttribute('value'),input('fleur').getAttribute('value'),input('robes')],['3','2',null])
+    assert.equal(save('clea'),undefined,'rien à enregistrer tant que le nombre n’a pas changé')
+    // Compte en démarrage : seul le nombre du démarrage change.
+    await p.set(input('clea'),'8');assert.ok(save('clea'));await p.submit(form('clea'))
+    assert.deepEqual(p.calls,[['cadence-save',{account:'a1',mode:'starter',starter:8,normal:10}]])
+    assert.deepEqual([input('clea').getAttribute('value'),save('clea'),form('clea').querySelector('[role=status]')?.textContent],['8',undefined,'Enregistré.'],'c’est dit, et le bouton s’efface')
+    assert.match(spread(p).querySelector('.rs-sum').textContent,/2 comptes Articles · 10 places aujourd’hui$/,'les places du jour suivent tout de suite')
+    // Compte au rythme normal : seul le nombre normal change. Zéro est permis : le compte ne reçoit plus rien.
+    await p.set(input('fleur'),'0');await p.submit(form('fleur'))
+    assert.deepEqual(p.calls[1],['cadence-save',{account:'a2',mode:'normal',starter:4,normal:0}])
+    // Pas un nombre de 0 à 99 : dit sur place, rien à enregistrer.
+    for(const bad of ['','abc','120','-2','2,5']){await p.set(input('clea'),bad);assert.equal(save('clea'),undefined,bad);assert.match(p.alerts(form('clea')).join(),/Un nombre de 0 à 99/)}
+    await p.submit(form('clea'));assert.equal(p.calls.length,2,'un nombre faux ne part pas')
+    // Refus du serveur : dit sur place, le nombre tapé reste et peut être renvoyé.
+    p.fail['cadence-save']='Compte introuvable.';await p.set(input('clea'),'9');await p.submit(form('clea'))
+    assert.match(p.alerts(form('clea')).join(),/Compte introuvable/);assert.deepEqual([input('clea').getAttribute('value'),!!save('clea')],['9',true])
+    delete p.fail['cadence-save'];await p.submit(form('clea'));assert.deepEqual(p.calls.at(-1),['cadence-save',{account:'a1',mode:'starter',starter:9,normal:10}])
+    // Places du jour illisibles pour un compte : pas de champ, plutôt qu'un nombre inventé.
+    delete p.accounts[1].cap;await p.click(p.all('button').find(b=>b.textContent==='Actualiser'));assert.equal(input('fleur'),null);assert.ok(input('clea'))
+  }finally{await p.close()}
+})
+
 const clothesSpread=p=>p.region('Répartir les vêtements'),side=(p,label)=>p.all('button').find(x=>x.textContent.startsWith(label+' · '))
 const days=n=>new Date(Date.now()-n*86400000).toISOString()
 test('répartir les vêtements : seulement les vêtements avec leur taille, sur les comptes Vêtements, jamais sur un compte Articles',async()=>{
@@ -391,6 +460,8 @@ test('répartir les vêtements : seulement les vêtements avec leur taille, sur 
     // Les comptes Articles se choisissent côté Articles seulement.
     assert.equal(p.within(box(),'Comptes Articles'),undefined);assert.match(box().textContent,/Les vêtements vont sur tes comptes Vêtements/)
     await p.click(p.within(box(),'Répartir sur tous les comptes'))
+    // Les places des comptes Vêtements servent aussi aux robes du Catalogue : sans choix, 10 annonces au plus, pas toutes.
+    assert.equal(p.field(box(),'Nombre d’annonces').value,'10');assert.equal(p.field(spread(p)||box(),'Nombre d’annonces').querySelector('option').textContent,'Toutes les places')
     const rows=[...box().querySelectorAll('.rs-rows>li')]
     // Le pull n'a pas de taille lue : il attend. La lampe n'est pas un vêtement.
     assert.deepEqual(rows.map(li=>[li.querySelector('.ra-name b').textContent,li.querySelector('.rs-where b').textContent]),[['Robe longue fleurie','robes']])
@@ -475,7 +546,10 @@ test('répartition du matin : une case par côté, éteinte au départ, gardée 
     const box=()=>spread(p).querySelector('.rs-auto'),tick=async checked=>{const el=box().querySelector('input');await p.act(async()=>{el[Object.keys(el).find(k=>k.startsWith('__reactProps'))].onChange({target:{checked}})});await p.settle()}
     assert.deepEqual([box().querySelector('input').checked,box().querySelector('small'),box().querySelector('label').textContent],[false,null,'Répartition automatique chaque matin'])
     await tick(true)
-    assert.equal(p.storage.get('stock-vinted:rival-auto'),'1');assert.match(box().querySelector('small').textContent,/à partir de 9 h.*10 annonces au plus.*sans relecture.*quota ChatGPT/)
+    assert.equal(p.storage.get('stock-vinted:rival-auto'),'1');assert.match(box().querySelector('small').textContent,/à partir de 9 h.*la liste du jour \(toutes les places de tes comptes\) part seule.*sans relecture.*quota ChatGPT/)
+    // Un nombre choisi dans la liste est repris ici.
+    p.storage.set('stock-vinted:rival-spread-count','10');await tick(false);await tick(true)
+    assert.match(box().querySelector('small').textContent,/la liste du jour \(10 annonces au plus\) part seule/);p.storage.delete('stock-vinted:rival-spread-count')
     assert.equal(p.storage.has('stock-vinted:rival-auto-clothes'),false,'le côté Vêtements reste éteint')
     await tick(false);assert.equal(p.storage.has('stock-vinted:rival-auto'),false);assert.equal(box().querySelector('small'),null)
     assert.deepEqual(p.calls,[],'cocher la case ne lance rien')

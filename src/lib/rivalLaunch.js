@@ -9,8 +9,10 @@ import {marginDefault,marginSteps,postable,shownPrice,sourceOf,spreadDay,spreadI
 const read=name=>{try{return localStorage.getItem(name)}catch{return null}}
 const write=(name,value)=>{try{value===null?localStorage.removeItem(name):localStorage.setItem(name,value)}catch{}}
 const key=(name,kind)=>'stock-vinted:rival-'+name+(kind==='clothes'?'-clothes':'')
-export const savedSize=kind=>{const n=Number(read(key('spread-size',kind)));return spreadSizes.includes(n)?n:10}
-export const saveSize=(kind,n)=>write(key('spread-size',kind),String(n))
+// Nombre d'annonces. Sans choix : toutes les places du jour (0) pour les articles ; 10 pour les vêtements, dont les places
+// servent aussi aux robes du Catalogue. L'ancien réglage, 10 d'office des deux côtés, n'est plus lu.
+export const savedSize=kind=>{const raw=read(key('spread-count',kind)),n=Number(raw);return raw!==null&&spreadSizes.includes(n)?n:kind==='clothes'?10:0}
+export const saveSize=(kind,n)=>write(key('spread-count',kind),String(n))
 export const savedMargin=kind=>{const raw=read(key('margin',kind)),n=Number(raw);return raw!==null&&marginSteps.includes(n)?n:marginDefault}
 export const saveMargin=(kind,n)=>write(key('margin',kind),String(n))
 

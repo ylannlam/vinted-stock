@@ -39,12 +39,18 @@
 .rs-size{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--soft)}
 .rs-size select{min-height:36px;min-width:76px}
 .rs .rs-accounts,.rs .rs-rows{list-style:none;margin:8px 0;padding:0}
-.rs .rs-accounts{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 18px}
+.rs .rs-accounts{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 18px;align-items:start}
 .rs .rs-accounts li{padding:0;border:0}
 .rs-accounts label{display:grid;grid-template-columns:22px minmax(0,1fr);align-items:center;gap:0 10px;min-height:44px;cursor:pointer}
 .rs-accounts input{width:19px;height:19px;min-height:0;grid-row:1/3}
 .rs-accounts span{font-weight:600;overflow-wrap:anywhere}
 .rs-accounts small{grid-column:2;color:var(--soft)}
+.rs-perday{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 10px 32px}
+.rs-accounts .rs-perday input{width:58px;height:auto;min-height:40px;text-align:center}
+.rs-perday em{font-style:normal;color:var(--soft);font-size:14px}
+.rs-perday button{min-height:40px}
+.rs-perday small{flex-basis:100%}
+.rs-perday small[role=alert]{color:var(--late)}
 .rs .rs-rows>li{display:grid;grid-template-columns:104px minmax(0,1.6fr) 96px minmax(0,1fr) minmax(0,1fr);align-items:center;gap:8px 16px;padding:12px 0;border-top:1px solid var(--hair)}
 .rs .rs-rows>li:first-child{border-top:0}
 .rs-shots{display:flex;gap:4px}

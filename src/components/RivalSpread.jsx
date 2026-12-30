@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {act,formatMoney} from '../lib/scalency'
 import {supplierPhoto} from '../lib/realArticles'
 import {rivalPhotoCount} from '../lib/rivalPost'
-import {marginOf,marginSteps,myResults,sourceOf,spreadIssue,spreadSizes,staleDays,stillOpen,validPrice} from '../lib/rivalSpread'
+import {marginOf,marginSteps,myResults,sourceOf,spreadIssue,spreadRoom,spreadSizes,staleDays,stillOpen,validPrice} from '../lib/rivalSpread'
 import {autoLast,autoOn,launchRows,planRows,readSpread,saveMargin,saveSize,savedSize,setAuto,withMargin} from '../lib/rivalLaunch'
 import '../scalency.css'
 import './RealArticles.css'
@@ -17,6 +17,32 @@ const hour=d=>new Date(d).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-d
 const words={articles:{title:'Répartir les articles',one:'article',many:'articles',sure:['article sûr à poster','articles sûrs à poster'],accounts:['compte Articles','comptes Articles'],mine:'Mes articles postés'},
   clothes:{title:'Répartir les vêtements',one:'vêtement',many:'vêtements',sure:['vêtement sûr à poster','vêtements sûrs à poster'],accounts:['compte Vêtements','comptes Vêtements'],mine:'Mes vêtements postés'}}
 
+// Le nombre d'annonces par jour d'un compte Articles : ce sont ces places que la répartition remplit.
+function PerDay({a,reload}){
+  const [text,setText]=useState(String(a.cap.limit)),[busy,setBusy]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState(false)
+  const valid=/^\d{1,2}$/.test(text.trim()),n=Number(text),changed=valid&&n!==a.cap.limit
+  async function save(ev){
+    ev.preventDefault()
+    if(busy||!changed)return
+    setBusy(true);setError('');setSaved(false)
+    try{
+      // Le compte garde son rythme (démarrage ou normal) : seul le nombre de ce rythme change.
+      const starter=a.cap.mode==='starter'
+      await act('cadence-save',{account:a.id,mode:a.cap.mode,starter:starter?n:a.cap.starter,normal:starter?a.cap.normal:n})
+      setSaved(true)
+      await reload().catch(()=>{})
+    }catch(e){setError(e.message||'Enregistrement impossible. Réessaie.')}finally{setBusy(false)}
+  }
+  return <form className="rs-perday" onSubmit={save}>
+    <input type="text" inputMode="numeric" maxLength={2} value={text} disabled={busy} aria-invalid={!valid} aria-label={'Annonces par jour de '+a.login} onChange={e=>{setText(e.target.value);setSaved(false);setError('')}}/>
+    <em>par jour</em>
+    {changed&&<button disabled={busy}>{busy?'Enregistrement…':'Enregistrer'}</button>}
+    {!valid&&<small role="alert">Un nombre de 0 à 99.</small>}
+    {saved&&!changed&&valid&&<small role="status">Enregistré.</small>}
+    {error&&<small role="alert">{error}</small>}
+  </form>
+}
+
 // Les comptes qui reçoivent des articles : une case par compte. Les autres restent des comptes Vêtements.
 function Accounts({accounts,reload,close}){
   const [busy,setBusy]=useState(''),[error,setError]=useState('')
@@ -26,11 +52,12 @@ function Accounts({accounts,reload,close}){
     try{await act('account-kind',{account:a.id,kind});await reload()}catch(e){setError(e.message)}finally{setBusy('')}
   }
   return <div className="rs-box" id="comptes-articles">
-    <p className="ra-note">Coche les comptes qui reçoivent des articles. Un compte coché ne reçoit plus de robes du Catalogue ; les autres restent des comptes Vêtements.</p>
+    <p className="ra-note">Coche les comptes qui reçoivent des articles. Un compte coché ne reçoit plus de robes du Catalogue ; les autres restent des comptes Vêtements. Pour chaque compte coché, règle son nombre d’annonces par jour : « Répartir » remplit ces places.</p>
     {error&&<p className="sc-error" role="alert">{error}</p>}
     {accounts.length?<ul className="rs-accounts">{accounts.map(a=><li key={a.id}><label>
       <input type="checkbox" checked={a.kind==='articles'} disabled={!!busy} onChange={e=>set(a,e.target.checked?'articles':'clothes')}/>
-      <span>{a.login}</span><small>{busy===a.id?'Enregistrement…':a.kind==='articles'?'Compte Articles':'Compte Vêtements'}</small></label></li>)}</ul>
+      <span>{a.login}</span><small>{busy===a.id?'Enregistrement…':a.kind==='articles'?'Compte Articles':'Compte Vêtements'}</small></label>
+      {a.kind==='articles'&&a.cap&&<PerDay a={a} reload={reload}/>}</li>)}</ul>
       :<p className="ra-note">Aucun compte disponible : un compte neuf ou bloqué ne peut pas être choisi.</p>}
     <div className="sc-tools"><button type="button" onClick={close}>Fermer</button></div>
   </div>
@@ -57,11 +84,15 @@ function Plan({inputs,photos,reload,say,close,setMargin}){
     else if(made)say(sent+'. Regarde la liste : certaines lignes n’ont pas abouti.')
   }
   const day=inputs.window.today?'aujourd’hui':'demain'
+  // Toutes les places demandées : ce qui empêche de les remplir est dit.
+  const all=size===0&&!issue&&!running&&!done,fit=spreadRoom(inputs),short=all&&rows.length>0&&rows.length<fit.places
+  // Un compte rempli jusqu'à la dernière heure de départ alors qu'il lui reste des places.
+  const cut=all&&inputs.accounts.some(a=>a.kind===kind&&a.free>fit.room&&rows.filter(r=>r.account===a.id).length>=fit.room)
   return <div className="rs-box">
     <div className="rs-head"><h3>Répartition pour {day} · {plural(rows.length,'annonce','annonces')}</h3>
       <div className="rs-sets">
         <label className="rs-size"><span>Marge minimum</span><select value={inputs.margin} disabled={running||done} onChange={e=>setMargin(Number(e.target.value))}>{marginSteps.map(n=><option key={n} value={n}>{n?n+' €':'Aucune'}</option>)}</select></label>
-        <label className="rs-size"><span>Nombre d’annonces</span><select value={size} disabled={running||done} onChange={e=>resize(Number(e.target.value))}>{spreadSizes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+        <label className="rs-size"><span>Nombre d’annonces</span><select value={size} disabled={running||done} onChange={e=>resize(Number(e.target.value))}>{spreadSizes.map(n=><option key={n} value={n}>{n||'Toutes les places'}</option>)}</select></label>
       </div></div>
     {issue&&<p className="sc-error" role="alert">{issue}</p>}
     {!issue&&!rows.length&&<p className="ra-note">Rien à répartir : tout ce qui est sûr est déjà préparé sur tes comptes.</p>}
@@ -79,6 +110,8 @@ function Plan({inputs,photos,reload,say,close,setMargin}){
         {state?<span className={'rs-state '+(state.state==='ok'?'ok':state.state==='bad'?'bad':'')} role="status">{state.text}</span>
           :<button type="button" className="ra-link" aria-label={'Retirer '+r.item.title+' de la répartition'} onClick={()=>setRows(list=>list.filter(x=>x.key!==r.key))}>Retirer</button>}
       </li>})}</ul>}
+    {cut&&<p className="ra-note">Un compte reçoit au plus {plural(fit.room,'annonce','annonces')} {day} : 45 minutes d’écart entre deux départs, jusqu’à 21 h 30. Ses autres places attendent la prochaine répartition.</p>}
+    {short&&<p className="ra-note">Il reste {plural(fit.places-rows.length,'place libre','places libres')} : pas assez d’{w.many} sûrs pour tout remplir. Un même {w.one} ne va que sur un compte par répartition.</p>}
     {rows.length>0&&!done&&<p className="ra-note">Chaque annonce utilise {rivalPhotoCount} images de ton quota ChatGPT, soit {left.length*rivalPhotoCount} images en tout. Dès que ses photos sont prêtes, l’annonce part seule sur son compte à l’heure indiquée. Garde le site ouvert sur ce PC pendant la création des photos.</p>}
     {inputs.thin>0&&!running&&!done&&<p className="ra-note">{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : marge sous {inputs.margin} €, ou prix d’achat pas encore lu.</p>}
     {inputs.unsure>0&&!running&&!done&&<p className="ra-note">{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
@@ -122,7 +155,7 @@ function Auto({kind,usable}){
   const toggle=next=>{setAuto(kind,next);setOn(next);if(next)import('../lib/rivalAuto').then(m=>m.startRivalAuto()).catch(()=>{})}
   return <div className="rs-auto">
     <label><input type="checkbox" checked={on} onChange={e=>toggle(e.target.checked)}/><span>Répartition automatique chaque matin</span></label>
-    {on&&<small>Chaque jour à partir de 9 h, dès que le site est ouvert dans ce navigateur, la liste du jour ({savedSize(kind)} annonces au plus) part seule, sans relecture. Elle utilise ton quota ChatGPT.
+    {on&&<small>Chaque jour à partir de 9 h, dès que le site est ouvert dans ce navigateur, la liste du jour ({savedSize(kind)?savedSize(kind)+' annonces au plus':'toutes les places de tes comptes'}) part seule, sans relecture. Elle utilise ton quota ChatGPT.
       {!usable&&' L’extension photo n’est pas détectée ici : rien ne partira de ce navigateur.'} {autoText(last)}</small>}
   </div>
 }

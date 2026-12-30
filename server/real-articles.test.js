@@ -434,6 +434,12 @@ test('onglet Concurrents : seules les annonces préparées avec « Poster » son
   assert.deepEqual(accounts,[{id:'ancien',login:'anna',kind:'clothes',free:null},{id:'objets',login:'deco',kind:'articles',free:4},{id:'normal',login:'zoe',kind:'clothes',free:0}])
   assert.deepEqual(articles.map(a=>[a.id,a.state,a.count,a.ready,a.login,a.fields.drop.sale]),[[uuid(51),'draft',0,false,'','701'],[uuid(52),'scheduled',1,false,'zoe','702']])
   assert.deepEqual(articles[0].missing,['Photos']);assert.equal(articles[0].category,'Tapis')
+  // Relevé complet : le compte dit son nombre d'annonces par jour et de quoi le changer. Incomplet ou faux : rien à régler.
+  const full={account:'objets',remaining:4,day_limit:10,mode:'starter',starter_limit:10,normal_limit:6}
+  const capOf=async row=>(await dropArticles(db,user,health,{day:'2026-12-31',capacities:async()=>[row]})).accounts.find(a=>a.id==='objets').cap
+  assert.deepEqual(await capOf(full),{limit:10,mode:'starter',starter:10,normal:6})
+  assert.deepEqual(await capOf({...full,mode:'normal',day_limit:6}),{limit:6,mode:'normal',starter:10,normal:6})
+  for(const bad of [{mode:'autre'},{mode:undefined},{normal_limit:undefined},{starter_limit:-1},{day_limit:'10'},{day_limit:2.5}])assert.equal(await capOf({...full,...bad}),undefined,JSON.stringify(bad))
 })
 test('article Temu : il part sur un compte Articles sans objectif à respecter, jamais sur un compte neuf ni sur un compte Vêtements',async()=>{
   const fill=db=>{db.tables.scalency_settings.push({id:'category-options-fr:1960',value:{at:new Date().toISOString(),options:lamp}},{id:'real-photo:x',value:{draft:uuid(35)}})

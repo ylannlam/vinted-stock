@@ -290,7 +290,7 @@ export async function saveDropSource(db,user,b){
 // Onglet Concurrents : les annonces préparées avec « Poster », et les comptes normaux qui peuvent les recevoir.
 // La copie locale des comptes suffit : l'envoi refait le contrôle complet.
 // Chaque compte dit son genre (Articles ou Vêtements) et ses places libres du jour demandé, moins les annonces déjà réparties
-// qui attendent encore leurs photos.
+// qui attendent encore leurs photos. cap : son nombre d'annonces par jour, et de quoi le changer (« cadence-save »).
 export async function dropArticles(db,user,read=readStoredHealth,{day,capacities=cadenceReport}={}){
   const wanted=validDay(day)?day:parisDay()
   const [health,drafts,places]=await Promise.all([read(db),
@@ -307,7 +307,10 @@ export async function dropArticles(db,user,read=readStoredHealth,{day,capacities
   return {day:wanted,
     accounts:health.accounts.filter(a=>a.linked&&!a.start&&(!a.block||a.block.kind==='articles')).map(a=>{
       const c=room.get(a.id),left=Number(c?.remaining)
-      return {id:a.id,login:a.login||a.id,kind:a.kind==='articles'?'articles':'clothes',free:c&&Number.isFinite(left)?Math.max(0,left-waiting(a.id)):null}
+      // Sans le relevé complet (rythme et ses deux nombres), rien à régler : un enregistrement écraserait l'autre nombre.
+      const whole=v=>Number.isSafeInteger(v)&&v>=0
+      const cap=c&&['normal','starter'].includes(c.mode)&&[c.day_limit,c.starter_limit,c.normal_limit].every(whole)?{limit:c.day_limit,mode:c.mode,starter:c.starter_limit,normal:c.normal_limit}:null
+      return {id:a.id,login:a.login||a.id,kind:a.kind==='articles'?'articles':'clothes',free:c&&Number.isFinite(left)?Math.max(0,left-waiting(a.id)):null,...(cap?{cap}:{})}
     }).sort((a,b)=>a.login.localeCompare(b.login,'fr')),
     articles:drafts.filter(d=>d.fields?.drop).map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id||'',
       ...(d.state==='published'&&sold.has(String(d.vinted_id||''))?{sold:true}:{}),

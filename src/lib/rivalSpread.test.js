@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,staleDays,stillOpen,usage,validPrice} from './rivalSpread.js'
+import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice} from './rivalSpread.js'
 import {goAll,goPlanned,plannedReady} from './rivalGo.js'
 
 const temu=n=>'https://img.kwcdn.com/product/fancy/abc-'+n+'.jpg',shot=n=>'https://images1.vinted.net/t/0'+n+'/a.webp?s=1'
@@ -133,6 +133,30 @@ test('répartition : un compte ne reçoit jamais plus d’annonces que la journ�
   // De 18 h 40 à 21 h 30 : 4 départs à 45 minutes d'écart.
   assert.equal(plan.length,4)
   for(let i=1;i<plan.length;i++)assert.ok(plan[i].at-plan[i-1].at>=45*60000)
+})
+test('toutes les places : sans nombre voulu, chaque compte reçoit son nombre d’annonces par jour',()=>{
+  const names=['Lampe','Vase','Tapis','Horloge','Plaid','Miroir','Coussin','Bougie','Panier','Cadre','Statue','Plateau','Rideau','Guirlande']
+  const {ready}=postable([account('a',names.map((n,i)=>sale(n+' modèle '+'abcdefghijklmn'[i].repeat(4))))])
+  const morning=spreadDay(new Date(2026,11,30,10,0)),accounts=[articles('x',6),articles('y',4),articles('z',2),{id:'robes',login:'robes',kind:'clothes',free:9},articles('plein',0),articles('inconnu',null)]
+  const per=plan=>plan.reduce((n,r)=>({...n,[r.account]:(n[r.account]||0)+1}),{})
+  assert.equal(spreadSizes[0],0,'le premier choix du menu : toutes les places')
+  // 14 articles, 12 places : chaque compte est rempli, pas un de plus, et un article ne part que sur un compte.
+  for(const limit of [undefined,0]){
+    const plan=spreadPlan({groups:ready,accounts,prepared:[],limit,window:morning,random:()=>0})
+    assert.deepEqual(per(plan),{x:6,y:4,z:2});assert.equal(new Set(plan.map(r=>r.group.key)).size,12)
+  }
+  // Un nombre choisi reste respecté.
+  assert.deepEqual([5,10,20].map(limit=>spreadPlan({groups:ready,accounts,prepared:[],limit,window:morning}).length),[5,10,12])
+  assert.deepEqual(spreadRoom({accounts,window:morning}),{room:slotRoom(morning),places:12})
+  // 18 h : il ne reste que 4 départs par compte. Les comptes de 6 et 4 places en reçoivent 4, et c'est dit.
+  const evening=spreadDay(new Date(2026,11,30,18,0))
+  assert.deepEqual(spreadRoom({accounts,window:evening}),{room:4,places:10})
+  assert.deepEqual(per(spreadPlan({groups:ready,accounts,prepared:[],window:evening,random:()=>0})),{x:4,y:4,z:2})
+  // Moins d'articles que de places : chaque article une fois, les places en trop restent libres.
+  const few=spreadPlan({groups:ready.slice(0,3),accounts,prepared:[],window:morning,random:()=>0})
+  assert.equal(few.length,3);assert.equal(new Set(few.map(r=>r.group.key)).size,3)
+  // L'autre côté, ou aucun compte : rien à remplir.
+  assert.deepEqual([spreadRoom({accounts,kind:'clothes',window:morning}).places,spreadRoom({accounts:undefined,window:morning}).places],[9,0])
 })
 test('rien à répartir : la raison est dite en une phrase',()=>{
   const ready=[{}]
