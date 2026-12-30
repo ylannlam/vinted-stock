@@ -1,9 +1,9 @@
 import {useEffect,useRef,useState} from 'react'
 import {act,formatMoney} from '../lib/scalency'
-import {supplierPhoto} from '../lib/realArticles'
 import {rivalPhotoCount} from '../lib/rivalPost'
-import {marginOf,marginSteps,myResults,sourceOf,spreadIssue,spreadRoom,spreadSizes,staleDays,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
-import {autoLast,autoOn,launchRows,planRows,readSpread,saveMargin,saveSize,savedSize,setAuto,withMargin} from '../lib/rivalLaunch'
+import {marginOf,myResults,raiseSteps,ratioSteps,shownRatio,spreadIssue,spreadRoom,spreadSizes,staleDays,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
+import {autoLast,autoOn,launchRows,planRows,readSpread,savePricing,saveSize,savedSize,setAuto,withPricing} from '../lib/rivalLaunch'
+import SpreadList,{atLoss,hourOf as hour} from './SpreadList'
 import '../scalency.css'
 import './RealArticles.css'
 import './RivalPost.css'
@@ -13,7 +13,6 @@ import './RivalPost.css'
 // part seule sur Vinted dès que ses photos sont prêtes. Deux côtés : les articles sur les comptes Articles, les vêtements
 // sur les comptes Vêtements.
 const plural=(n,one,many)=>n+' '+(n>1?many:one)
-const hour=d=>new Date(d).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}).replace(':',' h ')
 const words={articles:{title:'Répartir les articles',one:'article',many:'articles',sure:['article sûr à poster','articles sûrs à poster'],accounts:['compte Articles','comptes Articles'],mine:'Mes articles postés'},
   clothes:{title:'Répartir les vêtements',one:'vêtement',many:'vêtements',sure:['vêtement sûr à poster','vêtements sûrs à poster'],accounts:['compte Vêtements','comptes Vêtements'],mine:'Mes vêtements postés'}}
 
@@ -63,15 +62,14 @@ function Accounts({accounts,reload,close}){
   </div>
 }
 
-const waitingRow={text:'En attente',state:''}
-function Plan({inputs,photos,reload,say,close,setMargin}){
-  const kind=inputs.kind,w=words[kind]
+function Plan({inputs,photos,reload,say,close,setPricing}){
+  const kind=inputs.kind,w=words[kind],{ratio,raise,lift}=inputs.pricing,price=change=>setPricing({...inputs.pricing,...change})
   const [size,setSize]=useState(()=>savedSize(kind))
   const [rows,setRows]=useState(()=>planRows(inputs,size)),[progress,setProgress]=useState({}),[running,setRunning]=useState(false),[done,setDone]=useState(false)
   const gate=useRef(false),stop=useRef(false),ids=useRef(new Map()),[stopping,setStopping]=useState(false)
   const idOf=key=>{if(!ids.current.has(key))ids.current.set(key,crypto.randomUUID());return ids.current.get(key)}
-  const issue=spreadIssue(inputs),loss=r=>{const m=marginOf(r.item,r.price);return m!==null&&m<=0}
-  const wrong=rows.some(r=>!validPrice(r.price)),losing=!wrong&&rows.some(loss),left=rows.filter(r=>progress[r.key]?.state!=='ok')
+  const issue=spreadIssue(inputs),states=Object.values(progress),made=states.filter(p=>p.state==='ok').length,failed=states.filter(p=>p.state==='bad').length
+  const wrong=rows.some(r=>!validPrice(r.price)),losing=!wrong&&rows.some(atLoss),left=rows.filter(r=>progress[r.key]?.state!=='ok')
   const resize=n=>{setSize(n);saveSize(kind,n);setRows(planRows(inputs,n))}
   async function launch(){
     if(gate.current||!left.length||wrong||losing||!photos.usable)return
@@ -89,42 +87,37 @@ function Plan({inputs,photos,reload,say,close,setMargin}){
   const all=size===0&&!issue&&!running&&!done,fit=spreadRoom(inputs),short=all&&rows.length>0&&rows.length<fit.places
   // Un compte rempli jusqu'à la dernière heure de départ alors qu'il lui reste des places.
   const cut=all&&inputs.accounts.some(a=>a.kind===kind&&a.free>fit.room&&rows.filter(r=>r.account===a.id).length>=fit.room)
+  const hints=cut||short||rows.length>0&&!done||!running&&!done&&(held>0||inputs.thin>0||inputs.unsure>0)
   return <div className="rs-box">
     <div className="rs-head"><h3>Répartition pour {day} · {plural(rows.length,'annonce','annonces')}</h3>
       <div className="rs-sets">
-        <label className="rs-size"><span>Marge minimum</span><select value={inputs.margin} disabled={running||done} onChange={e=>setMargin(Number(e.target.value))}>{marginSteps.map(n=><option key={n} value={n}>{n?n+' €':'Aucune'}</option>)}</select></label>
+        <label className="rs-size"><span>Marge minimum</span><select value={ratio} disabled={running||done} onChange={e=>price({ratio:Number(e.target.value)})}>{ratioSteps.map(n=><option key={n} value={n}>{shownRatio(n)}</option>)}</select></label>
+        <label className="rs-size"><span>Prix de vente</span><select value={raise} disabled={running||done} onChange={e=>price({raise:Number(e.target.value)})}>{raiseSteps.map(n=><option key={n} value={n}>{n?'Concurrent + '+n+' %':'Comme le concurrent'}</option>)}</select></label>
         <label className="rs-size"><span>Nombre d’annonces</span><select value={size} disabled={running||done} onChange={e=>resize(Number(e.target.value))}>{spreadSizes.map(n=><option key={n} value={n}>{n||'Toutes les places'}</option>)}</select></label>
       </div></div>
+    <label className="rs-lift"><input type="checkbox" checked={lift} disabled={running||done} onChange={e=>price({lift:e.target.checked})}/><span>Monter à {shownRatio(ratio)} les prix trop bas, au lieu d’écarter ces {w.many}</span></label>
     {issue&&<p className="sc-error" role="alert">{issue}</p>}
     {!issue&&!rows.length&&<p className="ra-note">Rien à répartir : tout ce qui est sûr est déjà en attente ou en ligne sur tes comptes.</p>}
-    {rows.length>0&&<ul className="rs-rows">{rows.map(r=>{
-      const state=progress[r.key]||(running?waitingRow:null),temu=supplierPhoto(r.item.temu?.image||''),sold=sourceOf(r.item).sold[0],margin=marginOf(r.item,r.price)
-      return <li key={r.key}>
-        <span className="rs-shots">{sold?<img src={sold} alt="Photo de l’annonce vendue" referrerPolicy="no-referrer" loading="lazy"/>:<i/>}{temu?<img src={temu} alt="Photo du produit chez le fournisseur" referrerPolicy="no-referrer" loading="lazy"/>:<i/>}</span>
-        <div className="ra-name"><b>{r.item.title}</b>
-          <small>{r.group.items.length>1?'Vendu '+r.group.items.length+' fois':'Vendu 1 fois'}{kind==='clothes'&&r.item.size?' · taille '+r.item.size:''}{r.item.temu?.price>0&&' · acheté '+formatMoney(r.item.temu.price)+' sur '+(r.item.temu.shop==='shein'?'SHEIN':'Temu')}</small>
-          {r.mine>0&&<small className="rs-win">Déjà vendu {r.mine} fois chez toi</small>}
-          {rows.some(x=>x!==r&&x.group===r.group)&&<small className="rs-win">Winner : sur 2 comptes</small>}</div>
-        <label className="rs-price"><span>Prix (€)</span><input value={r.price} disabled={running||!!progress[r.key]} inputMode="decimal" aria-invalid={!validPrice(r.price)||loss(r)} aria-label={'Prix de vente de '+r.item.title}
-          onChange={e=>setRows(list=>list.map(x=>x.key===r.key?{...x,price:e.target.value}:x))}/>
-          {margin!==null&&<small className={margin>0?'rs-gain':'rs-loss'}>{margin>0?'marge '+formatMoney(margin):'à perte'}</small>}</label>
-        <div className="rs-where"><b>{r.login}</b><small>{day} à {hour(r.at)}</small></div>
-        {state?<span className={'rs-state '+(state.state==='ok'?'ok':state.state==='bad'?'bad':'')} role="status">{state.text}</span>
-          :<button type="button" className="ra-link" aria-label={'Retirer '+r.item.title+' de la répartition'} onClick={()=>setRows(list=>list.filter(x=>x.key!==r.key))}>Retirer</button>}
-      </li>})}</ul>}
-    {cut&&<p className="ra-note">Un compte reçoit au plus {plural(fit.room,'annonce','annonces')} {day} : 45 minutes d’écart entre deux départs, jusqu’à 21 h 30. Ses autres places attendent la prochaine répartition.</p>}
-    {short&&<p className="ra-note">Il reste {plural(fit.places-rows.length,'place libre','places libres')} : pas assez d’{w.many} sûrs pour tout remplir. Un {w.one} vendu {winnerSales} fois ou plus va sur 2 comptes, les autres sur un seul.</p>}
-    {held>0&&!running&&!done&&<p className="ra-note">{plural(held,w.one+' déjà en attente n’est plus proposé',w.many+' déjà en attente ne sont plus proposés')} : annonce préparée ou programmée.</p>}
-    {rows.length>0&&!done&&<p className="ra-note">Chaque annonce utilise {rivalPhotoCount} images de ton quota ChatGPT, soit {left.length*rivalPhotoCount} images en tout. Dès que ses photos sont prêtes, l’annonce part seule sur son compte à l’heure indiquée. Garde le site ouvert sur ce PC pendant la création des photos.</p>}
-    {inputs.thin>0&&!running&&!done&&<p className="ra-note">{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : marge sous {inputs.margin} €, ou prix d’achat pas encore lu.</p>}
-    {inputs.unsure>0&&!running&&!done&&<p className="ra-note">{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
+    {rows.length>0&&<SpreadList rows={rows} kind={kind} ratio={ratio} running={running} progress={progress} remove={key=>setRows(list=>list.filter(x=>x.key!==key))} setPrice={(key,price)=>setRows(list=>list.map(x=>x.key===key?{...x,price}:x))}/>}
+    {hints&&<details className="rs-hints"><summary>À savoir sur cette liste</summary>
+      {cut&&<p>Un compte reçoit au plus {plural(fit.room,'annonce','annonces')} {day} : 45 minutes d’écart entre deux départs, jusqu’à 21 h 30. Ses autres places attendent la prochaine répartition.</p>}
+      {short&&<p>Il reste {plural(fit.places-rows.length,'place libre','places libres')} : pas assez d’{w.many} sûrs pour tout remplir. Un {w.one} vendu {winnerSales} fois ou plus va sur 2 comptes, les autres sur un seul.</p>}
+      {held>0&&!running&&!done&&<p>{plural(held,w.one+' déjà en attente n’est plus proposé',w.many+' déjà en attente ne sont plus proposés')} : annonce préparée ou programmée.</p>}
+      {rows.length>0&&!done&&<p>Dès que ses photos sont prêtes, l’annonce part seule sur son compte à l’heure indiquée. Garde le site ouvert sur ce PC pendant la création des photos.</p>}
+      {inputs.thin>0&&!running&&!done&&<p>{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : moins de {shownRatio(ratio)} le prix d’achat, ou prix d’achat pas encore lu.</p>}
+      {inputs.unsure>0&&!running&&!done&&<p>{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
+</details>}
     {!photos.usable&&<p className="sc-error" role="status">{photos.extension?'L’extension photo de ce navigateur est trop ancienne ('+photos.extension+') : mets-la à jour depuis la page Préparation.':'L’extension photo pour ChatGPT n’est pas détectée ici : ouvre le site dans le navigateur où elle est installée pour lancer la répartition.'}</p>}
     {wrong&&<p className="sc-error" role="alert">Indique un prix pour chaque annonce, par exemple 24,90.</p>}
     {losing&&<p className="sc-error" role="alert">Un prix est sous le prix d’achat : monte-le, ou retire la ligne.</p>}
+    <div className="rs-bar">
+      {rows.length>0&&<p role="status">{running||done?<span><b>{made} / {rows.length} créées</b>{failed>0&&<span className="rs-loss"> · {plural(failed,'échec','échecs')}</span>}</span>
+        :<><b>{plural(rows.length,'annonce','annonces')} sur {plural(new Set(rows.map(r=>r.account)).size,'compte','comptes')}</b><small>marge prévue {formatMoney(rows.reduce((n,r)=>n+(marginOf(r.item,r.price)||0),0))} · {rivalPhotoCount} images ChatGPT par annonce, soit {left.length*rivalPhotoCount} images en tout</small></>}</p>}
     <div className="sc-tools">
       {!done&&<button type="button" className="sc-primary" disabled={running||!left.length||wrong||losing||!photos.usable||!!issue} onClick={launch}>{running?'Répartition en cours…':'Lancer la répartition ('+plural(left.length,'annonce','annonces')+')'}</button>}
       {running?<button type="button" disabled={stopping} onClick={()=>{stop.current=true;setStopping(true)}}>{stopping?'Arrêt après l’annonce en cours…':'Arrêter'}</button>
         :<button type="button" onClick={close}>{done?'Fermer':'Annuler'}</button>}
+    </div>
     </div>
   </div>
 }
@@ -158,7 +151,7 @@ function Auto({kind,usable}){
   const toggle=next=>{setAuto(kind,next);setOn(next);if(next)import('../lib/rivalAuto').then(m=>m.startRivalAuto()).catch(()=>{})}
   return <div className="rs-auto">
     <label><input type="checkbox" checked={on} onChange={e=>toggle(e.target.checked)}/><span>Répartition automatique chaque matin</span></label>
-    {on&&<small>Chaque jour à partir de 9 h, dès que le site est ouvert dans ce navigateur, la liste du jour ({savedSize(kind)?savedSize(kind)+' annonces au plus':'toutes les places de tes comptes'}) part seule, sans relecture. Elle utilise ton quota ChatGPT.
+    {on&&<small>Chaque jour à partir de 9 h, dès que le site est ouvert dans ce navigateur, la liste du jour ({savedSize(kind)?savedSize(kind)+' annonces au plus':'toutes les places de tes comptes'}) part seule, sans relecture, avec les réglages de marge et de prix choisis dans la liste. Elle utilise ton quota ChatGPT.
       {!usable&&' L’extension photo n’est pas détectée ici : rien ne partira de ce navigateur.'} {autoText(last)}</small>}
   </div>
 }
@@ -178,7 +171,7 @@ export default function RivalSpread({kind='articles',prepared,photos,reload,say}
       setInputs(found);setOpen('plan')
     }catch(e){if(turn===asked.current)setError(e.message||'Répartition indisponible. Réessaie.')}finally{if(turn===asked.current)setLoading(false)}
   }
-  const setMargin=n=>{saveMargin(kind,n);setInputs(now=>withMargin(now,n))}
+  const setPricing=pricing=>{savePricing(kind,pricing);setInputs(now=>withPricing(now,pricing))}
   // Connu après une première liste : ce qui est sûr sur 30 jours de ventes, moins ce qui est déjà en place.
   const count=inputs?stillOpen(inputs.ready,prepared.articles).length:null
   const summary=[count===null?'':plural(count,...w.sure),plural(mine.length,...w.accounts),
@@ -193,7 +186,7 @@ export default function RivalSpread({kind='articles',prepared,photos,reload,say}
     {clothes&&mine.length>0&&open!=='plan'&&<p className="ra-note">Les vêtements vont sur tes comptes Vêtements (ceux qui ne sont pas cochés « Articles »), avec la taille de l’annonce vendue. Ils prennent des places du jour, comme les robes du Catalogue.</p>}
     {error&&<p className="sc-error" role="alert">{error}</p>}
     {open==='accounts'&&!clothes&&<Accounts accounts={accounts} reload={reload} close={()=>setOpen('')}/>}
-    {open==='plan'&&inputs&&<Plan key={inputs.window.day+inputs.margin+inputs.ready.length+inputs.articles.length} inputs={inputs} photos={photos} reload={reload} say={say} close={()=>setOpen('')} setMargin={setMargin}/>}
+    {open==='plan'&&inputs&&<Plan key={inputs.window.day+JSON.stringify(inputs.pricing)+inputs.ready.length+inputs.articles.length} inputs={inputs} photos={photos} reload={reload} say={say} close={()=>setOpen('')} setPricing={setPricing}/>}
     {mine.length>0&&open!=='plan'&&<Auto kind={kind} usable={photos.usable}/>}
     <Results prepared={prepared} kind={kind}/>
   </section></div>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,waitingCount,winnerSales} from './rivalSpread.js'
+import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,askPrice,raiseSteps,ratioSteps,shownRatio,waitingCount,winnerSales} from './rivalSpread.js'
 import {goAll,goPlanned,plannedReady} from './rivalGo.js'
 
 const temu=n=>'https://img.kwcdn.com/product/fancy/abc-'+n+'.jpg',shot=n=>'https://images1.vinted.net/t/0'+n+'/a.webp?s=1'
@@ -54,12 +54,19 @@ test('marge minimum : un article sous la marge, ou dont le prix d’achat n’es
     sale('Miroir soleil doré',{price:11,at:'2026-12-29T12:00:00Z'}),sale('Miroir soleil doré rond',{price:20,at:'2026-12-29T09:00:00Z'})])]
   // Sans marge demandée : tout ce qui n'est pas à perte passe, prix d'achat lu ou non.
   assert.equal(postable(sold).ready.length,4)
-  // 5 € : la lampe (30 - 8 = 22) passe ; le vase (12 - 8 = 4) et le tapis (prix d'achat inconnu) attendent. Le miroir a une
-  // vente trop juste et une autre à 20 € : c'est celle-là qui sert de modèle.
-  const five=postable(sold,{margin:5})
-  assert.deepEqual(five.ready.map(g=>[g.item.title,g.item.price]),[['Miroir soleil doré rond',20],['Lampe champignon chromée',30]])
-  assert.deepEqual([five.thin,five.unsure],[2,0])
-  assert.deepEqual([postable(sold,{margin:15}).ready.length,postable(sold,{margin:15}).thin],[1,3])
+  // ×1,8 : la lampe (30 / 8) passe ; le vase (12 / 8) et le tapis (prix d'achat inconnu) attendent. Le miroir a une vente trop
+  // juste et une autre à 20 € : c'est celle-là qui sert de modèle, même quand les prix trop bas peuvent être montés.
+  assert.equal(Math.min(...ratioSteps),1.8);assert.deepEqual(raiseSteps,[0,10,20,30])
+  const names=x=>x.ready.map(g=>[g.item.title,g.price]),min=postable(sold,{ratio:1.8})
+  assert.deepEqual(names(min),[['Miroir soleil doré rond',20],['Lampe champignon chromée',30]]);assert.deepEqual([min.thin,min.unsure],[2,0])
+  assert.deepEqual([postable(sold,{ratio:3}).ready.length,postable(sold,{ratio:3}).thin],[1,3])
+  const lifted=postable(sold,{ratio:1.8,lift:true})
+  assert.deepEqual(names(lifted),[['Miroir soleil doré rond',20],['Lampe champignon chromée',30],['Vase céramique blanc',15]]);assert.equal(lifted.thin,1,'le tapis attend son prix d’achat')
+  // Hausse : +20 % fait passer le vase tout seul (12 → 15 ≥ 14,40).
+  assert.deepEqual(names(postable(sold,{ratio:1.8,raise:20})),[['Miroir soleil doré rond',24],['Lampe champignon chromée',36],['Vase céramique blanc',15]])
+  const at=(price,cost,o)=>askPrice(sale('x',{price,temu:{price:cost}}),o)
+  assert.deepEqual([at(18,10,{ratio:1.8}),at(17.99,10,{ratio:1.8}),at(17.99,10,{ratio:1.8,lift:true}),at(2.88,1.6,{ratio:1.8}),at(30,10,{ratio:1.8,raise:10}),at(30,null,{ratio:1.8,lift:true}),at(30,null,{raise:10}),at(29.99,10)],[18,null,18,2.88,33,null,33,29.99])
+  assert.deepEqual([shownRatio(1.8),shownRatio(2),shownRatio(1.79),shownRatio(2.449)],['×1,8','×2','×1,7','×2,4'],'jamais arrondi vers le haut')
   assert.deepEqual([marginOf(sale('x')),marginOf(sale('x'),'12,50'),marginOf(sale('x',{temu:{price:null}})),marginOf(sale('x'),'abc')],[22,4.5,null,null])
   assert.match(spreadIssue({ready:[],thin:2,accounts:[articles('x',2)]}),/marge minimum/)
 })

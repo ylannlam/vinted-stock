@@ -3,7 +3,7 @@
 import {catalogRequest} from './api'
 import {act,query} from './scalency'
 import {startRivalPhotos} from './rivalPhotos'
-import {marginDefault,marginSteps,postable,shownPrice,sourceOf,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
+import {postable,raiseSteps,ratioDefault,ratioSteps,shownPrice,sourceOf,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
 
 // Réglages gardés dans ce navigateur, un jeu par côté (articles, vêtements).
 const read=name=>{try{return localStorage.getItem(name)}catch{return null}}
@@ -13,20 +13,25 @@ const key=(name,kind)=>'stock-vinted:rival-'+name+(kind==='clothes'?'-clothes':'
 // servent aussi aux robes du Catalogue. L'ancien réglage, 10 d'office des deux côtés, n'est plus lu.
 export const savedSize=kind=>{const raw=read(key('spread-count',kind)),n=Number(raw);return raw!==null&&spreadSizes.includes(n)?n:kind==='clothes'?10:0}
 export const saveSize=(kind,n)=>write(key('spread-count',kind),String(n))
-export const savedMargin=kind=>{const raw=read(key('margin',kind)),n=Number(raw);return raw!==null&&marginSteps.includes(n)?n:marginDefault}
-export const saveMargin=(kind,n)=>write(key('margin',kind),String(n))
+// Marge minimum (ratio), hausse des prix (raise) et prix trop bas montés au lieu d'être écartés (lift). L'ancienne marge en
+// euros n'est plus lue.
+export function savedPricing(kind){
+  const ratio=Number(read(key('ratio',kind))),raise=Number(read(key('raise',kind)))
+  return {ratio:ratioSteps.includes(ratio)?ratio:ratioDefault,raise:raiseSteps.includes(raise)?raise:0,lift:read(key('lift',kind))==='1'}
+}
+export const savePricing=(kind,{ratio,raise,lift})=>{write(key('ratio',kind),String(ratio));write(key('raise',kind),String(raise));write(key('lift',kind),lift?'1':null)}
 
 // Ce qu'il faut pour proposer une liste : les ventes des concurrents sur 30 jours, les comptes et leurs places du jour.
-export async function readSpread(kind,{now=new Date(),margin=savedMargin(kind)}={}){
+export async function readSpread(kind,{now=new Date(),pricing=savedPricing(kind)}={}){
   const window=spreadDay(now)
   const [rivals,drop]=await Promise.all([catalogRequest('GET',undefined,'?view=rivals&period=month'),query('drop-articles',{day:window.day})])
-  return {...postable(rivals.accounts,{kind,margin}),rivals:rivals.accounts||[],accounts:drop.accounts||[],articles:drop.articles||[],window,kind,margin}
+  return {...postable(rivals.accounts,{kind,...pricing}),rivals:rivals.accounts||[],accounts:drop.accounts||[],articles:drop.articles||[],window,kind,pricing}
 }
-// La même lecture avec une autre marge minimum, sans rien redemander au site.
-export const withMargin=(inputs,margin)=>({...inputs,...postable(inputs.rivals,{kind:inputs.kind,margin}),margin})
-// La liste proposée, avec le prix de l'annonce vendue comme prix de départ.
+// La même lecture avec d'autres réglages de prix, sans rien redemander au site.
+export const withPricing=(inputs,pricing)=>({...inputs,...postable(inputs.rivals,{kind:inputs.kind,...pricing}),pricing})
+// La liste proposée, chaque article avec son prix de vente.
 export const planRows=(inputs,limit)=>spreadPlan({groups:inputs.ready,accounts:inputs.accounts,prepared:inputs.articles,limit,window:inputs.window,kind:inputs.kind})
-  .map(r=>({...r,price:shownPrice(r.item.price)}))
+  .map(r=>({...r,price:shownPrice(r.group.price)}))
 
 // Crée chaque annonce de la liste : texte, annonce avec son compte et son heure, puis photos dans ChatGPT.
 // note(row,texte,état) : où en est chaque ligne. stopped() : vrai quand il faut s'arrêter après l'annonce en cours.

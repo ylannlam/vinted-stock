@@ -12,8 +12,11 @@ export const perArticle=2
 export const winnerSales=3
 // Nombre d'annonces d'une répartition. 0 : toutes les places du jour, chaque compte reçoit son nombre d'annonces par jour.
 export const spreadSizes=[0,5,10,20]
-// Marge minimum entre le prix de vente et le prix du fournisseur (Temu ou SHEIN), en euros.
-export const marginSteps=[0,3,5,10,15],marginDefault=5
+// Marge minimum : combien de fois le prix du fournisseur (Temu ou SHEIN) l'article est vendu. Jamais sous ×1,8.
+export const ratioSteps=[1.8,2,2.5,3],ratioDefault=1.8
+export const shownRatio=n=>'×'+String(Math.floor(n*10+1e-6)/10).replace('.',',')
+// Hausse des prix de vente par rapport à celui du concurrent, en pour cent.
+export const raiseSteps=[0,10,20,30]
 // En ligne chez toi depuis ce nombre de jours sans une seule vente : l'article n'est plus reposté.
 export const staleDays=10
 // Départs entre 9 h et 21 h 30, à 45 minutes d'écart au moins sur un même compte. Le premier attend 40 minutes : le temps
@@ -53,17 +56,29 @@ const sure=item=>item?.temu?.state==='found'&&item.temu.sure===true
 const sound=(item,clothes)=>item?.price>0&&!(item.temu?.price>0&&item.price<=item.temu.price)&&!rivalFilesIssue(sourceOf(item))&&String(item.title||'').trim().length>=3&&(!clothes||!!String(item.size||'').trim())
 // Ce qu'il reste entre le prix de vente et le prix du fournisseur. null : le prix du fournisseur n'est pas connu.
 export const marginOf=(item,price=item?.price)=>{const n=Number(String(price??'').replace(',','.'));return item?.temu?.price>0&&n>0?Math.round((n-item.temu.price)*100)/100:null}
-const rich=(item,margin)=>!(margin>0)||marginOf(item)!==null&&marginOf(item)>=margin
+// Combien de fois le prix du fournisseur. null : ce prix n'est pas connu.
+export const ratioOf=(item,price=item?.price)=>{const n=Number(String(price??'').replace(',','.'));return item?.temu?.price>0&&n>0?n/item.temu.price:null}
+export const under=(item,price,ratio)=>{const r=ratioOf(item,price);return r!==null&&r<ratio-1e-9}
+// Le prix proposé : celui du concurrent, monté de raise % à l'euro du dessus. Sous la marge minimum, ou prix d'achat inconnu :
+// null, l'article attend. Avec lift, un prix trop bas est monté juste à la marge minimum au lieu d'attendre.
+export function askPrice(item,{ratio=0,raise=0,lift=false}={}){
+  const whole=n=>Math.ceil(n-1e-6),price=raise>0?whole(item.price*(1+raise/100)):item.price
+  if(!(ratio>0))return price
+  if(ratioOf(item)===null)return null
+  return !under(item,price,ratio)?price:lift?whole(item.temu.price*ratio):null
+}
 // Les articles à répartir, les plus vendus d'abord. kind : « articles » (tout sauf les vêtements) ou « clothes ».
-// margin : marge minimum en euros ; au-dessus de 0, un article dont le prix d'achat n'est pas connu attend aussi.
+// ratio, raise, lift : marge minimum et prix de vente (voir askPrice). price : le prix proposé pour l'article.
 // unsure : ceux où le robot hésite, laissés au bouton « Poster ». thin : ceux écartés pour leur marge.
-export function postable(accounts,{kind='articles',margin=0}={}){
+export function postable(accounts,{kind='articles',ratio=0,raise=0,lift=false}={}){
   const clothes=kind==='clothes'
   const sales=(accounts||[]).flatMap(a=>(a.sold||[]).filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login})))
   const ready=[];let unsure=0,thin=0
   for(const group of groupSales(sales)){
-    const good=group.items.filter(i=>sure(i)&&sound(i,clothes)),item=good.find(i=>rich(i,margin))
-    if(item)ready.push({...group,item})
+    const good=group.items.filter(i=>sure(i)&&sound(i,clothes)),ask=lifted=>{const item=good.find(i=>askPrice(i,{ratio,raise,lift:lifted})!==null);return item&&{item,price:askPrice(item,{ratio,raise,lift:lifted})}}
+    // Une vente du même article qui passe sans toucher à son prix est préférée.
+    const pick=ask(false)||lift&&ask(true)
+    if(pick)ready.push({...group,...pick})
     else if(good.length)thin++
     else if(group.items.some(i=>(i.temu?.state==='found'||i.temu?.state==='maybe')&&sound(i,clothes)))unsure++
   }

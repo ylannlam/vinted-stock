@@ -299,6 +299,8 @@ test('annonces préparées : programmer sur un compte, refaire avec une autre ph
 
 // ——— « Répartir les articles » : un bouton, la liste, le lancement ———
 const sure=(id,title,more={})=>sale(id,{title,temu:{state:'found',sure:true,title,price:8.47,image:temu,url:'https://www.temu.com/fr/x-g-'+id+'.html'},...more})
+// La liste est rangée par compte : le compte d'une ligne est celui de son groupe.
+const loginOf=li=>li.closest('.rs-account').querySelector('.rs-login').textContent
 const spread=p=>p.region('Répartir les articles'),planRows=p=>[...spread(p).querySelectorAll('.rs-rows>li')]
 test('répartir les articles : un bouton fait la liste (articles sûrs, comptes Articles seulement), un autre lance tout',async()=>{
   // Le vase s'est vendu une heure avant la lampe : à ventes égales, la plus récente passe d'abord.
@@ -313,7 +315,7 @@ test('répartir les articles : un bouton fait la liste (articles sûrs, comptes 
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     // Le vêtement n'y est pas ; l'article où le robot hésite non plus, et c'est dit. Jamais le compte Vêtements.
     assert.match(spread(p).querySelector('h3').textContent,/^Répartition pour (aujourd’hui|demain) · 2 annonces$/)
-    assert.deepEqual(planRows(p).map(li=>[li.querySelector('.ra-name b').textContent,li.querySelector('.rs-where b').textContent]).sort(),[['Lampe champignon chromée','clea'],['Vase céramique blanc strié','fleur']])
+    assert.deepEqual(planRows(p).map(li=>[li.querySelector('.ra-name b').textContent,loginOf(li)]).sort(),[['Lampe champignon chromée','clea'],['Vase céramique blanc strié','fleur']])
     assert.match(spread(p).textContent,/1 autre article est laissé de côté : le robot hésite/);assert.match(spread(p).textContent,/soit 6 images en tout/)
     assert.match(spread(p).querySelector('.rs-sum').textContent,/^2 articles sûrs à poster · /)
     assert.deepEqual(p.calls,[],'la liste ne crée rien')
@@ -396,7 +398,7 @@ test('nombre d’annonces : sans choix, la répartition remplit les places de ch
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     // Un compte ne reçoit jamais plus d'annonces que la journée n'a d'heures de départ : le test tient à toute heure.
     const room=slotRoom(spreadDay(new Date())),clea=Math.min(6,room),fleur=Math.min(4,room),size=()=>p.field(spread(p),'Nombre d’annonces')
-    const per=()=>planRows(p).reduce((n,li)=>{const login=li.querySelector('.rs-where b').textContent;return {...n,[login]:(n[login]||0)+1}},{})
+    const per=()=>planRows(p).reduce((n,li)=>{const login=loginOf(li);return {...n,[login]:(n[login]||0)+1}},{})
     assert.deepEqual([...size().querySelectorAll('option')].map(o=>o.textContent),['Toutes les places','5','10','20'])
     assert.equal(size().value,'0');assert.deepEqual(per(),{clea,fleur},'chaque compte reçoit ses places')
     assert.match(spread(p).querySelector('h3').textContent,new RegExp(' · '+(clea+fleur)+' annonces?$'))
@@ -430,9 +432,9 @@ test('winner : vendu 3 fois, il est proposé sur 2 comptes à des heures différ
     const lamps=()=>planRows(p).filter(li=>/Lampe/.test(li.textContent)),late=slotRoom(spreadDay(new Date()))<2
     // Après 20 h 05, il ne reste qu'une heure de départ : une seule annonce.
     assert.equal(lamps().length,late?1:2);if(late)return
-    assert.equal(planRows(p).length,3);assert.equal(new Set(lamps().map(li=>li.querySelector('.rs-where b').textContent)).size,2)
-    assert.equal(new Set(lamps().map(li=>li.querySelector('.rs-where small').textContent)).size,2,'deux heures différentes')
-    assert.match(lamps()[0].querySelector('.rs-win').textContent,/^Winner : sur 2 comptes$/)
+    assert.equal(planRows(p).length,3);assert.equal(new Set(lamps().map(li=>loginOf(li))).size,2)
+    assert.equal(new Set(lamps().map(li=>li.querySelector('.rs-hour').textContent)).size,2,'deux heures différentes')
+    assert.match(lamps()[0].querySelector('.rs-win').textContent,/^Winner : aussi sur (clea|fleur) à \d\d h \d\d$/)
     assert.ok(!planRows(p).find(li=>/Vase/.test(li.textContent)).querySelector('.rs-win'))
     await p.click(p.within(lamps()[0],'Retirer'));assert.equal(lamps().length,1);assert.ok(!lamps()[0].querySelector('.rs-win'))
     await p.click(p.within(spread(p),'Lancer la répartition (2 annonces)'));await p.settle(24)
@@ -484,7 +486,7 @@ test('répartir les vêtements : seulement les vêtements avec leur taille, sur 
     assert.equal(p.field(box(),'Nombre d’annonces').value,'10');assert.equal(p.field(spread(p)||box(),'Nombre d’annonces').querySelector('option').textContent,'Toutes les places')
     const rows=[...box().querySelectorAll('.rs-rows>li')]
     // Le pull n'a pas de taille lue : il attend. La lampe n'est pas un vêtement.
-    assert.deepEqual(rows.map(li=>[li.querySelector('.ra-name b').textContent,li.querySelector('.rs-where b').textContent]),[['Robe longue fleurie','robes']])
+    assert.deepEqual(rows.map(li=>[li.querySelector('.ra-name b').textContent,loginOf(li)]),[['Robe longue fleurie','robes']])
     assert.match(rows[0].querySelector('.ra-name small').textContent,/^Vendu 1 fois · taille M · acheté 8,47 € sur Temu$/)
     assert.match(box().querySelector('.rs-sum').textContent,/^1 vêtement sûr à poster · /)
     await p.click(p.within(box(),'Lancer la répartition (1 annonce)'));await p.settle(24)
@@ -515,29 +517,64 @@ test('marge minimum : chaque ligne montre sa marge, les articles trop justes att
   try{
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     const titles=()=>planRows(p).map(li=>li.querySelector('.ra-name b').textContent).sort(),margin=()=>p.field(spread(p),'Marge minimum')
-    // 5 € par défaut : la lampe (40 - 8,47) passe ; le vase (12 - 8,47) et le tapis (prix d'achat pas lu) attendent.
-    assert.deepEqual([margin().value,titles()],['5',['Lampe champignon chromée']])
-    assert.equal(planRows(p)[0].querySelector('.rs-price small').textContent,'marge 31,53 €')
-    assert.match(spread(p).textContent,/2 articles écartés : marge sous 5 €, ou prix d’achat pas encore lu\./)
-    assert.deepEqual([...margin().querySelectorAll('option')].map(o=>o.textContent),['Aucune','3 €','5 €','10 €','15 €'])
-    // 3 € : le vase revient. Aucune : le tapis aussi, sans marge affichée. Le choix est gardé pour la prochaine fois.
-    await p.set(margin(),'3');assert.deepEqual(titles(),['Lampe champignon chromée','Vase céramique blanc strié']);assert.match(spread(p).textContent,/1 article écarté : marge sous 3 €/)
-    await p.set(margin(),'0');assert.deepEqual(titles(),['Lampe champignon chromée','Tapis berbère rond','Vase céramique blanc strié'])
-    assert.equal(p.storage.get('stock-vinted:rival-margin'),'0');assert.doesNotMatch(spread(p).textContent,/écarté/)
-    const row=title=>planRows(p).find(li=>li.textContent.includes(title))
-    assert.deepEqual([row('Vase').querySelector('.rs-price small').textContent,row('Tapis').querySelector('.rs-price small')],['marge 3,53 €',null])
+    // ×1,8 par défaut : la lampe (40 / 8,47) passe ; le vase (12 / 8,47) et le tapis (prix d'achat pas lu) attendent.
+    assert.deepEqual([margin().value,titles()],['1.8',['Lampe champignon chromée']])
+    assert.equal(planRows(p)[0].querySelector('.rs-price small').textContent,'×4,7 · marge 31,53 €')
+    assert.match(spread(p).textContent,/2 articles écartés : moins de ×1,8 le prix d’achat, ou prix d’achat pas encore lu\./)
+    assert.deepEqual([...margin().querySelectorAll('option')].map(o=>o.textContent),['×1,8','×2','×2,5','×3'],'jamais sous ×1,8')
+    // « Monter les prix trop bas » : le vase revient, juste à ×1,8 et à l'euro du dessus. Le tapis attend toujours son prix d'achat.
+    const lift=()=>[...spread(p).querySelectorAll('input[type=checkbox]')].find(i=>/Monter à ×1,8 les prix trop bas/.test(i.closest('label').textContent)),row=title=>planRows(p).find(li=>li.textContent.includes(title)),price=title=>row(title).querySelector('input').value
+    const tick=async on=>{const el=lift();await p.act(async()=>{el[Object.keys(el).find(k=>k.startsWith('__reactProps'))].onChange({target:{checked:on}})})}
+    assert.ok(!lift().checked);await tick(true)
+    assert.deepEqual(titles(),['Lampe champignon chromée','Vase céramique blanc strié']);assert.deepEqual([price('Lampe'),price('Vase')],['40','16'])
+    assert.match(row('Vase').textContent,/Vendu 12,00 € par le concurrent/);assert.doesNotMatch(row('Lampe').textContent,/par le concurrent/)
+    assert.match(spread(p).textContent,/1 article écarté : moins de ×1,8/)
+    // Hausse des prix : chaque prix monte, arrondi à l'euro du dessus. Le tout est gardé pour la prochaine fois.
+    await p.set(p.field(spread(p),'Prix de vente'),'10');assert.deepEqual([price('Lampe'),price('Vase')],['44','16'])
+    assert.deepEqual(['ratio','raise','lift'].map(k=>p.storage.get('stock-vinted:rival-'+k)),['1.8','10','1'])
+    await p.set(p.field(spread(p),'Prix de vente'),'0')
+    // Prix changé à la main sous ×1,8 : signalé, mais permis. C'est ton choix.
+    await p.set(spread(p).querySelector('[aria-label="Prix de vente de Vase céramique blanc strié"]'),'14')
+    assert.match(row('Vase').querySelector('.rs-doubt').textContent,/moins de ×1,8/);assert.ok(!p.within(spread(p),'Lancer la répartition').disabled)
     // Prix baissé sous le prix d'achat : « à perte », et le lancement attend.
     await p.set(spread(p).querySelector('[aria-label="Prix de vente de Lampe champignon chromée"]'),'8')
     assert.equal(row('Lampe').querySelector('.rs-price small').textContent,'à perte');assert.match(p.alerts(spread(p)).join(),/sous le prix d’achat/)
     assert.ok(p.within(spread(p),'Lancer la répartition').disabled);assert.deepEqual(p.calls,[])
-    await p.click(p.within(row('Lampe'),'Retirer'));assert.ok(!p.within(spread(p),'Lancer la répartition (2 annonces)').disabled)
+    await p.click(p.within(row('Lampe'),'Retirer'));assert.ok(!p.within(spread(p),'Lancer la répartition (1 annonce)').disabled)
   }finally{await p.close()}
 })
-test('marge choisie : elle est reprise à l’ouverture suivante',async()=>{
-  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:12})],storage:{'stock-vinted:rival-margin':'3'}})
+test('réglages de prix : repris à l’ouverture suivante, l’ancienne marge en euros oubliée, et le prix monté part avec l’annonce',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:12})],storage:{'stock-vinted:rival-margin':'0','stock-vinted:rival-ratio':'2','stock-vinted:rival-raise':'20','stock-vinted:rival-lift':'1'}})
   try{
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
-    assert.deepEqual([p.field(spread(p),'Marge minimum').value,planRows(p).length],['3',2])
+    assert.deepEqual([p.field(spread(p),'Marge minimum').value,p.field(spread(p),'Prix de vente').value,planRows(p).length],['2','20',2])
+    await p.click(p.within(spread(p),'Lancer la répartition (2 annonces)'));await p.settle(24)
+    assert.deepEqual(p.calls.filter(c=>c[0]==='drop-create').map(c=>c[1].price).sort(),['17','48'])
+  }finally{await p.close()}
+})
+test('liste par compte : résumé, filtres, photos agrandies ; une ligne corrigée reste sous les yeux',async()=>{
+  const blind={state:'found',sure:true,title:'Tapis',price:8.47,image:'',url:'https://www.temu.com/fr/x-g-6.html'}
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:25}),sure(6,'Tapis berbère rond',{temu:blind,photos:['https://images1.vinted.net/t/01/a.webp?s=1','https://images1.vinted.net/t/02/a.webp?s=1','https://images1.vinted.net/t/03/a.webp?s=1']})]})
+  try{
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    const heads=()=>[...spread(p).querySelectorAll('.rs-account h4 button')],filter=label=>[...spread(p).querySelectorAll('.rs-filters [role=group] button')].find(b=>b.textContent.startsWith(label))
+    assert.deepEqual(heads().map(b=>b.querySelector('.rs-login').textContent),['clea','fleur'],'comptes par ordre alphabétique')
+    assert.match(spread(p).querySelector('.rs-bar').textContent,/^3 annonces sur 2 comptesmarge prévue \d+,\d\d €/)
+    // Peu d'annonces : ouvert d'office ; un compte se ferme et se rouvre.
+    assert.deepEqual(heads().map(b=>b.getAttribute('aria-expanded')),['true','true'])
+    await p.click(heads()[0]);assert.equal(heads()[0].getAttribute('aria-expanded'),'false');assert.equal(spread(p).querySelector('.rs-account .rs-rows').hidden,true);await p.click(heads()[0])
+    // Une seule ligne à vérifier : le tapis, sans photo du fournisseur.
+    assert.equal(filter('À vérifier').textContent,'À vérifier · 1')
+    const vase=()=>spread(p).querySelector('[aria-label="Prix de vente de Vase céramique blanc strié"]')
+    await p.set(vase(),'');assert.equal(filter('À vérifier').textContent,'À vérifier · 2')
+    await p.click(filter('À vérifier'));assert.equal(planRows(p).length,2)
+    await p.set(vase(),'2');await p.set(vase(),'26');assert.ok(vase(),'la ligne corrigée ne disparaît pas pendant la frappe');assert.equal(filter('À vérifier').textContent,'À vérifier · 1')
+    await p.click(filter('Tout'));assert.equal(planRows(p).length,3)
+    // Photos agrandies côte à côte, avec les deux liens.
+    const tapis=planRows(p).find(li=>/Tapis/.test(li.textContent))
+    await p.click(tapis.querySelector('.rs-shots'));const big=spread(p).querySelector('.rs-compare')
+    assert.match(big.textContent,/Annonce vendue.*Pas de photo Temu · Voir sur Temu/);assert.equal([...big.querySelectorAll('a')].at(-1).href,'https://www.temu.com/fr/x-g-6.html')
+    await p.click(planRows(p).find(li=>/Tapis/.test(li.textContent)).querySelector('.rs-shots'));assert.equal(spread(p).querySelector('.rs-compare'),null)
   }finally{await p.close()}
 })
 test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà vendu chez toi repart en premier, un article qui traîne ne repart plus',async()=>{
