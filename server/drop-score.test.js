@@ -8,7 +8,7 @@ const closet=(n,more)=>Array.from({length:n},(_,k)=>lamp(k+1,typeof more==='func
 const recent=['il y a 2 jours','il y a 1 semaine','il y a 3 semaines','il y a 5 jours','il y a 6 jours']
 
 test('évaluations : une date par vente, celles de moins de trente jours comptent, les ventes annulées à part',()=>{
-  assert.deepEqual(readReviews([...recent,'il y a 2 mois','il y a 4 jours','la vente n’a pas abouti','il y a une heure','Super vendeuse','il y a 1 an']),{sales:6,done:8,failed:1})
+  assert.deepEqual(readReviews([...recent,'il y a 1 mois','il y a un mois','il y a 2 mois','il y a 4 jours','la vente n’a pas abouti','il y a une heure','Super vendeuse','il y a 1 an']),{sales:6,done:10,failed:1})
   assert.deepEqual(readReviews(null),{sales:0,done:0,failed:0})
 })
 

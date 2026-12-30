@@ -27,7 +27,7 @@ const names=['Robe longue satinée dos nu fendue élégante','Combinaison pantal
 const shein=(from,n=12)=>Array.from({length:n},(_,k)=>({id:String(from+k),title:names[k%3],brand:'Maison Rosa',size:tailles[k%4],price:32.99,likes:12,image:picture(from+k),sold:false,state:'Neuf avec étiquette'}))
 // Une garde-robe qu'on vide : de vraies marques, déjà portées, sa taille à elle.
 const own=(from,n=12)=>Array.from({length:n},(_,k)=>({id:String(from+k),title:['Robe noire','Jean slim','Pull gris','Veste courte'][k%4]+' '+k,brand:['Zara','Mango','Levi’s','H&M'][k%4],size:'38 / M',price:30,likes:2,image:picture(from+k),sold:false,state:'Très bon état'}))
-const reviews=['il y a 2 jours','il y a 1 semaine','il y a 3 semaines','il y a 5 jours','il y a 6 jours']
+const reviews=['il y a 2 jours','il y a 1 semaine','il y a 3 semaines','il y a 5 jours','il y a 6 jours'].flatMap(l=>[l,l])
 const sees=async()=>({answer:'follow'})
 // Le robot trouve ce vendeur et lit son dressing.
 async function find(b,id,items,now,look=sees,said=reviews){
@@ -48,14 +48,20 @@ test('signes d’un dressing : un vendeur SHEIN et une garde-robe se distinguent
   assert.equal(signsOf(shein(1).map(i=>({...i,brand:'SHEIN'}))).nobrand,true)
 })
 
-test('avis de départ : le vendeur SHEIN passe, la garde-robe non ; moins de cinq ventes en trente jours, jamais',()=>{
+test('avis de départ : le vendeur SHEIN passe, la garde-robe non ; moins de dix ventes en trente jours, jamais',()=>{
   const start=learn([])
   assert.deepEqual([start.ready,start.limit],[false,trainPace.note])
   const r=judgeClothes({items:shein(1),reviews},start)
-  assert.deepEqual([r.verdict,r.sure,r.sales],['drop',true,5]);assert.match(r.why.join(', '),/presque tout est neuf/)
+  assert.deepEqual([r.verdict,r.sure,r.sales],['drop',true,10]);assert.match(r.why.join(', '),/presque tout est neuf/)
   assert.equal(judgeClothes({items:own(1),reviews},start).verdict,'no')
   assert.equal(judgeClothes({items:shein(1).map(i=>({...i,likes:80})),reviews:reviews.slice(1)},start).verdict,'dead','des favoris ne remplacent pas des ventes')
   assert.equal(judgeClothes({items:shein(1).map(i=>({...i,price:12})),reviews},start).verdict,'cheap')
+  assert.equal(judgeClothes({items:shein(1).map((i,k)=>({...i,price:k<7?19:40})),reviews},start).verdict,'cheap','plus de la moitié sous 25 € : marge trop petite')
+  // « Il y a 1 mois » va de 30 à 60 jours : vingt évaluations affichées, six ventes ce mois-ci.
+  assert.deepEqual((r=>[r.verdict,r.sales])(judgeClothes({items:shein(1),reviews:[...reviews.slice(0,6),...Array(14).fill('il y a 1 mois')]},start)),['dead',6])
+  // Il vend beaucoup, à des prix qui laissent de la marge : la note monte, et c'est dit.
+  const best=judgeClothes({items:shein(1).map(i=>({...i,price:44.99})),reviews:[...reviews,...reviews]},start)
+  assert.equal(best.note,r.note+signs.busy.start+signs.margin.start);assert.match(best.why[0],/beaucoup de ventes/);assert.match(best.why.join(),/bonne marge/)
   // Compte mélangé (deux tiers d'habits) : gardé.
   const lamps=shein(50,5).map(i=>({...i,title:'Lampe champignon chromée',size:''}))
   assert.equal(judgeClothes({items:[...shein(1,10),...lamps],reviews},start).verdict,'drop')
@@ -79,7 +85,7 @@ test('avant l’entraînement : un vendeur trouvé attend son avis, sans être s
   await find(b,600,shein(6000),t0,never)
   assert.deepEqual([config(b),verdictOf(b,600)],[undefined,'ask'])
   let view=await listTrain(b.db)
-  assert.deepEqual([view.left,view.good,view.bad,view.ready,view.accounts[0].id,view.accounts[0].fresh,view.accounts[0].sales,view.accounts[0].photos.length],[1,0,0,false,'600',true,5,3],'trois pièces différentes : trois photos')
+  assert.deepEqual([view.left,view.good,view.bad,view.ready,view.accounts[0].id,view.accounts[0].fresh,view.accounts[0].sales,view.accounts[0].photos.length],[1,0,0,false,'600',true,10,3],'trois pièces différentes : trois photos')
   assert.deepEqual(await saveRivals(b.db,{action:'rival-train',id:'600',good:true},t0+m),{kept:1})
   assert.deepEqual([ids(config(b).accounts),config(b).kept],[['600'],['600']])
   view=await listTrain(b.db);assert.deepEqual([view.left,view.good,view.accounts],[0,1,[]])
@@ -97,7 +103,7 @@ test('« Pas bon » : jamais suivi, jamais redemandé, même trouvé par l’aut
   await saveRivals(b.db,{action:'rival-train',id:'600',good:false},t0+m)
   assert.deepEqual([config(b).accounts,config(b).rejected],[[],['600']])
   const {answers,waiting}=b.rows.get('rival-train-clothes');assert.deepEqual([answers.map(a=>[a.id,a.good]),waiting],[[['600',false]],[]])
-  b.rows.set('rival-scout-seen-clothes',{v:2,ads:[],sellers:[]})
+  b.rows.set('rival-scout-seen-clothes',{v:3,ads:[],sellers:[]})
   await find(b,600,shein(6000),t0+2*m);assert.equal((await listTrain(b.db)).left,0)
 })
 
@@ -114,7 +120,7 @@ test('entraîné : un compte évident est suivi tout seul ; l’IA muette ou un 
 })
 
 test('trente comptes à juger : la recherche s’arrête tant qu’il n’est pas entraîné, et reprend ensuite',async()=>{
-  const b=base(),waiting=Array.from({length:trainPace.ask},(_,k)=>({id:String(7000+k),photos:[],signs:{}}))
+  const b=base(),waiting=Array.from({length:trainPace.ask},(_,k)=>({v:2,id:String(7000+k),photos:[],signs:{}}))
   b.rows.set('rival-train-clothes',{answers:[],waiting})
   assert.equal((await rivalNext(b.db,pc,lane,t0)).scout,undefined)
   assert.equal((await rivalNext(b.db,pc,{scout:true},t0)).scout.kind,'search','la recherche des articles continue')
@@ -164,4 +170,16 @@ test('recherche : mes robes les plus vendues d’abord, relues une fois par jour
   b.rows.set('rival-scout-seen-clothes',{ads:['9'],sellers:[['1','no'],['2','followed']]});b.rows.set('rival-scout-clothes',{on:true,ads:[{id:'50',q:''}]})
   await rivalNext(b.db,pc,lane,t0+2*m);await rivalScout(b.db,pc,{kind:'ad',lane:'clothes',seller:'1',text:''},t0+2*m)
   assert.deepEqual(b.rows.get('rival-scout-clothes').sellers.map(s=>s.id),['1'])
+})
+
+test('comptes en attente dont les ventes étaient mal comptées : relus une fois, puis redemandés seulement s’ils vendent assez',async()=>{
+  const b=base(),old=id=>({id,login:'v'+id,q:'robe',sales:20,photos:[],signs:{ready:true}})
+  b.rows.set('rival-train-clothes',{answers:[],waiting:[old('601'),old('602')]});b.rows.set('rival-scout-seen-clothes',{v:2,ads:[],sellers:[['601','ask'],['602','ask']]})
+  const said={601:Array(20).fill('il y a 1 mois'),602:reviews}
+  for(const [k,id] of ['601','602'].entries()){
+    const {scout}=await rivalNext(b.db,pc,lane,t0+k*m);assert.deepEqual([scout.kind,scout.id],['seller',id])
+    await rivalScout(b.db,pc,{kind:'seller',lane:'clothes',login:'v'+id,items:shein(6000+100*k),reviews:said[id]},t0+k*m)
+  }
+  assert.deepEqual([verdictOf(b,601),verdictOf(b,602),(await listTrain(b.db)).accounts.map(a=>[a.id,a.sales])],['dead','ask',[['602',10]]])
+  assert.notEqual((await rivalNext(b.db,pc,lane,t0+3*m)).scout.kind,'seller','relus une seule fois')
 })

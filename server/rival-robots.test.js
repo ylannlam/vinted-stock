@@ -23,7 +23,7 @@ const pc={id:'pc',name:'Robot Windows SHEIN · Portable',enabled:true},vps={id:'
 const m=60000,h=60*m,t0=Date.parse('2026-12-28T08:00:00Z'),can={scout:true},link=id=>'https://www.vinted.fr/member/'+id
 const lamp=(id,more={})=>({id:String(id),title:'Lampe champignon chromée rechargeable design rétro n°'+id,brand:'Lumio Home '+id,size:'Très bon état',price:34.99,image:'https://images1.vinted.net/t/'+id+'.jpeg?s=1',likes:12,sold:false,...more})
 const dress=(id,more={})=>({...lamp(id),title:'Robe longue satinée dos nu fendue élégante n°'+id,brand:'Maison Rosa '+id,size:'M / 38 / 10',...more})
-const reviews=['il y a 2 jours','il y a 1 semaine','il y a 3 semaines','il y a 5 jours','il y a 6 jours']
+const reviews=['il y a 2 jours','il y a 1 semaine','il y a 3 semaines','il y a 5 jours','il y a 6 jours'].flatMap(l=>[l,l])
 const many=(make,from)=>Array.from({length:12},(_,k)=>make(from+k)),yes=async()=>({answer:'follow'})
 const read=(db,robot,id,items,now)=>rivalReport(db,robot,{id,login:'v'+id,count:items.length,items},now)
 // Deux comptes suivis et déjà lus : 77 vend des objets, 78 des robes.

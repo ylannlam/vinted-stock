@@ -10,13 +10,16 @@ import {iso,list,queue,read,save,text} from './rival-log.js'
 
 const trainKey='rival-train-clothes',turn=queue()
 // goal, good : réponses et bons comptes avant de suivre tout seul. agree : part des réponses que la note retrouve. ask : comptes
-// en attente à la fois. sales : ventes en 30 jours. note : seuil de départ. near : juste en dessous, l'avis est demandé quand
+// en attente à la fois. sales : ventes en 30 jours, son premier critère (« il vend beaucoup avec des bonnes marges »). busy : beaucoup
+// de ventes. dear : part des habits à 25 € ou plus, en dessous la marge est trop petite. margin : prix du milieu d'une bonne marge. note : seuil de départ. near : juste en dessous, l'avis est demandé quand
 // même. sure : marge au-dessus du seuil pour suivre sans demander. trust : réponses de chaque sorte pour que ses avis pèsent
 // autant que les poids de départ.
-export const trainPace={goal:10,good:3,agree:.8,ask:30,sales:5,note:6,near:3,sure:2,trust:5,answers:400}
+export const trainPace={goal:10,good:3,agree:.8,ask:30,sales:10,busy:15,dear:.5,margin:35,note:6,near:3,sure:2,trust:5,answers:400}
 
 // Les signes d'un dressing d'habits. start : poids de départ. why : la raison, dite en clair.
 export const signs={
+  busy:{start:3,why:'beaucoup de ventes ce mois-ci'},
+  margin:{start:2,why:'des prix qui laissent une bonne marge'},
   repeat:{start:2,why:'les mêmes habits en plusieurs exemplaires ou tailles'},
   sizes:{start:1,why:'beaucoup de tailles différentes'},
   fresh:{start:2,why:'presque tout est neuf'},
@@ -36,13 +39,15 @@ const sizeOf=i=>plain(i.size).split('/')[0].trim()
 // known : les articles des comptes suivis. Pour un compte déjà suivi il reste vide : il se reconnaîtrait lui-même.
 // items : annonces lues ; « state » (neuf, très bon état…) n'est connu que pour un vendeur lu par la recherche. Un signe qu'on
 // ne peut pas voir reste absent : il ne compte ni pour ni contre.
-export function signsOf(items,{ready,known}={}){
+export function signsOf(items,{ready,known,sales}={}){
   const worn=list(items).filter(i=>i?.title&&isClothing(i)),n=worn.length||1,part=test=>worn.filter(test).length/n
-  const priced=worn.filter(i=>i.price>0),states=worn.filter(i=>i.state),keys=worn.map(i=>titleKey(i.title)),times=new Map()
+  const priced=worn.filter(i=>i.price>0),middle=priced.map(i=>i.price).sort((a,b)=>a-b)[priced.length>>1]||0,states=worn.filter(i=>i.state),keys=worn.map(i=>titleKey(i.title)),times=new Map()
   // « Robe noire » deux fois ne veut rien dire : seul un titre d'au moins trois mots utiles désigne une pièce précise.
   for(const k of keys)if(new Set(k).size>=3){const id=[...k].sort().join(' ');times.set(id,(times.get(id)||0)+1)}
   const brands=part(i=>brandOf(i.brand)&&!/shein|romwe/.test(plain(i.brand))),fresh=states.filter(i=>/^neuf/i.test(i.state)).length/(states.length||1)
   return {
+    ...(Number.isInteger(sales)&&{busy:sales>=trainPace.busy}),
+    margin:middle>=trainPace.margin,
     repeat:[...times.values()].reduce((s,v)=>s+v-1,0)>=Math.max(2,.08*n),
     sizes:new Set(worn.map(sizeOf).filter(Boolean)).size>=4,
     ...(states.length>=4&&{fresh:fresh>=.8,used:fresh<.5}),
@@ -70,8 +75,8 @@ export function learn(answers){
 // L'avis sur un vendeur. Ce qui ne s'apprend pas : assez d'annonces, surtout des habits, pas que des petits prix, et des ventes.
 export function judgeClothes({items,reviews,ready},model,known=[]){
   const worn=list(items).filter(isClothing),dear=worn.filter(i=>i.price>=25).length/(worn.length||1),n=list(items).length||1
-  const {sales}=readReviews(reviews),seen=signsOf(items,{ready:ready===true,known}),note=noteOf(seen,model.weights)
-  const verdict=list(items).length<4?'small':!mostlyClothes(items)?'objects':dear<.3?'cheap':sales<trainPace.sales?'dead'
+  const {sales}=readReviews(reviews),seen=signsOf(items,{ready:ready===true,known,sales}),note=noteOf(seen,model.weights)
+  const verdict=list(items).length<4?'small':!mostlyClothes(items)?'objects':dear<trainPace.dear?'cheap':sales<trainPace.sales?'dead'
     :note>=model.limit?'drop':note>=model.limit-trainPace.near?'doubt':'no'
   return {verdict,note:round(note),sure:note>=model.limit+trainPace.sure,signs:seen,sales,likes:round(list(items).reduce((s,i)=>s+(i.likes||0),0)/n),objects:Math.round((1-worn.length/n)*100)/100,
     why:Object.keys(signs).filter(k=>seen[k]===true&&model.weights[k]>0).sort((a,b)=>model.weights[b]-model.weights[a]).map(k=>signs[k].why)}
@@ -83,8 +88,15 @@ const photosOf=items=>sampleAds(items).map(i=>({title:text(i.title,90),price:i.p
 // Un compte à montrer à l'utilisateur. false : trop de comptes attendent déjà.
 export const askAbout=(db,{id,login,items,judged,q},now)=>change(db,doc=>{
   if(doc.waiting.length>=trainPace.ask||doc.waiting.some(w=>w.id===id))return false
-  doc.waiting.push({id,login,q:q||'',at:iso(now),note:judged.note,sales:judged.sales,likes:judged.likes,count:items.length,why:judged.why.slice(0,5),signs:judged.signs,photos:photosOf(items.filter(isClothing))})
+  doc.waiting.push({v:2,id,login,q:q||'',at:iso(now),note:judged.note,sales:judged.sales,likes:judged.likes,count:items.length,why:judged.why.slice(0,5),signs:judged.signs,photos:photosOf(items.filter(isClothing))})
   return true
+})
+// Les comptes mis en attente quand les ventes étaient mal comptées (« 1 mois ») : retirés de la liste, le robot les relit.
+export const recheck=db=>change(db,doc=>{
+  const old=doc.waiting.filter(w=>w.v!==2)
+  if(!old.length)return false
+  doc.waiting=doc.waiting.filter(w=>w.v===2)
+  return old
 })
 // Sa réponse. signs : null pour un exemple collé dont le dressing n'a pas encore été lu, elle comptera à la première lecture.
 export const answer=(db,{id,good,signs:seen},now)=>change(db,doc=>{

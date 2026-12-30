@@ -25,6 +25,7 @@ const real=new Set(('zara|h&m|nike|adidas|shein|bershka|pull & bear|pull&bear|st
 export const brandOf=brand=>real.has(plain(brand).trim())
 
 // Les lignes de l'onglet « Évaluations » d'un profil : une date par évaluation, la ligne suivante dit si la vente a abouti.
+// Vinted écrit « il y a 1 mois » de 30 à 60 jours : ces ventes-là ne sont plus dans les 30 derniers jours.
 export function readReviews(lines){
   const list=(Array.isArray(lines)?lines:[]).filter(l=>typeof l==='string').slice(0,200);let sales=0,done=0,failed=0
   list.forEach((line,k)=>{
@@ -32,7 +33,7 @@ export function readReviews(lines){
     if(!m)return
     if(/n['’]a pas abouti/i.test(list[k+1]||''))return void failed++
     done++
-    if((/^un/i.test(m[1])?1:Number(m[1]))*{minute:0,heure:0,jour:1,semaine:7,mois:30,an:365}[m[2].toLowerCase()]<=30)sales++
+    if((/^un/i.test(m[1])?1:Number(m[1]))*{minute:0,heure:0,jour:1,semaine:7,mois:31,an:365}[m[2].toLowerCase()]<=30)sales++
   })
   return {sales,done,failed}
 }

@@ -11,7 +11,7 @@
 import {isClothing} from './rival-phone.js'
 import {brandOf,dropScore,readyMade,titleKey,plain,stopWords} from './drop-score.js'
 import {parisDay} from './allocation-performance.js'
-import {askAbout,judgeClothes,learn,readTrain,trainPace} from './clothes-train.js'
+import {askAbout,judgeClothes,learn,readTrain,recheck,trainPace} from './clothes-train.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const read=async(db,id)=>check(await db.from('scalency_settings').select('value').eq('id',id).maybeSingle())?.value||null
@@ -42,10 +42,10 @@ async function readIdeas(db,worn){
   for(const q of worn?clothesSeeds:seeds)if(!doc.ideas.some(i=>i.key===keyOf(q)))doc.ideas.push({q,key:keyOf(q),seed:true})
   return doc
 }
-// Les vendeurs d'habits écartés avec l'ancienne note (celle des objets) ont droit à la nouvelle : ils ne comptent plus comme vus.
+// Les vendeurs d'habits jugés avec une ancienne note ont droit à la nouvelle : ils ne comptent plus comme vus.
 async function readSeen(db,worn){
-  const v=await read(db,seenKey(worn)),old=worn&&v&&v.v!==2
-  return {...(worn&&{v:2}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>!old||['followed','photos','objects'].includes(s[1])),...(v?.handed&&{handed:list(v.handed)})}
+  const v=await read(db,seenKey(worn)),old=worn&&v&&v.v!==3
+  return {...(worn&&{v:3}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>!old||['followed','photos','objects'].includes(s[1])),...(v?.handed&&{handed:list(v.handed)})}
 }
 // Les vendeurs drop que l'autre recherche a écartés parce qu'ils vendent surtout ce que cherche celle-ci. Chacun n'est repris qu'une fois.
 async function handedOver(db,worn){
@@ -123,7 +123,11 @@ export async function scoutJob(db,{busy,now,closetUrl,itemUrl,clothes=false}){
   const slot=Math.floor(now/hour),pages=scout.hour.slot===slot?scout.hour.pages:0
   if(pages>=scoutPace.hour||busy&&now-(Date.parse(scout.last_at||'')||0)<scoutPace.gap)return null
   // Pas encore entraîné, et assez de comptes attendent un avis : chercher plus ne servirait à rien.
-  if(clothes){const train=await readTrain(db);if(train.waiting.length>=trainPace.ask&&!learn(train.answers).ready)return null}
+  if(clothes){
+    scout.sellers.push(...list(await recheck(db)).map(w=>({id:w.id,q:w.q||'',ready:w.signs?.ready===true})))
+    const train=await readTrain(db)
+    if(train.waiting.length>=trainPace.ask&&!learn(train.answers).ready)return null
+  }
   let job
   if(!scout.sellers.length&&!scout.ads.length)scout.sellers.push(...(await handedOver(db,clothes)).map(id=>({id,q:''})))
   if(scout.sellers.length){const s=scout.sellers.shift();job={kind:'seller',id:s.id,url:closetUrl(s.id),limit:scoutPace.read,q:s.q,ready:s.ready===true}}
