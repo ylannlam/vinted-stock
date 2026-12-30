@@ -126,6 +126,21 @@ async function generate(token,payload,request){
   }
 }
 
+// Une image demandée à Muse pour autre chose qu'une robe : même clé, même solde, même plafond du jour.
+// load : lit les photos jointes, seulement une fois le budget vérifié.
+export async function museImage(db,req,{prompt,load,request=fetch,now=Date.now()}){
+  const token=museToken(req)
+  if(!token)throw new AppError('Muse n’est pas encore branché : la clé manque sur le serveur.',503)
+  const money=await budget(db,token,{request,now})
+  if(money.balance<MUSE_PRICE)throw new AppError('Le crédit Muse est épuisé. Recharge-le dans Vercel, puis relance.',402)
+  if(money.spent+MUSE_PRICE>money.cap+1e-9)throw new AppError('Plafond du jour atteint ('+money.cap.toLocaleString('fr-FR')+' $). La génération Muse reprend demain.',429)
+  const images=await load()
+  const {image}=await generate(token,JSON.stringify({model,size:MUSE_SIZE,n:1,prompt,images:images.map(data=>({image_url:dataUrl(data)}))}),request)
+  const kind=imageKind(Buffer.from(image.slice(0,64),'base64'))
+  if(!kind)throw new AppError('Muse a renvoyé une image illisible. Réessaie cette robe.',502)
+  return {mime:'image/'+kind,base64:image}
+}
+
 export async function musePhoto(db,req,body,{request=fetch,now=Date.now(),views=readDressViews,resources=readPhotos,active=activePreparationRows}={}){
   const {id,view,expected}=body||{}
   if(!MUSE_VIEWS.includes(view))throw new AppError('Vue inconnue.')

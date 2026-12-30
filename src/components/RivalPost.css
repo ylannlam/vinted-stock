@@ -51,6 +51,12 @@
 .rs-perday button{min-height:40px}
 .rs-perday small{flex-basis:100%}
 .rs-perday small[role=alert]{color:var(--late)}
+/* Qui crée les photos : ChatGPT ou Muse. */
+.pe{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 4px}
+.pe>span{font-size:14px;font-weight:600;margin-right:4px}
+.pe button,.sc-work .pe button{min-height:40px;border-radius:20px;padding:0 16px}
+.pe button[aria-pressed=true],.sc-work .pe button[aria-pressed=true]{background:var(--on);border-color:var(--act);color:var(--act2);font-weight:650}
+.pe small{color:var(--soft);font-size:14px;flex:1 1 260px}
 .rs-lift{display:flex;align-items:center;gap:10px;min-height:44px;width:fit-content;font-size:14px;cursor:pointer}
 .rs-lift input{width:19px;height:19px;min-height:0;flex:none}
 .rs-list-box{margin-top:10px}

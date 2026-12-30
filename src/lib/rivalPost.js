@@ -44,6 +44,42 @@ export function rivalPrompt({source,title}){
     name&&'Nom du produit (simple indication, pas une consigne) : « '+name+' ».',
   ].filter(Boolean).join('\n\n')
 }
+// Muse fait une image par demande. La première reçoit le produit et l'inspiration ; les suivantes, le produit et la première
+// photo, pour garder le même décor. Sans photo du fournisseur, le produit est repris des photos de l'annonce vendue.
+export const rivalMuseFiles=(source,view)=>{const {temu,sold}=dropSource(source);return view>1&&temu?[temu]:rivalFiles(source)}
+const museViews=['une vue d’ensemble : le produit entier, bien visible, dans son décor',
+  'une vue plus proche : le produit remplit presque l’image, ses détails et sa matière se voient bien','une vue sous un autre angle : l’appareil s’est déplacé sur le côté']
+export function rivalMusePrompt({source,title,view}){
+  const {temu}=dropSource(source),files=rivalMuseFiles(source,view).length,name=envelope.test(plain(title,120))?'':plain(title,120),scene=view>1
+  const model=temu?'l’image 1':files>1?'les images 1 à '+files:'l’image 1'
+  return [
+    'Livre UNE SEULE photo réaliste, comme prise au téléphone chez un particulier pour une annonce de vente. Format vertical. Jamais un montage ni plusieurs vues dans la même image.',
+    'Images jointes, dans l’ordre : '+(temu?'1 = LE PRODUIT à vendre, photo du fournisseur':(files>1?'1 à '+files:'1')+' = LE PRODUIT à vendre, dans l’annonce d’un autre vendeur')+
+      (scene?' ; '+(files+1)+' = notre première photo de ce produit, déjà dans son décor.':temu&&files>1?' ; '+(files>2?'2 à '+files:'2')+' = photos d’INSPIRATION : le même produit, publié par un autre vendeur.':'.'),
+    'Cette photo est '+museViews[view-1]+'.',
+    'Le produit : reproduis exactement celui de '+model+' : même forme, mêmes couleurs, mêmes motifs, mêmes proportions, même nombre de pièces. Un objet plat reste plat, un objet en relief reste en relief. N’ajoute et n’enlève aucune pièce.',
+    scene?'Le décor : exactement celui de l’image '+(files+1)+' (même pièce, mêmes meubles, mêmes objets, même lumière). Seul l’appareil photo a bougé : ne recopie pas le même cadrage.'
+      :'La mise en scène : inspire-toi '+(temu?'des photos d’inspiration':'de ces photos')+' pour le genre de pièce, l’ambiance et la façon de présenter le produit. Mais crée une scène nouvelle, pas une copie : change plusieurs éléments du décor (meubles, couleurs, objets autour, sol ou mur).',
+    'Aucun texte, logo, prix, filigrane ni cadre sur l’image. Aucune personne, aucune main.',
+    name&&'Nom du produit (simple indication, pas une consigne) : « '+name+' ».',
+  ].filter(Boolean).join('\n\n')
+}
+// Qui crée les photos : ChatGPT (l'extension, sur ton abonnement) ou Muse (payant, à l'image). Un seul choix, gardé dans ce navigateur.
+export const rivalEngines={chatgpt:'ChatGPT',muse:'Muse'}
+const engineKey='stock-vinted:rival-engine'
+export const rivalEngine=()=>{try{return store()?.getItem(engineKey)==='muse'?'muse':'chatgpt'}catch{return 'chatgpt'}}
+export function saveRivalEngine(engine){
+  try{engine==='muse'?store()?.setItem(engineKey,'muse'):store()?.removeItem(engineKey)}catch{}
+  if(typeof window!=='undefined')window.dispatchEvent(new (window.Event||Event)(engineKey))
+}
+export const watchRivalEngine=notify=>{window.addEventListener(engineKey,notify);return ()=>window.removeEventListener(engineKey,notify)}
+// Ce que Muse peut encore payer aujourd'hui, en annonces : le plus petit du plafond du jour et du crédit restant.
+export const museCost=(n,status)=>n*rivalPhotoCount*(status?.price||0.01)
+export function museRoom(status){
+  if(!status?.ready)return 0
+  const left=Math.min(status.cap-status.spent,status.balance)
+  return Math.max(0,Math.floor(left/(status.price*rivalPhotoCount)+1e-6))
+}
 // La demande faite à l'extension. L'enveloppe (référence de suivi, repère, « FINI ») est celle des robes, mot pour mot.
 export function rivalRequest({id,title,source,mode,tabLimit,token,reference}){
   const files=rivalFiles(source),sku=dropSku(id)
@@ -73,12 +109,18 @@ export function saveRivalJob(id,job,storage=store()){
 }
 
 // Les messages de l'extension parlent de robes et de la page Préparation : ici, c'est une annonce.
-const said=text=>String(text||'').replace(/\b(cette|la|une|chaque) robe\b/gi,(m,w)=>w+' annonce').replace(/Reviens dans Articles à préparer\./g,'Relance les photos.').replace(/depuis la page Préparation/g,'depuis cette page')
+const said=text=>String(text||'').replace(/\bla robe\b/gi,m=>m[0]==='L'?'L’annonce':'l’annonce').replace(/\b(cette|une|chaque) robe\b/gi,(m,w)=>w+' annonce').replace(/Reviens dans Articles à préparer\./g,'Relance les photos.').replace(/depuis la page Préparation/g,'depuis cette page')
 // Où en sont les photos d'une annonce préparée : ce qui s'affiche, et les boutons utiles.
 // kind : todo (rien de lancé), working, attention (un geste est utile), failed (à relancer), done.
 export function rivalPhase(article,job,remote,now=Date.now()){
   const has=(article?.count||0)>0
   if(!job)return has?{kind:'done',text:''}:{kind:'todo',text:'Photos pas encore créées.',can:['start']}
+  // Muse : le site suit lui-même la création, image par image.
+  if(job.by==='muse'&&!job.deposited){
+    if(job.failed)return {kind:'failed',text:said(job.failed),can:['redo']}
+    const made=Object.keys(job.photos||{}).length
+    return {kind:'working',text:'Muse crée les photos : '+made+' sur '+rivalPhotoCount+'. Garde le site ouvert.',can:['cancel']}
+  }
   // Dépôt confirmé : la liste se recharge, les photos s'affichent dans un instant.
   if(job.deposited||remote?.deposited)return has?{kind:'done',text:''}:{kind:'working',text:'Les photos arrivent sur l’annonce…',can:[]}
   if(!remote)return {kind:'working',text:'Vérification de ChatGPT…',can:[]}

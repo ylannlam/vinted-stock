@@ -36,7 +36,7 @@ const ready={count:3,photo:'https://stock.example/p.jpg',missing:[],ready:true}
 async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},storage={},sort=null}={}){
   const {window}=parseHTML('<html><body><main id="root"></main></body></html>')
   globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
-  const p={calls:[],articles:structuredClone(articles),accounts:[{id:'a1',login:'clea',kind:'articles',free:3},{id:'a2',login:'fleur',kind:'articles',free:2},{id:'a3',login:'robes',kind:'clothes',free:5}],photos:{extension,usable:!!extension,jobs:{},states:{}},fail:{},confirm:true,confirms:[]}
+  const p={muse:{ready:true,price:0.01,balance:14,spent:0.2,cap:3},calls:[],articles:structuredClone(articles),accounts:[{id:'a1',login:'clea',kind:'articles',free:3},{id:'a2',login:'fleur',kind:'articles',free:2},{id:'a3',login:'robes',kind:'clothes',free:5}],photos:{extension,usable:!!extension,jobs:{},states:{}},fail:{},confirm:true,confirms:[]}
   window.confirm=text=>{p.confirms.push(text);return p.confirm}
   // Réglages gardés dans le navigateur (marge, nombre d'annonces, répartition du matin).
   p.storage=new Map(Object.entries(storage));p.sort=sort;p.sorts=[]
@@ -46,6 +46,7 @@ async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},stora
   globalThis.fx={
     async catalog(method,body,query=''){
       if(method==='GET'&&query.includes('view=rival-sort')){p.sorts.push(query);await gate('rival-sort');return structuredClone({...p.sort,accounts:p.sort.accounts.filter(a=>!query.includes(a.id)).slice(0,6)})}
+      if(method==='GET'&&query.includes('view=muse-status')){p.museReads=(p.museReads||0)+1;await gate('muse-status');return structuredClone(p.muse)}
       if(method==='GET')return structuredClone(data)
       p.calls.push([body.action,structuredClone(body)]);await gate(body.action)
       if(body.action==='rival-keep'||body.action==='rival-reject'){p.sort.accounts=p.sort.accounts.filter(a=>a.id!==body.id);p.sort.left--;data.unsorted--;return body.action==='rival-keep'?{kept:1}:{removed:1}}
@@ -596,6 +597,62 @@ test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà ven
     // Côté Vêtements : seulement les vêtements postés.
     await p.click(p.within(spread(p),'Annuler'));await p.click(side(p,'Vêtements'))
     assert.equal(clothesSpread(p).querySelector('.rs-mine summary').textContent,'Mes vêtements postés · 0 en ligne · 1 vendu')
+  }finally{await p.close()}
+})
+const engine=box=>box.querySelector('[aria-label="Photos créées par"]')
+test('photos : ChatGPT ou Muse, au choix avant de lancer ; Muse dit son prix et n’a pas besoin de l’extension',async()=>{
+  const p=await page({extension:null,sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:25})]})
+  try{
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    const box=()=>engine(spread(p)),go=()=>p.within(spread(p),'Lancer la répartition')
+    // ChatGPT au départ : rien n'est demandé à Muse, et sans extension on ne peut pas lancer.
+    assert.deepEqual([...box().querySelectorAll('button')].map(b=>[b.textContent,b.getAttribute('aria-pressed')]),[['ChatGPT','true'],['Muse','false']])
+    assert.match(box().textContent,/Compris dans ton abonnement ChatGPT : 6 images/);assert.equal(p.museReads,undefined);assert.ok(go().disabled)
+    await p.click(p.within(box(),'Muse'))
+    assert.equal(p.storage.get('stock-vinted:rival-engine'),'muse');assert.match(box().textContent,/Payant : 6 images, soit 0,06 \$\. Il te reste 2,80 \$ aujourd’hui\./)
+    assert.doesNotMatch(spread(p).textContent,/extension photo/);assert.match(spread(p).textContent,/3 images Muse par annonce/)
+    assert.deepEqual(p.calls,[],'choisir ne lance rien')
+    await p.click(go());await p.settle(24)
+    assert.deepEqual(p.names(),['rival-text','drop-create','photos','rival-text','drop-create','photos']);assert.match(p.notice(),/2 annonces créées\. Muse crée leurs photos/)
+    // Le même choix sert à la liste des annonces préparées et à la répartition du matin.
+    assert.equal(p.within(engine(p.list()),'Muse').getAttribute('aria-pressed'),'true')
+    await p.click(p.within(engine(p.list()),'ChatGPT'));assert.equal(p.storage.has('stock-vinted:rival-engine'),false);assert.ok(p.within(p.rows()[0],'Créer les photos').disabled)
+  }finally{await p.close()}
+})
+test('Muse : plafond du jour trop juste, épuisé ou illisible : rien ne part, et la raison est dite',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:25})],storage:{'stock-vinted:rival-engine':'muse'}})
+  try{
+    const open=async()=>{await p.click(p.within(spread(p),'Répartir sur tous les comptes'))},go=()=>p.within(spread(p),'Lancer la répartition'),shut=()=>p.click(p.within(spread(p).querySelector('.rs-bar'),'Annuler'))
+    p.muse.spent=2.95;await open();assert.ok(go().disabled);assert.match(p.alerts(spread(p)).join(),/Muse peut faire 1 annonce de plus aujourd’hui, pas 2/)
+    await p.click(p.within(planRows(p)[0],'Retirer'));assert.ok(!go().disabled);await shut()
+    p.muse.spent=2.98;await open();assert.ok(go().disabled);assert.match(p.alerts(spread(p)).join(),/plafond du jour ou le crédit est épuisé/);await shut()
+    p.muse.spent=0;p.muse.balance=0.04;await open();assert.match(p.alerts(spread(p)).join(),/Muse peut faire 1 annonce/);await shut()
+    p.fail['muse-status']='Le serveur ne répond pas.';await open();assert.ok(go().disabled);assert.match(p.alerts(spread(p)).join(),/Le serveur ne répond pas/)
+    await p.click(p.within(engine(spread(p)),'ChatGPT'));assert.ok(!go().disabled);assert.deepEqual(p.alerts(spread(p)),[])
+  }finally{await p.close()}
+})
+test('« Poster » et annonces préparées avec Muse : même choix, avancement, échec et relance',async()=>{
+  const p=await page({extension:null,storage:{'stock-vinted:rival-engine':'muse'},articles:[prepared(1),prepared(2),prepared(3)]})
+  try{
+    const job=more=>({by:'muse',token:'muse',reference:'r',at:Date.now(),...more})
+    p.photos.jobs={[uuid(1)]:job({photos:{1:'a',3:'b'}}),[uuid(2)]:job({failed:'Muse n’a pas répondu à temps. Réessaie cette robe.'})};await p.act(async()=>p.notify())
+    assert.match(p.row(1).textContent,/Muse crée les photos : 2 sur 3/);assert.ok(p.within(p.row(1),'Annuler les photos'))
+    assert.match(p.row(2).textContent,/Photos à relancer.*Réessaie cette annonce\./)
+    await p.click(p.within(p.row(2),'Refaire les photos'));assert.doesNotMatch(p.row(2).querySelector('form').textContent,/ChatGPT/)
+    await p.submit(p.row(2).querySelector('form'));assert.deepEqual(p.names(),['photos']);assert.match(p.notice(),/Muse crée les 3 photos de « Annonce 2 »/)
+    await p.click(p.within(p.row(3),'Créer les photos'));assert.equal(p.names().length,2)
+    await p.click(p.post());assert.match(p.panel().textContent,/Muse crée 3 photos/);assert.match(engine(p.panel()).textContent,/3 images par annonce, soit 0,03 \$/)
+    await p.click(p.within(p.panel(),'Créer l’annonce et les photos'));assert.deepEqual(p.names().slice(2),['rival-text','drop-create','photos']);assert.match(p.notice(),/Muse crée ses 3 photos/)
+  }finally{await p.close()}
+})
+test('répartition du matin avec Muse : sans extension, et jamais plus d’annonces que le plafond ne le permet',async()=>{
+  const p=await page({extension:null,sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:25})],storage:{'stock-vinted:rival-auto':'1','stock-vinted:rival-engine':'muse'}})
+  try{
+    assert.match(spread(p).querySelector('.rs-auto small').textContent,/avec Muse, payant : 0,03 \$ par annonce/);assert.doesNotMatch(spread(p).querySelector('.rs-auto small').textContent,/extension/)
+    const {runAuto,autoLast}=await bundle('src/lib/rivalLaunch.js'),at=d=>new Date(2026,11,d,10,5)
+    p.muse={ready:false,reason:'gateway',error:'illisible'};assert.equal(await runAuto('articles',{now:at(29)}),null);assert.equal(autoLast('articles'),null,'solde illisible : nouvel essai plus tard')
+    p.muse={ready:true,price:0.01,balance:14,spent:2.96,cap:3};assert.equal((await runAuto('articles',{now:at(29)})).made,1)
+    p.muse.spent=3;p.calls.length=0;assert.match((await runAuto('articles',{now:at(30)})).why,/plus de crédit/);assert.deepEqual(p.calls,[])
   }finally{await p.close()}
 })
 test('répartition du matin : une case par côté, éteinte au départ, gardée dans ce navigateur',async()=>{

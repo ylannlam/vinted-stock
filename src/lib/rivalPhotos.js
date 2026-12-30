@@ -5,7 +5,8 @@ import {act,query} from './scalency'
 import {photoFile} from './photoRobot'
 import {registerExtensionPhotos,requestPhotoExtension,watchPhotoExtension} from './chatPhotoExtension'
 import {authorizePhotoDeposit,forgetPhotoDeposit} from './generatedPhotoDeposit'
-import {readRivalJobs,saveRivalJob,rivalFilesIssue,rivalPhotoCount,rivalRequest,rivalExtension} from './rivalPost'
+import {readRivalJobs,saveRivalJob,rivalEngine,rivalFilesIssue,rivalPhotoCount,rivalRequest,rivalExtension} from './rivalPost'
+import {clearMuseHalt,museHalt,museWaiting,runMuse} from './rivalMuse'
 import {goPlanned} from './rivalGo'
 
 const setting=(name,fallback)=>{try{const v=JSON.parse(localStorage.getItem(name));return v??fallback}catch{return fallback}}
@@ -29,8 +30,8 @@ const listeners=new Set(),nextRecovery=new Map()
 const usable=()=>!!version&&version.localeCompare(rivalExtension,'en',{numeric:true})>=0
 const snapshot=()=>({extension:version,usable:usable(),jobs:readRivalJobs(),states})
 const tell=()=>{const now=snapshot();listeners.forEach(notify=>notify(now))}
-// Les créations encore suivies : tant que l'autorisation de dépôt n'est pas rendue.
-const open=()=>Object.entries(readRivalJobs()).filter(([,job])=>!job.closed).map(([id])=>id)
+// Les créations ChatGPT encore suivies : tant que l'autorisation de dépôt n'est pas rendue. Celles de Muse ont leur propre file.
+const open=()=>Object.entries(readRivalJobs()).filter(([,job])=>!job.closed&&job.by!=='muse').map(([id])=>id)
 const forget=id=>{const {[id]:gone,...rest}=states;states=rest;nextRecovery.delete(id)}
 // Photos déposées et confirmées : l'autorisation de dépôt est rendue.
 function close(id){
@@ -74,8 +75,13 @@ function wire(){
   window.addEventListener('stock-vinted:rival-deposited',deposited)
   watchPhotoExtension(found=>{version=found;if(open().length)start();tell()})
 }
+// La file de Muse : les photos déposées suivent le même chemin que celles de ChatGPT (liste relue, annonce répartie envoyée).
+const muse=()=>runMuse({changed:tell,done:(id,count)=>{
+  window.dispatchEvent(new CustomEvent('stock-vinted:rival-deposited',{detail:{id,count,expected:rivalPhotoCount}}))
+  close(id);tell()
+}})
 // À l'ouverture du site : les créations en cours reprennent leur suivi, quelle que soit la page affichée.
-export function resumeRivalPhotos(){wire();if(open().length&&usable())start()}
+export function resumeRivalPhotos(){wire();if(open().length&&usable())start();if(museWaiting())muse()}
 export function watchRivalPhotos(notify){
   wire();listeners.add(notify);notify(snapshot())
   if(open().length&&usable())start()
@@ -84,10 +90,12 @@ export function watchRivalPhotos(notify){
 
 // Lance la création des 3 photos d'une annonce préparée. Une création précédente de la même annonce est d'abord oubliée par
 // l'extension (elle refuse si son message est en train de partir : rien n'est alors changé).
-export async function startRivalPhotos(article){
+// ChatGPT ou Muse, selon le choix gardé dans ce navigateur. series : annonce suivante d'une même répartition.
+export async function startRivalPhotos(article,{series=false}={}){
   wire()
   const id=article.id,source=article.fields?.drop?.source,issue=rivalFilesIssue(source)
   if(issue)throw Error(issue)
+  if(rivalEngine()==='muse')return startMuse(article,series)
   if(!version)throw Error('L’extension photo pour ChatGPT n’est pas détectée dans ce navigateur. Ouvre Stock Vinted dans le navigateur où elle est installée.')
   if(!usable())throw Error('L’extension photo est trop ancienne ('+version+'). Mets-la à jour depuis la page Préparation.')
   await requestPhotoExtension({action:'reset',id})
@@ -120,12 +128,28 @@ export async function startRivalPhotos(article){
     throw error
   }
 }
+async function startMuse(article,series){
+  const id=article.id,old=readRivalJobs()[id],source=JSON.stringify(article.fields.drop.source)
+  if(!series)clearMuseHalt()
+  else if(museHalt())throw Error(museHalt())
+  // Création ChatGPT en cours sur la même annonce : l'extension l'oublie d'abord (elle refuse si son message part).
+  if(old&&old.by!=='muse'){
+    if(usable())await requestPhotoExtension({action:'reset',id})
+    forgetPhotoDeposit(old.token)
+  }
+  forget(id)
+  // Reprise après un échec : les photos déjà reçues, et déjà payées, sont gardées.
+  const photos=old?.by==='muse'&&old.failed&&old.source===source?old.photos:null
+  saveRivalJob(id,{by:'muse',token:'muse',reference:crypto.randomUUID(),at:Date.now(),source,...(photos?{photos}:{}),...(article.fields.drop.plan?{planned:true}:{})})
+  tell();muse()
+  return {state:'running'}
+}
 // Annonce supprimée ou création annulée : l'extension l'oublie aussi.
 export async function cancelRivalPhotos(id){
   wire()
   const job=readRivalJobs()[id]
   // Même si l'extension refuse (message en train de partir), le dépôt n'est plus autorisé : rien n'arrivera sur l'annonce.
-  try{if(usable())await requestPhotoExtension({action:'reset',id})}
+  try{if(usable()&&job?.by!=='muse')await requestPhotoExtension({action:'reset',id})}
   finally{
     if(job)forgetPhotoDeposit(job.token)
     saveRivalJob(id,null);forget(id);tell()

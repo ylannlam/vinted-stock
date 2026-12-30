@@ -127,6 +127,12 @@ async function handler(req, res) {
     }
     // Bouton « Poster » d'une vente d'un concurrent : notre texte (une seule demande à l'IA), et les photos de l'annonce
     // vendue et du produit Temu relayées à la page, qui les joint dans ChatGPT.
+    if(req.method==='POST'&&req.body?.action==='rival-muse'){
+      if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
+      const {rivalMuse}=await import('../server/rival-muse.js')
+      res.setHeader('Cache-Control','private, no-store')
+      return res.json(await rivalMuse(db,user,req,req.body))
+    }
     if(req.method==='POST'&&req.body?.action==='rival-text'||req.method==='GET'&&req.query?.view==='rival-image'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       const post=await import('../server/rival-post.js')

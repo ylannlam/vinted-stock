@@ -3,6 +3,7 @@
 import {catalogRequest} from './api'
 import {act,query} from './scalency'
 import {startRivalPhotos} from './rivalPhotos'
+import {museRoom,rivalEngine,rivalEngines} from './rivalPost'
 import {postable,raiseSteps,ratioDefault,ratioSteps,shownPrice,sourceOf,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
 
 // Réglages gardés dans ce navigateur, un jeu par côté (articles, vêtements).
@@ -33,11 +34,12 @@ export const withPricing=(inputs,pricing)=>({...inputs,...postable(inputs.rivals
 export const planRows=(inputs,limit)=>spreadPlan({groups:inputs.ready,accounts:inputs.accounts,prepared:inputs.articles,limit,window:inputs.window,kind:inputs.kind})
   .map(r=>({...r,price:shownPrice(r.group.price)}))
 
-// Crée chaque annonce de la liste : texte, annonce avec son compte et son heure, puis photos dans ChatGPT.
+// Crée chaque annonce de la liste : texte, annonce avec son compte et son heure, puis photos dans ChatGPT ou avec Muse.
 // note(row,texte,état) : où en est chaque ligne. stopped() : vrai quand il faut s'arrêter après l'annonce en cours.
 // idOf(clé) : le même numéro d'annonce si la même ligne est relancée (jamais deux annonces pour une ligne).
 export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>false,idOf=()=>crypto.randomUUID()}={}){
-  let made=0,failed=0,halted=false
+  let made=0,failed=0,halted=false,series=false
+  const engine=rivalEngine(),name=rivalEngines[engine]
   for(const row of rows){
     if(halted||stopped())break
     const item=row.item,say=(text,state='run')=>note(row,text,state)
@@ -48,9 +50,9 @@ export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>f
       const article=await act('drop-create',{id:idOf(row.key),sale:String(item.id),title:text.title,description:text.description,price:String(row.price).trim().replace(',','.'),condition:text.condition,
         catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:item.temu?.price>0?item.temu.price:0,source:sourceOf(item),plan:{account:row.account,at:new Date(row.at).toISOString()},
         ...(kind==='clothes'?{clothes:true,size:String(item.size||'').trim()}:{})})
-      say('Envoi à ChatGPT…')
-      try{await startRivalPhotos(article);say('Photos en cours dans ChatGPT','ok');made++}
-      // L'extension ne répond plus : inutile de créer les annonces suivantes sans leurs photos.
+      say('Envoi à '+name+'…')
+      try{await startRivalPhotos(article,{series});series=true;say('Photos en cours '+(engine==='muse'?'avec Muse':'dans ChatGPT'),'ok');made++}
+      // L'extension ne répond plus, ou Muse n'a plus de crédit : inutile de créer les annonces suivantes sans leurs photos.
       catch(e){say('Annonce créée, mais ses photos n’ont pas pu être lancées : '+e.message,'bad');failed++;halted=true}
     }catch(e){say(e.message||'Échec.','bad');failed++}
   }
@@ -68,11 +70,21 @@ export const autoDue=(kind,now=new Date())=>autoOn(kind)&&now.getHours()>=9&&now
 // usable : l'extension photo répond dans ce navigateur. Sans elle, ou si le site ne répond pas, rien n'est noté : le prochain
 // passage réessaie. null : rien n'a été tenté.
 export async function runAuto(kind,{now=new Date(),usable=false}={}){
-  if(!autoDue(kind,now)||!usable)return null
+  const muse=rivalEngine()==='muse'
+  if(!autoDue(kind,now)||!usable&&!muse)return null
   const stamp=result=>{const done={day:dayOf(now),at:now.toISOString(),...result};write(key('auto-last',kind),JSON.stringify(done));return done}
-  let inputs
-  try{inputs=await readSpread(kind,{now})}catch{return null}
-  const issue=spreadIssue(inputs),rows=issue?[]:planRows(inputs,savedSize(kind))
+  let inputs,room=Infinity
+  try{
+    inputs=await readSpread(kind,{now})
+    // Muse se paie à l'image : jamais plus d'annonces que ce que le plafond du jour et le crédit permettent.
+    if(muse){
+      const status=await catalogRequest('GET',undefined,'?view=muse-status')
+      if(status?.reason==='gateway')return null
+      room=museRoom(status)
+    }
+  }catch{return null}
+  if(!room)return stamp({made:0,failed:0,why:'Muse n’a plus de crédit, ou son plafond du jour est atteint.'})
+  const issue=spreadIssue(inputs),rows=issue?[]:planRows(inputs,savedSize(kind)).slice(0,room)
   if(!rows.length)return stamp({made:0,failed:0,why:issue||'Rien à répartir : tout est déjà préparé.'})
   // Noté avant de lancer : la liste du jour ne part qu'une fois, même si la page est fermée en cours de route.
   stamp({running:true,planned:rows.length})
