@@ -47,8 +47,6 @@ export function board(prepared,photos,kind='articles',now=Date.now()){
   for(const s of stages)rows[s].sort(orders[s])
   return {rows,counts:Object.fromEntries(stages.map(s=>[s,rows[s].length])),total:stages.reduce((n,s)=>n+rows[s].length,0)}
 }
-// L'étape ouverte au départ : la première qui demande quelque chose, sinon la première qui n'est pas vide.
-export const firstStage=counts=>stages.find(s=>counts[s]>0)||'todo'
 // Les comptes d'une étape, pour le filtre : ceux qui ont le plus d'annonces d'abord.
 export function stageAccounts(list){
   const found=new Map()

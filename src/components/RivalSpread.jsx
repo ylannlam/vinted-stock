@@ -150,9 +150,11 @@ function Auto({kind,usable}){
   </div>
 }
 
-export default function RivalSpread({kind='articles',prepared,photos,reload,say,onAccounts,onLaunched}){
+export default function RivalSpread({kind='articles',prepared,photos,reload,say,onAccounts,onLaunched,go=0}){
   const [open,setOpen]=useState(''),[inputs,setInputs]=useState(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
-  const asked=useRef(0)
+  const asked=useRef(0),start=useRef(null),seen=useRef(go)
+  // Le bouton « Répartir sur mes comptes », en haut de la page, prépare la liste tout de suite.
+  useEffect(()=>{if(go===seen.current)return;seen.current=go;start.current?.()},[go])
   if(!prepared)return null
   const w=words[kind],clothes=kind==='clothes',accounts=prepared.accounts||[],mine=accounts.filter(a=>a.kind===kind),places=mine.reduce((n,a)=>n+(a.free||0),0),known=mine.some(a=>a.free!==null)
   async function plan(){
@@ -165,6 +167,7 @@ export default function RivalSpread({kind='articles',prepared,photos,reload,say,
       setInputs(found);setOpen('plan')
     }catch(e){if(turn===asked.current)setError(e.message||'Répartition indisponible. Réessaie.')}finally{if(turn===asked.current)setLoading(false)}
   }
+  start.current=()=>{if(mine.length&&open!=='plan')plan()}
   const setPricing=pricing=>{savePricing(kind,pricing);setInputs(now=>withPricing(now,pricing))}
   // Connu après une première liste : ce qui est sûr sur 30 jours de ventes, moins ce qui est déjà en place.
   const count=inputs?stillOpen(inputs.ready,prepared.articles).length:null

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,askPrice,aimDefault,aimOf,aimSteps,ratioSteps,shownRatio,waitingCount,winnerSales} from './rivalSpread.js'
+import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,soonSlot,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,askPrice,aimDefault,aimOf,aimSteps,ratioSteps,shownRatio,waitingCount,winnerSales} from './rivalSpread.js'
 import {goAll,goPlanned,plannedReady} from './rivalGo.js'
 
 const temu=n=>'https://img.kwcdn.com/product/fancy/abc-'+n+'.jpg',shot=n=>'https://images1.vinted.net/t/0'+n+'/a.webp?s=1'
@@ -265,4 +265,17 @@ test('départ automatique : une seule demande à la fois par annonce, et la list
   assert.equal(await goAll(list,async(_a,b)=>b.id==='f'?{sent:false,stopped:'Compte bloqué.'}:null),true)
   const sent=[];assert.equal(await goAll(list,async(action,b)=>{sent.push(action+':'+b.id);return {sent:true}}),true)
   assert.deepEqual(sent,['drop-go:a','drop-go:f'])
+})
+
+test('« Poster » : première heure libre du compte, 45 minutes après ses autres départs ; journée pleine, le lendemain',()=>{
+  const now=new Date(2026,11,30,14,10),iso=(h,m,d=30)=>new Date(2026,11,d,h,m).toISOString(),when=d=>d.getDate()+' '+hm(d)
+  const plan=(account,at,more={})=>({state:'draft',fields:{drop:{plan:{account,at,...more}}}}),queued=(account,at)=>({state:'scheduled',scheduled_at:at,fields:{account_id:account}})
+  assert.equal(when(soonSlot([],'a1',now)),'30 14:50');assert.equal(when(soonSlot(undefined,'a1',now)),'30 14:50')
+  // Un départ déjà prévu à 15 h, un autre en file à 15 h 50 : le trou entre les deux est trop court.
+  assert.equal(when(soonSlot([plan('a1',iso(15,0)),queued('a1',iso(15,50))],'a1',now)),'30 16:35')
+  // Un autre compte, un départ annulé ou une annonce déjà en ligne ne prennent pas de place.
+  assert.equal(when(soonSlot([plan('a2',iso(15,0)),plan('a1',iso(15,0),{stopped:'annulé'}),{state:'published',fields:{account_id:'a1'},scheduled_at:iso(15,0)}],'a1',now)),'30 14:50')
+  // Toute la journée est prise : demain à 9 h.
+  const full=Array.from({length:12},(_,i)=>plan('a1',new Date(new Date(2026,11,30,14,50).getTime()+i*40*60000).toISOString()))
+  assert.equal(when(soonSlot(full,'a1',now)),'31 09:00')
 })

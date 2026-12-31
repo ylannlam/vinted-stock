@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {accountOf,board,daysOnline,firstStage,gainOf,kindOf,slow,stageAccounts,stageNames,stageOf,stages} from './rivalBoard.js'
+import {accountOf,board,daysOnline,gainOf,kindOf,slow,stageAccounts,stageNames,stageOf,stages} from './rivalBoard.js'
 
 const now=Date.parse('2026-12-30T12:00:00Z'),at=h=>new Date(now+h*3600000).toISOString()
 let n=0
@@ -62,12 +62,6 @@ test('tableau : comptes par étape, un seul genre à la fois, et le plus pressan
   // Les photos en cours déplacent l'annonce : « sans photos » passe en préparation.
   const busy=board(list,{jobs:{[list[9].id]:{by:'muse',at:now}},states:{}},'articles',now)
   assert.deepEqual([busy.counts.todo,busy.counts.making],[4,3])
-})
-
-test('étape ouverte au départ : la première qui n’est pas vide, dans l’ordre du parcours',()=>{
-  const counts=(todo,making,queued,online,sold)=>({todo,making,queued,online,sold})
-  assert.equal(firstStage(counts(2,5,9,1,1)),'todo');assert.equal(firstStage(counts(0,5,9,1,1)),'making')
-  assert.equal(firstStage(counts(0,0,0,0,3)),'sold');assert.equal(firstStage(counts(0,0,0,0,0)),'todo')
 })
 
 test('compte d’une annonce : celui où elle est partie, sinon celui de sa répartition ; filtre par compte',()=>{

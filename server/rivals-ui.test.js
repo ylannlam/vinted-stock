@@ -58,26 +58,31 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    const {accountLine,statusLine,scoutLine,soldBetween,soldIn}=mod.exports
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
    assert.deepEqual(reads,['?view=rivals&period=today'])
-   // Quatre parties, une seule affichée : la page s'ouvre sur la répartition ; les comptes suivis et les robots ont la leur.
-   assert.deepEqual([...document.querySelectorAll('.rv-parts button')].map(b=>b.textContent+(b.getAttribute('aria-pressed')==='true'?' *':'')),['Répartir *','Mes annonces','Ventes des concurrents · 3','Comptes et robots'])
-   assert.deepEqual(shown(),['spread']);assert.equal(part('sales').querySelectorAll('article').length,3);assert.equal(part('setup').querySelectorAll('tbody tr').length,3)
-   await click(button('Ventes des concurrents'));assert.deepEqual(shown(),['sales'])
-   await click(button('Comptes et robots'));assert.deepEqual(shown(),['setup']);assert.equal(localStorage.getItem('stock-vinted:rival-part'),'setup','la partie ouverte est gardée')
+   // Quatre cases avec leur nombre, une seule partie affichée : la page s'ouvre sur ce qu'il y a à poster.
+   assert.deepEqual([...document.querySelectorAll('.rv-parts button')].map(b=>[b.querySelector('b').textContent,b.querySelector('span').textContent,b.getAttribute('aria-pressed')]),[['3','Leurs ventes','false'],['0','À poster','true'],['0','Mes annonces','false'],['3','Comptes','false']])
+   assert.match(button('Leurs ventes').textContent,/aujourd’hui · 3 comptes suivis/);assert.match(button('Comptes').textContent,/suivis · rien à trier/)
+   assert.deepEqual(shown(),['post']);assert.equal(cards().length,0,'rien de trouvé sur Temu : rien à poster');assert.match(part('post').textContent,/Aucun article prêt à poster aujourd’hui/);assert.equal(part('setup').querySelectorAll('tbody tr').length,3)
+   await click(button('Comptes'));assert.deepEqual(shown(),['setup']);assert.equal(localStorage.getItem('stock-vinted:rival-part'),'setup','la partie ouverte est gardée')
+   await click(button('Leurs ventes'));assert.deepEqual(shown(),['sales'])
    assert.deepEqual(rows().map(r=>[...r.querySelectorAll('td')].slice(0,3).map(c=>c.textContent)),[['2','40,00 €','12'],['1','25,50 €','12'],['0','–','–']])
    assert.match(rows()[1].textContent,/ses ventes ne sont pas toutes vues/);assert.match(rows()[2].textContent,/Pas encore lu/)
    // La plus récente d'abord, tous comptes confondus.
    assert.deepEqual(cards().map(c=>/Robe \d/.exec(c.textContent)[0]),['Robe 2','Robe 1','Robe 3'])
-   // Fiche de l'annonce vendue : rubrique, couleur, état, description et photos, seulement quand le robot l'a lue.
-   assert.deepEqual(cards().map(c=>!!c.querySelector('details')),[false,true,false])
-   const fiche=cards()[1].querySelector('details')
+   // Une carte n'a qu'un bouton. Produit pas trouvé : on peut donner le lien.
+   assert.deepEqual(cards().map(c=>[...c.querySelectorAll('button')].map(b=>b.textContent)),Array(3).fill(['Donner le lien']))
+   // Fiche de l'annonce vendue, dans le panneau : rubrique, couleur, état, description et photos, seulement quand le robot l'a lue.
+   const panel=()=>document.querySelector('[role=dialog]'),post=async k=>{await click(cards()[k].querySelector('button'))}
+   await post(0);assert.ok(panel());assert.equal(panel().querySelector('.rc-sheet'),null);await click(button('Annuler'));assert.equal(panel(),null)
+   await post(1);const fiche=panel().querySelector('.rc-sheet')
    assert.equal(fiche.querySelector('summary').textContent,'Fiche de l’annonce')
    assert.match(fiche.textContent,/Rubrique : Maison › Décoration › Luminaires/);assert.match(fiche.textContent,/Argenté · Neuf sans étiquette/);assert.match(fiche.textContent,/Lampe champignon\.\nEnvoi rapide/)
    assert.deepEqual([...fiche.querySelectorAll('a')].map(a=>[a.getAttribute('href'),a.getAttribute('aria-label'),/no-referrer/.test(a.querySelector('img').outerHTML)]),sheet.photos.map((p,k)=>[p,'Ouvrir la photo '+(k+1),true]))
+   await click(button('Annuler'))
    assert.match(cards()[2].textContent,/Sans photo.*Prix non lu/)
    assert.equal(cards()[0].querySelector('a').getAttribute('href'),'https://www.vinted.fr/items/2')
    // Durée, puis tris : un critère, plusieurs ensemble, jamais aucun ; les durées inconnues passent à la fin.
-   assert.match(cards()[1].textContent,/Vendu en 5 h environ/);assert.doesNotMatch(cards()[0].textContent,/environ/)
-   const names=()=>cards().map(c=>/Robe \d/.exec(c.textContent)[0]),tri=label=>[...document.querySelectorAll('.shop-sorts button')].find(b=>b.textContent===label)
+   assert.match(cards()[1].textContent,/ · vendu en 5 h/);assert.doesNotMatch(cards()[0].textContent,/vendu en/)
+   const names=()=>cards().map(c=>/Robe \d/.exec(c.textContent)[0]),tri=label=>[...document.querySelectorAll('[data-part=sales] button[aria-pressed]')].find(b=>b.textContent===label)
    await click(tri('Prix'));await click(tri('Vendus récemment'))
    assert.deepEqual(names(),['Robe 1','Robe 2','Robe 3'])
    await click(tri('Prix'));assert.equal(tri('Prix').getAttribute('aria-pressed'),'true','il reste toujours un tri')
@@ -92,10 +97,10 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    data.accounts[0].sold=[lamp(21,'Lampe champignon chromée rechargeable',32.99,30,'2026-01-05T08:00:00.000Z'),sale(1,40,'2026-01-05T10:00:00.000Z')]
    data.accounts[1].sold=[lamp(22,'Lampe champignon orange - pied chromé',41,5,'2026-01-05T09:00:00.000Z')]
    await click(button('Actualiser'));await click(button('Par article'))
-   assert.deepEqual(cards().map(c=>c.querySelector('.shop-badge').textContent),['Vendu 2 fois','Vendu 1 fois'])
-   assert.match(cards()[0].textContent,/Lampe champignon orange.*32,99.€ à 41,00.€2 comptes.*Au plus vite : vendu en 5 h environ.*nina, lea/)
+   assert.deepEqual(cards().map(c=>c.querySelector('.rc-tag')?.textContent),['Vendu 2 fois',undefined])
+   assert.match(cards()[0].textContent,/nina, lea.*Lampe champignon orange.*32,99.€ à 41,00.€.*au plus vite en 5 h/)
    assert.equal(cards()[0].querySelector('a').getAttribute('href'),'https://www.vinted.fr/items/22')
-   assert.match(cards()[1].textContent,/Robe 1.*40,00.€1 compte/);assert.equal(tri('Prix'),undefined);assert.match(text(),/est regroupé/)
+   assert.match(cards()[1].textContent,/lea.*Robe 1.*40,00.€/);assert.equal(tri('Prix'),undefined);assert.match(text(),/est regroupé/)
    await click(button('Vente par vente'));assert.equal(cards().length,3);assert.ok(tri('Prix'))
    // Beaucoup de comptes : les dix qui vendent le plus, le reste sur demande ; les onglets ne gardent que ceux qui ont vendu.
    data.accounts=[...structuredClone(usual),...Array.from({length:11},(_,i)=>account(String(50+i),'c'+i,i===10?{sold:[90,91,92].map(id=>sale(id,5,'2026-01-05T07:00:00.000Z'))}:i===8||i===9?{sold:[{...sale(90+i,12,'2026-01-05T07:00:00.000Z'),clothes:true}]}:{}))]
@@ -124,15 +129,17 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    await click(button('Hier'));await click(button('7 jours'));release();await wait()
    assert.equal(rows().length,3);slow=null
    // Un lien refusé reste dans le champ avec le message ; accepté, il est vidé.
-   assert.ok(button('Suivre').disabled)
+   const follow=()=>document.querySelector('form.rc-add button')
+   assert.equal(document.querySelector('form'),null,'le formulaire s’ouvre à la demande');await click(button('Suivre un compte'))
+   assert.ok(follow().disabled)
    await type('robe');fail='« robe » n’est pas un lien de profil Vinted.';await submit()
    assert.match(document.querySelector('[role=alert]').textContent,/pas un lien de profil/)
-   assert.equal(button('Suivre').disabled,false,'le lien est gardé')
+   assert.equal(follow().disabled,false,'le lien est gardé')
    fail='';await type('https://www.vinted.fr/member/10');await submit()
    assert.deepEqual(calls.at(-1),{action:'rival-add',links:'https://www.vinted.fr/member/10'})
-   assert.equal(rows().length,4);assert.match(text(),/1 compte ajouté\. La première lecture sert de repère/);assert.ok(button('Suivre').disabled)
+   assert.equal(rows().length,4);assert.match(text(),/1 compte ajouté\. La première lecture sert de repère/);assert.ok(follow().disabled)
    // Retirer le compte affiché : on revient à tous les comptes.
-   await click(rows()[0].querySelector('button'));assert.deepEqual(calls.at(-1),{action:'rival-remove',id:'7'})
+   await click(rows()[0].querySelector('button.danger'));assert.deepEqual(calls.at(-1),{action:'rival-remove',id:'7'})
    assert.deepEqual(cards().map(c=>/Robe \d/.exec(c.textContent)[0]),['Robe 2'])
    // Recherche automatique : ce que le robot a examiné aujourd'hui, le compte qu'il a ajouté, et « Pas du drop ».
    const seen=(id,login,verdict,sales,likes)=>({id,login,verdict,note:9,sales,likes,at:iso(0)})
@@ -142,14 +149,14 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.match(text(),/Recherche automatique : le robot cherche de nouveaux comptes drop entre deux lectures\. Aujourd’hui : 5 vendeurs examinés, 1 compte ajouté\./)
    const found=()=>rows().find(r=>/trouve/.test(r.textContent))
    assert.match(found().textContent,/Trouvé par le robot le 4 janv\. : 14 ventes en 30 jours · 12,5 ♥ par annonce · 87 % d’objets\./)
-   assert.deepEqual([found().querySelector('button').textContent,rows()[0].querySelector('button').textContent],['Pas du drop','Ne plus suivre'])
+   assert.deepEqual([found().querySelector('button.danger').textContent,rows()[0].querySelector('button.danger').textContent],['Pas du drop','Ne plus suivre'])
    assert.equal(document.querySelector('ul[aria-label]'),null,'la liste des vendeurs examinés reste fermée tant qu’on ne la demande pas')
    await click(button('Voir les 3 derniers vendeurs examinés'))
    assert.deepEqual([...document.querySelectorAll('ul[aria-label] li')].map(l=>l.textContent),['trouve ↗ — Ajouté au suivi · 14 ventes en 30 jours · 12,5 ♥ par annonce',
      'melange ↗ — Écarté : compte mélangé (vraies marques ou objets anciens) · 20 ventes en 30 jours · 2 ♥ par annonce','62 ↗ — Écarté : trop d’articles sous 25 € · 1 vente en 30 jours · 0 ♥ par annonce'])
    assert.equal(document.querySelector('ul[aria-label] a').getAttribute('href'),'https://www.vinted.fr/member/60')
    await click(button('Masquer les vendeurs examinés'));assert.equal(document.querySelector('ul[aria-label]'),null)
-   await click(found().querySelector('button'));assert.deepEqual(calls.at(-1),{action:'rival-reject',id:'60'})
+   await click(found().querySelector('button.danger'));assert.deepEqual(calls.at(-1),{action:'rival-reject',id:'60'})
    assert.match(text(),/trouve est retiré\. La recherche automatique ne le reprendra plus\./);assert.equal(found(),undefined)
    await click(document.querySelectorAll('input[type=checkbox]')[1]);assert.deepEqual(calls.at(-1),{action:'rival-config',scout:false})
    assert.match(text(),/Recherche automatique éteinte : le robot ne cherche pas de nouveaux comptes\./)
@@ -180,11 +187,11 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.equal(soldBetween({since:new Date(2026,0,5,9,0).toISOString(),at},Date.parse(at)),'Vendu entre 09:00 et 10:00')
    assert.match(soldBetween({since:new Date(2026,0,4,23,0).toISOString(),at},Date.parse(at)),/^Vendu entre le 4 .* et le 5 /)
    assert.equal(soldBetween({since:null,at},Date.parse(at)),'Vendu avant 10:00')
-   // La partie ouverte la dernière fois revient à l'ouverture suivante ; une valeur inconnue rouvre la répartition.
+   // La partie ouverte la dernière fois revient à l'ouverture suivante ; une valeur inconnue rouvre « À poster ».
    const again=async saved=>{localStorage.setItem('stock-vinted:rival-part',saved);const node=document.createElement('div');document.body.appendChild(node);const other=createRoot(node)
      await act(async()=>other.render(createElement(mod.exports.default)));await wait()
      const open=[...node.querySelectorAll('[data-part]')].filter(d=>!d.hasAttribute('hidden')).map(d=>d.getAttribute('data-part'))
      await act(async()=>other.unmount());node.remove();return open}
-   assert.deepEqual(await again('sales'),['sales']);assert.deepEqual(await again('ailleurs'),['spread'])
+   assert.deepEqual(await again('sales'),['sales']);assert.deepEqual(await again('ailleurs'),['post'])
  }finally{await act(async()=>root.unmount());delete globalThis.rivalRequest;delete globalThis.localStorage}
 })

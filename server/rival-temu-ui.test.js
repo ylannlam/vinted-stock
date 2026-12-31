@@ -47,30 +47,30 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
      }}]})
    const mod=new Module(file);mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,file)
    await act(async()=>root.render(createElement(mod.exports.default)));await wait()
-   // Rangés entre eux : trouvés, pas encore cherchés, pas trouvés ; un onglet par groupe, avec son nombre.
-   const tabs=()=>[...document.querySelectorAll('[aria-label="Recherche du produit"] button')],tab=label=>tabs().find(b=>b.textContent.startsWith(label)),titles=()=>[...document.querySelectorAll('[data-part="sales"] h2')].map(h=>h.textContent)
-   assert.deepEqual(names(),['Article 1','Article 3','Article 4','Article 5','Article 2'])
-   assert.deepEqual(titles(),['Trouvés sur Temu ou SHEIN · 2','Pas encore cherchés · 2','Pas trouvés · 1'])
-   assert.deepEqual(tabs().map(b=>b.textContent),['Tous5','Trouvés sur Temu ou SHEIN2','Pas encore cherchés2','Pas trouvés1'])
-   await click(tab('Pas encore'));assert.deepEqual([names(),titles()],[['Article 4','Article 5'],['Pas encore cherchés · 2']])
-   // Le dernier article d'un groupe choisi change d'état : la page revient à tous au lieu de rester vide.
-   await click(tab('Pas trouvés'));data.accounts[0].sold[1].temu={state:'waiting'};await click(button('Actualiser'))
-   assert.deepEqual([names().length,tab('Pas trouvés')],[5,undefined]);data.accounts[0].sold[1].temu={state:'none'};await click(button('Actualiser'));await click(tab('Tous'))
-   // Trouvé : prix Temu, marge, lien vers la fiche, et le titre Temu raccourci (il dit si c'est un lot).
-   const [first,third,fourth,fifth,second]=cards(),link=c=>c.querySelector('a[href^="https://www.temu.com"]')
-   assert.match(first.textContent,/Temu : 9,55 € ↗ · marge 25,30 €/);assert.equal(link(first).getAttribute('href'),temu[1].url)
-   assert.equal(link(first).getAttribute('target'),'_blank');assert.equal(link(first).getAttribute('rel'),'noreferrer')
-   assert.match(first.textContent,/Lot de 20 boules disco demi-sphères argentées, ornements réfléchissant…Vendu/)
-   assert.match(second.textContent,/Pas trouvé sur Temu/);assert.equal(link(second),null)
-   assert.match(third.textContent,/Temu, probable : 9,45 € ↗ · marge 20,55 €/)
-   assert.match(fourth.textContent,/Recherche du produit en attente/);assert.doesNotMatch(fifth.textContent,/Temu/)
+   // « À poster » : le produit dont le robot est sûr, puis celui à vérifier. Les autres ventes sont dans « Leurs ventes ».
+   const titles=()=>[...document.querySelectorAll('[data-part="post"] h2')].map(h=>h.textContent),acts=()=>cards().map(c=>[...c.querySelectorAll('button')].map(b=>b.textContent).join())
+   assert.deepEqual([names(),titles(),acts()],[['Article 1','Article 3'],['À poster · 1','À vérifier · 1'],['Poster','Comparer']])
+   assert.match(button('À poster').textContent,/produit trouvé · 1 autre à vérifier/)
+   // Marge sous ×1,8 : jamais « À poster », et c'est dit.
+   data.accounts[0].sold[1].temu={...temu[1],price:15};await click(button('Actualiser'))
+   assert.deepEqual(names(),['Article 1','Article 3']);assert.match(document.querySelector('[data-part="post"]').textContent,/1 autre vente trouvée rapporte moins de ×1,8/)
+   data.accounts[0].sold[1].temu={state:'none'};await click(button('Actualiser'))
+   await click(button('Leurs ventes'))
+   assert.deepEqual([names(),acts()],[['Article 1','Article 2','Article 3','Article 4','Article 5'],['Poster','Donner le lien','Comparer','Donner le lien','Donner le lien']])
+   // Trouvé : prix Temu, marge et lien vers la fiche, avec le titre du produit au survol (il dit si c'est un lot).
+   const [first,second,third,fourth,fifth]=cards(),link=c=>c.querySelector('a[href^="https://www.temu.com"]')
+   assert.match(first.textContent,/Temu 9,55 € ↗Marge 25,30 € ×3,6/);assert.equal(link(first).getAttribute('href'),temu[1].url)
+   assert.equal(link(first).getAttribute('target'),'_blank');assert.equal(link(first).getAttribute('rel'),'noreferrer');assert.match(link(first).getAttribute('title'),/^Lot de 20 boules disco/)
+   assert.match(second.textContent,/Pas trouvé sur Temu ni SHEIN/);assert.equal(link(second),null)
+   assert.match(third.textContent,/Temu 9,45 € ↗Marge 20,55 €.*Même produit \? Pas sûr/)
+   assert.match(fourth.textContent,/Recherche sur Temu en attente/);assert.match(fifth.textContent,/Pas encore cherché sur Temu/)
    assert.equal(status(),'Recherche Temu : le robot cherche sur Temu chaque article vendu, une page toutes les 35 secondes au plus. Aujourd’hui : 2 articles trouvés sur 3 cherchés, 1 en attente.')
    // Tri par marge : la plus grosse d'abord, les articles sans prix Temu à la fin, avec une phrase qui le dit.
-   const tri=label=>[...document.querySelectorAll('.shop-sorts button')].find(b=>b.textContent===label)
+   const tri=label=>[...document.querySelectorAll('[data-part="sales"] button[aria-pressed]')].find(b=>b.textContent===label)
    await click(tri('Marge'));await click(tri('Vendus récemment'))
    assert.deepEqual(names().slice(0,2),['Article 1','Article 3']);assert.match(document.body.textContent,/Attention aux lots/)
    // Par article : le prix Temu suit l'article.
-   await click(button('Par article'));assert.match(cards().find(c=>/Article 1/.test(c.textContent)).textContent,/Temu : 9,55 €/)
+   await click(button('Par article'));assert.match(cards().find(c=>/Article 1/.test(c.textContent)).textContent,/Temu 9,55 €/)
    await click(button('Vente par vente'))
    // Pause : la raison, l'heure du prochain essai, et « Réessayer maintenant ».
    assert.equal(button('Réessayer maintenant'),undefined)
@@ -82,11 +82,11 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
    data.temu.waiting='login';await click(button('Actualiser'));assert.match(status(),/connecte-toi dans la fenêtre Temu/)
    data.temu.waiting=null
    // Interrupteur.
-   await click(button('Comptes et robots'));assert.equal(document.querySelector('[data-part="setup"]').hasAttribute('hidden'),false)
+   await click(button('Comptes'));assert.equal(document.querySelector('[data-part="setup"]').hasAttribute('hidden'),false)
    assert.equal(box('Recherche des produits (Temu et SHEIN)').checked,true)
    await click(box('Recherche des produits (Temu et SHEIN)'));assert.deepEqual(calls.at(-1),{action:'rival-config',temu:false});assert.match(status(),/Recherche des produits éteinte/)
    // Une réponse de l'ancien serveur, sans la partie Temu : la page s'affiche comme avant.
    delete data.temu;for(const s of data.accounts[0].sold)delete s.temu
-   await click(button('Actualiser'));assert.equal(status(),undefined);assert.equal(names().length,5)
+   await click(button('Actualiser'));assert.equal(status(),undefined);await click(button('Leurs ventes'));assert.equal(names().length,5)
  }finally{await act(async()=>root.unmount());delete globalThis.rivalRequest}
 })

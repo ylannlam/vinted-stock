@@ -6,8 +6,7 @@ const shopName=t=>t?.shop==='shein'?'SHEIN':'Temu'
 // Prix vendu sur Vinted moins prix du fournisseur. Inconnue tant que l'un des deux manque.
 export const temuMargin=item=>item?.temu?.price&&item.price?Math.round((item.price-item.temu.price)*100)/100:null
 // Où en est chaque vente : produit trouvé, ressemblance à vérifier, pas encore cherché, ou cherché sans résultat. Un article vendu plusieurs fois prend
-// le meilleur résultat de ses ventes. L'ordre des groupes est celui de la page : ce qu'on peut poster d'abord.
-export const matchGroups={found:'Trouvés sur Temu ou SHEIN',maybe:'À vérifier',pending:'Pas encore cherchés',none:'Pas trouvés'}
+// le meilleur résultat de ses ventes.
 export function matchOf(...items){
   const states=items.map(i=>i?.temu?.state)
   return states.includes('found')?'found':states.includes('maybe')?'maybe':states.every(s=>s==='none')?'none':'pending'

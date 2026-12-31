@@ -88,11 +88,12 @@ async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},stora
     text:()=>document.body.textContent,notice:()=>document.querySelector('.shop-sku-notice>span')?.textContent||'',
     panel:()=>region('Poster cet article'),list:()=>region('Mes annonces'),
     // Le bandeau des étapes : son compte, et l'étape ouverte dans « Mes annonces ».
-    count:name=>all('.rb-strip button').find(b=>b.getAttribute('aria-label').startsWith(name+' :')).querySelector('strong').textContent,
+    count:name=>all('.rb-strip [data-k]').find(b=>b.getAttribute('aria-label').startsWith(name+' :')).querySelector('strong').textContent,
     stage:()=>document.querySelector('[data-stage]:not([hidden])')?.getAttribute('data-stage'),
-    part:()=>all('.rv-parts button').find(b=>b.getAttribute('aria-pressed')==='true').textContent,rows:()=>all('.rp-rows>li'),
+    part:()=>all('.rv-parts button').find(b=>b.getAttribute('aria-pressed')==='true')?.querySelector('span').textContent,rows:()=>all('.rp-rows>li'),
     row:n=>all('.rp-rows>li').find(li=>li.querySelector('.rb-what b').textContent==='Annonce '+n),
-    post:()=>all('button').find(b=>/^Poster/.test(b.getAttribute('aria-label')||'')),
+    // Le bouton d'une vente : « Poster », « Comparer » si le robot hésite, « Donner le lien » si le produit n'est pas trouvé.
+    post:()=>all('.rc-card button')[0],tile:name=>all('.rv-parts button').find(b=>b.querySelector('span').textContent===name),
     alerts:box=>[...box.querySelectorAll('[role=alert]')].map(e=>e.textContent),
     names:()=>p.calls.map(c=>c[0]),
     async close(){await act(async()=>root.unmount());for(const k of ['window','document','IS_REACT_ACT_ENVIRONMENT','fx','localStorage'])delete globalThis[k]}})
@@ -102,13 +103,15 @@ test('« Poster » : une vente devient une annonce préparée — texte écrit u
   const p=await page()
   try{
     assert.match(p.list().textContent,/Aucune annonce pour l’instant/,'aucune annonce : la liste le dit');assert.equal(p.panel(),null)
-    assert.equal(p.post().textContent,'Poster');assert.equal(p.post().getAttribute('aria-label'),'Poster : Lampe champignon chromée')
+    assert.equal(p.post().textContent,'Comparer','le robot hésite');assert.equal(p.post().getAttribute('aria-label'),'Comparer : Lampe champignon chromée')
     await p.click(p.post())
     const panel=p.panel()
     // Les deux côtés : 3 photos vendues au plus pour l'inspiration, la photo Temu sans ses paramètres, l'avis du robot.
     assert.deepEqual([...panel.querySelectorAll('.rp-shots img')].map(i=>i.getAttribute('src')),[...shots(3),temu])
-    assert.match(panel.textContent,/Annonce vendue par lea/);assert.match(panel.textContent,/ces 3 photos servent d’inspiration/)
-    assert.match(panel.textContent,/Le robot n’est pas sûr que ce soit le même produit\./);assert.match(panel.textContent,/Acheté 8,47 € sur Temu : il reste 31,53 € avant les frais\./)
+    assert.match(panel.textContent,/Vendu par lea/)
+    assert.match(panel.textContent,/Le robot n’est pas sûr que ce soit le même produit\./);assert.match(panel.textContent,/Marge 31,53 € · ×4,7 avant les frais\. Minimum : 15,25 €\./)
+    // Le robot hésite : par défaut l'annonce attend une relecture, elle ne part pas seule.
+    assert.equal(p.field(panel,'Compte Vinted').value,'later');assert.equal(p.field(panel,'Départ'),undefined)
     assert.match(panel.textContent,/Rien ne part sur Vinted avant/);assert.match(panel.textContent,/quota d’images ChatGPT/)
     assert.equal(p.field(panel,'Prix de vente').getAttribute('value'),'40');assert.deepEqual(p.alerts(panel),[])
     assert.equal(panel.querySelector('a[href^="https://www.temu.com"]').getAttribute('rel'),'noreferrer')
@@ -126,6 +129,7 @@ test('« Poster » : une vente devient une annonce préparée — texte écrit u
     // Ensuite : panneau fermé, message, liste rechargée, et la vente dit qu'une annonce existe déjà.
     assert.equal(p.panel(),null);assert.match(p.notice(),/« Lampe champignon tactile chromée » est dans « Mes annonces »\. ChatGPT crée ses 3 photos/)
     assert.equal(p.reads,2);assert.equal(p.rows().length,1);assert.equal(p.count('À faire'),'1')
+    assert.equal(p.post(),undefined,'elle n’est plus proposée dans « À poster »');await p.click(p.tile('Leurs ventes'))
     assert.match(p.text(),/Annonce déjà préparée/);assert.equal(p.post().textContent,'Poster encore');assert.equal(p.post().getAttribute('aria-label'),'Poster encore : Lampe champignon chromée')
   }finally{await p.close()}
 })
@@ -154,8 +158,8 @@ test('« Poster » : chaque échec est dit, rien n’est créé en double, et le
 test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; sans extension, l’annonce est créée sans ses photos',async()=>{
   const p=await page({sold:[sale(1,{photos:shots(1),price:39.9}),sale(2,{title:'Miroir soleil',photos:undefined,temu:{state:'none'}})],extension:null})
   try{
-    const posts=p.all('button').filter(b=>/^Poster/.test(b.getAttribute('aria-label')||''))
-    assert.deepEqual(posts.map(b=>b.getAttribute('aria-label')),['Poster : Lampe champignon chromée','Poster : Miroir soleil'])
+    await p.click(p.tile('Leurs ventes'));const posts=p.all('.rc-card button')
+    assert.deepEqual(posts.map(b=>b.getAttribute('aria-label')),['Comparer : Lampe champignon chromée','Donner le lien : Miroir soleil'])
     await p.click(posts[0])
     let panel=p.panel();const go=()=>p.within(p.panel(),'Créer l’annonce')
     // Prix proposé : celui de l'annonce vendue, écrit avec ses deux décimales.
@@ -173,8 +177,11 @@ test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; s
     await p.set(p.field(panel,'Adresse de la photo'),temu);assert.ok(!go().disabled);assert.deepEqual(p.alerts(panel),[])
     // Prix illisible ou nul : refusé.
     for(const bad of ['','0','abc','12,345','-5','1e3']){await p.set(p.field(panel,'Prix de vente'),bad);assert.ok(go().disabled,bad);assert.match(p.alerts(panel).join(),/Indique un prix de vente/)}
+    // Sous 1,8 fois le prix d'achat : jamais.
+    await p.set(p.field(panel,'Prix de vente'),'15,24');assert.ok(go().disabled);assert.match(p.alerts(panel).join(),/Prix trop bas : au moins 15,25 €, soit ×1,8 le prix d’achat/)
+    await p.set(p.field(panel,'Prix de vente'),'15,25');assert.ok(!go().disabled)
     await p.set(p.field(panel,'Prix de vente'),' 24,90 ');assert.ok(!go().disabled)
-    assert.match(panel.textContent,/il reste 16,43 € avant les frais/)
+    assert.match(panel.textContent,/Marge 16,43 € · ×2,9 avant les frais/)
     await p.click(go())
     assert.deepEqual(p.names(),['rival-text','drop-create'],'aucune photo lancée sans extension')
     assert.equal(p.calls[1][1].price,'24.90');assert.deepEqual(p.calls[1][1].source,{temu,sold:shots(1)})
@@ -182,9 +189,9 @@ test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; s
     // Dans la liste : « Créer les photos » est grisé, avec l'explication.
     assert.ok(p.within(p.rows()[0],'Créer les photos').disabled);assert.match(p.rows()[0].textContent,/n’est pas détectée dans ce navigateur/)
     // Vente sans fiche ni produit Temu : la photo de la carte sert d'inspiration, il faut l'adresse Temu.
-    p.calls.length=0;await p.click(p.all('button').find(b=>b.getAttribute('aria-label')==='Poster : Miroir soleil'))
+    p.calls.length=0;await p.click(p.all('button').find(b=>b.getAttribute('aria-label')==='Donner le lien : Miroir soleil'))
     panel=p.panel()
-    assert.match(panel.textContent,/Le robot n’a pas trouvé ce produit sur Temu ni sur SHEIN\./);assert.match(panel.textContent,/cette photo sert d’inspiration/);assert.doesNotMatch(panel.textContent,/Acheté/)
+    assert.match(panel.textContent,/Le robot n’a pas trouvé ce produit sur Temu ni sur SHEIN\./);assert.equal(panel.querySelectorAll('.rp-shots img').length,1);assert.doesNotMatch(panel.textContent,/Marge/)
     assert.ok(go().disabled);assert.match(p.alerts(panel).join(),/Ajoute l’adresse de la photo du produit/)
     await p.set(p.field(panel,'Adresse de la photo'),temu);await p.click(go())
     assert.deepEqual(p.calls[1][1],{id:p.calls[1][1].id,sale:'2',sold:'Miroir soleil',title:'Lampe champignon tactile chromée',description:'Jolie lampe, neuve.\n\nEnvoi soigné.',price:'40',condition:'Neuf sans étiquette',catalog_id:'1960',color:'Argenté',temu:'',cost:0,source:{temu,sold:shots(1)}})
@@ -313,6 +320,43 @@ const sure=(id,title,more={})=>sale(id,{title,temu:{state:'found',sure:true,titl
 // La liste est rangée par compte : le compte d'une ligne est celui de son groupe.
 const loginOf=li=>li.closest('.rs-account').querySelector('.rs-login').textContent
 const spread=p=>p.region('Répartir les articles'),planRows=p=>[...spread(p).querySelectorAll('.rs-rows>li')]
+test('« Poster » : produit sûr — le compte et l’heure se choisissent dans le panneau, et l’annonce part seule',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée')],articles:[prepared(3,{...ready,state:'scheduled',login:'clea',scheduled_at:'2020-01-01T10:00:00Z',fields:{title:'Annonce 3',price:'20',account_id:'a1',drop:{sale:'77',kind:'articles'}}})]})
+  try{
+    assert.equal(p.post().textContent,'Poster');await p.click(p.post())
+    const box=()=>p.field(p.panel(),'Compte Vinted'),go=()=>p.within(p.panel(),'Créer l’annonce et les photos')
+    // Seulement les comptes Articles ; « Automatique » prend celui qui a le plus de places. Rien ne part avant le clic.
+    assert.deepEqual([...box().querySelectorAll('option')].map(o=>o.textContent),['Automatique : clea','Je relis d’abord, je choisis après','clea (3 places)','fleur (2 places)'])
+    assert.equal(box().value,'auto');assert.match(p.panel().textContent,/Le robot pense que c’est le même produit/);assert.match(p.panel().textContent,/Puis l’annonce part seule sur clea .*vers \d\d:\d\d, sans relecture\./);assert.deepEqual(p.calls,[])
+    // Une heure passée est refusée ; « Je relis d'abord » retire le départ.
+    await p.set(p.field(p.panel(),'Départ'),'2020-01-01T10:00');assert.ok(go().disabled);assert.match(p.alerts(p.panel()).join(),/Choisis une heure à venir/)
+    await p.set(box(),'later');assert.equal(p.field(p.panel(),'Départ'),undefined);assert.ok(!go().disabled);assert.match(p.panel().textContent,/Rien ne part sur Vinted avant/)
+    await p.set(box(),'a2');await p.set(p.field(p.panel(),'Départ'),'2099-01-01T10:00');await p.click(go())
+    assert.deepEqual(p.names(),['rival-text','drop-create','photos']);assert.deepEqual(p.calls[1][1].plan,{account:'a2',at:new Date('2099-01-01T10:00').toISOString()})
+    assert.match(p.notice(),/Une fois prête, elle part seule sur fleur\./)
+  }finally{await p.close()}
+  // Sans rien changer : le compte automatique, à une heure à venir.
+  const q=await page({sold:[sure(1,'Lampe champignon chromée')]})
+  try{
+    await q.click(q.post());await q.click(q.within(q.panel(),'Créer l’annonce et les photos'))
+    const plan=q.calls[1][1].plan;assert.equal(plan.account,'a1');assert.ok(Date.parse(plan.at)>Date.now()+30*60000)
+  }finally{await q.close()}
+  // Aucune place : l'annonce attend une relecture.
+  const r=await page({sold:[sure(1,'Lampe champignon chromée')]})
+  try{
+    for(const a of r.accounts)a.free=0
+    await r.click(r.all('button').find(b=>b.textContent==='Actualiser'));await r.click(r.post())
+    assert.deepEqual([...r.field(r.panel(),'Compte Vinted').querySelectorAll('option')].map(o=>o.value),['later'])
+  }finally{await r.close()}
+})
+test('« Répartir sur mes comptes » : le bouton du haut ouvre la répartition avec sa liste déjà faite, sans rien lancer',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié')]})
+  try{
+    const top=p.within(document.querySelector('.rc-head'),'Répartir sur mes comptes');assert.equal(top.textContent,'Répartir sur mes comptes · 5 places')
+    await p.click(top);assert.equal(document.querySelector('[data-part=spread]').hasAttribute('hidden'),false);assert.equal(planRows(p).length,2);assert.deepEqual(p.calls,[])
+  }finally{await p.close()}
+})
+
 test('répartir les articles : un bouton fait la liste (articles sûrs, comptes Articles seulement), un autre lance tout',async()=>{
   // Le vase s'est vendu une heure avant la lampe : à ventes égales, la plus récente passe d'abord.
   const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:25,at:new Date(Date.now()-7200000).toISOString()}),sure(3,'Robe longue fleurie',{clothes:true}),sale(4,{title:'Miroir soleil doré bohème'})]})
@@ -320,7 +364,7 @@ test('répartir les articles : un bouton fait la liste (articles sûrs, comptes 
     assert.match(spread(p).querySelector('.rs-sum').textContent,/^2 comptes Articles · 5 places aujourd’hui$/)
     // Deux côtés : les articles et les vêtements ne se mélangent pas, chacun a sa propre répartition.
     const side=label=>p.all('[aria-label="Genre"] button').find(x=>x.textContent===label)
-    assert.ok(side('Articles')&&side('Vêtements'));assert.equal(p.part(),'Répartir','la répartition est la première partie')
+    assert.ok(side('Articles')&&side('Vêtements'));assert.equal(p.part(),'À poster','ce qu’il y a à poster est la première partie')
     await p.click(side('Vêtements'));assert.equal(spread(p),null);assert.ok(p.region('Répartir les vêtements'));assert.match(p.text(),/Robe longue fleurie/);assert.doesNotMatch(p.text(),/Vase céramique/)
     await p.click(side('Articles'));assert.doesNotMatch(p.text(),/Robe longue fleurie/)
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
@@ -342,7 +386,7 @@ test('répartir les articles : un bouton fait la liste (articles sûrs, comptes 
     for(const m of made){assert.ok(Date.parse(m.plan.at)>Date.now()+30*60000,'départ après le temps des photos');assert.equal(m.title,'Lampe champignon tactile chromée');assert.equal(m.temu,'https://www.temu.com/fr/x-g-'+m.sale+'.html');assert.equal(m.cost,8.47)}
     assert.match(p.notice(),/2 annonces créées\. ChatGPT crée leurs photos : chaque annonce part seule/)
     // Tout est lancé : l'onglet passe sur « Mes annonces », étape « En préparation », pour suivre la suite.
-    assert.equal(p.part(),'Mes annonces · 2');assert.equal(p.stage(),'making')
+    assert.equal(p.part(),'Mes annonces');assert.equal(p.stage(),'making')
     assert.equal(spread(p).querySelector('.rs-rows'),null,'la liste se referme')
     assert.match(spread(p).querySelector('.rs-sum').textContent,/^0 article sûr à poster · /,'les deux articles attendent leurs photos : plus rien à proposer')
     // Ils ne sont plus proposés tant que leur annonce attend, et c'est dit.
@@ -396,7 +440,7 @@ test('comptes Articles : une case par compte, enregistrée tout de suite ; sans 
     await p.click(p.all('button').find(b=>b.textContent==='Actualiser'))
     assert.ok(p.within(spread(p),'Répartir sur tous les comptes').disabled);assert.match(spread(p).textContent,/Pour commencer, choisis les comptes qui reçoivent des articles/)
     // Le bouton mène à la partie « Comptes et robots », où se cochent les comptes.
-    await p.click(p.within(spread(p),'Comptes Articles (0)'));assert.match(p.part(),/^Comptes et robots/)
+    await p.click(p.within(spread(p),'Comptes Articles (0)'));assert.equal(p.part(),'Comptes')
     const boxes=()=>[...p.region('Comptes Articles').querySelectorAll('.rs-accounts label')],tick=async(label,checked)=>{const el=label.querySelector('input');await p.act(async()=>{el[Object.keys(el).find(k=>k.startsWith('__reactProps'))].onChange({target:{checked}})});await p.settle()}
     assert.deepEqual(boxes().map(l=>l.textContent),['cleaCompte Vêtements','fleurCompte Vêtements','robesCompte Vêtements'])
     await tick(boxes()[2],true)
@@ -613,7 +657,7 @@ test('liste par compte : résumé, filtres, photos agrandies ; une ligne corrig�
 })
 test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà vendu chez toi repart en premier, un article qui traîne ne repart plus',async()=>{
   const mine=(n,more)=>prepared(n,{...ready,state:'published',...more})
-  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(11,'Lampe champignon chromée rétro'),sure(2,'Vase céramique blanc strié',{price:25}),sure(6,'Tapis berbère rond')],articles:[
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(11,'Lampe champignon chromée rétro',{at:new Date(Date.now()-7200000).toISOString()}),sure(2,'Vase céramique blanc strié',{price:25}),sure(6,'Tapis berbère rond')],articles:[
     mine(1,{sold:true,login:'clea',published_at:days(3),fields:{title:'Vase vendu',price:'25',account_id:'a1',drop:{sale:'2',kind:'articles',cost:8.47}}}),
     mine(2,{login:'fleur',published_at:days(12),fields:{title:'Tapis lent',price:'20',account_id:'a2',drop:{sale:'6',kind:'articles'}}}),
     mine(3,{sold:true,login:'robes',published_at:days(2),fields:{title:'Robe vendue',price:'22',account_id:'a3',drop:{sale:'77',kind:'clothes'}}})]})
@@ -624,7 +668,7 @@ test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà ven
     assert.deepEqual(stage('sold'),[['Vase vendu25,00 € · marge 16,53 € · Luminaires','clea','Vendue']])
     assert.deepEqual(stage('online'),[['Tapis lent20,00 € · Luminaires','fleur','En ligneDepuis 12 jours sans vente : elle n’est plus repostée ailleurs.']])
     // Un clic sur le bandeau ouvre l'étape dans « Mes annonces ».
-    await p.click(p.all('.rb-strip button')[4]);assert.match(p.part(),/^Mes annonces · 2$/);assert.equal(p.stage(),'sold')
+    await p.click(p.tile('Mes annonces'));await p.click(p.all('.rb-strip [data-k]')[4]);assert.equal(p.part(),'Mes annonces');assert.equal(p.stage(),'sold')
     await p.click(p.all('.rv-parts button')[0])
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     const rows=planRows(p).map(li=>[li.querySelector('.ra-name b').textContent,li.querySelector('.rs-win')?.textContent||'']).sort()
@@ -633,7 +677,7 @@ test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà ven
     assert.deepEqual(rows,[['Lampe champignon chromée',''],['Vase céramique blanc strié','Déjà vendu 1 fois chez toi'],['Vase céramique blanc strié','Déjà vendu 1 fois chez toi']])
     // Côté Vêtements : seulement les vêtements postés.
     await p.click(p.within(spread(p),'Annuler'));await p.click(side(p,'Vêtements'))
-    assert.deepEqual(['En ligne','Vendues'].map(p.count),['0','1']);assert.match(p.part(),/^Répartir$/)
+    assert.deepEqual(['En ligne','Vendues'].map(p.count),['0','1']);assert.equal(p.tile('Mes annonces').querySelector('b').textContent,'0')
   }finally{await p.close()}
 })
 const engine=box=>box.querySelector('[aria-label="Photos créées par"]')
@@ -760,14 +804,17 @@ test('mes annonces : cinq étapes en haut de l’onglet, une liste par étape, f
   const p=await page({articles:[prepared(1,ready),...queue.slice().reverse(),gone(200,'published','clea',{published_at:'2026-12-28T10:00:00Z'})]})
   try{
     assert.deepEqual(stageNamesShown.map(p.count),['1','0','34','1','0'])
-    // L'onglet s'ouvre sur la répartition : aucune étape n'est marquée, et « Mes annonces » dit combien il y en a en tout.
-    assert.equal(p.part(),'Répartir');assert.deepEqual(p.all('.rv-parts button').map(b=>b.textContent),['Répartir','Mes annonces · 36','Ventes des concurrents · 1','Comptes et robots'])
-    const tiles=()=>p.all('.rb-strip button');assert.deepEqual(tiles().map(b=>b.getAttribute('aria-pressed')),Array(5).fill('false'))
+    // Les cases disent ce qui attend : « Mes annonces » compte ce qui est à faire, le reste est écrit dessous.
+    assert.equal(p.part(),'À poster');assert.deepEqual(p.all('.rv-parts button').map(b=>b.querySelector('b').textContent),['1','0','1','1'])
+    assert.match(p.tile('Mes annonces').textContent,/à faire · 34 programmées · 1 en ligne · 0 vendue/);await p.click(p.tile('Mes annonces'))
+    // Toutes les étapes qui ont des annonces se suivent, 8 lignes chacune au plus.
+    assert.deepEqual(p.all('[data-stage]:not([hidden])').map(d=>[d.getAttribute('data-stage'),d.querySelectorAll('.rb-row').length]),[['todo',1],['queued',8],['online',1]])
+    const tiles=()=>p.all('.rb-strip [data-k]');assert.deepEqual(tiles().map(b=>b.getAttribute('aria-pressed')),Array(5).fill('false'))
     assert.deepEqual(tiles().map(b=>b.className),['warn','','','',''],'« À faire » ressort dès qu’il y a quelque chose')
     await p.click(tiles()[2])
-    assert.equal(p.part(),'Mes annonces · 36');assert.equal(p.stage(),'queued');assert.deepEqual(tiles().map(b=>b.getAttribute('aria-pressed')),['false','false','true','false','false'])
+    assert.equal(p.part(),'Mes annonces');assert.equal(p.stage(),'queued');assert.deepEqual(tiles().map(b=>b.getAttribute('aria-pressed')),['false','false','true','false','false'])
     const open=()=>document.querySelector('[data-stage]:not([hidden])'),lines=()=>[...open().querySelectorAll('.rb-row')],name=l=>l.querySelector('.rb-what b').textContent
-    assert.equal(open().querySelector('h2').textContent,'Programmées · 34');assert.match(open().textContent,/En file chez Scalency : chacune part à son heure/)
+    assert.equal(open().querySelector('h3').textContent,'Programmées · 34');assert.match(open().textContent,/En file chez Scalency : chacune part à son heure/)
     // 30 lignes, le prochain départ en haut ; le reste sur demande.
     assert.equal(lines().length,30);assert.deepEqual(lines().slice(0,2).map(name),['Annonce 100','Annonce 101']);assert.match(open().querySelector('.rb-next').textContent,/Voir les 4 suivantes 30 sur 34/)
     await p.click(p.within(open(),'Voir les 4 suivantes'));assert.equal(lines().length,34);assert.equal(open().querySelector('.rb-next'),null)
@@ -776,8 +823,8 @@ test('mes annonces : cinq étapes en haut de l’onglet, une liste par étape, f
     await p.set(select(),'fleur');assert.equal(lines().length,14);assert.ok(lines().every(l=>l.querySelector('.rb-where b').textContent==='fleur'))
     await p.set(select(),'');await p.settle();assert.equal(lines().length,30)
     // Une étape vide le dit ; une étape à un seul compte n'a pas de filtre.
-    await p.click(tiles()[4]);assert.equal(open().querySelector('h2').textContent,'Vendues · 0');assert.match(open().textContent,/Aucune vente pour l’instant\./);assert.equal(lines().length,0)
-    await p.click(tiles()[3]);assert.equal(open().querySelector('h2').textContent,'En ligne · 1');assert.equal(select(),null)
+    await p.click(tiles()[4]);assert.equal(open().querySelector('h3').textContent,'Vendues · 0');assert.match(open().textContent,/Aucune vente pour l’instant\./);assert.equal(lines().length,0)
+    await p.click(tiles()[3]);assert.equal(open().querySelector('h3').textContent,'En ligne · 1');assert.equal(select(),null)
     // Le côté Vêtements a ses propres comptes : ici, aucune annonce.
     await p.click(p.all('[aria-label="Genre"] button')[1]);assert.deepEqual(stageNamesShown.map(p.count),['0','0','0','0','0']);assert.match(open().textContent,/Aucune annonce pour l’instant : lance une répartition/)
     assert.deepEqual(tiles().map(b=>b.className),['','','','',''])
@@ -827,10 +874,10 @@ test('mes annonces : une annonce vendue montre où la commander (Temu ou SHEIN) 
   const p=await page({articles:[online(1,'https://share.temu.com/EssaiLien01',{sold:true}),online(2,'https://onelink.shein.com/1/essai0001',{sold:true}),online(3,'https://share.temu.com/EssaiLien03')]})
   try{
     const links=n=>[...p.row(n).querySelectorAll('.rp-actions a')].map(a=>[a.textContent,a.getAttribute('href')])
-    await p.click(document.querySelectorAll('.rb-strip button')[4])
-    assert.deepEqual(links(1),[['Voir sur Temu ↗','https://share.temu.com/EssaiLien01'],['Voir sur Vinted ↗','https://www.vinted.fr/items/551']])
-    assert.deepEqual(links(2).map(l=>l[0]),['Voir sur SHEIN ↗','Voir sur Vinted ↗'])
-    await p.click(document.querySelectorAll('.rb-strip button')[3])
+    await p.click(document.querySelectorAll('.rb-strip [data-k]')[4])
+    assert.deepEqual(links(1),[['Commander sur Temu ↗','https://share.temu.com/EssaiLien01'],['Voir sur Vinted ↗','https://www.vinted.fr/items/551']])
+    assert.deepEqual(links(2).map(l=>l[0]),['Commander sur SHEIN ↗','Voir sur Vinted ↗'])
+    await p.click(document.querySelectorAll('.rb-strip [data-k]')[3])
     assert.deepEqual(links(3).map(l=>l[0]),['Voir sur Vinted ↗'])
   }finally{await p.close()}
 })
@@ -854,11 +901,11 @@ test('mes annonces : compte bloqué avant l’envoi — l’annonce en file revi
     delete q.fail['real-return'];await q.click(q.within(q.row(1),'Retirer de la file'));assert.equal(q.row(1).querySelector('.rp-state span').textContent,'Départ annulé')
   }finally{await q.close()}
 })
-test('robot muet : une ligne en haut de l’onglet mène à « Comptes et robots », où est le détail',async()=>{
+test('robot muet : une ligne en haut de l’onglet mène à « Comptes », où est le détail',async()=>{
   const p=await page({extra:{robots}})
   try{
     const line=()=>document.querySelector('.rv-silent');assert.equal(line().textContent,'Robot des vêtements : muet. Voir quoi faire')
-    await p.click(p.within(line(),'Voir quoi faire'));assert.equal(p.part(),'Comptes et robots');assert.equal(line(),null,'le détail est sous les yeux')
+    await p.click(p.within(line(),'Voir quoi faire'));assert.equal(p.part(),'Comptes');assert.equal(line(),null,'le détail est sous les yeux')
     assert.match(p.region('Robots').textContent,/Robot des vêtements : muet depuis/)
     await p.click(p.all('.rv-parts button')[0]);assert.ok(line())
   }finally{await p.close()}
@@ -900,41 +947,40 @@ test('robots : le contrôle de démarrage s’affiche sous chaque robot, en aler
 })
 const toSort=(id,login,verdict,more={})=>({id,login,url:'https://www.vinted.fr/member/'+id,verdict,n:8,other:verdict==='out'?6:verdict==='doubt'?2:0,found:true,online:14,sold_at:null,
   photos:Array.from({length:4},(_,k)=>({title:'Photo '+id+'-'+k,price:10+k,image:'https://images1.vinted.net/t/'+id+k+'.jpeg?s=1'})),...more})
-const sorting=p=>p.region('Trier les comptes'),sortButton=p=>p.all('button').find(b=>/^Trier les comptes \(|^Fermer le tri$/.test(b.textContent))
-test('tri des comptes : un compte à la fois avec ses photos ; « Drop : je garde », « Pas du drop », « Plus tard »',async()=>{
+const sorting=p=>p.region('Trier les comptes'),state=p=>sorting(p).querySelector('[role=status]').textContent
+test('tri des comptes : une carte par compte avec ses photos ; « Drop : je garde », « Pas du drop », « Plus tard »',async()=>{
   const p=await page({extra:{unsorted:3},sort:{left:3,kept:0,accounts:[toSort('10','friperie','out'),toSort('20','melange','doubt'),toSort('30','neuf','unknown',{n:0,photos:[]})]}})
   try{
-    assert.equal(sortButton(p).textContent,'Trier les comptes (3 à vérifier)');assert.equal(sorting(p),null)
-    await p.click(sortButton(p))
-    const card=()=>sorting(p).querySelector('article'),name=()=>card().querySelector('h3 a')
-    assert.equal(sorting(p).querySelector('.rs-sum').textContent,'3 comptes à vérifier')
-    assert.deepEqual([name().textContent,name().getAttribute('href'),name().getAttribute('target'),card().querySelectorAll('.rso-photos li').length],['friperie ↗','https://www.vinted.fr/member/10','_blank',4])
-    assert.match(card().querySelector('.rso-opinion').textContent,/pense que ce n’est pas du drop : 6 photos sur 8/);assert.match(card().textContent,/14 annonces en ligne · aucune vente vue · trouvé par le robot/)
+    assert.match(p.tile('Comptes').textContent,/^Comptes3à trier/);assert.equal(sorting(p),null)
+    await p.click(p.tile('Comptes'))
+    const cards=()=>[...sorting(p).querySelectorAll('article')],names=()=>cards().map(c=>c.querySelector('h3 a').textContent),card=name=>cards().find(c=>c.querySelector('h3 a').textContent===name+' ↗')
+    assert.deepEqual([sorting(p).querySelector('h2').textContent,names()],['À trier · 3',['friperie ↗','melange ↗','neuf ↗']])
+    const link=card('friperie').querySelector('h3 a')
+    assert.deepEqual([link.getAttribute('href'),link.getAttribute('target'),card('friperie').querySelectorAll('.rso-photos li').length],['https://www.vinted.fr/member/10','_blank',4])
+    assert.match(card('friperie').querySelector('.rso-opinion').textContent,/pense : pas du drop 6 photos sur 8/);assert.match(card('friperie').textContent,/14 annonces en ligne · aucune vente vue · trouvé par le robot/)
+    assert.match(card('melange').querySelector('.rso-opinion').textContent,/hésite 2 photos sur 8/);assert.match(card('neuf').textContent,/n’a pas encore regardé ce compte/);assert.match(card('neuf').textContent,/Aucune photo en mémoire/)
     assert.deepEqual(p.calls,[],'ouvrir le tri ne change rien')
-    // « Pas du drop » : le compte sort du suivi, le suivant s'affiche.
-    await p.click(p.within(card(),'Pas du drop'))
-    assert.deepEqual(p.calls,[['rival-reject',{action:'rival-reject',id:'10'}]]);assert.equal(name().textContent,'melange ↗')
-    assert.equal(sorting(p).querySelector('.rs-sum').textContent,'2 comptes à vérifier · 0 gardé, 1 retiré cette fois')
-    assert.match(card().querySelector('.rso-opinion').textContent,/hésite : 2 photos sur 8/)
+    // « Pas du drop » : le compte sort du suivi, les autres restent.
+    await p.click(p.within(card('friperie'),'Pas du drop'))
+    assert.deepEqual(p.calls,[['rival-reject',{action:'rival-reject',id:'10'}]]);assert.deepEqual(names(),['melange ↗','neuf ↗'])
+    assert.deepEqual([sorting(p).querySelector('h2').textContent,state(p),p.tile('Comptes').querySelector('b').textContent],['À trier · 2','0 gardé, 1 retiré cette fois','2'])
     // « Plus tard » : rien n'est envoyé, le compte est seulement passé.
-    await p.click(p.within(card(),'Plus tard'));assert.equal(p.calls.length,1);assert.equal(name().textContent,'neuf ↗')
-    assert.match(card().textContent,/n’a pas encore regardé ce compte/);assert.match(card().textContent,/Aucune photo en mémoire/)
+    await p.click(p.within(card('melange'),'Plus tard'));assert.equal(p.calls.length,1);assert.deepEqual(names(),['neuf ↗'])
     // « Drop : je garde » : validé. La suite est redemandée sans le compte remis à plus tard.
-    await p.click(p.within(card(),'Drop : je garde'))
+    await p.click(p.within(card('neuf'),'Drop : je garde'))
     assert.deepEqual(p.calls[1],['rival-keep',{action:'rival-keep',id:'30'}]);assert.match(p.sorts.at(-1),/skip=20$/)
-    assert.equal(card(),null);assert.match(sorting(p).textContent,/Il ne reste que les 1 compte remis à plus tard/)
-    assert.equal(sorting(p).querySelector('.rs-sum').textContent,'1 compte à vérifier · 1 gardé, 1 retiré cette fois')
-    await p.click(p.within(sorting(p),'Fermer'));assert.equal(sorting(p),null)
+    assert.deepEqual(names(),[]);assert.match(sorting(p).textContent,/Il ne reste que les 1 compte remis à plus tard/)
+    assert.deepEqual([sorting(p).querySelector('h2').textContent,state(p)],['À trier · 1','1 gardé, 1 retiré cette fois'])
   }finally{await p.close()}
 })
-test('tri des comptes : un refus du serveur est dit et le compte reste affiché ; plus rien à trier, plus de bouton',async()=>{
+test('tri des comptes : un refus du serveur est dit et le compte reste affiché ; plus rien à trier, plus de liste',async()=>{
   const p=await page({extra:{unsorted:1},sort:{left:1,kept:4,accounts:[toSort('10','friperie','drop')]}})
   try{
-    await p.click(sortButton(p))
+    await p.click(p.tile('Comptes'))
     p.fail['rival-keep']='Ce compte n’est plus suivi.'
     await p.click(p.within(sorting(p),'Drop : je garde'))
     assert.match(p.alerts(sorting(p)).join(),/Ce compte n’est plus suivi/);assert.equal(sorting(p).querySelector('h3 a').textContent,'friperie ↗')
-    assert.match(sorting(p).querySelector('.rso-opinion').textContent,/pense que c’est du drop/)
+    assert.match(sorting(p).querySelector('.rso-opinion').textContent,/pense : drop/)
     // Double clic : une seule demande.
     delete p.fail['rival-keep'];p.calls.length=0
     const keep=p.within(sorting(p),'Drop : je garde')
@@ -942,5 +988,5 @@ test('tri des comptes : un refus du serveur est dit et le compte reste affiché 
     assert.equal(p.calls.length,1);assert.match(sorting(p).textContent,/Tous tes comptes suivis sont vérifiés/)
   }finally{await p.close()}
   const q=await page({extra:{unsorted:0}})
-  try{assert.equal(sortButton(q),undefined)}finally{await q.close()}
+  try{await q.click(q.tile('Comptes'));assert.equal(sorting(q),null);assert.match(q.tile('Comptes').textContent,/rien à trier/)}finally{await q.close()}
 })

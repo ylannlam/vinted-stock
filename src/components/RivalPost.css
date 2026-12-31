@@ -165,8 +165,6 @@
 .rv .rv-robots li{border:0;padding:0}.rv .rv-robots{margin:0 0 10px}
 .rv .sc-work button.shop-link{background:none;border:0;padding:0;min-height:0;font-weight:600;text-decoration:underline;color:var(--act)}
 .rv-seller{margin:14px 0 0;color:var(--ink)}.rv-seller select{min-height:40px;max-width:min(100%,320px);padding:8px 10px;border:1px solid var(--edge);border-radius:6px;background:#fff;color:var(--ink);font-size:.94rem}
-.rv-switches{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:10px;padding-top:10px;border-top:1px solid var(--hair)}
-.rv-switches label{display:flex;align-items:center;gap:8px;min-height:44px}.rv-switches input{width:19px;height:19px;min-height:0}
 .rb-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 18px}.rb-head h2{margin:0}.rb-head .ra-note{margin:4px 0 0}
 /* Les colonnes appartiennent à la liste, pas à chaque ligne : photos, titre, compte, état et boutons tombent au même endroit d'une ligne à l'autre. */
 .rp .rb-rows{display:grid;grid-template-columns:auto minmax(0,1.3fr) minmax(min-content,.7fr) minmax(0,1.5fr) auto;column-gap:16px}
@@ -180,9 +178,6 @@
 @media (max-width:1399px){.rp .rb-rows{grid-template-columns:auto minmax(0,1.4fr) minmax(min-content,.8fr) minmax(0,1.2fr)}.rb-row .rp-actions{grid-column:2/-1;justify-content:flex-start;max-width:none}}
 @media (min-width:761px) and (max-width:1399px){.rb-row>.rb-shots{grid-column:1;grid-row:1/span 2}.rb-row>.rb-what{grid-column:2;grid-row:1}.rb-row>.rb-where{grid-column:3;grid-row:1}.rb-row>.rp-state{grid-column:4;grid-row:1/span 2}.rb-row>.rp-actions{grid-column:2/4;grid-row:2}}
 .rb-lead button,.sc-work .rb-lead button{background:var(--act);border-color:var(--act);color:#fff;font-weight:650}
-.rb-more{position:relative}.rb-more summary{cursor:pointer;min-height:40px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--line);border-radius:8px;font-size:14px;color:var(--ink);list-style:none}
-.rb-more summary::-webkit-details-marker{display:none}.rb-more summary::after{content:'▾';margin-left:6px;color:var(--soft)}
-.rb-more>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;justify-content:inherit}.rb-more[open]{flex-basis:100%}.rb-row .rp-actions .rb-more[open]>summary{margin-left:auto}
 .rb-next{margin:12px 0 0;display:flex;gap:12px;align-items:center}.rb-next small{color:var(--soft)}
 @media (max-width:760px){
   .rb-strip{grid-template-columns:repeat(3,minmax(0,1fr))}.rb-strip button{min-height:56px;padding:8px 10px}.rb-strip strong{font-size:19px}
@@ -196,6 +191,4 @@
 .rv-parts.cl-tiles>button{flex:initial;min-height:0;padding:15px 18px;border:1.5px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);white-space:normal}
 .rv-parts.cl-tiles>button[aria-pressed=true]{border-color:var(--act);background:var(--on);color:var(--ink)}
 .rv-parts.cl-tiles>button>b{order:-1;font-size:26px}
-.rv-parts.cl-tiles>button>b:empty::before{content:"→";color:var(--soft)}
-.rv-parts.cl-tiles>button>span>i{display:none}
 @media(max-width:820px){.rv-parts.cl-tiles{gap:8px}.rv-parts.cl-tiles>button{padding:12px 14px}.rv-parts.cl-tiles>button>b{font-size:22px}}

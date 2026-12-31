@@ -1,39 +1,73 @@
-import {useEffect,useRef,useState} from 'react'
+import {Fragment,useEffect,useMemo,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {act,formatDate,formatMoney} from '../lib/scalency'
 import {dropLink,dropSource,supplierPhoto} from '../lib/realArticles'
 import {rivalFilesIssue,rivalPhase,rivalPhotoCount} from '../lib/rivalPost'
-import {accountOf,board,daysOnline,firstStage,gainOf,slow,stageAccounts,stageEmpty,stageHelp,stageNames,stages} from '../lib/rivalBoard'
+import {accountOf,board,daysOnline,gainOf,slow,stageAccounts,stageEmpty,stageHelp,stageNames,stages} from '../lib/rivalBoard'
+import {askPrice,ratioSteps,shownPrice,shownRatio,soonSlot,under} from '../lib/rivalSpread'
+import {savedPricing} from '../lib/rivalLaunch'
 import {cancelRivalPhotos,recoverRivalPhotos,startRivalPhotos} from '../lib/rivalPhotos'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
 import {Review} from './RealArticles'
+import MoreMenu from './MoreMenu'
 import '../scalency.css'
 import './RealArticles.css'
 import './RivalPost.css'
 
 // Bouton « Poster » d'une vente d'un concurrent. Rien ne part sur Vinted ici : le site écrit notre annonce, ChatGPT ou Muse crée
-// 3 photos à partir de la photo Temu (le produit) et des photos de l'annonce vendue (l'inspiration), puis l'annonce attend
-// dans « Annonces préparées » d'être relue et programmée sur un compte.
+// 3 photos à partir de la photo Temu (le produit) et des photos de l'annonce vendue (l'inspiration). Ensuite, au choix : elle
+// part seule sur le compte choisi, ou elle attend dans « Mes annonces » d'être relue et programmée.
 const price=/^\d{1,5}(?:[.,]\d{1,2})?$/
 const amount=value=>Number(String(value).replace(',','.'))
 const temuHelp='Sur Temu ou SHEIN : clic droit sur la photo du produit, puis « Copier l’adresse de l’image ». Elle commence par https://img.kwcdn.com/product/ (Temu) ou https://img.ltwebstatic.com/ (SHEIN).'
 const noExtension='L’extension photo pour ChatGPT n’est pas détectée dans ce navigateur : les photos se lanceront depuis le navigateur où elle est installée.'
 const soldPhotos=item=>dropSource({sold:item.photos?.length?item.photos:[item.image]}).sold
 
-// Prix proposé au départ : celui de l'annonce vendue, écrit comme sur Vinted (39,90 et non 39,9).
-const shown=value=>{const n=Number(value);return n>0?(Number.isInteger(n)?String(n):n.toFixed(2).replace('.',',')):''}
-export function PostPanel({item,login,photos,onClose,onDone}){
-  const [temu,setTemu]=useState(item.temu?.image||''),[amountText,setAmount]=useState(shown(item.price))
+// La fiche de l'annonce vendue, telle que Vinted l'affichait : rubrique, couleur, état, description, photos. C'est le modèle
+// pour préparer notre annonce.
+export function Sheet({item}){
+  const facts=[item.size,item.color,item.condition,item.material,item.likes?item.likes+' ♥':''].filter(Boolean).join(' · '),photos=item.photos||[]
+  if(!item.category?.length&&!item.color&&!item.condition&&!item.material&&!item.description&&photos.length<2)return null
+  return <details className="rc-fold rc-sheet">
+    <summary>Fiche de l’annonce</summary>
+    {item.category?.length>0&&<p><strong>Rubrique :</strong> {item.category.join(' › ')}</p>}
+    {facts&&<p>{facts}</p>}
+    {item.description&&<p style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}}>{item.description}</p>}
+    {photos.length>1&&<p className="rc-sheet-photos">{photos.map((src,k)=><a key={src} href={src} target="_blank" rel="noreferrer" aria-label={'Ouvrir la photo '+(k+1)}>
+      <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer"/></a>)}</p>}
+  </details>
+}
+// Jamais vendu sous 1,8 fois le prix d'achat : la plus petite marge des réglages est aussi le minimum d'ici.
+const least=ratioSteps[0],round=n=>Math.round(n*100)/100
+const near=at=>{const d=new Date(at),today=d.toDateString()===new Date().toDateString();return (today?'':'le '+d.toLocaleDateString('fr-FR',{day:'numeric',month:'long'})+' ')+'vers '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}
+// Tout se choisit dans un seul panneau, sur le côté : le prix, le compte et l'heure. « Automatique » prend le compte qui a le
+// plus de places. « Je relis d'abord » : l'annonce attend dans « Mes annonces ».
+export function PostPanel({item,login,photos,kind='articles',accounts=[],articles=[],onClose,onDone}){
+  const found=item.temu?.price>0,cost=found?item.temu.price:null
+  const [temu,setTemu]=useState(item.temu?.image||''),[amountText,setAmount]=useState(()=>shownPrice(cost?askPrice(item,savedPricing(kind))??item.price:item.price))
   const [step,setStep]=useState(''),[error,setError]=useState('')
+  // Les comptes du bon côté qui ont une place, et qui n'ont pas déjà cette vente.
+  const has=id=>articles.some(a=>!a.sold&&a.fields?.drop?.sale===String(item.id)&&(a.fields.account_id===id||a.fields.drop.plan?.account===id))
+  const open=accounts.filter(a=>a.kind===kind&&a.free>0&&!has(a.id)).sort((a,b)=>b.free-a.free||a.login.localeCompare(b.login,'fr'))
+  const [to,setTo]=useState(open.length&&item.temu?.state==='found'&&item.temu.sure===true?'auto':'later'),[at,setAt]=useState('')
+  const target=to==='later'?null:to==='auto'?open[0]||null:open.find(a=>a.id===to)||null
+  const slot=useMemo(()=>target?soonSlot(articles,target.id):null,[articles,target?.id])
   const shoot=usePhotoEngine(photos)
   const id=useRef(crypto.randomUUID()),written=useRef(null),gate=useRef(false),panel=useRef(null)
-  useEffect(()=>{panel.current?.scrollIntoView?.({block:'start',behavior:'smooth'})},[])
+  useEffect(()=>{panel.current?.focus?.()},[])
+  useEffect(()=>{
+    const close=e=>{if(e.key==='Escape'&&!gate.current)onClose()}
+    document.addEventListener('keydown',close)
+    return ()=>document.removeEventListener('keydown',close)
+  },[onClose])
   const sold=soldPhotos(item),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed),source={temu:typed,sold}
   const issue=wrong?'Adresse de photo refusée. '+temuHelp:rivalFilesIssue(source)
   const shop=item.temu?.shop==='shein'?'SHEIN':'Temu'
-  const priceOk=price.test(amountText.trim())&&amount(amountText)>0,cost=item.temu?.price>0?item.temu.price:null
+  const priceOk=price.test(amountText.trim())&&amount(amountText)>0,low=priceOk&&!!cost&&under(item,amountText.trim(),least),floor=cost?Math.ceil(round(cost*least)*100)/100:0
+  const late=!!target&&!!at&&!(new Date(at)>new Date())
+  const ready=!issue&&priceOk&&!low&&!late
   async function create(){
-    if(gate.current||issue||!priceOk)return
+    if(gate.current||!ready)return
     gate.current=true;setError('')
     try{
       // Une seule demande à l'IA par article, même si la suite échoue et qu'on recommence.
@@ -44,7 +78,7 @@ export function PostPanel({item,login,photos,onClose,onDone}){
       const text=written.current
       setStep('Création de l’annonce…')
       const article=await act('drop-create',{id:id.current,sale:String(item.id),sold:String(item.title||'').slice(0,200),title:text.title,description:text.description,price:amountText.trim().replace(',','.'),condition:text.condition,
-        catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:cost||0,source,...(item.size?{size:String(item.size).trim()}:{}),...(item.clothes===true?{clothes:true}:{})})
+        catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:cost||0,source,...(target?{plan:{account:target.id,at:(at?new Date(at):slot).toISOString()}}:{}),...(item.size?{size:String(item.size).trim()}:{}),...(item.clothes===true?{clothes:true}:{})})
       let note='« '+article.fields.title+' » est dans « Mes annonces ».'
       if(!shoot.able)note+=' '+(shoot.muse?shoot.problem||'Lance ses photos depuis la liste.':photos.extension?'L’extension photo est trop ancienne : mets-la à jour, puis lance les photos.':'Lance ses photos depuis le navigateur où l’extension ChatGPT est installée.')
       else{
@@ -52,42 +86,54 @@ export function PostPanel({item,login,photos,onClose,onDone}){
         try{await startRivalPhotos(article);note+=' '+shoot.name+' crée ses '+rivalPhotoCount+' photos : elles arrivent toutes seules sur l’annonce.'}
         catch(e){note+=' Mais ses photos n’ont pas pu être lancées : '+e.message}
       }
+      if(target)note+=' Une fois prête, elle part seule sur '+target.login+'.'
       onDone(note)
     }catch(e){setError(e.message)}finally{gate.current=false;setStep('')}
   }
-  return <div className="sc-work ra rp rp-post" ref={panel}><section className="sc-panel ra-form" aria-label="Poster cet article">
+  const same=!item.temu?.image?null:item.temu.state==='found'&&item.temu.sure?['ok','✓ Le robot pense que c’est le même produit.']:['warn','Le robot n’est pas sûr que ce soit le même produit.']
+  return <div className="rc-over"><div className="rc-scrim" onClick={()=>{if(!step)onClose()}}/>
+  <div className="sc-work ra rp rp-post rc-drawer" ref={panel} tabIndex={-1}><section className="ra-form" role="dialog" aria-modal="true" aria-label="Poster cet article">
     <div className="sc-title"><h2>Poster cet article</h2><button type="button" disabled={!!step} onClick={onClose}>Fermer</button></div>
     <fieldset disabled={!!step}>
       <div className="rp-pair">
-        <div className="rp-side"><h3>Annonce vendue par {login}</h3>
+        <div className="rp-side"><h3>Vendu par {login}</h3>
           <div className="rp-shots">{sold.length?sold.map((src,i)=><img key={src} src={src} alt={'Photo '+(i+1)+' de l’annonce vendue'} referrerPolicy="no-referrer" loading="lazy"/>):<span className="rp-none">Sans photo</span>}</div>
-          <p><b>{item.title||'Annonce sans titre'}</b></p>
-          <p className="ra-note">{item.price?'Vendu '+formatMoney(item.price):'Prix non lu'}{sold.length>0&&' · '+(sold.length>1?'ces '+sold.length+' photos servent':'cette photo sert')+' d’inspiration pour le décor'}</p>
+          <p className="rc-big">{item.price?formatMoney(item.price):'Prix non lu'}</p>
+          <p className="rc-name">{item.title||'Annonce sans titre'}</p>
         </div>
         <div className="rp-side"><h3>Produit sur {shop}</h3>
           <div className="rp-shots">{typed&&!wrong?<img src={supplierPhoto(typed)} alt={'Photo du produit sur '+shop} referrerPolicy="no-referrer"/>:<span className="rp-none">Pas de photo du produit</span>}</div>
-          {item.temu?.url?<p><a href={item.temu.url} target="_blank" rel="noreferrer">Voir sur {shop} ↗</a>{cost&&<b>{' · '+formatMoney(cost)}</b>}{item.temu.title&&<small style={{display:'block'}}>{item.temu.title.slice(0,110)}</small>}</p>
+          {item.temu?.url?<><p className="rc-big">{cost?(item.temu.from?'dès ':'')+formatMoney(cost):'Prix non lu'}</p><p className="rc-name"><a href={item.temu.url} target="_blank" rel="noreferrer">Voir sur {shop} ↗</a>{item.temu.title&&<small>{item.temu.title.slice(0,110)}</small>}</p></>
             :<p className="ra-note">Le robot n’a pas trouvé ce produit sur Temu ni sur SHEIN.</p>}
-          {item.temu?.image&&<p className="ra-note">{item.temu.sure?'Le robot pense que c’est le même produit.':'Le robot n’est pas sûr que ce soit le même produit.'} Vérifie le modèle et le nombre de pièces : c’est cette photo que {shoot.name} reproduit.</p>}
-          <label className="sc-field"><span>Adresse de la photo du produit</span>
-            <input value={temu} onChange={e=>setTemu(e.target.value)} placeholder="https://img.kwcdn.com/product/…" inputMode="url" autoComplete="off" spellCheck={false} aria-invalid={wrong}/></label>
-          <p className="ra-note">{typed?temuHelp:'Sans cette photo, le produit est repris des photos de l’annonce vendue. '+temuHelp}</p>
         </div>
       </div>
-      <label className="sc-field" style={{maxWidth:220}}><span>Prix de vente (€)</span><input value={amountText} onChange={e=>setAmount(e.target.value)} inputMode="decimal" aria-invalid={!priceOk}/></label>
-      {cost&&priceOk&&<p className="ra-note">Acheté {item.temu.from?'à partir de ':''}{formatMoney(cost)} sur {shop} : il reste {formatMoney(Math.round((amount(amountText)-cost)*100)/100)} avant les frais.</p>}
+      {same&&<p className={'rc-same '+same[0]}>{same[1]} Vérifie le modèle et le nombre de pièces : c’est cette photo que {shoot.name} reproduit.</p>}
+      <details className="rc-fold" open={!item.temu?.image}><summary>{item.temu?.image?'Changer la photo du produit':'Donner la photo du produit'}</summary>
+        <label className="sc-field"><span>Adresse de la photo du produit</span>
+          <input value={temu} onChange={e=>setTemu(e.target.value)} placeholder="https://img.kwcdn.com/product/…" inputMode="url" autoComplete="off" spellCheck={false} aria-invalid={wrong}/></label>
+        <p className="ra-note">{typed?temuHelp:'Sans cette photo, le produit est repris des photos de l’annonce vendue. '+temuHelp}</p></details>
+      <Sheet item={item}/>
+      <label className="sc-field"><span>Prix de vente (€)</span><input value={amountText} onChange={e=>setAmount(e.target.value)} inputMode="decimal" aria-invalid={!priceOk||low}/></label>
+      {cost&&priceOk&&<p className="ra-note rc-gain"><b className={low?'low':''}>Marge {formatMoney(round(amount(amountText)-cost))} · {shownRatio(amount(amountText)/cost)}</b> avant les frais. Minimum : {formatMoney(floor)}.</p>}
+      <label className="sc-field"><span>Compte Vinted</span><select value={to} onChange={e=>setTo(e.target.value)}>
+        {open.length>0&&<option value="auto">Automatique : {open[0].login}</option>}
+        <option value="later">Je relis d’abord, je choisis après</option>
+        {open.map(a=><option key={a.id} value={a.id}>{a.login} ({a.free} {a.free>1?'places':'place'})</option>)}</select></label>
+      {target&&<label className="sc-field"><span>Départ (vide = dès que les photos sont prêtes)</span><input type="datetime-local" min={local(new Date())} value={at} onChange={e=>setAt(e.target.value)}/></label>}
       <EngineChoice shoot={shoot}/>
-      <ol className="rp-steps"><li>Le site écrit un nouveau titre et une nouvelle description.</li>
-        <li>{shoot.name} crée {rivalPhotoCount} photos{shoot.muse?'.':' (elles comptent dans ton quota d’images ChatGPT).'}</li>
-        <li>L’annonce attend dans « Mes annonces », étape « À faire » : tu la relis, puis tu choisis le compte. Rien ne part sur Vinted avant.</li></ol>
+      <p className="rc-hint">Le site écrit un nouveau titre et une nouvelle description. {shoot.name} crée {rivalPhotoCount} photos{shoot.muse?'':' (elles comptent dans ton quota d’images ChatGPT)'}. {target
+        ?<b>Puis l’annonce part seule sur {target.login}{late?'':' '+near(at||slot)}, sans relecture.</b>
+        :<b>Puis elle attend dans « Mes annonces » : tu la relis et tu choisis le compte. Rien ne part sur Vinted avant.</b>}</p>
       {shoot.problem&&<p className="sc-error" role="status">{shoot.problem}</p>}
       {!shoot.muse&&!photos.usable&&<p className="sc-error" role="status">{photos.extension?'L’extension photo de ce navigateur est trop ancienne ('+photos.extension+') : l’annonce sera créée sans ses photos.':noExtension}</p>}
       {issue&&<p className="sc-error" role="alert">{issue}</p>}
       {!priceOk&&<p className="sc-error" role="alert">Indique un prix de vente, par exemple 24,90.</p>}
+      {low&&<p className="sc-error" role="alert">Prix trop bas : au moins {formatMoney(floor)}, soit {shownRatio(least)} le prix d’achat.</p>}
+      {late&&<p className="sc-error" role="alert">Choisis une heure à venir, ou laisse vide.</p>}
       {error&&<p className="sc-error" role="alert">{error}</p>}
-      <div className="sc-tools"><button type="button" className="sc-primary" disabled={!!issue||!priceOk} onClick={create}>{step||(shoot.able?'Créer l’annonce et les photos':'Créer l’annonce (photos plus tard)')}</button>
+      <div className="sc-tools rc-go"><button type="button" className="sc-primary" disabled={!ready} onClick={create}>{step||(shoot.able?'Créer l’annonce et les photos':'Créer l’annonce (photos plus tard)')}</button>
         <button type="button" onClick={onClose}>Annuler</button></div>
-    </fieldset></section></div>
+    </fieldset></section></div></div>
 }
 
 const local=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
@@ -102,7 +148,7 @@ function SendForm({accounts,kind,planned,working,send}){
     <label className="sc-field"><span>Compte Vinted</span><select required value={account} onChange={e=>setAccount(e.target.value)}><option value="">Choisir un compte</option>{fitting.map(x=><option key={x.id} value={x.id}>{x.login}</option>)}</select></label>
     <label className="sc-field"><span>Départ (vide = tout de suite)</span><input type="datetime-local" min={local(new Date())} value={at} onChange={e=>setAt(e.target.value)}/></label>
     <button className="sc-primary" disabled={!account||working}>Programmer l’annonce</button>
-    {!fitting.length&&<p className="ra-note">{clothes?'Aucun compte Vêtements disponible.':'Aucun compte Articles disponible : coche tes comptes dans « Comptes Articles », en haut de la page.'} Un compte neuf ne reçoit que des articles réels.</p>}
+    {!fitting.length&&<p className="ra-note">{clothes?'Aucun compte Vêtements disponible.':'Aucun compte Articles disponible : coche tes comptes dans « Comptes », partie « Mes comptes Articles ».'} Un compte neuf ne reçoit que des articles réels.</p>}
     <p className="ra-note">Scalency doit être ouvert sur ton PC à cette heure.</p></form>
 }
 function RedoForm({article:a,working,redo,shoot}){
@@ -166,7 +212,9 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
     return title+(found?' est bien chez Scalency : son suivi reprend.':' n’était jamais arrivée chez Scalency : elle revient en préparation'+(plan||a.fields.drop?.plan?' et repart seule sur son compte.':'.'))
   })
   const working=busy.id===a.id
-  // Chaque geste possible ; le premier utile est le bouton principal, les autres sont rangés dans « Autres actions ».
+  // Vendue : il reste à la commander, le lien du produit passe donc devant.
+  const shop=a.sold?dropLink(a.fields.drop?.temu):null
+  // Chaque geste possible ; le premier utile est le seul bouton de la ligne, les autres sont dans « ⋯ ».
   const acts=draft?[
     can.includes('start')&&{key:'start',lead:true,node:<button type="button" disabled={working||!shoot.able} onClick={()=>run(a.id,'Envoi à '+shoot.name+'…',async()=>{await startRivalPhotos(a);return shoot.name+' crée les '+rivalPhotoCount+' photos de '+title+'.'})}>Créer les photos</button>},
     can.includes('recover')&&{key:'recover',lead:true,node:<button type="button" disabled={working||!photos.usable} onClick={()=>run(a.id,'Reprise…',async()=>{await recoverRivalPhotos(a.id);return ''})}>Récupérer les photos</button>},
@@ -180,10 +228,9 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
     a.returnable&&{key:'back',lead:true,node:<button type="button" disabled={working} onClick={giveBack}>Remettre à programmer</button>},
     a.movable&&{key:'move',lead:!a.lost,quiet:true,node:<button type="button" disabled={working} aria-expanded={mine==='move'} onClick={()=>toggle('move')}>Changer l’heure</button>},
     a.movable&&{key:'out',lead:!!a.lost,node:<button type="button" disabled={working} onClick={giveBack}>Retirer de la file</button>},
+    a.sold&&shop&&{key:'order',lead:true,node:<a href={shop.url} target="_blank" rel="noreferrer">Commander sur {shop.name} ↗</a>},
     a.state==='published'&&a.vinted_id&&{key:'vinted',lead:true,quiet:true,node:<a href={'https://www.vinted.fr/items/'+a.vinted_id} target="_blank" rel="noreferrer">Voir sur Vinted ↗</a>},
   ]
-  // Vendue : il reste à la commander, le lien du produit passe donc devant.
-  const shop=a.sold?dropLink(a.fields.drop?.temu):null
   const all=acts.filter(Boolean),first=all.find(x=>x.lead),rest=all.filter(x=>x!==first)
   const tone=label==='Départ annulé'?'warn':label==='Prête à programmer'||a.state==='published'?'ok':phase.kind==='failed'||phase.kind==='attention'||label==='À compléter'||a.state==='attention'||a.checkable||a.lost?'warn':''
   return <li className="rb-row">
@@ -194,10 +241,9 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
       {auto&&<small className="rp-plan">Elle part seule sur son compte dès qu’elle est prête.</small>}
       {plan?.stopped&&!a.ready&&<small>Départ annulé : {plan.stopped}</small>}</div>
     <div className="rp-actions">
-      {shop&&<span><a href={shop.url} target="_blank" rel="noreferrer">Voir sur {shop.name} ↗</a></span>}
-      {first&&<span className={first.quiet?'':'rb-lead'}>{first.node}</span>}
-      {rest.length>0&&<details className="rb-more"><summary>Autres actions</summary><div>{rest.map(x=><span key={x.key}>{x.node}</span>)}</div></details>}
-      {draft&&<button type="button" className="ra-link" disabled={working} onClick={remove}>Supprimer</button>}
+      {first&&<span className={'rb-act'+(first.quiet?'':' rb-lead')}>{first.node}</span>}
+      {(rest.length>0||draft)&&<MoreMenu label={'Autres actions pour '+title}>{rest.map(x=><Fragment key={x.key}>{x.node}</Fragment>)}
+        {draft&&<button type="button" className="danger" disabled={working} onClick={remove}>Supprimer</button>}</MoreMenu>}
       {draft&&can.includes('start')&&!shoot.muse&&!photos.usable&&<small>{noExtension}</small>}
     </div>
     {draft&&mine==='send'&&<SendForm accounts={accounts} kind={a.fields.drop?.kind} planned={plan?.account||''} working={working} send={send}/>}
@@ -211,16 +257,17 @@ function Shown({children}){
   useEffect(()=>{box.current?.scrollIntoView?.({block:'start',behavior:'smooth'})},[])
   return <div className="ra-panel rp-review" ref={box}>{children}</div>
 }
-// Les cinq étapes en haut de l'onglet : combien d'annonces à chacune. Un clic ouvre la liste de l'étape.
+// Les cinq étapes au-dessus de la liste : combien d'annonces à chacune. « Toutes » les montre à la suite, un clic n'en garde qu'une.
 export function Stages({counts,current,onPick}){
-  return <nav className="rb-strip" aria-label="Mes annonces, par étape">{stages.map(s=><button type="button" key={s} className={s==='todo'&&counts[s]?'warn':''} aria-pressed={current===s} aria-label={stageNames[s]+' : '+counts[s]} onClick={()=>onPick(s)}>
-    <strong>{counts[s]}</strong><span>{stageNames[s]}</span></button>)}</nav>
+  return <nav className="rb-strip" aria-label="Mes annonces, par étape"><button type="button" aria-pressed={!current} onClick={()=>onPick('')}><span>Toutes</span></button>{stages.map(s=><button type="button" key={s} className={s==='todo'&&counts[s]?'warn':''} aria-pressed={current===s} aria-label={stageNames[s]+' : '+counts[s]} data-k={s} onClick={()=>onPick(s)}>
+    <span>{stageNames[s]}</span><strong>{counts[s]}</strong></button>)}</nav>
 }
 // Des photos sont arrivées : le crédit Muse affiché est relu.
 const busyKey=data=>String((data?.articles||[]).filter(a=>a.count).length)
-const pageSize=30
-// « Mes annonces » : la liste d'une étape, compte par compte si besoin. kind : « articles » ou « clothes ».
-export function Prepared({data,photos,reload,say,kind='articles',stage=''}){
+const pageSize=30,glance=8
+// « Mes annonces » : toutes les étapes à la suite (les premières de chacune), ou une seule en entier, compte par compte si besoin.
+// kind : « articles » ou « clothes ».
+export function Prepared({data,photos,reload,say,kind='articles',stage='',onStage=()=>{}}){
   const shoot=usePhotoEngine(photos,busyKey(data))
   const [open,setOpen]=useState(null),[busy,setBusy]=useState({id:'',label:''}),[error,setError]=useState(''),gate=useRef(false)
   const [only,setOnly]=useState(''),[pages,setPages]=useState(1),tried=useRef(new Set())
@@ -248,26 +295,28 @@ export function Prepared({data,photos,reload,say,kind='articles',stage=''}){
     const now=await reload()
     if(now&&!now.articles.some(a=>a.id===id))cancelRivalPhotos(id).catch(()=>{})
   }
-  const made=board(data?.articles,photos,kind),current=stages.includes(stage)?stage:firstStage(made.counts)
+  const made=board(data?.articles,photos,kind),current=stages.includes(stage)?stage:''
   useEffect(()=>{setPages(1)},[current,only,kind])
   const articles=data?.articles||[],reviewing=open?.kind==='review'&&articles.some(a=>a.id===open.id)?open.id:''
   return <div className="sc-work ra rp" id="mes-annonces">
   {reviewing&&<Shown key={reviewing}><Review id={reviewing} onClose={()=>setOpen(null)} onDone={text=>reviewed(reviewing,text)}/></Shown>}
-  <section className="sc-panel" aria-label="Mes annonces">
+  <section aria-label="Mes annonces">
+    <div className="rc-bar"><h2>Mes annonces · {made.total}</h2><p>Faites à partir de leurs ventes.</p><Stages counts={made.counts} current={current} onPick={onStage}/></div>
     {error&&<p className="sc-error" role="alert">{error}</p>}
     {/* Les cinq étapes restent montées : passer de l'une à l'autre est immédiat, et un formulaire ouvert le reste. */}
     {stages.map(s=>{
-      const list=made.rows[s],people=stageAccounts(list),chosen=people.some(p=>p.id===only)?only:''
-      const rows=list.filter(a=>!chosen||accountOf(a)?.id===chosen),shown=rows.slice(0,(s===current?pages:1)*pageSize)
+      const list=made.rows[s],people=stageAccounts(list),chosen=current&&people.some(p=>p.id===only)?only:''
+      const rows=list.filter(a=>!chosen||accountOf(a)?.id===chosen),shown=rows.slice(0,s===current?pages*pageSize:glance)
       // Le choix ChatGPT ou Muse n'apparaît que s'il sert : une annonce attend ses photos. Pour refaire des photos, il est dans le formulaire.
       const drafts=s==='todo'&&list.some(a=>a.state==='draft'&&!a.count)
-      return <div key={s} hidden={s!==current} data-stage={s}>
-        <div className="rb-head"><div><h2>{stageNames[s]} · {list.length}</h2><p className="ra-note">{made.total?list.length?stageHelp[s]:stageEmpty[s]:'Aucune annonce pour l’instant : lance une répartition, ou clique sur « Poster » sous une vente d’un concurrent.'}</p></div>
-          {people.length>1&&<label className="rs-size"><span>Compte</span><select value={chosen} onChange={e=>setOnly(e.target.value)}><option value="">Tous les comptes ({list.length})</option>{people.map(p=><option key={p.id} value={p.id}>{p.login} ({p.n})</option>)}</select></label>}</div>
+      const seen=current?s===current:list.length>0||!made.total&&s==='todo'
+      return <div key={s} className="rb-stage" hidden={!seen} data-stage={s}>
+        <div className="rb-head"><div><h3>{stageNames[s]} · {list.length}</h3><p className="ra-note">{made.total?list.length?stageHelp[s]:stageEmpty[s]:'Aucune annonce pour l’instant : lance une répartition, ou clique sur « Poster » sous une vente d’un concurrent.'}</p></div>
+          {current&&people.length>1&&<label className="rs-size"><span>Compte</span><select value={chosen} onChange={e=>setOnly(e.target.value)}><option value="">Tous les comptes ({list.length})</option>{people.map(p=><option key={p.id} value={p.id}>{p.login} ({p.n})</option>)}</select></label>}</div>
         {drafts&&<EngineChoice shoot={shoot} disabled={!!busy.id}/>}
         {drafts&&shoot.problem&&<p className="sc-error" role="status">{shoot.problem}</p>}
         {shown.length>0&&<ul className="rp-rows rb-rows">{shown.map(a=><Row key={a.id} article={a} accounts={data.accounts||[]} photos={photos} run={run} busy={busy} open={open} setOpen={setOpen} shoot={shoot}/>)}</ul>}
-        {rows.length>shown.length&&<p className="rb-next"><button type="button" onClick={()=>setPages(pages+1)}>Voir les {Math.min(pageSize,rows.length-shown.length)} suivantes</button> <small>{shown.length} sur {rows.length}</small></p>}
+        {rows.length>shown.length&&<p className="rb-next"><button type="button" onClick={()=>current?setPages(pages+1):onStage(s)}>{current?'Voir les '+Math.min(pageSize,rows.length-shown.length)+' suivantes':'Voir les '+rows.length}</button> <small>{shown.length} sur {rows.length}</small></p>}
       </div>})}
   </section></div>
 }

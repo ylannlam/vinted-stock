@@ -189,3 +189,21 @@ export function myResults(prepared,kind='articles',now=Date.now()){
 // Prix écrit comme sur Vinted (39,90 et non 39,9).
 export const shownPrice=value=>{const n=Number(value);return n>0?(Number.isInteger(n)?String(n):n.toFixed(2).replace('.',',')):''}
 export const validPrice=text=>/^\d{1,5}(?:[.,]\d{1,2})?$/.test(String(text).trim())&&Number(String(text).replace(',','.'))>0
+
+// « Poster » : la première heure libre d'un compte, à 45 minutes au moins de ses autres départs déjà prévus. Le temps des
+// photos est compté (spreadDay). Journée pleine : le lendemain matin.
+export function soonSlot(articles,account,now=new Date()){
+  const taken=(articles||[]).flatMap(a=>{
+    const plan=a.state==='draft'?a.fields?.drop?.plan:null
+    const at=plan?plan.account===account&&!plan.stopped&&plan.at:['scheduled','preparing'].includes(a.state)&&a.fields?.account_id===account&&a.scheduled_at
+    return Date.parse(at||'')||[]
+  })
+  let day=spreadDay(now),at=day.start.getTime()
+  for(let turn=0;turn<500;turn++){
+    const near=taken.filter(t=>Math.abs(t-at)<gap*60000)
+    if(near.length)at=Math.max(...near)+gap*60000
+    if(at>day.end.getTime()){const next=new Date(day.start);next.setDate(next.getDate()+1);day={start:atMinute(next,opens),end:atMinute(next,closes)};at=day.start.getTime()}
+    else if(!near.length)break
+  }
+  return new Date(at)
+}
