@@ -40,7 +40,7 @@ async function run({plans,pages,turns=plans.length,hold=2500}){
       return {page:await context.newPage(),close:async()=>{closed++;await context.close()}}
     }
     // Les petites attentes sont réelles (la page charge) ; les longues avancent une fausse horloge.
-    const robot=createTemuSearch({open,log:m=>logs.push(m),now:()=>Date.now()+shift,patience:1500,hold,look:200,wait:ms=>ms>500?(shift+=ms,Promise.resolve()):new Promise(r=>setTimeout(r,ms)),
+    const robot=createTemuSearch({open,orders:false,log:m=>logs.push(m),now:()=>Date.now()+shift,patience:1500,hold,look:200,wait:ms=>ms>500?(shift+=ms,Promise.resolve()):new Promise(r=>setTimeout(r,ms)),
       api:async body=>{calls.push(structuredClone(body));return body.action==='temu_next'?plans[k++]||{wait:600}:{saved:true}}})
     const out=[]
     for(let i=0;i<turns;i++)out.push(await robot.turn())
@@ -170,7 +170,7 @@ test('aucun résultat, page vide ou panne de Temu : le site reçoit une réponse
 
 test('« Réessayer maintenant » : prévenu par le site, le robot redemande un article sans finir ses dix minutes, une fois par minute au plus',async()=>{
   let asked=0,t=1e9
-  const robot=createTemuSearch({open:async()=>{throw Error('x')},api:async()=>{asked++;return {paused:true,wait:600}},log:()=>{},wait:async()=>{},now:()=>t})
+  const robot=createTemuSearch({orders:false,open:async()=>{throw Error('x')},api:async()=>{asked++;return {paused:true,wait:600}},log:()=>{},wait:async()=>{},now:()=>t})
   assert.equal(await robot.turn(),false);assert.equal(asked,1)
   t+=30000;robot.soon();await robot.turn();assert.equal(asked,1,'moins d’une minute depuis la dernière demande')
   t+=30000;await robot.turn();assert.equal(asked,2)

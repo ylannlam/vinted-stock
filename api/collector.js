@@ -84,7 +84,7 @@ export function robotDiagnostic(input,job){
   return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
-const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','rival_status','temu_next','temu_report','phone_next','phone_report'])
+const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','rival_status','temu_next','temu_report','temu_orders_next','temu_orders_report','phone_next','phone_report'])
 // Le robot des vêtements n'a pas de session SHEIN : il ne prend ni fiche, ni commande, ni retour, ni panier. Ce que tout robot
 // demande au passage reçoit une réponse vide, le reste est refusé.
 const clothesWork=/^(?:wake_config|heartbeat|journal|temu_\w+|phone_\w+|rival_\w+)$/,clothesIdle={claim:{paused:false,job:null},retry_missing_colors:{queued:0},preparation_tick:{ok:true}}
@@ -137,6 +137,13 @@ async function handler(req,res) {
       }
       // Concurrents : le site dit quel dressing Vinted lire, puis en tire les ventes.
       // Recherche Temu des articles vendus : le site dit quels mots chercher, puis compare les photos.
+      // Suivi des commandes passées sur Temu : lu par le robot des articles, dans sa fenêtre Temu. Le robot des vêtements n'en lit pas.
+      if(body.action==='temu_orders_next'||body.action==='temu_orders_report'){
+        const asks=body.action==='temu_orders_next'
+        if(!device.enabled||isClothesRobot(device))return res.json(asks?{wait:21600}:{saved:false})
+        const orders=await import('../server/temu-orders.js')
+        return res.json(await (asks?orders.ordersJob(db,Date.now()):orders.ordersResult(db,body,Date.now())))
+      }
       if(body.action.startsWith('temu_')){
         const rivals=await import('../server/rivals.js')
         return res.json(await (body.action==='temu_next'?rivals.temuNext:rivals.temuReport)(db,device,body))

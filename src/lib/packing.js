@@ -48,6 +48,35 @@ export function packGroups(rows,sort,arrivals,now=Date.now()){
 }
 const arrivalText={arrived:'Robe livrée',transit:'Robe en route',ordered:'Commandée chez SHEIN',returned:'Robe renvoyée à SHEIN'}
 const rank={arrived:3,transit:2,ordered:1,returned:0}
+// Articles repris d'un concurrent, commandés sur Temu : mêmes états, dits autrement.
+const temuText={arrived:'Article livré par Temu',transit:'Article en route depuis Temu',ordered:'Commandé sur Temu'}
+const shortDay=value=>new Date(value).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short'})
+const temuLabel=r=>temuText[r.state]+(r.state==='arrived'?'':r.eta_from&&r.eta_to?' · arrivée prévue entre le '+shortDay(r.eta_from)+' et le '+shortDay(r.eta_to):r.eta_to?' · arrivée prévue avant le '+shortDay(r.eta_to):r.at?' le '+shortDay(r.at):'')
+const stamp=value=>Number.isFinite(Date.parse(value))?Date.parse(value):0
+// Chaque vente d'un article repris d'un concurrent prend la première commande Temu du même produit passée après elle (les plus
+// vieilles ventes d'abord). Une commande sert autant de ventes qu'elle a d'exemplaires, pas plus, même si deux annonces
+// (deux comptes) vendent ce produit. bySku : ce que rend le site (commandes Temu rangées sous le SKU de l'annonce).
+// slack : une commande passée un peu avant l'heure notée de la vente compte quand même (horloges, vente lue en retard).
+export function temuArrivals(sales,bySku,slack=2*3600000){
+  if(!bySku||!Object.keys(bySku).length)return []
+  const wanted=[],used=new Map(),rows=[]
+  for(const row of sales||[]){
+    for(const line of parcelLines(row))if(isDropSku(line.sku)&&bySku[line.sku]?.length)wanted.push({row,line,at:stamp(row.date)})
+  }
+  wanted.sort((a,b)=>a.at-b.at)
+  for(const {row,line,at} of wanted){
+    const order=[...bySku[line.sku]].sort((a,b)=>stamp(a.at)-stamp(b.at)).find(o=>stamp(o.at)>=at-slack&&(used.get(o.sn+'|'+o.goods)||0)<(o.qty||1))
+    if(!order)continue
+    used.set(order.sn+'|'+order.goods,(used.get(order.sn+'|'+order.goods)||0)+1)
+    rows.push({sale:row.id,sale_line:line.id,shop:'temu',state:order.state==='delivered'?'arrived':order.state==='shipped'?'transit':'ordered',ref:order.sn,at:order.at,eta_from:order.eta_from||null,eta_to:order.eta_to||null,delivered_at:order.delivered_at||null})
+  }
+  return rows
+}
+// Les arrivées SHEIN et les commandes Temu dans la même table : une arrivée déjà connue (pièce réceptionnée) passe d'abord.
+export const withTemuArrivals=(arrivals,sales,bySku)=>{
+  const extra=temuArrivals(sales,bySku).filter(r=>!arrivals?.has(r.sale+'|'+r.sale_line))
+  return arrivals&&extra.length?new Map([...arrivals,...extra.map(r=>[r.sale+'|'+r.sale_line,r])]):arrivals
+}
 export const arrivalMap=rows=>new Map((rows||[]).map(r=>[r.sale+'|'+r.sale_line,r]))
 // Un lot n'est « livré » que si toutes ses robes le sont. Un achat introuvable ne prouve rien : c'est écrit comme tel.
 export function arrivalInfo(row,arrivals){
@@ -60,6 +89,10 @@ export function arrivalInfo(row,arrivals){
   if(!lines.length)return null
   if(!found.length)return lines.some(l=>!l.sku)?{state:'unknown',label:'SKU manquant : achat non retrouvé'}:{state:'unknown',label:'Achat SHEIN non retrouvé'}
   const state=found.map(r=>r.state).sort((a,b)=>rank[a]-rank[b])[0],here=found.filter(r=>r.state==='arrived').length
+  if(found.every(r=>r.shop==='temu')){
+    if(lines.length>1&&(found.length<lines.length||state!=='arrived'))return {state:found.length<lines.length?'unknown':'transit',label:here+' article'+(here>1?'s':'')+' livré'+(here>1?'s':'')+' sur '+lines.length+(found.length<lines.length?' : le reste est à commander sur Temu':'')}
+    return {state,label:lines.length>1?'Articles livrés par Temu':temuLabel(found.find(r=>r.state===state))}
+  }
   if(lines.length>1&&state==='returned'){const back=found.filter(r=>r.state===state).length;return {state,label:back+' robe'+(back>1?'s':'')+' renvoyée'+(back>1?'s':'')+' à SHEIN sur '+lines.length}}
   if(lines.length>1&&(found.length<lines.length||state!=='arrived'))return {state:'transit',label:here+' robe'+(here>1?'s':'')+' livrée'+(here>1?'s':'')+' sur '+lines.length}
   return {state,label:arrivalText[state]}

@@ -58,7 +58,9 @@ async function fill(db,s,now,sales,mine){
   const all=(await sales()).filter(i=>i?.id&&i.day&&i.title&&i.image&&mine(i)).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)
   await locked(async()=>{
     const days=[...new Set(all.map(i=>i.day))],logs=new Map(await Promise.all(days.map(async day=>[day,await readLog(db,day)])))
-    const known=new Map(),changed=new Set(),old=new Map(s.queue.map(q=>[q.id,q])),queue=[],keys=new Set()
+    const known=new Map(),changed=new Set(),old=new Map(s.queue.map(q=>[q.id,q])),queue=[],keys=new Set(),sold=new Map()
+    // Combien de fois chaque article s'est vendu dans la semaine (même titre) : les plus vendus sont cherchés d'abord.
+    for(const sale of all){const key=keyOf(sale.title);if(key)sold.set(key,(sold.get(key)||0)+1)}
     // Pour un même titre, le meilleur résultat connu : trouvé, sinon introuvable pour de bon, sinon introuvable à revoir.
     for(const items of logs.values())for(const e of Object.values(items))if(e?.key&&e.phone&&(!known.has(e.key)||rank(e)>rank(known.get(e.key))))known.set(e.key,e)
     for(const sale of all){
@@ -73,8 +75,9 @@ async function fill(db,s,now,sales,mine){
       queue.push(kept?{...kept,...(!kept.image2&&other&&{image2:other})}:{id:sale.id,day:sale.day,title:text(sale.title,200),image:sale.image,...(other&&{image2:other}),order:shopOrder(sale),done:[],...((again||best)&&{pass:2})})
     }
     // Un article déjà commencé passe devant les nouveaux ; le rattrapage vient après ; plus de sept jours : hors de la file.
-    const late=lateAt(now),begun=q=>q.done.length>0
-    s.queue=[...queue.filter(begun),...queue.filter(q=>!begun(q)&&!late(q)),...queue.filter(q=>!begun(q)&&late(q))].slice(0,phonePace.queue)
+    // Dans chaque groupe, l'article vendu le plus de fois passe devant ; à égalité, le plus récent (le tri garde l'ordre).
+    const late=lateAt(now),begun=q=>q.done.length>0,times=q=>sold.get(keyOf(q.title))||1,winners=rows=>[...rows].sort((a,b)=>times(b)-times(a))
+    s.queue=[...queue.filter(begun),...winners(queue.filter(q=>!begun(q)&&!late(q))),...winners(queue.filter(q=>!begun(q)&&late(q)))].slice(0,phonePace.queue)
     for(const day of changed)await writeLog(db,day,logs.get(day))
   })
   s.filled_at=iso(now)

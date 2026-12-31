@@ -90,7 +90,9 @@ export async function readCartContext(db,user){
   return {sales:board.sales,pieces:withoutLots(pieces.filter(p=>!p.return_stage),lots),transit:mergeTransit([linked,matchedTransit(matches)]),returned:matches.returned,
     unclear:matches.unclear,owned:ownedUnits(matches,purchaseDay()),shelf:stock.filter(i=>!received.has(i.id))}
 }
-export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurchaseMatches}){
+// Les commandes Temu rangées sous le SKU de chaque annonce préparée (suivi des commandes Temu).
+const temuOrdersOf=(db,user)=>import('./temu-orders.js').then(m=>m.temuSkuOrders(db,user))
+export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurchaseMatches,readTemu=temuOrdersOf}){
   res.setHeader('Cache-Control','private, no-store')
   // Sans les ventes, l'écran le dit : « sans vente associée » serait sinon affiché à tort.
   const returnRows=()=>readSheinReturns(db,undefined,{matches:readMatches(db,user).catch(error=>{console.warn('shein_sales_match_failed',{code:error.code||'unknown'});return null})})
@@ -100,10 +102,12 @@ export async function parcelLogistics(req,res,{db,user,role,readMatches=readPurc
   // Écran d'emballage : la robe de chaque vente est-elle là ? Une pièce réceptionnée donne aussi son emplacement.
   if(req.method==='GET'&&req.query.view==='arrivals'){
     // Avec l'état du panier SHEIN tenu par le robot : la page Ventes dit pour chaque vente si la robe y est déjà.
-    const [pieces,matches,robot]=await Promise.all([receipts(db),readMatches(db,user),readCartRobot(db).catch(()=>null)])
+    // Et les commandes Temu des articles repris d'un concurrent, lues par le robot (suivi des commandes Temu).
+    const [pieces,matches,robot,temu]=await Promise.all([receipts(db),readMatches(db,user),readCartRobot(db).catch(()=>null),
+      Promise.resolve().then(()=>readTemu(db,user)).catch(error=>{console.warn('temu_sku_orders_failed',{code:error?.code||'unknown'});return {}})])
     const here=pieces.filter(p=>p.sale&&!p.return_stage).map(p=>({sale:p.sale,sale_line:p.sale_line,state:'arrived',location:p.physical.emplacement||null,ref:p.article.order_ref}))
     const known=new Set(here.map(r=>r.sale+'|'+r.sale_line))
-    return res.json({rows:[...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))],
+    return res.json({rows:[...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))],temu,
       cart:robot&&{paused:!!robot.paused,problem:robot.problem||null,seen_at:robot.seen_at||null,lines:robot.lines||{}}})
   }
   if(req.method==='GET'){

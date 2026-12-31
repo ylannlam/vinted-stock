@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react'
+import {Suspense,lazy,useEffect,useMemo,useState} from 'react'
 import useShopBoard from './useShopBoard'
 import {PageBar,PrintArticles,SelectionBar,ShopFilters,ShopHeader,useShopSelection} from './ShopControls'
 import ResourceDialog from './ResourceDialog'
@@ -8,13 +8,15 @@ import ScalencyLinkNotice from './ScalencyLinkNotice'
 import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {saleBucket,sortSales,textMatch} from '../lib/shopView'
 import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
-import {nextParcel,arrivalInfo,arrivalMap,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack} from '../lib/packing'
+import {nextParcel,arrivalInfo,arrivalMap,withTemuArrivals,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack} from '../lib/packing'
 import {logisticsRequest} from '../lib/logisticsRequest'
 import {cartAlert} from '../lib/sheinCart'
 import {act} from '../lib/scalency'
 import {salesPeriodLabel} from '../lib/shopPeriod'
 import './ShopBoard.css'
 import './Packing.css'
+// Chargé seulement quand on ouvre « Commandes Temu ».
+const TemuOrders=lazy(()=>import('./TemuOrders'))
 
 const key=r=>JSON.stringify([r.account,r.id])
 const plural=(n,one,many)=>n+' '+(n>1?many:one)
@@ -23,13 +25,13 @@ const plural=(n,one,many)=>n+' '+(n>1?many:one)
 const kept={at:0}
 // Robes livrées par SHEIN : relues au plus toutes les 5 minutes, ou sur « Actualiser ».
 // Dans la même lecture : l'état du panier SHEIN tenu par le robot (cartKept), sans requête de plus.
-let arrivalsAt=0,arrivalsKept=null,cartKept=null
+let arrivalsAt=0,arrivalsKept=null,cartKept=null,temuKept=null
 function useArrivals(checkedAt){
-  const [state,setState]=useState({map:arrivalsKept,cart:cartKept,failed:false})
+  const [state,setState]=useState({map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false})
   useEffect(()=>{
     let live=true
-    if(arrivalsKept&&Date.now()-arrivalsAt<300000){setState(before=>before.map===arrivalsKept&&before.cart===cartKept?before:{map:arrivalsKept,cart:cartKept,failed:false});return}
-    logisticsRequest({view:'arrivals'}).then(r=>{arrivalsKept=arrivalMap(r.rows);cartKept=r.cart||null;arrivalsAt=Date.now();if(live)setState({map:arrivalsKept,cart:cartKept,failed:false})})
+    if(arrivalsKept&&Date.now()-arrivalsAt<300000){setState(before=>before.map===arrivalsKept&&before.cart===cartKept?before:{map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false});return}
+    logisticsRequest({view:'arrivals'}).then(r=>{arrivalsKept=arrivalMap(r.rows);cartKept=r.cart||null;temuKept=r.temu||null;arrivalsAt=Date.now();if(live)setState({map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false})})
       .catch(()=>{if(live)setState(before=>({...before,failed:true}))})
     return ()=>{live=false}
   },[checkedAt])
@@ -48,7 +50,9 @@ function SalesGrid({board,params,reread}){
   const [labels,setLabels]=useState(null),[sheets,setSheets]=useState(null),[photo,setPhoto]=useState(null)
   // Emballage enregistré à l'instant : affiché tout de suite, puis confirmé par la lecture suivante du tableau.
   const [marks,setMarks]=useState(()=>new Map()),[busy,setBusy]=useState(()=>new Set()),[notice,setNotice]=useState(null),[error,setError]=useState('')
-  const selection=useShopSelection(back.keys),{map:arrivals,cart,setCart,failed:noArrivals}=useArrivals(board.salesCheckedAt)
+  const selection=useShopSelection(back.keys),{map:shein,temu:temuOrders,cart,setCart,failed:noArrivals}=useArrivals(board.salesCheckedAt)
+  // Les ventes d'articles repris d'un concurrent reçoivent l'état de leur commande Temu.
+  const arrivals=useMemo(()=>withTemuArrivals(shein,board.sales,temuOrders),[shein,board.sales,temuOrders])
   const [cartBusy,setCartBusy]=useState(false),robotAlert=cartAlert(cart)
   // « Remettre au panier », « Réessayer », « L'acheter quand même » : la demande part au robot, qui ajoute à son prochain passage.
   async function cartDo(ids,action){
@@ -143,14 +147,15 @@ function SalesGrid({board,params,reread}){
 }
 export default function SalesDesk({params}){
   const {board,busy,error,refresh,reread}=useShopBoard(true)
-  const cart=params.section==='panier'
+  const cart=params.section==='panier',temu=params.section==='temu'
   const update=force=>{if(force)arrivalsAt=0;return refresh(force)}
   return <main className="shop-work"><ShopHeader title="Ventes" busy={busy} refresh={update}><p>{salesPeriodLabel} · <a href="#dressing/sku">Meilleures ventes par SKU</a>
       {busy?' · Actualisation…':board?.salesCheckedAt&&<> · Vérifié sur Scalency le {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</>}</p>
-    <nav className="shop-views" aria-label="Ventes"><a href="#ventes" aria-current={!cart?'page':undefined}>Colis à préparer</a><a href="#ventes/panier" aria-current={cart?'page':undefined}>Panier du jour SHEIN</a></nav></ShopHeader>
+    <nav className="shop-views" aria-label="Ventes"><a href="#ventes" aria-current={!cart&&!temu?'page':undefined}>Colis à préparer</a><a href="#ventes/panier" aria-current={cart?'page':undefined}>Panier du jour SHEIN</a><a href="#ventes/temu" aria-current={temu?'page':undefined}>Commandes Temu</a></nav></ShopHeader>
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     <ScalencyLinkNotice/>
-    {!board&&!error&&<p role="status" className="shop-empty">Chargement des ventes…</p>}
-    {board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params} checkedAt={board.salesCheckedAt} refresh={refresh} busy={busy}/>:<SalesGrid board={board} params={params} reread={reread}/>)}
+    {temu&&<Suspense fallback={<p role="status" className="shop-empty">Chargement des commandes Temu…</p>}><TemuOrders/></Suspense>}
+    {!temu&&!board&&!error&&<p role="status" className="shop-empty">Chargement des ventes…</p>}
+    {!temu&&board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params} checkedAt={board.salesCheckedAt} refresh={refresh} busy={busy}/>:<SalesGrid board={board} params={params} reread={reread}/>)}
   </main>
 }

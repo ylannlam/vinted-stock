@@ -152,6 +152,20 @@ async function handler(req, res) {
       if(req.method==='GET'&&req.query?.view==='rival-train')return res.json(await rivals.listTrain(db,{limit:req.query.limit,skip:req.query.skip}))
       return res.json(req.query?.view==='rival-reviews'&&req.method==='GET'?await rivals.listReviews(db):req.method==='GET'?await rivals.listRivals(db,req.query.period):await rivals.saveRivals(db,req.body))
     }
+    // Suivi des commandes passées sur Temu : la liste lue par le robot, et son interrupteur.
+    if(req.method==='GET'&&req.query?.view==='temu-orders'||req.method==='POST'&&req.body?.action==='temu-orders-config'){
+      if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
+      const orders=await import('../server/temu-orders.js')
+      res.setHeader('Cache-Control','private, no-store')
+      if(req.method==='POST'){
+        const saved=await orders.configTemuOrders(db,{on:req.body.on,now:req.body.now})
+        // « Relire maintenant » : le robot est prévenu, il n'attend pas la fin de sa pause.
+        if(req.body.now===true)await notifyCollector(db)
+        return res.json(saved)
+      }
+      const {readShare}=await import('../server/rival-phone.js')
+      return res.json(await orders.listTemuOrders(db,user,Date.now(),{resolve:link=>readShare('temu',link,fetch).then(share=>share?.goods||'')}))
+    }
     if(req.method==='GET'&&req.query?.view==='pick-choices'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       res.setHeader('Cache-Control','private, no-store')

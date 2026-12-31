@@ -346,6 +346,29 @@ test('ventes des sept derniers jours : une vente de cinq jours est encore cherch
   }
 })
 
+test('article vendu plusieurs fois dans la semaine : il est cherché avant ceux vendus une seule fois ; un article commencé garde sa place',async()=>{
+  const {db,rows}=base(),ai=tools([no])
+  await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},t0)
+  const one=(id,title)=>sold=>({...ad(1,sold),id:String(id),title,image:'https://images1.vinted.net/t/'+id+'/310x430/a.jpeg?s=1'})
+  // Trois objets vendus une fois, et le miroir vendu trois fois (trois annonces au même titre), rangé au milieu.
+  const all=[one(11,'Lampe champignon chromée'),one(12,titles[3]),one(13,'Vase strié terracotta'),one(14,titles[3]),one(15,'Plateau doré martelé'),one(16,titles[3])]
+  await rivalReport(db,pc,{id:'77',login:'v',count:6,items:all.map(f=>f(false))},t0)
+  await rivalReport(db,pc,{id:'77',login:'v',count:6,items:all.map(f=>f(true))},t0+h)
+  const first=await phoneNext(db,pc,{},t0+h)
+  assert.ok(['12','14','16'].includes(first.job.id),'le miroir vendu trois fois passe en premier')
+  const queue=rows.get('rival-phone').queue.map(q=>q.title)
+  assert.deepEqual([queue.length,queue[0],queue.filter(t=>t===titles[3]).length],[4,titles[3],1],'une seule recherche pour les trois ventes')
+  assert.deepEqual(queue.slice(1),['Lampe champignon chromée','Vase strié terracotta','Plateau doré martelé'],'les autres gardent leur ordre')
+  // Le miroir est commencé (Temu ne l'a pas) ; une lampe vendue quatre fois arrive : le miroir finit d'abord.
+  await phoneReport(db,pc,{id:first.job.id,shop:'temu',cards:[card('Autre')]},t0+h+m,ai)
+  const lamps=[21,22,23].map(id=>one(id,'Lampe champignon chromée'))
+  await rivalReport(db,pc,{id:'77',login:'v',count:9,items:[...all.map(f=>f(true)),...lamps.map(f=>f(false))]},t0+h+2*m)
+  await rivalReport(db,pc,{id:'77',login:'v',count:9,items:[...all.map(f=>f(true)),...lamps.map(f=>f(true))]},t0+h+3*m)
+  const next=await phoneNext(db,pc,{},t0+h+phonePace.fill+4*m)
+  assert.deepEqual([next.job.id,next.job.shop],[first.job.id,'shein'])
+  assert.deepEqual(rows.get('rival-phone').queue.slice(0,2).map(q=>q.title),[titles[3],'Lampe champignon chromée'])
+})
+
 test('file très longue : les plus récentes d’abord, 300 à la fois, les suivantes entrent ensuite',async()=>{
   const {db,rows}=base()
   await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},t0)

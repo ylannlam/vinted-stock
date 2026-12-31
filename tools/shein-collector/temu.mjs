@@ -3,6 +3,8 @@
 // Il ne clique sur rien, ne tape rien, n'achète rien. Si Temu demande une connexion ou une vérification, il n'y touche pas :
 // la fenêtre reste ouverte un moment pour que l'utilisateur le fasse lui-même, puis le site met Temu en pause.
 // Rythme : une page toutes les 35 secondes au moins (essai du 28/12/2026 : aucun blocage à une page par 30 secondes).
+import {readTemuOrders} from './temu-orders.mjs'
+
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 export const pageGap=35000,holdFor=30*60000,most=12
 
@@ -54,8 +56,9 @@ export function readTemuSearch(){
 // open : ouvre la fenêtre Temu et rend {page, close}. api : parle au site.
 // gap : écart entre deux pages. hold : temps laissé à l'utilisateur devant une connexion ou une vérification. look : à quel
 // rythme le robot regarde si la page a changé (sans la recharger).
-export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wait=pause,gap=pageGap,hold=holdFor,look=5000,patience=20000}){
-  let next=0,asked=0,session=null,ended=false
+// orders : lire aussi les commandes passées sur Temu (temu-orders.mjs), dans la même fenêtre, quand le site le demande.
+export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wait=pause,gap=pageGap,hold=holdFor,look=5000,patience=20000,orders=true}){
+  let next=0,asked=0,session=null,ended=false,ordersNext=0,ordersAsked=0
   const close=async()=>{const old=session;session=null;await old?.close().catch(()=>{})}
   const end=async()=>{ended=true;await close()}
   const page=async()=>{
@@ -129,8 +132,25 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
   }
   const safely=work=>work().catch(()=>({problem:'page_unavailable'}))
 
+  // Les commandes passées sur Temu : le site dit quand les lire. Une panne ici ne gêne jamais la recherche.
+  async function ordersTurn(){
+    ordersAsked=now();ordersNext=now()+600000
+    try{
+      const plan=await api({action:'temu_orders_next'}),job=plan?.job
+      if(!job){ordersNext=now()+Math.min(6*3600000,Math.max(60000,(Number(plan?.wait)||600)*1000));return}
+      const found=await readTemuOrders(await page(),job,{until,rest,wait,now,ended:()=>ended,patience,hold,look,log,told:kind=>api({action:'temu_orders_report',waiting:kind}).catch(()=>{})}).catch(()=>({problem:'page_unavailable'}))
+      if(ended)return
+      await api({action:'temu_orders_report',...found})
+      log('Commandes Temu : '+(found.problem==='login'?'pas de connexion à Temu, la lecture attend.':found.problem==='human_check'?'Temu demande une vérification, la lecture attend.':found.problem?'page illisible, nouvel essai plus tard.'
+        :found.orders.length+' commande(s) lue(s).'))
+    }catch(e){if(!ended)log('Commandes Temu à relire plus tard : '+e.message)}
+    // La fenêtre ne reste pas ouverte pour rien : la recherche la rouvre quand elle en a besoin.
+    if(now()<next)await close()
+  }
   // Une recherche. Rend true tant qu'il reste un article à chercher.
   async function turn(){
+    if(orders&&now()>=ordersNext)await ordersTurn()
+    if(ended)return false
     if(now()<next)return false
     asked=now()
     const plan=await api({action:'temu_next'}),job=plan?.job
@@ -168,6 +188,6 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
   }
   // Le site prévient qu'il y a du nouveau (« Réessayer maintenant », par exemple) : le robot redemande du travail sans finir
   // son attente, mais jamais plus d'une fois par minute. Si la pause tient toujours, le site le redit et l'attente reprend.
-  const soon=()=>{next=Math.min(next,Math.max(now(),asked+60000))}
+  const soon=()=>{next=Math.min(next,Math.max(now(),asked+60000));ordersNext=Math.min(ordersNext,Math.max(now(),ordersAsked+60000))}
   return {turn,run,close:end,soon}
 }
