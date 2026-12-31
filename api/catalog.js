@@ -163,8 +163,7 @@ async function handler(req, res) {
         if(req.body.now===true)await notifyCollector(db)
         return res.json(saved)
       }
-      const {readShare}=await import('../server/rival-phone.js')
-      return res.json(await orders.listTemuOrders(db,user,Date.now(),{resolve:link=>readShare('temu',link,fetch).then(share=>share?.goods||'')}))
+      return res.json(await orders.listTemuOrders(db,user,Date.now()))
     }
     if(req.method==='GET'&&req.query?.view==='pick-choices'){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)

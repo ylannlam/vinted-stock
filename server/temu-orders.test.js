@@ -117,7 +117,12 @@ test('écran : commandes les plus récentes d’abord, comptées par état, reli
   const {db,rows,asked}=base(drafts),followed=[]
   const resolve=async link=>{followed.push(link);return goods(2)}
   await ordersResult(db,{orders:[sent(1,{status_text:'Expédié',parcels:[parcel()]}),sent(2,{time:sec(t0-24*h)}),sent(3,{time:sec(t0-10*24*h),status:4,status_text:'Livré'}),sent(4,{time:sec(t0-20*24*h),status:6,status_text:'Remboursé'})],pages:1},t0)
-  const view=await listTemuOrders(db,user,t0+m,{resolve})
+  // Premier affichage : le lien de partage n'est pas encore suivi, l'écran n'attend pas ; il l'est en arrière-plan.
+  const jobs=[],tools={resolve,background:job=>jobs.push(job)}
+  const early=await listTemuOrders(db,user,t0+m,tools)
+  assert.deepEqual([early.orders[0].items[0].for,jobs.length,followed.length],[undefined,1,1])
+  await Promise.all(jobs)
+  const view=await listTemuOrders(db,user,t0+m,tools)
   assert.deepEqual(view.orders.map(o=>[o.sn.slice(-1),o.state]),[['2','processing'],['1','shipped'],['3','delivered'],['4','refunded']])
   assert.deepEqual(view.counts,{processing:1,shipped:1,delivered:1,other:1})
   assert.deepEqual(view.orders[1].items[0].for,[{id:drafts[0].id,sku:'TEMU-AAAA111100',title:'Lampe champignon',state:'draft'}])
@@ -128,23 +133,56 @@ test('écran : commandes les plus récentes d’abord, comptées par état, reli
   assert.deepEqual(asked.find(a=>a[1]==='is'),['fields->>drop','is',null])
   // Le lien de partage est suivi une seule fois : le produit retrouvé est gardé.
   assert.deepEqual(followed,['https://share.temu.com/abcDEF'])
-  await listTemuOrders(db,user,t0+2*m,{resolve});assert.equal(followed.length,1)
-  assert.equal(rows.get('temu-orders-goods')[drafts[1].id].goods,goods(2))
+  await listTemuOrders(db,user,t0+2*m,tools);await Promise.all(jobs);assert.deepEqual([followed.length,jobs.length],[1,1])
+  assert.deepEqual(rows.get('temu-orders-goods'),{[drafts[1].id]:{goods:goods(2),at:new Date(t0+m).toISOString()}})
   // Les annonces illisibles n'empêchent pas d'afficher les commandes.
   const broken={from:t=>t==='listing_drafts'?{select:()=>{throw Object.assign(Error('base'),{code:'X'})}}:db.from(t)}
-  assert.equal((await listTemuOrders(broken,user,t0+m)).orders.length,4)
+  assert.equal((await listTemuOrders(broken,user,t0+m,tools)).orders.length,4)
   // Une commande ancienne reste affichée : quatre mois après, elles sont toujours là.
-  assert.equal((await listTemuOrders(db,user,t0+120*24*h)).orders.length,4)
+  assert.equal((await listTemuOrders(db,user,t0+120*24*h,tools)).orders.length,4)
   assert.deepEqual(rows.get(temuOrdersKey).days,['2026-12-30','2026-12-29','2026-12-21','2026-12-11'],'les jours qui ont des commandes, du plus récent au plus ancien')
   // Commandes rangées avant la liste des jours (première version) : retrouvées en parcourant les jours, et la liste est écrite.
   const state=rows.get(temuOrdersKey);delete state.days;rows.set(temuOrdersKey,state)
-  assert.equal((await listTemuOrders(db,user,t0+60*24*h)).orders.length,4)
+  assert.equal((await listTemuOrders(db,user,t0+60*24*h,tools)).orders.length,4)
   assert.deepEqual(rows.get(temuOrdersKey).days,['2026-12-30','2026-12-29','2026-12-21','2026-12-11'])
   // Sans la liste, une nouvelle lecture du robot ne perd pas les anciens jours.
   delete state.days;rows.set(temuOrdersKey,state)
   await ordersResult(db,{orders:[sent(9,{time:sec(t0+24*h)})],pages:1},t0+30*h)
   assert.deepEqual(rows.get(temuOrdersKey).days,['2027-01-01','2026-12-30','2026-12-29','2026-12-21','2026-12-11'])
-  assert.equal((await listTemuOrders(db,user,t0+31*h)).orders.length,5)
+  assert.equal((await listTemuOrders(db,user,t0+31*h,tools)).orders.length,5)
+  assert.deepEqual([followed.length,jobs.length],[1,1],'rien d’autre n’a été suivi')
+})
+
+test('liens de partage : suivis seulement s’il y a une commande récente à relier ; un lien muet est réessayé le lendemain ; une annonce supprimée sort de la mémoire',async()=>{
+  const d=24*h,share=n=>({id:'s'+n,state:'draft',vinted_id:null,fields:{sku:'TEMU-SSSS00000'+n,title:'S'+n,drop:{sale:String(n),temu:'https://share.temu.com/lien'+n}}})
+  const drafts=[share(1),share(2),share(3),share(4),share(5),share(6)],{db,rows}=base(drafts),followed=[],jobs=[]
+  const answers={'https://share.temu.com/lien1':goods(1),'https://share.temu.com/lien3':'pas un produit'}
+  // Temu met un moment à répondre : `open()` le laisse répondre.
+  let open;const slow=new Promise(done=>{open=done})
+  const tools={resolve:async link=>{followed.push(link.slice(-5));await slow;if(link.endsWith('2'))throw Error('Temu ne répond pas');return answers[link]||''},background:job=>jobs.push(job)}
+  // Seulement une vieille commande (deux mois) : rien à relier, aucun lien suivi.
+  await ordersResult(db,{orders:[sent(8,{time:sec(t0-60*d),status:4,status_text:'Livré'})],pages:1},t0)
+  await listTemuOrders(db,user,t0+m,tools);await temuSkuOrders(db,user,t0+m,tools)
+  assert.deepEqual([followed.length,jobs.length],[0,0])
+  // Une commande d'hier arrive : les liens sont suivis, quatre à la fois, sans faire attendre l'écran.
+  await ordersResult(db,{orders:[sent(1,{time:sec(t0-d)})],pages:1},t0+h)
+  const by=await temuSkuOrders(db,user,t0+h+m,tools)
+  assert.deepEqual([Object.keys(by),jobs.length,followed.length],[[],1,4])
+  // Un second affichage pendant que Temu répond ne relance pas une série.
+  await listTemuOrders(db,user,t0+h+m,tools);assert.deepEqual([jobs.length,followed.length],[1,4])
+  open();await Promise.all(jobs)
+  assert.deepEqual([...followed].sort(),['lien1','lien2','lien3','lien4','lien5','lien6'])
+  assert.deepEqual(Object.fromEntries(Object.entries(rows.get('temu-orders-goods')).map(([id,v])=>[id,v.goods])),{s1:goods(1),s2:'',s3:'',s4:'',s5:'',s6:''},'réponse inattendue ou panne : rien de retenu comme produit')
+  assert.deepEqual(Object.keys(await temuSkuOrders(db,user,t0+h+2*m,tools)),['TEMU-SSSS000001'])
+  // Le lendemain, la seule commande récente est reliée : les liens restés muets ne sont pas redemandés pour rien.
+  await listTemuOrders(db,user,t0+2*d,tools);await Promise.all(jobs);assert.deepEqual([followed.length,jobs.length],[6,1])
+  // Une autre commande, pas encore reliée, arrive : ils sont redemandés ; l'annonce n° 6, supprimée entre-temps, sort de la mémoire.
+  await ordersResult(db,{orders:[sent(7,{time:sec(t0+d)})],pages:1},t0+2*d+h)
+  drafts.pop()
+  await listTemuOrders(db,user,t0+2*d+2*h,tools);await Promise.all(jobs)
+  assert.deepEqual([followed.length,jobs.length,Object.keys(rows.get('temu-orders-goods')).sort()],[10,2,['s1','s2','s3','s4','s5']])
+  // Dans la journée, ils ne le sont plus.
+  await listTemuOrders(db,user,t0+2*d+3*h,tools);await Promise.all(jobs);assert.deepEqual([followed.length,jobs.length],[10,2])
 })
 
 test('onglet Ventes : sous le SKU de chaque annonce, les commandes Temu de son produit, sans les annulées ni les remboursées',async()=>{

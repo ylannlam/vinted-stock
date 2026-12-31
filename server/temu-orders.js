@@ -15,7 +15,8 @@ const minute=60*1000,hour=60*minute,day=24*hour
 // fenêtre Temu ne s'ouvre pas toutes les trois heures pour rien ; « Relire maintenant » la lève). unread : page
 // illisible. waiting : temps pendant lequel « le robot attend devant sa fenêtre » reste affiché. shown : jours de commandes
 // affichés (les plus récents). keep : jours gardés dans la liste. scan : jours parcourus une fois si la liste manque.
-export const temuOrdersKey='temu-orders',temuOrdersPace={every:3*hour,pages:3,first:10,login:12*hour,check:12*hour,unread:30*minute,waiting:40*minute,shown:150,keep:500,scan:400,resolve:4}
+// resolve : liens de partage suivis par série. link : une commande plus vieille ne sert plus à relier une annonce.
+export const temuOrdersKey='temu-orders',temuOrdersPace={every:3*hour,pages:3,first:10,login:12*hour,check:12*hour,unread:30*minute,waiting:40*minute,shown:150,keep:500,scan:400,resolve:40,link:45*day}
 const dayKey=d=>temuOrdersKey+':'+d,goodsKey='temu-orders-goods',locked=queue()
 const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)
 const check=r=>{if(r.error)throw r.error;return r.data},ago=(now,t)=>now-(Date.parse(t||'')||0),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
@@ -128,36 +129,60 @@ const goodsOf=link=>{
   try{const u=new URL(link);if(!/(?:^|\.)temu\.com$/.test(u.hostname))return '';const id=u.searchParams.get('goods_id')||u.pathname.match(/-g-(\d{6,20})\.html$/)?.[1]||'';return /^\d{6,20}$/.test(id)?id:''}catch{return ''}
 }
 // Le produit Temu de chaque annonce préparée depuis un concurrent. Un lien de partage (share.temu.com) ne dit pas le produit :
-// il est suivi une fois (resolve), quelques-uns par lecture, et le résultat est gardé.
-async function dropGoods(db,owner,now,{resolve}){
+// il faut le suivre. C'est fait une fois, en arrière-plan (fillGoods), et le résultat est gardé (un lien resté muet est
+// réessayé le lendemain). Rend les annonces rangées par produit, et celles dont le produit reste à retrouver.
+async function dropGoods(db,owner,now){
   const drafts=check(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',owner).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(600))
-  const kept=await read(db,goodsKey)||{},byGoods=new Map();let asked=0,changed=false
+  const kept=await read(db,goodsKey)||{},byGoods=new Map(),pending=[]
   for(const d of drafts){
     const link=String(d.fields?.drop?.temu||'');let goods=goodsOf(link)
-    if(!goods&&/^https:\/\/share\.temu\.com\//.test(link)){
+    if(!goods&&/^https:\/\/share\.temu\.com\/[A-Za-z0-9_-]{4,40}$/.test(link)){
       const memo=kept[d.id]
-      if(memo&&(memo.goods||ago(now,memo.at)<day))goods=memo.goods||''
-      else if(resolve&&asked<temuOrdersPace.resolve){asked++;goods=await resolve(link).catch(()=>'')||'';kept[d.id]={goods,at:iso(now)};changed=true}
+      if(memo&&(memo.goods||ago(now,memo.at)<day))goods=digits(memo.goods)
+      else pending.push({id:d.id,link})
     }
     if(!goods)continue
     if(!byGoods.has(goods))byGoods.set(goods,[])
     byGoods.get(goods).push({id:d.id,sku:text(d.fields?.sku,40),title:text(d.fields?.title,120),state:d.state,...(d.vinted_id&&{online:true})})
   }
-  if(changed)await save(db,goodsKey,kept).catch(()=>{})
-  return byGoods
+  return {byGoods,pending,ids:new Set(drafts.map(d=>d.id))}
+}
+const shareGoods=link=>import('./rival-phone.js').then(m=>m.readShare('temu',link,fetch)).then(share=>share?.goods||'')
+let filling=false
+// Suit les liens de partage quatre par quatre, sans faire attendre l'écran : une seule série à la fois, `resolve` liens au plus.
+// Les annonces supprimées depuis sortent de la mémoire.
+function fillGoods(db,pending,ids,now,resolve){
+  if(filling||!pending.length||!resolve)return null
+  filling=true
+  return (async()=>{
+    try{
+      for(const part of chunks(pending.slice(0,temuOrdersPace.resolve),4)){
+        const found=await Promise.all(part.map(d=>Promise.resolve().then(()=>resolve(d.link)).then(goods=>[d.id,digits(goods)],()=>[d.id,''])))
+        await locked(async()=>{
+          const kept=await read(db,goodsKey)||{}
+          for(const [id,goods] of found)kept[id]={goods,at:iso(now)}
+          await save(db,goodsKey,Object.fromEntries(Object.entries(kept).filter(([id])=>ids.has(id))))
+        })
+      }
+    }catch(error){console.warn('temu_orders_goods_failed',{code:error?.code||'unknown'})}finally{filling=false}
+  })()
 }
 // Toutes les commandes connues, les plus récentes d'abord, et les annonces préparées rangées par produit Temu.
-async function loadOrders(db,user,now,{resolve}={}){
+// Les liens de partage ne sont suivis que s'il y a de quoi relier : une commande récente dont un article n'a pas encore
+// d'annonce. background reçoit le travail lancé en arrière-plan (les essais l'attendent).
+async function loadOrders(db,user,now,{resolve=shareGoods,background}={}){
   const s=await readState(db),all=await knownDays(db,s,now)
   // Liste des jours retrouvée : gardée, pour ne pas reparcourir les jours à chaque affichage.
   if(!s.days)await locked(async()=>{const fresh=await readState(db);if(!fresh.days)await save(db,temuOrdersKey,{...fresh,days:all})}).catch(()=>{})
-  const [rows,drops]=await Promise.all([Promise.all(chunks(all.slice(0,temuOrdersPace.shown),100).map(part=>db.from('scalency_settings').select('id,value').in('id',part.map(dayKey)).then(check))).then(parts=>parts.flat()),
-    dropGoods(db,user.id,now,{resolve}).catch(error=>{console.warn('temu_orders_drops_failed',{code:error?.code||'unknown'});return new Map()})])
-  return {s,drops,orders:rows.flatMap(r=>Object.values(r.value?.orders||{})).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:a.sn<b.sn?1:-1)}
+  const [rows,found]=await Promise.all([Promise.all(chunks(all.slice(0,temuOrdersPace.shown),100).map(part=>db.from('scalency_settings').select('id,value').in('id',part.map(dayKey)).then(check))).then(parts=>parts.flat()),
+    dropGoods(db,user.id,now).catch(error=>{console.warn('temu_orders_drops_failed',{code:error?.code||'unknown'});return {byGoods:new Map(),pending:[],ids:new Set()}})])
+  const orders=rows.flatMap(r=>Object.values(r.value?.orders||{})).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:a.sn<b.sn?1:-1),drops=found.byGoods
+  if(orders.some(o=>ago(now,o.at)<temuOrdersPace.link&&o.items.some(i=>!drops.has(i.goods)))){const job=fillGoods(db,found.pending,found.ids,now,resolve);if(job)background?.(job)}
+  return {s,drops,orders}
 }
 // L'écran « Commandes Temu » : l'état de la lecture, puis les commandes.
-export async function listTemuOrders(db,user,now=Date.now(),{resolve}={}){
-  const {s,drops,orders:all}=await loadOrders(db,user,now,{resolve})
+export async function listTemuOrders(db,user,now=Date.now(),tools={}){
+  const {s,drops,orders:all}=await loadOrders(db,user,now,tools)
   const orders=all.map(o=>({...o,items:o.items.map(i=>({...i,...(drops.get(i.goods)&&{for:drops.get(i.goods).slice(0,4)})}))}))
   const paused=Date.parse(s.paused_until||'')>now,count=state=>orders.filter(o=>o.state===state).length
   return {status:{on:s.on,read_at:s.read_at,seen_at:s.seen_at,next_at:s.on&&!paused?s.next_at:null,paused_until:paused?s.paused_until:null,reason:paused?s.reason:null,
@@ -167,8 +192,8 @@ export async function listTemuOrders(db,user,now=Date.now(),{resolve}={}){
 // Pour l'onglet Ventes : sous le SKU de chaque annonce préparée, les commandes Temu en cours ou livrées de son produit.
 // Une commande annulée, remboursée, retournée ou pas encore payée ne compte pas : l'article n'arrivera pas.
 // Deux annonces du même produit (deux comptes) voient les mêmes commandes : `goods` permet de ne compter chaque article qu'une fois.
-export async function temuSkuOrders(db,user,now=Date.now()){
-  const {drops,orders}=await loadOrders(db,user,now),out={}
+export async function temuSkuOrders(db,user,now=Date.now(),tools={}){
+  const {drops,orders}=await loadOrders(db,user,now,tools),out={}
   for(const o of orders){
     if(!['processing','shipped','delivered'].includes(o.state))continue
     for(const i of o.items)for(const d of drops.get(i.goods)||[]){
