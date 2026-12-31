@@ -3,9 +3,11 @@ import {logisticsRequest} from '../lib/logisticsRequest'
 import {deliveryDay,orderPage,returnInfo,saleKey} from '../lib/parcelLogistics'
 import {sameSize} from '../lib/dailyPurchases'
 import {query} from '../lib/scalency'
+import {returnGroups} from '../lib/sheinReturns'
 import {useCachedState} from '../lib/useCachedState'
 import {collectorBridge} from '../lib/collectorBridge'
 import BatchLabelsDialog from './BatchLabelsDialog'
+import MoreMenu from './MoreMenu'
 import SheinReturns from './SheinReturns'
 import SmallPhoto from './SmallPhoto'
 import ScanButton from './ScanButton'
@@ -86,7 +88,7 @@ export function ReceiveAll({plan,busy,onReceive}){
   </form>
 }
 function Piece({piece:p,tab,today,choices,linked,save,busy,onLabel,focused}){
-  const [chosen,setChosen]=useState(''),[terms,setTerms]=useState(false),[eligible,setEligible]=useState(''),[by,setBy]=useState('')
+  const [chosen,setChosen]=useState(''),[terms,setTerms]=useState(false),[eligible,setEligible]=useState(''),[by,setBy]=useState(''),[pick,setPick]=useState(false)
   const info=returnInfo(p,today),article=p.article,choice=choices.find(c=>c.key===chosen)
   // Pièce « vendu » reprise à la réception sans vente : elle sort d’ici par une affectation ou par un envoi confirmé.
   const stuck=tab==='send'&&!p.sale
@@ -94,31 +96,38 @@ function Piece({piece:p,tab,today,choices,linked,save,busy,onLabel,focused}){
   function editTerms(){setBy(info.estimated?'':info.deadline);setEligible(info.eligible==null?'':String(info.eligible));setTerms(true)}
   const shown=useRef(false)
   const reveal=el=>{if(el&&!shown.current){shown.current=true;el.scrollIntoView({block:'center'})}}
-  return <article className="log-card" ref={focused?reveal:undefined} style={focused?{outline:'2px solid #2563eb',outlineOffset:2}:undefined}><div className="log-row"><Photo article={article}/><div><h3>{article.title||article.sku}</h3>
+  const stage=p.return_stage,open=['stock','returns'].includes(tab)&&!stage,ask=open&&info.eligible!==false
+  const assign=()=>change('assign',{account:choice.account,sale:choice.sale,sale_line:choice.sale_line})
+  // Un seul bouton par ligne : la prochaine chose à faire. Le reste est dans « ⋯ ».
+  const main=stuck?null:tab==='send'?(linked?.hasLabel?['Ouvrir le bordereau',()=>onLabel(p),true]:p.sale?['Confirmer la réexpédition',()=>change('send')]:null)
+    :stage==='requested'?['J’ai déposé le colis retour',()=>change('deposited')]:stage==='deposited'?['Remboursement reçu',()=>change('refunded')]
+    :ask&&info.due?['J’ai demandé le retour sur SHEIN',()=>change('requested')]:null
+  const more=[
+    tab==='send'&&!stuck&&linked?.hasLabel&&p.sale&&<button key="send" type="button" disabled={busy} onClick={()=>change('send')}>Confirmer la réexpédition</button>,
+    open&&<a key="order" href={orderPage(article.order_ref)} target="_blank" rel="noreferrer">Ouvrir la commande et le retour SHEIN ↗</a>,
+    open&&<button key="terms" type="button" disabled={busy} onClick={editTerms}>Renseigner les conditions</button>,
+    open&&!!choices.length&&<button key="sale" type="button" aria-pressed={pick} onClick={()=>setPick(!pick)}>Affecter à une vente</button>,
+    ask&&!info.due&&<button key="ask" type="button" disabled={busy} onClick={()=>change('requested')}>J’ai demandé le retour sur SHEIN</button>,
+    stage==='requested'&&<button key="cancel" type="button" disabled={busy} onClick={()=>change('cancel_return')}>Annuler la demande de retour</button>,
+  ].filter(Boolean)
+  return <article className="log-card log-piece" ref={focused?reveal:undefined} style={focused?{outline:'2px solid #2563eb',outlineOffset:2}:undefined}><div className="log-line"><Photo article={article}/><div className="log-what"><h3>{article.title||article.sku}</h3>
     <p>{[article.sku,article.size,article.color,p.physical.emplacement&&'Emplacement '+p.physical.emplacement].filter(Boolean).join(' · ')}</p>
-    <p>Commande SHEIN {article.order_ref} · exemplaire {p.unit_no} · livré le {day(p.delivered_on)}</p></div></div>
-    {p.sale&&<p>{linked?.login||p.account} · vente Vinted {p.sale}</p>}
+    <p>Commande SHEIN {article.order_ref} · exemplaire {p.unit_no} · livré le {day(p.delivered_on)}</p></div>
+    <div className="log-state">{p.sale&&<p>{linked?.login||p.account} · vente Vinted {p.sale}</p>}
+      {tab==='send'&&!stuck&&!linked?.hasLabel&&<p>Bordereau indisponible</p>}
+      {stage?<p>Retour SHEIN · <strong>{statuses[stage]}</strong></p>:null}
+      {open&&(info.eligible===false?<p>Article indiqué comme non retournable.</p>:<p><strong>{info.due?'Retour à traiter':'À remettre en vente jusqu’au '+day(info.actionDay)}</strong> · échéance {info.estimated?'estimée':'SHEIN'} le {day(info.deadline)}{info.eligible==null?' · éligibilité à vérifier':''}</p>)}</div>
+    <div className="log-act">{main&&<button type="button" className="log-primary" disabled={!main[2]&&busy} onClick={main[1]}>{main[0]}</button>}
+      {more.length>0&&<MoreMenu label={'Autres actions pour '+(article.title||article.sku)}>{more}</MoreMenu>}</div></div>
     {stuck&&<><p>Pièce marquée vendue dans Stock physique, sans vente Vinted associée. Associe-la à sa vente, ou confirme son envoi si elle est déjà partie. Si elle n’est finalement pas vendue, remets-la en stock depuis Stock physique.</p>
       <div className="log-fields">{!!choices.length&&<><Choices choices={choices} value={choice?.key||''} onChange={setChosen} required/>
-        <button disabled={busy||!choice} onClick={()=>change('assign',{account:choice.account,sale:choice.sale,sale_line:choice.sale_line})}>Affecter cette pièce à la vente</button></>}
+        <button disabled={busy||!choice} onClick={assign}>Affecter cette pièce à la vente</button></>}
         <button disabled={busy} onClick={()=>change('send',{unlinked:true})}>Confirmer l’envoi sans vente associée</button></div></>}
-    {tab==='send'&&!stuck&&<div className="log-actions">{linked?.hasLabel&&<button onClick={()=>onLabel(p)}>Ouvrir le bordereau</button>}
-      {!linked?.hasLabel&&<span>Bordereau indisponible</span>}
-      {p.sale&&<button disabled={busy} onClick={()=>change('send')}>Confirmer la réexpédition</button>}</div>}
-    {p.return_stage?<p>Retour SHEIN · <strong>{statuses[p.return_stage]}</strong></p>:null}
-    {['stock','returns'].includes(tab)&&!p.return_stage&&<>
-      {info.eligible===false?<p>Article indiqué comme non retournable.</p>:<p><strong>{info.due?'Retour à traiter':'À remettre en vente jusqu’au '+day(info.actionDay)}</strong> · échéance {info.estimated?'estimée':'SHEIN'} le {day(info.deadline)}{info.eligible==null?' · éligibilité à vérifier':''}</p>}
-      <div className="log-actions"><a href={orderPage(article.order_ref)} target="_blank" rel="noreferrer">Ouvrir la commande et le retour SHEIN ↗</a><button disabled={busy} onClick={editTerms}>Renseigner les conditions</button></div>
-      {terms&&<form className="log-fields" onSubmit={async e=>{e.preventDefault();if(await change('terms',{eligible:eligible===''?null:eligible==='true',return_by:by||null}))setTerms(false)}}>
-        <label>Éligibilité indiquée<select value={eligible} onChange={e=>setEligible(e.target.value)}><option value="">À vérifier</option><option value="true">Retournable</option><option value="false">Non retournable</option></select></label>
-        <label>Date limite affichée par SHEIN<input type="date" min={p.delivered_on} value={by} onChange={e=>setBy(e.target.value)}/></label><button disabled={busy}>Enregistrer</button></form>}
-      {!!choices.length&&<div className="log-fields"><Choices choices={choices} value={choice?.key||''} onChange={setChosen}/>
-        <button disabled={busy||!choice} onClick={()=>change('assign',{account:choice.account,sale:choice.sale,sale_line:choice.sale_line})}>Affecter cette pièce à la vente</button></div>}
-      {info.eligible!==false&&<button disabled={busy} onClick={()=>change('requested')}>J’ai demandé le retour sur SHEIN</button>}
-    </>}
-    {p.return_stage==='requested'&&<div className="log-actions"><button disabled={busy} onClick={()=>change('deposited')}>J’ai déposé le colis retour</button>
-      <button disabled={busy} onClick={()=>change('cancel_return')}>Annuler la demande de retour</button></div>}
-    {p.return_stage==='deposited'&&<button disabled={busy} onClick={()=>change('refunded')}>Remboursement reçu</button>}
+    {open&&terms&&<form className="log-fields" onSubmit={async e=>{e.preventDefault();if(await change('terms',{eligible:eligible===''?null:eligible==='true',return_by:by||null}))setTerms(false)}}>
+      <label>Éligibilité indiquée<select value={eligible} onChange={e=>setEligible(e.target.value)}><option value="">À vérifier</option><option value="true">Retournable</option><option value="false">Non retournable</option></select></label>
+      <label>Date limite affichée par SHEIN<input type="date" min={p.delivered_on} value={by} onChange={e=>setBy(e.target.value)}/></label><button disabled={busy}>Enregistrer</button><button type="button" onClick={()=>setTerms(false)}>Fermer</button></form>}
+    {open&&pick&&!!choices.length&&<div className="log-fields"><Choices choices={choices} value={choice?.key||''} onChange={setChosen}/>
+      <button disabled={busy||!choice} onClick={assign}>Affecter cette pièce à la vente</button></div>}
   </article>
 }
 
@@ -129,7 +138,7 @@ export default function ParcelLogistics({canSync=false,stock=[]}){
   const focus=initial?'':params.get('piece')||''
   const [tracking,setTracking]=useState(initial),[search,setSearch]=useState(initial),[tab,setTab]=useState(()=>!initial&&(focus||params.get('view')==='stock')?'stock':!initial&&['receive','returns'].includes(params.get('view'))?params.get('view'):!initial?'returns':'receive')
   const [data,setData]=useCachedState(logisticsRequest,'logistics/'+search,null)
-  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[label,setLabel]=useState(null),[received,setReceived]=useState(null)
+  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[label,setLabel]=useState(null),[received,setReceived]=useState(null),[returns,setReturns]=useState(null)
   const serial=useRef(0),write=useRef(false),located=useRef(false)
   async function sync(){
     if(write.current)return
@@ -152,6 +161,13 @@ export default function ParcelLogistics({canSync=false,stock=[]}){
     const timer=setInterval(refresh,60000);window.addEventListener('focus',refresh)
     return ()=>{serial.current++;clearInterval(timer);window.removeEventListener('focus',refresh)}
   },[load])
+  // Ouverte sur une autre liste, la page lit une fois le nombre de retours à décider pour sa case.
+  useEffect(()=>{
+    if(tab==='returns'||returns!=null)return
+    let on=true
+    Promise.resolve().then(()=>logisticsRequest({view:'returns'})).then(d=>{if(on){const g=returnGroups(d?.rows||[]);setReturns(g.toReturn.length+g.decide.length)}}).catch(()=>{})
+    return()=>{on=false}
+  },[tab,returns])
   async function save(body){
     if(write.current)return false
     write.current=true;setBusy(true);setNotice('');setError('')
@@ -184,8 +200,10 @@ export default function ParcelLogistics({canSync=false,stock=[]}){
   const plan=tab==='receive'&&data&&search?receivePlan({orders:data.orders||[],pieces,choices,associated:data.associated||{},suggested:data.suggested||{},stock,today:data.today}):null
   const got=received?.filter(r=>r.ok)||[],missed=received?.filter(r=>!r.ok)||[]
   groups.returns.sort((a,b)=>Number(!!a.return_stage)-Number(!!b.return_stage)||returnInfo(a,data.today).deadline.localeCompare(returnInfo(b,data.today).deadline))
-  return <main className="logistics"><h1>Colis et retours</h1>
-    <nav aria-label="Gestion des colis">{[['returns','Retours SHEIN'],['receive','Réception'],['send','À réexpédier'],['stock','Stock à revendre'],['sent','Réexpédiés']].filter(([id])=>['returns','receive',tab].includes(id)||groups[id]?.length).map(([id,name])=><button key={id} aria-pressed={tab===id} onClick={()=>setTab(id)}>{name}{id!=='returns'&&groups[id]&&data?' · '+groups[id].length:''}</button>)}</nav>
+  // Vue d'ensemble : une case par liste, avec son nombre. La case choisie affiche sa liste en dessous.
+  const count=id=>id==='returns'?returns??'…':id==='receive'?'＋':data?groups[id].length:'…'
+  return <main className="logistics cl-wide"><h1>Colis et retours</h1>
+    <nav aria-label="Gestion des colis" className="cl-tiles log-tiles">{[['returns','Retours SHEIN à décider'],['receive','Recevoir un colis'],['send','À réexpédier'],['stock','Stock à revendre'],['sent','Réexpédiés']].filter(([id])=>['returns','receive',tab].includes(id)||groups[id]?.length).map(([id,name])=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}><b>{count(id)}</b><span>{name}</span></button>)}</nav>
     {error&&<p role="alert">{error} <button onClick={load}>Actualiser</button></p>}
     {notice&&<p role="status">{notice}</p>}
     {tab==='receive'&&<><form className="log-search" onSubmit={e=>{e.preventDefault();const next=tracking.trim().toUpperCase();setNotice('');setReceived(null);if(next===search)load();else{setData(null);setSearch(next)}}}>
@@ -211,7 +229,7 @@ export default function ParcelLogistics({canSync=false,stock=[]}){
           {articles.map(a=><ReceiveLine key={order.parcel.tracking_number+a.id} order={order} article={a} pieces={pieces} associated={data.associated?.[a.id]||[]} suggested={data.suggested?.[a.id]||[]} choices={choices(a.id)} today={data.today} save={save} busy={busy}/>)}</section>
       })}</>}
     {!data&&!error&&tab!=='returns'&&<p role="status">Chargement…</p>}
-    {tab==='returns'&&<SheinReturns admin={canSync}/>}
+    {tab==='returns'&&<SheinReturns admin={canSync} onCount={setReturns}/>}
     {tab==='returns'&&data&&groups.returns.length>0&&<h2>Pièces réceptionnées à retourner</h2>}
     {tab!=='receive'&&data&&(tab!=='returns'||groups.returns.length>0)&&(groups[tab].length?groups[tab].map(p=><Piece key={p.stock_id} piece={p} tab={tab} choices={choices(p.supplier_line)} linked={data.linked[p.stock_id]} today={data.today} save={save} busy={busy} onLabel={setLabel} focused={p.stock_id===focus}/>):<p>{tab==='returns'&&groups.refunded.length?'Aucun retour à traiter.':'Aucune pièce dans cette liste.'}</p>)}
     {tab==='returns'&&data&&groups.refunded.length>0&&<details><summary>Retours remboursés · {groups.refunded.length}</summary>{groups.refunded.map(p=><Piece key={p.stock_id} piece={p} tab={tab} choices={[]} linked={data.linked[p.stock_id]} today={data.today} save={save} busy={busy} onLabel={setLabel}/>)}</details>}

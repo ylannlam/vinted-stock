@@ -50,7 +50,7 @@ function Folded({title,hint,rows,alert,...props}){
   if(!rows.length)return null
   return <details className={'sr-group'+(alert?' alert':'')}><summary>{title}</summary>{hint&&<p className="sr-facts">{hint}</p>}<ul className="sr-pick">{rows.map(r=><Line key={r.id} row={r} {...props}/>)}</ul></details>
 }
-export default function SheinReturns({request=logisticsRequest,admin=false}){
+export default function SheinReturns({request=logisticsRequest,admin=false,onCount}){
   const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
   const serial=useRef(0),writing=useRef(false)
   const load=useCallback(async()=>{
@@ -64,6 +64,8 @@ export default function SheinReturns({request=logisticsRequest,admin=false}){
     const timer=setInterval(refresh,60000);window.addEventListener('focus',refresh)
     return()=>{serial.current++;clearInterval(timer);window.removeEventListener('focus',refresh)}
   },[load])
+  // La page qui affiche cette liste montre le nombre de robes à décider dans sa case.
+  useEffect(()=>{if(data&&onCount){const g=returnGroups(data.rows);onCount(g.toReturn.length+g.decide.length)}},[data,onCount])
   async function act(body){
     if(writing.current)return null
     writing.current=true;setBusy(true);setError('')

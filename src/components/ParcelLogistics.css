@@ -2,8 +2,7 @@
 .logistics h1{font:700 30px/1.15 var(--disp);letter-spacing:-.025em;margin:0 0 1rem}
 .logistics h2{font-size:1.3rem;font-weight:700;margin:1.1rem 0 .65rem}
 .logistics h3{font-weight:700;margin:0}
-.logistics nav,.log-actions,.log-fields,.log-search{display:flex;flex-wrap:wrap;align-items:end;gap:.65rem}
-.logistics nav{margin-bottom:1.2rem}
+.log-actions,.log-fields,.log-search{display:flex;flex-wrap:wrap;align-items:end;gap:.65rem}
 .logistics button,.logistics .log-actions a{border:1px solid transparent;border-radius:8px;background:var(--tone);padding:.45rem .75rem;font-size:.875rem;font-weight:600}
 .logistics button:disabled{opacity:.55;cursor:default}
 .logistics button[aria-pressed=true],.logistics .log-primary{background:var(--on);color:var(--act2);border-color:var(--act)}
@@ -25,3 +24,17 @@
 .log-all li label{display:flex;flex-direction:column;font-size:.8rem}
 .log-all li input{width:5.5rem}
 .log-scan{width:100%;max-height:60vh;border-radius:12px;background:#000;object-fit:cover}
+
+/* Refonte épurée : cases en haut, une ligne par pièce, un seul bouton, le reste dans « ⋯ ». */
+.log-tiles{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.logistics .cl-tiles>button{padding:15px 18px;border:1.5px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
+.logistics .cl-tiles>button[aria-pressed=true]{border-color:var(--act);background:var(--on)}
+.logistics .log-piece{padding:12px 16px}
+.log-line{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(200px,340px) auto;gap:16px;align-items:center}
+.log-piece .log-photo{width:66px;height:88px;border-radius:8px}
+.log-what h3{font-size:16px;line-height:1.3;overflow-wrap:anywhere}
+.logistics .log-what p,.logistics .log-state p{margin:.2rem 0;color:var(--soft)}
+.logistics .log-state p strong{color:var(--ink)}
+.log-act{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:270px}
+.logistics .log-act>.log-primary{flex:1;min-height:40px}
+@media(max-width:900px){.log-line{grid-template-columns:auto minmax(0,1fr)}.log-state,.log-act{grid-column:1/-1}.log-act{min-width:0}}
