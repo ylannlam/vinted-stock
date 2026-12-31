@@ -16,6 +16,7 @@ import ScalencyQuickAccount from './ScalencyQuickAccount'
 import PublicationAccountPicker from './PublicationAccountPicker'
 import PostAllAccounts from './PostAllAccounts'
 import LotWindowPlanner from './LotWindowPlanner'
+import MoreMenu from './MoreMenu'
 import {scalencyQueueUrl} from '../lib/lotTransfer'
 import {accountReadySummary,lotAcceptedMessage,lotBeforeSendMessage,pageReadyLabel} from '../lib/batchSelection'
 import './ScalencyBatchStudio.css'
@@ -332,7 +333,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
   useEffect(()=>{if(review)reviewPanel.current?.focus({preventScroll:false})},[review])
   const reviewRows=review&&chosen.map(row=><ReviewRow key={row.id} row={row} onEdit={edit} onDiscard={setDiscarding} blocked={blocked}
     disabled={sending||!!quickEdit} onQuick={setQuickEdit} quick={quickEdit===row.id} onSave={saveQuickEdit} duplicates={duplicates[row.id]}/>)
-  return <main className="sc-work bs-work"><header className="sc-head"><div><h1>Annonces</h1><p>{editor?'Relis, corrige, puis enregistre : l’annonce suivante s’ouvre toute seule.':'Choisis un compte, relis ses annonces, puis programme les prêtes.'}</p></div><a href={focused?'#alicia/suivi':'#publication'}>Suivi des publications</a></header>
+  return <main className="sc-work bs-work cl-wide"><header className="sc-head"><div><h1>Annonces</h1><p>{editor?'Relis, corrige, puis enregistre : l’annonce suivante s’ouvre toute seule.':'Choisis un compte, relis ses annonces, puis programme les prêtes.'}</p></div><a href={focused?'#alicia/suivi':'#publication'}>Suivi des publications</a></header>
     <fieldset className="bs-account" hidden={review||!!editor} disabled={sending||!!editor||!health.report}>
       {!editor&&<PublicationAccountPicker profiles={availableProfiles} loadingProfiles={loadedProfiles===null} draftCounts={draftCounts} account={account} onSelect={choose} health={health} cadence={cadence}>
         <PostAllAccounts profiles={availableProfiles} health={health} cadence={cadence} lotBase={focused?'#alicia/suivi':'#publication'}
@@ -372,14 +373,15 @@ export default function ScalencyBatchStudio({params,focused=false}){
         <button className="sc-primary" disabled={!!blocked||sending||!toQueue.length||!!quickEdit||duplicateCheck==='Vérification des doublons…'} onClick={()=>submit(toQueue)}>{sending?'Enregistrement…':'Mettre dans la file ('+toQueue.length+')'}</button>
         <p className="bs-meta">{lotBeforeSendMessage}</p></>}
         <button className="bs-link" disabled={sending||!!quickEdit} onClick={()=>setReview(false)}>Retour à la sélection</button></>:
-        <><div className="bs-actions"><button disabled={!ready.length} onClick={()=>setSelected(prev=>({...prev,...Object.fromEntries(ready.map(r=>[r.id,r]))}))}>{pageReadyLabel(ready.length)}</button>
-        <button disabled={!account||allReady?.account===account} onClick={()=>{const n=++readyRead.current;query('batch-drafts',{account,ready:'1',page:0}).then(r=>{if(readyRead.current===n)setAllReady({account,rows:r.rows,total:r.total})}).catch(e=>{if(readyRead.current===n)setError(e.message)})}}>Toutes les prêtes du compte</button>
-        <button className="sc-primary" disabled={!!blocked||(!chosen.length&&!ready.length)} onClick={()=>{
+        <><div className="bs-actions bs-bar"><button className="sc-primary" disabled={!!blocked||(!chosen.length&&!ready.length)} onClick={()=>{
           if(!chosen.length)setSelected(Object.fromEntries(ready.map(r=>[r.id,r])))
           setScheduled(true);setReview(true)
         }}>{chosen.length?'Programmer la sélection ('+chosen.length+')':'Programmer les prêtes ('+ready.length+')'}</button>
-        <button disabled={!chosen.length} onClick={()=>{setScheduled(false);setReview(true)}}>{selection.length===chosen.length?'Relire la sélection':'Relire les prêtes'} ({chosen.length})</button>
-        {selection.length>0&&<button type="button" className="bs-link bs-danger" onClick={()=>setDiscarding(selection)}>Supprimer la sélection ({selection.length})</button>}</div>
+        <MoreMenu label="Autres actions de la liste" align="left"><button type="button" disabled={!ready.length} onClick={()=>setSelected(prev=>({...prev,...Object.fromEntries(ready.map(r=>[r.id,r]))}))}>{pageReadyLabel(ready.length)}</button>
+        <button type="button" disabled={!account||allReady?.account===account} onClick={()=>{const n=++readyRead.current;query('batch-drafts',{account,ready:'1',page:0}).then(r=>{if(readyRead.current===n)setAllReady({account,rows:r.rows,total:r.total})}).catch(e=>{if(readyRead.current===n)setError(e.message)})}}>Toutes les prêtes du compte</button>
+        <button type="button" disabled={!chosen.length} onClick={()=>{setScheduled(false);setReview(true)}}>{selection.length===chosen.length?'Relire la sélection':'Relire les prêtes'} ({chosen.length})</button>
+        {selection.length>0&&<hr/>}
+        {selection.length>0&&<button type="button" className="danger" onClick={()=>setDiscarding(selection)}>Supprimer la sélection ({selection.length})</button>}</MoreMenu></div>
         {allReady?.account===account&&<div className="bs-notice" role="status"><p>{accountReadySummary({total:allReady.total,count:allReady.rows.length,remaining:quota&&!cadence.error?quota.remaining:null})}</p>
           <div className="bs-actions">{allReady.rows.length>0&&<button className="sc-primary" onClick={()=>{setSelected(Object.fromEntries(allReady.rows.map(r=>[r.id,r])));setAllReady(null)}}>Sélectionner ces {allReady.rows.length} prêtes</button>}
           <button className="bs-link" onClick={()=>setAllReady(null)}>{allReady.rows.length?'Annuler':'Fermer'}</button></div></div>}
@@ -392,6 +394,7 @@ export default function ScalencyBatchStudio({params,focused=false}){
         {!data&&!drafts.length&&!intake.length?<p>Chargement des brouillons…</p>:!drafts.length&&!intake.length?<p className="bs-empty">Les annonces que tu prépares pour ce compte apparaîtront ici.</p>:drafts.map(row=>{
           const failure=requestError(row),state=local[row.id]?'running':failure?'error':stage(row),f=row.fields
           const issues=['catalog','review','error'].includes(state)?draftIssues(row):''
+          const fill=(state!=='ready'||(testGemini&&(!row.batch?.writing?.free_test||needsSearchTitle(row.batch.writing))))&&login?.brand&&f.account_id===account&&row.count>0&&Number(f.price)>0
           return <article className={'bs-row bs-draft-row'+(row.id===editor?' is-open':'')} key={row.id} aria-busy={state==='running'}><input type="checkbox" aria-label={'Sélectionner '+(f.sku||f.title||'ce brouillon')} checked={!!selected[row.id]} disabled={!account||f.account_id!==account||state==='running'} onChange={()=>toggle(row)}/>
             <Cover row={row}/><div className="bs-row-body"><h3><button type="button" className="bs-open" aria-current={row.id===editor||undefined} disabled={state==='running'} onClick={()=>edit(row.id)}>{f.title||f.sku||'Brouillon sans titre'}</button></h3>
             <p className="bs-meta">{[f.sku&&'SKU '+f.sku,f.size_text&&'Taille '+f.size_text,f.price&&formatMoney(f.price),!account&&profiles.find(a=>a.id===f.account_id)?.login].filter(Boolean).join(' · ')}</p>
@@ -405,9 +408,10 @@ export default function ScalencyBatchStudio({params,focused=false}){
             {row.returned&&state!=='running'&&!(issues||'').includes(row.returned)&&<p className="bs-problem">Dernier retour · {row.returned}</p>}
             {state==='catalog'&&issues&&<p className="bs-problem">Champs à vérifier · {issues}</p>}
             {(state==='review'||state==='error')&&<p className="bs-problem">{failure||issues||'Remplissage interrompu, tu peux le relancer.'}</p>}
-            </div><div className="bs-row-tools"><button disabled={state==='running'} className="bs-link" onClick={()=>edit(row.id)}>Modifier</button>
-            {state!=='running'&&f.account_id&&<button type="button" className="bs-link bs-danger" onClick={()=>setDiscarding([row])}>Supprimer</button>}
-            {state!=='running'&&(state!=='ready'||(testGemini&&(!row.batch?.writing?.free_test||needsSearchTitle(row.batch.writing))))&&login?.brand&&f.account_id===account&&row.count>0&&Number(f.price)>0&&<button className="bs-link" disabled={!!blocked} onClick={()=>generate(row)}>Remplir</button>}</div></article>
+            </div><div className="bs-row-tools"><button type="button" disabled={state==='running'} className="bs-main" onClick={()=>edit(row.id)}>Modifier</button>
+            {state!=='running'&&(fill||f.account_id)&&<MoreMenu label={'Autres actions pour '+(f.title||f.sku||'ce brouillon')}>
+              {fill&&<button type="button" disabled={!!blocked} onClick={()=>generate(row)}>Remplir</button>}
+              {f.account_id&&<button type="button" className="danger" onClick={()=>setDiscarding([row])}>Supprimer</button>}</MoreMenu>}</div></article>
         })}
         {data&&data.total>data.pageSize&&<div className="bs-actions"><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Précédent</button><span>{page+1} / {Math.ceil(data.total/data.pageSize)}</span><button disabled={(page+1)*data.pageSize>=data.total} onClick={()=>setPage(p=>p+1)}>Suivant</button></div>}</>}
       </section>
