@@ -137,6 +137,8 @@ function observedOnly(ban,restriction,now){
 const username=value=>vintedLogin(value).toLowerCase()
 // « Retirer de partout » : un compte banni retiré à la main (scalency_settings « account-retired:<compte> »).
 export const retiredPrefix='account-retired:'
+// Un compte noté banni à la main n'est remis en service qu'après ce délai.
+const manualDelay=3600000
 // The accounts as last copied from Scalency, for a display that does not wait for it (the live list can take 5 to 10 s).
 // Marked partial: the page asks for the live one at the same time, and no check before preparing or publishing reads this.
 export async function readStoredHealth(db){
@@ -152,7 +154,7 @@ export async function readStoredHealth(db){
 }
 export async function readAccountHealth(db,read=readPublicAccounts,{record=true}={}){
   const getRecords=prefix=>db.from('scalency_settings').select('id,value').like('id',prefix+':%')
-  const registered=readBoardRows(()=>db.from('vinted_accounts').select('id,pseudo,statut,creation_stage,deban_at,blocked_at,is_shadowbanned,deleted_at',{count:'exact'})
+  const registered=readBoardRows(()=>db.from('vinted_accounts').select('id,pseudo,statut,creation_stage,creation_next_at,deban_at,blocked_at,is_shadowbanned,deleted_at',{count:'exact'})
     .is('deleted_at',null).order('id'))
   const [report,bans,restrictions,starts,natives,kinds,retired]=await Promise.all([read(),getRecords('profile-ban'),getRecords('profile-restriction'),getRecords('account-start'),registered,getRecords('account-kind'),
     db.from('scalency_settings').select('id,value').like('id',retiredPrefix+'%')])
@@ -164,7 +166,8 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
     // Two fiches with the same pseudo: the strongest status of the two counts.
     if(name)byName.set(name,byName.has(name)?[...byName.get(name),row]:[row])
   }
-  const now=Date.now(),toSync=[],toRemember=[],toBan=[]
+  const now=Date.now(),toSync=[],toRemember=[],toBan=[],toRestore=[]
+  const gone=new Map((retired.data||[]).filter(r=>r.id.startsWith(retiredPrefix)).map(r=>[r.id.slice(retiredPrefix.length),r.value]))
   const starting=readStarts(starts.data,report.accounts,natives),articles=readKinds(kinds.data)
   const profileIds=new Set(report.accounts.map(a=>a.id)),logins=new Map()
   for(const a of report.accounts)logins.set(username(a.login),(logins.get(username(a.login))||0)+1)
@@ -188,26 +191,60 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
     const chosen=strongest(account.block,observedBlock(observations.get('profile-ban:'+account.id),observations.get('profile-restriction:'+account.id),now),...fiches.map(f=>nativeBlock(f,now)))
     const start=starting.starters.get(account.id)
     const extra={...(fiches.length?{}:{without_fiche:true}),...(start?{start}:{}),...(articles.has(account.id)?{kind:'articles'}:{})}
-    // Scalency se sert du compte alors que le site le dit banni : à vérifier, avec un bouton pour le remettre en service.
+    // Scalency se sert du compte alors que le site le dit banni : il est remis tout seul dans l'état d'avant (consigne du 31/12/2026).
     // Un ban constaté autrement que par Scalency n'est mis en doute que si Scalency répond clairement « pas banni ».
-    if(works&&chosen?.kind==='banned'&&(ban?.status!=='banned'||ban.source==='scalency'||cleared))
+    if(works&&chosen?.kind==='banned'&&(ban?.status!=='banned'||ban.source==='scalency'||cleared)){
+      const banned=fiches.filter(f=>f.statut==='banni_def'),read=date(report.checkedAt)
+      // Il faut une réponse de Scalency plus récente que le bannissement ; noté à la main, une heure de plus : Scalency peut le voir après toi.
+      const newer=(ban?.status!=='banned'||read>date(ban.checked_at))&&banned.every(f=>!date(f.blocked_at)||read>date(f.blocked_at)+(ban?.status==='banned'?0:manualDelay))
+      if(newer&&banned.length<=1&&(certain||!banned.length)&&!gone.has(account.id))toRestore.push({account:account.id,ban,fiche:banned[0],
+        after:strongest(observedBlock(null,observations.get('profile-restriction:'+account.id),now),...fiches.map(f=>f===banned[0]?f.is_shadowbanned?block('shadowban'):null:nativeBlock(f,now)))
+          ||(start?block('starter'):articles.has(account.id)?block('articles'):null)})
       return {...account,...extra,block:{...block('review'),label:'Noté banni, mais actif chez Scalency',observed:true,
         observedLatest:latest(ban,observations.get('profile-restriction:'+account.id)),
         detail:'Scalency utilise ce compte normalement. Vérifie-le dans Vinted, puis confirme qu’il fonctionne : il repassera en Actif.'}}
+    }
     // Un compte neuf se bloque comme un autre pour tout le catalogue : seule la page « Articles réels » passe outre.
     return {...account,...extra,block:live&&ban?.status==='banned'?{...chosen,observedAt:ban.checked_at}:chosen||(start?block('starter'):articles.has(account.id)?block('articles'):null)}
   })}
   // La fiche ne change que si le bannissement est bien enregistré : sinon le prochain passage recommence.
   const kept=!record||!toBan.length||await rememberBans(db,toBan).then(()=>true,()=>false)
-  if(record&&kept&&toSync.length)await syncObservedBans(db,toSync).catch(()=>{})
+  const back=new Set(toRestore.map(r=>r.account)),banned=toSync.filter(r=>!back.has(r.account))
+  if(record&&kept&&banned.length)await syncObservedBans(db,banned).catch(()=>{})
+  if(record)for(const row of toRestore){
+    // Échec ou bannissement plus récent : le compte reste signalé, le prochain passage recommence.
+    if(await restoreAccount(db,row).catch(()=>false)){const seen=result.accounts.find(a=>a.id===row.account);seen.block=row.after}
+  }
   if(record&&toRemember.length)await rememberRestrictions(db,toRemember).catch(()=>{})
   if(record&&(starting.seed||starting.created.length))await rememberStarts(db,starting,report.accounts).catch(()=>{})
   // Un compte retiré de partout n'est plus dans « accounts » : aucun écran ne le liste ni ne lui donne de robe.
   // Il reste à part dans « retired », pour l'afficher sur ses anciennes annonces et pouvoir le remettre.
-  const gone=new Map((retired.data||[]).filter(r=>r.id.startsWith(retiredPrefix)).map(r=>[r.id.slice(retiredPrefix.length),r.value]))
   if(!result.accounts.some(a=>gone.has(a.id)))return result
   return {...result,accounts:result.accounts.filter(a=>!gone.has(a.id)),
     retired:result.accounts.filter(a=>gone.has(a.id)).map(a=>({...a,retired_at:gone.get(a.id)?.at||null}))}
+}
+// L'état d'une fiche avant ce bannissement-là : celui gardé quand le site l'a notée bannie, sinon Actif et Prêt.
+const outStates=['banni_def','banni_temp','suspendu']
+function stateBefore(fiche,ban,synced){
+  const before=ban?.status==='banned'&&synced?.checked_at===ban.checked_at&&synced.fiche===fiche.id&&synced.before||{}
+  const statut=before.statut&&!outStates.includes(before.statut)?before.statut:'actif'
+  if(fiche.creation_stage!=='blocked')return {statut}
+  return before.creation_stage&&before.creation_stage!=='blocked'?{statut,creation_stage:before.creation_stage,creation_next_at:before.creation_next_at||null}
+    :{statut,creation_stage:'ready',creation_next_at:null}
+}
+const syncedBan=async(db,account)=>check(await db.from('scalency_settings').select('id,value').in('id',['profile-ban-synced:'+account]))[0]?.value
+const backInService=async(db,account,fiche,ban)=>check(await db.from('vinted_accounts').update(stateBefore(fiche,ban,await syncedBan(db,account)))
+  .eq('id',fiche.id).eq('statut','banni_def').is('deleted_at',null).select('id'))
+// La fiche d'abord : si la suite échoue, le bannissement reste noté et le prochain passage recommence.
+// Écritures conditionnelles : un bannissement enregistré entre-temps n'est jamais effacé.
+async function restoreAccount(db,{account,ban,fiche}){
+  if(fiche&&!(await backInService(db,account,fiche,ban)).length)return false
+  if(ban?.status==='banned'){
+    const saved=check(await db.from('scalency_settings').update({value:{status:'cleared',checked_at:new Date().toISOString(),source:'scalency'}})
+      .eq('id','profile-ban:'+account).eq('value->>checked_at',ban.checked_at).select('id'))
+    if(!saved.length)return false
+  }
+  return true
 }
 // A ban seen by the robot is written once in the Comptes tab (Banni déf.). If someone then puts the account
 // back to Actif by hand, that choice stays until the robot sees a newer ban.
@@ -235,9 +272,10 @@ export async function syncObservedBans(db,rows){
   for(const {account,fiche,ban} of rows){
     const key='profile-ban-synced:'+account
     if(done.get(key)===ban.checked_at)continue
-    if(!['banni_def','banni_temp','suspendu'].includes(fiche.statut))
+    const changed=!outStates.includes(fiche.statut)
+    if(changed)
       check(await db.from('vinted_accounts').update({statut:'banni_def',creation_stage:'blocked',creation_next_at:null}).eq('id',fiche.id).eq('statut',fiche.statut).is('deleted_at',null))
-    check(await db.from('scalency_settings').upsert({id:key,value:{checked_at:ban.checked_at,fiche:fiche.id}},{onConflict:'id'}))
+    check(await db.from('scalency_settings').upsert({id:key,value:{checked_at:ban.checked_at,fiche:fiche.id,...(changed?{before:{statut:fiche.statut||null,creation_stage:fiche.creation_stage||null,creation_next_at:fiche.creation_next_at||null}}:{})}},{onConflict:'id'}))
   }
 }
 // After a check in Vinted: the account works again. Only what the robot observed is cleared, and only
@@ -269,9 +307,8 @@ export async function putAccountBack(db,value,seen=null,read=()=>readPublicAccou
   const fiches=check(await db.from('vinted_accounts').select('id,pseudo,statut,creation_stage').is('deleted_at',null).eq('statut','banni_def'))
     .filter(f=>f.id===id||account&&username(f.pseudo)===username(account.login))
   if(fiches.length>1)throw new ScalencyError('Deux fiches portent ce nom dans l’onglet Comptes : remets la bonne en Actif là-bas.',409)
-  const done=await confirmAccountWorks(db,id,seen)
-  for(const fiche of fiches)check(await db.from('vinted_accounts')
-    .update({statut:'actif',...(fiche.creation_stage==='blocked'?{creation_stage:'ready',creation_next_at:null}:{})}).eq('id',fiche.id).eq('statut','banni_def').is('deleted_at',null))
+  const ban=check(await db.from('scalency_settings').select('id,value').in('id',['profile-ban:'+id]))[0]?.value,done=await confirmAccountWorks(db,id,seen)
+  for(const fiche of fiches)await backInService(db,id,fiche,ban)
   return {...done,restored:fiches.length}
 }
 const check=result=>{if(result.error)throw result.error;return result.data}

@@ -43,20 +43,45 @@ test('un nouveau bannissement est daté et recopié dans Comptes sans interventi
   assert.equal((await block(db,[row('saraj',{paused_actions:all})],()=>at+600000)).kind,'banned')
   assert.equal(tables.vinted_accounts[0].statut,'actif')
 })
-test('le compte remarche chez Scalency : signalé, bloqué jusqu’à confirmation, puis fiche remise en Actif',async()=>{
+test('31/12/2026 : noté banni mais actif chez Scalency, le compte revient tout seul dans son état d’avant',async()=>{
   const tables={vinted_accounts:[{id:'f',pseudo:'valop',statut:'banni_def',creation_stage:'blocked',deleted_at:null}],scalency_settings:[]},db=fakeDb(tables),rows=[row('valop')]
-  const seen=await block(db,rows)
-  assert.equal(seen.kind,'review');assert.equal(seen.observed,true);assert.match(seen.label,/actif chez Scalency/)
-  assert.equal((await putAccountBack(db,'vt-valop',seen.observedLatest,reader(rows))).restored,1)
-  assert.equal(tables.vinted_accounts[0].statut,'actif');assert.equal(tables.vinted_accounts[0].creation_stage,'ready')
+  // Une copie d'affichage n'écrit rien : le compte y est seulement signalé.
+  const shown=(await readAccountHealth(db,reader(rows),{record:false})).accounts[0].block
+  assert.equal(shown.kind,'review');assert.match(shown.label,/actif chez Scalency/);assert.equal(tables.vinted_accounts[0].statut,'banni_def')
   assert.equal(await block(db,rows),null)
-  // Même chose après un ban enregistré tout seul, puis un nouveau ban est bien repris.
+  assert.deepEqual([tables.vinted_accounts[0].statut,tables.vinted_accounts[0].creation_stage],['actif','ready'])
+  // Un ban repéré par Scalency pendant l'isolement : la fiche retrouve son étape, pas « Prêt ».
+  Object.assign(tables.vinted_accounts[0],{statut:'en_preparation',creation_stage:'post2',creation_next_at:'2026-12-22T10:00:00Z'})
   const banned=[row('valop',{paused_actions:all})]
-  await block(db,banned,()=>Date.now()+60000);assert.equal(tables.vinted_accounts[0].statut,'banni_def')
+  await block(db,banned);assert.equal(tables.vinted_accounts[0].statut,'banni_def')
   await assert.rejects(putAccountBack(db,'vt-valop',null,reader(banned)),e=>e.status===409)
-  assert.equal(tables.vinted_accounts[0].statut,'banni_def')
-  const back=await block(db,rows);assert.equal(back.kind,'review')
-  await putAccountBack(db,'vt-valop',back.observedLatest,reader(rows));assert.equal(await block(db,rows),null)
+  // Une réponse de Scalency plus ancienne que le bannissement ne prouve rien.
+  assert.equal((await block(db,rows,()=>at-60000)).kind,'review');assert.equal(tables.vinted_accounts[0].statut,'banni_def')
+  assert.equal((await block(db,rows,()=>at+60000)).kind,'starter','de nouveau en isolement')
+  const {statut,creation_stage,creation_next_at}=tables.vinted_accounts[0]
+  assert.deepEqual([statut,creation_stage,creation_next_at],['en_preparation','post2','2026-12-22T10:00:00Z'])
+  assert.equal(tables.scalency_settings.find(r=>r.id==='profile-ban:vt-valop').value.status,'cleared')
+  // Un nouveau ban est bien repris ensuite.
+  await block(db,banned,()=>Date.now()+60000);assert.equal(tables.vinted_accounts[0].statut,'banni_def')
+})
+test('retour automatique : ce qui reste bloqué le reste',async()=>{
+  const fiche=(more={})=>({id:'f',pseudo:'valop',statut:'banni_def',creation_stage:'blocked',deleted_at:null,...more}),rows=[row('valop')]
+  const run=async(fiches,settings=[],list=rows)=>{const tables={vinted_accounts:fiches,scalency_settings:settings};return {found:(await readAccountHealth(fakeDb(tables),reader(list))).accounts[0]?.block,tables}}
+  // Noté banni à la main il y a moins d'une heure : ton choix tient, Scalency peut le voir après toi.
+  let r=await run([fiche({blocked_at:'2026-12-21T14:30:00Z'})]);assert.equal(r.found.kind,'review');assert.equal(r.tables.vinted_accounts[0].statut,'banni_def')
+  r=await run([fiche({blocked_at:'2026-12-21T13:30:00Z'})]);assert.equal(r.found,null);assert.equal(r.tables.vinted_accounts[0].statut,'actif')
+  // Deux fiches bannies au même nom, ou deux comptes Scalency au même nom : rien n'est deviné.
+  r=await run([fiche(),fiche({id:'g'})]);assert.equal(r.found.kind,'review');assert.deepEqual(r.tables.vinted_accounts.map(f=>f.statut),['banni_def','banni_def'])
+  r=await run([fiche()],[],[row('valop'),{...row('valop'),id:'vt-autre'}]);assert.equal(r.found.kind,'review');assert.equal(r.tables.vinted_accounts[0].statut,'banni_def')
+  // Retiré de partout à la main : il y reste, sa fiche ne bouge pas.
+  r=await run([fiche()],[{id:'account-retired:vt-valop',value:{at:'2026-12-20T00:00:00Z'}}]);assert.equal(r.found,undefined);assert.equal(r.tables.vinted_accounts[0].statut,'banni_def')
+  // Le bannissement part, les autres blocages restent.
+  r=await run([fiche({is_shadowbanned:true})]);assert.equal(r.found.kind,'shadowban')
+  r=await run([fiche()],[{id:'profile-restriction:vt-valop',value:{status:'restricted',until:'2027-01-04T00:00:00Z',checked_at:'2026-12-20T00:00:00Z'}}]);assert.equal(r.found.kind,'restricted')
+  r=await run([fiche()],[{id:'account-kind:vt-valop',value:{kind:'articles'}}]);assert.equal(r.found?.kind,'articles')
+  // Fiche encore « Actif » : le ban noté est levé, et la fiche n'est pas repassée bannie au même moment.
+  r=await run([fiche({statut:'actif',creation_stage:'ready'})],[{id:'profile-ban:vt-valop',value:{status:'banned',checked_at:'2026-12-20T00:00:00Z',source:'scalency'}}])
+  assert.equal(r.found,null);assert.equal(r.tables.vinted_accounts[0].statut,'actif');assert.equal(r.tables.scalency_settings[0].value.status,'cleared')
 })
 test('sans preuve que le compte marche, il reste banni',async()=>{
   const fiche={id:'f',pseudo:'chloe',statut:'banni_def',deleted_at:null}
@@ -65,5 +90,5 @@ test('sans preuve que le compte marche, il reste banni',async()=>{
   // Un ban vu sur la page Vinted n'est pas remis en doute par un simple profil connecté.
   const observed=()=>[{id:'profile-ban:vt-chloe',value:{status:'banned',checked_at:'2026-11-27T00:00:00Z'}}]
   assert.equal((await block(fakeDb({vinted_accounts:[{...fiche}],scalency_settings:observed()}),[row('chloe')])).kind,'banned')
-  assert.equal((await block(fakeDb({vinted_accounts:[{...fiche}],scalency_settings:observed()}),[row('chloe',{},{banned:false})])).kind,'review')
+  assert.equal((await block(fakeDb({vinted_accounts:[{...fiche}],scalency_settings:observed()}),[row('chloe',{},{banned:false})])),null)
 })
