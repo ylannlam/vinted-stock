@@ -1,5 +1,7 @@
 /* Refonte épurée (31/12/2026) : briques communes aux pages refaites.
    Cases de vue d'ensemble en haut de page, et menu « ⋯ » des actions secondaires. */
+/* Toute la largeur de la fenêtre : les pages refaites ne restent plus dans une colonne de 1 520 points. */
+main.cl-wide.cl-wide{max-width:none}
 .cl-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 18px}
 .cl-tiles>:is(a,button){display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:5px;min-width:0;padding:15px 18px;border:1.5px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);text-align:left;text-decoration:none;cursor:pointer}
 .cl-tiles>*>b{font:700 30px/1 var(--disp);letter-spacing:-.03em;font-variant-numeric:tabular-nums}

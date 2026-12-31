@@ -5,6 +5,7 @@ import {homeBoard,robotLines,todayLines} from '../lib/today'
 import DailyPublicationCount from './DailyPublicationCount'
 import MorningPush from './MorningPush'
 import ScalencyLinkNotice from './ScalencyLinkNotice'
+import '../clean.css'
 import './TodayHome.css'
 
 const every=300000

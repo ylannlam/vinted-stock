@@ -183,7 +183,7 @@ export default function SalesDesk({params}){
     const rows=board.sales.filter(r=>saleBucket(r)==='dispatch'),arrivals=withTemuArrivals(arrive.map,board.sales,arrive.temu),n=stage=>rows.filter(r=>packStage(r)===stage).length
     return {buy:arrivals?rows.filter(r=>toBuy(r,arrivals)).length:null,pack:n('pack'),packed:n('packed'),waiting:n('waiting')}
   },[board,arrive.map,arrive.temu])
-  return <main className="shop-work"><ShopHeader title="Ventes" busy={busy} refresh={update}><p>{salesPeriodLabel}
+  return <main className="shop-work cl-wide"><ShopHeader title="Ventes" busy={busy} refresh={update}><p>{salesPeriodLabel}
       {busy?' · Actualisation…':board?.salesCheckedAt&&<> · Vérifié sur Scalency le {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</>}</p></ShopHeader>
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     <ScalencyLinkNotice/>
