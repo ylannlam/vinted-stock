@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {act,formatMoney} from '../lib/scalency'
 import {rivalEngine,rivalPhotoCount,watchRivalEngine} from '../lib/rivalPost'
-import {marginOf,raiseSteps,ratioSteps,shownRatio,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
+import {aimOf,aimSteps,marginOf,ratioSteps,shownRatio,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
 import {autoLast,autoOn,launchRows,planRows,readSpread,savePricing,saveSize,savedSize,setAuto,withPricing} from '../lib/rivalLaunch'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
 import SpreadList,{atLoss,hourOf as hour} from './SpreadList'
@@ -64,7 +64,7 @@ export function Accounts({accounts,reload}){
 
 const remaining=(rows,progress)=>rows.filter(r=>progress[r.key]?.state!=='ok').length
 function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
-  const kind=inputs.kind,w=words[kind],{ratio,raise,lift}=inputs.pricing,price=change=>setPricing({...inputs.pricing,...change})
+  const kind=inputs.kind,w=words[kind],{ratio,aim}=inputs.pricing,goal=aimOf(inputs.pricing),price=change=>setPricing({...inputs.pricing,...change})
   const [size,setSize]=useState(()=>savedSize(kind))
   const [rows,setRows]=useState(()=>planRows(inputs,size)),[progress,setProgress]=useState({}),[running,setRunning]=useState(false),[done,setDone]=useState(false)
   const gate=useRef(false),stop=useRef(false),ids=useRef(new Map()),[stopping,setStopping]=useState(false)
@@ -95,11 +95,12 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
     <div className="rs-head"><h3>Répartition pour {day} · {plural(rows.length,'annonce','annonces')}</h3>
       <div className="rs-sets">
         <label className="rs-size"><span>Marge minimum</span><select value={ratio} disabled={running||done} onChange={e=>price({ratio:Number(e.target.value)})}>{ratioSteps.map(n=><option key={n} value={n}>{shownRatio(n)}</option>)}</select></label>
-        <label className="rs-size"><span>Prix de vente</span><select value={raise} disabled={running||done} onChange={e=>price({raise:Number(e.target.value)})}>{raiseSteps.map(n=><option key={n} value={n}>{n?'Concurrent + '+n+' %':'Comme le concurrent'}</option>)}</select></label>
+        <label className="rs-size"><span>Monter les prix trop bas</span><select value={aim} disabled={running||done} onChange={e=>price({aim:Number(e.target.value)})}>{aimSteps.map(n=><option key={n} value={n}>{n?'Jusqu’à '+shownRatio(n):'Non'}</option>)}</select></label>
         <label className="rs-size"><span>Nombre d’annonces</span><select value={size} disabled={running||done} onChange={e=>resize(Number(e.target.value))}>{spreadSizes.map(n=><option key={n} value={n}>{n||'Toutes les places'}</option>)}</select></label>
       </div></div>
     <EngineChoice shoot={shoot} n={left.length} disabled={running||done}/>
-    <label className="rs-lift"><input type="checkbox" checked={lift} disabled={running||done} onChange={e=>price({lift:e.target.checked})}/><span>Monter à {shownRatio(ratio)} les prix trop bas, au lieu d’écarter ces {w.many}</span></label>
+    <p className="rs-aim">{goal?<>Un {w.one} vendu moins de {shownRatio(goal)} son prix d’achat est affiché à {shownRatio(goal)}, pour garder ta marge après la négociation de l’acheteur. Les autres gardent le prix du concurrent.</>
+      :<>Aucun prix n’est monté : chaque {w.one} garde le prix du concurrent, et ceux vendus moins de {shownRatio(ratio)} leur prix d’achat sont écartés.</>}</p>
     {issue&&<p className="sc-error" role="alert">{issue}</p>}
     {!issue&&!rows.length&&<p className="ra-note">Rien à répartir : tout ce qui est sûr est déjà en attente ou en ligne sur tes comptes.</p>}
     {rows.length>0&&<SpreadList rows={rows} kind={kind} ratio={ratio} running={running} progress={progress} remove={key=>setRows(list=>list.filter(x=>x.key!==key))} setPrice={(key,price)=>setRows(list=>list.map(x=>x.key===key?{...x,price}:x))}/>}
@@ -108,7 +109,7 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
       {short&&<p>Il reste {plural(fit.places-rows.length,'place libre','places libres')} : pas assez d’{w.many} sûrs pour tout remplir. Un {w.one} vendu {winnerSales} fois ou plus va sur 2 comptes, les autres sur un seul.</p>}
       {held>0&&!running&&!done&&<p>{plural(held,w.one+' déjà en attente n’est plus proposé',w.many+' déjà en attente ne sont plus proposés')} : annonce préparée ou programmée.</p>}
       {rows.length>0&&!done&&<p>Dès que ses photos sont prêtes, l’annonce part seule sur son compte à l’heure indiquée. Garde le site ouvert sur ce PC pendant la création des photos.</p>}
-      {inputs.thin>0&&!running&&!done&&<p>{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : moins de {shownRatio(ratio)} le prix d’achat, ou prix d’achat pas encore lu.</p>}
+      {inputs.thin>0&&!running&&!done&&<p>{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : {goal?'prix d’achat pas encore lu':'moins de '+shownRatio(ratio)+' le prix d’achat, ou prix d’achat pas encore lu'}.</p>}
       {inputs.unsure>0&&!running&&!done&&<p>{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
 </details>}
     {shoot.problem&&<p className="sc-error" role="alert">{shoot.problem}</p>}

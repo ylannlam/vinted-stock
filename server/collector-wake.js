@@ -1,6 +1,7 @@
 import {createHmac} from 'node:crypto'
 
-// The channel only carries an empty wake signal. The authenticated claim still owns each job.
+// The channel only carries a wake signal. The authenticated claim still owns each job. payload : {command:true} tells the
+// robot that the site has a request for it (onglet Outils, « Relancer ») ; the robot then asks which one with its own token.
 export function wakeSettings(env=process.env) {
   const {VITE_SUPABASE_URL:url,VITE_SUPABASE_ANON_KEY:publicKey,SUPABASE_SERVICE_ROLE_KEY:secret}=env
   if(!url||!publicKey||!secret||publicKey===secret)return null
@@ -11,13 +12,13 @@ export function wakeSettings(env=process.env) {
   return {endpoint:endpoint.href,publicKey,topic}
 }
 
-export async function notifyCollector(db) {
+export async function notifyCollector(db,payload={}) {
   try {
     const settings=wakeSettings()
     if(!settings)return
     const channel=db.channel(settings.topic,{config:{broadcast:{ack:true}}})
     try{
-      await channel.httpSend('work',{}, {timeout:800})
+      await channel.httpSend('work',payload, {timeout:800})
     }catch{
       // Older self-hosted Realtime versions can broadcast through the socket only.
       const subscribed=await new Promise(resolve=>{
@@ -28,7 +29,7 @@ export async function notifyCollector(db) {
           }
         })
       })
-      if(subscribed)await channel.send({type:'broadcast',event:'work',payload:{}},{timeout:800})
+      if(subscribed)await channel.send({type:'broadcast',event:'work',payload},{timeout:800})
     }finally{
       await db.removeChannel(channel)
     }

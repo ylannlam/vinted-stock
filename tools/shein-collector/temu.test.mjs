@@ -176,3 +176,24 @@ test('« Réessayer maintenant » : prévenu par le site, le robot redemande un 
   t+=30000;await robot.turn();assert.equal(asked,2)
   t+=300000;await robot.turn();assert.equal(asked,2,'sans réveil, les dix minutes tiennent')
 })
+
+test('« Relancer » depuis le site : la recherche et la lecture des commandes repartent tout de suite, fenêtre refermée ; une panne pendant la relance ne remet pas cinq minutes',async()=>{
+  let t=1e9;const asked=[],logs=[]
+  const robot=createTemuSearch({open:async()=>{throw Error('x')},api:async b=>{asked.push(b.action);return {wait:600}},log:m=>logs.push(m),wait:async()=>{},now:()=>t})
+  assert.equal(await robot.turn(),false);assert.deepEqual(asked,['temu_orders_next','temu_next'])
+  t+=5000;await robot.turn();assert.equal(asked.length,2,'dix minutes d’attente des deux côtés')
+  await robot.restart();await robot.turn()
+  assert.deepEqual(asked.slice(2),['temu_orders_next','temu_next']);assert.match(logs.at(-1),/relance demandée depuis le site/)
+  // Pendant un passage : la panne qui suit la fermeture de la fenêtre ne compte pas.
+  let calls=0,stop=false,hang,spins=0
+  const loop=createTemuSearch({orders:false,open:async()=>{throw Error('x')},log:()=>{},wait:async()=>{},now:()=>t,
+    api:()=>{calls++;if(calls===1)return new Promise((_,reject)=>{hang=reject});stop=true;return Promise.resolve({wait:600})}})
+  const running=loop.run(()=>stop||++spins>200)
+  for(let k=0;k<20&&!hang;k++)await new Promise(r=>setTimeout(r,5))
+  await loop.restart();hang(Error('site injoignable'));await running
+  assert.equal(calls,2)
+  // Sans relance, la même panne met bien cinq minutes de pause.
+  let plain=0,turns=0
+  const quiet=createTemuSearch({orders:false,open:async()=>{throw Error('x')},log:()=>{},wait:async()=>{},now:()=>t,api:async()=>{plain++;throw Error('site injoignable')}})
+  await quiet.run(()=>++turns>3);assert.equal(plain,1)
+})

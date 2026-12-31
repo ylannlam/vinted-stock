@@ -317,7 +317,7 @@ async function main() {
   if(path.basename(dataDir)==='.data')void preparePhone({dataDir}).catch(e=>console.log('Icône du téléphone non posée : '+e.message))
   const phoneBox=process.argv.includes('--once')?null:createPhone({dataDir,onStart:ok=>book.phoneStarted(ok)})
   const phone=phoneBox&&createPhoneSearch({phone:phoneBox,api:body=>apiCall(connection.token,body)})
-  const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();dresses?.soon();temu?.soon();phone?.soon()})
+  const wake=queueWake(()=>{returns?.soon();cart?.soon();rivals?.soon();dresses?.soon();temu?.soon();phone?.soon()},()=>{void runCommands()})
   let updateRequested=false
   const onMessage=message=>{if(message?.type==='update-ready'){updateRequested=true;wake.notify()}}
   if(process.send)process.on('message',onMessage)
@@ -328,12 +328,43 @@ async function main() {
   const stop=()=>{stopping=true;wake.notify()}
   // With its own Edge, a closed window is reopened after reopenDelay: the robot keeps its place in the queue.
   // Closing the robot's black window (or Ctrl+C) still stops it. With Opera GX, closing the tab stops the robot.
-  let browserClosed=false,blockedOnClose=null
+  let browserClosed=false,blockedOnClose=null,reopenNow=false
   const onBrowserClosed=()=>{if(stopping)return;if(browserMode==='opera')return stop();browserClosed=true;wake.notify()}
   const watchBrowser=()=>{page.once('crash',()=>{if(!stopping&&browserMode!=='opera')restart('La page SHEIN a planté.')});page.once('close',onBrowserClosed);page.context().once('close',onBrowserClosed)}
   watchBrowser()
   // Robot figé : le lanceur le redémarre avec un navigateur neuf (code 75). La file et la progression sont gardées.
   const restart=reason=>{console.log(reason+' Le robot redémarre tout seul.');process.exitCode=75;stop()}
+  // « Relancer » depuis le site (onglet Outils) : le site prévient par le signal de réveil (ou au battement suivant), le robot
+  // demande alors lui-même, avec son jeton, quoi relancer. tools : ce que chaque nom relance sur ce PC.
+  const tools={
+    // SHEIN : fin du repos après un refus, commandes, panier et retours relus tout de suite, fenêtre fermée rouverte sans attendre.
+    shein:clothes?null:async()=>{
+      restUntil=0;refusals=0;if(browserClosed)reopenNow=true
+      await orders?.soon().catch(()=>{});cart?.soon();returns?.soon()
+      console.log('Relance demandée depuis le site : SHEIN reprend tout de suite (fiches, commandes, panier, retours).')
+    },
+    vinted:rivals&&(()=>rivals.restart()),clothes:dresses&&(()=>dresses.restart()),temu:temu&&(()=>temu.restart()),phone:phone&&(()=>phone.restart())}
+  const relaunch=async name=>{
+    if(name==='all'){
+      // Avec son lanceur, le robot repart en entier avec des fenêtres neuves ; sans lui, chaque partie est relancée sur place.
+      if(process.send)return restart('Relance demandée depuis le site.')
+      for(const part of Object.keys(tools).filter(k=>tools[k]))await relaunch(part)
+      return
+    }
+    if(!tools[name])return console.log('Relance demandée depuis le site : rien de ce nom sur ce PC ('+String(name).slice(0,20)+').')
+    await tools[name]()
+  }
+  let commandsBusy=false
+  const runCommands=async()=>{
+    if(commandsBusy||stopping)return
+    commandsBusy=true
+    try{
+      const answer=await apiCall(connection.token,{action:'commands'})
+      const list=(Array.isArray(answer?.restart)?answer.restart:[]).filter(n=>typeof n==='string').slice(0,8)
+      for(const name of list.includes('all')?['all']:list)await relaunch(name).catch(e=>console.log('Relance impossible ('+name+') : '+e.message))
+      if(list.length){wake.notify();void sendJournal().catch(()=>{})}
+    }catch{}finally{commandsBusy=false}
+  }
   // Un refus est confirmé avant d'arrêter le robot : une panne d'un instant ne le dissocie pas.
   let confirming=null
   const dissociated=()=>confirming||=(async()=>{
@@ -433,7 +464,7 @@ async function main() {
       const sent=checked
       const beat=await apiCall(connection.token,{action:'heartbeat',version,photos:!!photoBrowser,attention:now,...(sent&&{check:{steps:sent.map(({k,s,t})=>({k,s,t}))}}),...(currentJob?{job_id:currentJob.id,lease:currentJob.lease}:{})})
       if(sent&&checked===sent)checked=null
-      told=now
+      told=now;if(beat?.commands)void runCommands()
       if(beat?.open_photos&&photoBrowser)await openInBrowser(photoBrowser)
         .then(()=>console.log('Génération des photos demandée à distance : page ouverte dans '+photoBrowser.name+'.'))
         .catch(e=>{photoLookup=0;console.log('Page de génération non ouverte : '+e.message)})
@@ -468,7 +499,8 @@ async function main() {
       if(browserClosed){
         console.log('Fenêtre du robot fermée. Elle se rouvrira dans '+Math.round(reopenDelay/60000)+' minutes (ferme cette fenêtre-ci pour arrêter le robot).')
         const until=Date.now()+reopenDelay
-        while(!stopping&&Date.now()<until){alive();await wait(Math.min(5000,until-Date.now()))}
+        while(!stopping&&!reopenNow&&Date.now()<until){alive();await wait(Math.min(5000,until-Date.now()))}
+        reopenNow=false
         if(stopping)break
         try{session=await openRobotBrowser();page=session.page;await keepActive(page);watchBrowser();browserClosed=false;console.log('Fenêtre du robot rouverte. La lecture reprend.')}
         catch(e){console.log('Réouverture impossible : '+e.message);continue}

@@ -96,8 +96,11 @@ export async function readTemuOrders(tab,job,{until,rest,wait,now,ended,patience
     if(seen!=='ready'||!temuOrdersPage(tab.url()))return {problem:'page_unavailable'}
     // Temu charge la liste lui-même, juste après la page.
     if(!await until(async()=>got.length>0,15000,300))return {problem:await tab.evaluate(temuOrdersState).catch(()=>null)==='check'?'human_check':'page_unavailable'}
-    const pages=Math.max(1,Math.min(12,Number(job?.pages)||1))
-    while(got.length<pages&&got[got.length-1]?.has_next_page===true&&!ended()){
+    const pages=Math.max(1,Math.min(12,Number(job?.pages)||1)),since=Number(job?.since)||0
+    // Le site ne suit les commandes qu'à partir d'un jour donné : arrivé à des commandes plus anciennes, inutile de tourner
+    // d'autres pages de Temu.
+    const past=()=>since>0&&parseTemuOrders(got[got.length-1]).some(o=>o.time>0&&o.time<since)
+    while(got.length<pages&&got[got.length-1]?.has_next_page===true&&!past()&&!ended()){
       const had=got.length
       await rest(2000+Math.random()*2000)
       if(ended())break
@@ -109,6 +112,6 @@ export async function readTemuOrders(tab,job,{until,rest,wait,now,ended,patience
     }
     if(await tab.evaluate(temuOrdersState).catch(()=>null)==='check'&&!got.length)return {problem:'human_check'}
     const orders=[...new Map(got.flatMap(parseTemuOrders).map(o=>[o.sn,o])).values()].slice(0,120)
-    return {orders,complete:got[got.length-1]?.has_next_page!==true,pages:got.length}
+    return {orders,complete:got[got.length-1]?.has_next_page!==true||past(),pages:got.length}
   }finally{tab.off('response',listen)}
 }

@@ -95,6 +95,12 @@ test('commandes : pas plus de pages que demandé ; sans commande, une liste vide
   assert.deepEqual([reports(r.calls)[0].orders.length,reports(r.calls)[0].complete,r.asked()],[20,false,2])
   const none=await run({plans:[{job:{pages:3}}],lists:[list(1,0,false)]})
   assert.deepEqual([reports(none.calls)[0].orders,reports(none.calls)[0].complete],[[],true])
+  // Le site ne suit les commandes qu'à partir d'un jour : dès qu'une page en contient de plus anciennes, le robot s'arrête là
+  // et la lecture compte comme complète. Sinon il tourne les pages demandées.
+  const old=await run({plans:[{job:{pages:3,since:1798000000+10500}}],lists:[list(1,10,true),list(11,10,true),list(21,10,true)]})
+  assert.deepEqual([reports(old.calls)[0].orders.length,reports(old.calls)[0].complete,old.asked()],[10,true,1])
+  const recent=await run({plans:[{job:{pages:3,since:1798000000}}],lists:[list(1,10,true),list(11,10,true),list(21,10,true)]})
+  assert.deepEqual([reports(recent.calls)[0].orders.length,reports(recent.calls)[0].complete,recent.asked()],[30,false,3])
 })
 
 test('commandes : le site dit quand relire ; entre deux, le robot ne redemande rien et n’ouvre rien',async()=>{

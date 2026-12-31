@@ -9,6 +9,7 @@ const BudgetTab=lazy(()=>import('./components/BudgetTab'))
 const CatalogueTab=lazy(()=>import('./components/CatalogueTab'))
 const Suggestions=lazy(()=>import('./components/Suggestions'))
 const Rivals=lazy(()=>import('./components/Rivals'))
+const Tools=lazy(()=>import('./components/Tools'))
 import { captureDraft } from './lib/catalog'
 import { TAB_ADSPOWER, TAB_LISTINGS, TAB_SALES, TAB_BUDGET, TAB_CATALOG, TAB_SUGGESTIONS, TAB_RIVALS, TAB_RESOURCES, TAB_AGENT } from './constants'
 import {useNavigation} from './lib/navigation'
@@ -19,7 +20,7 @@ import {preloadScreens} from './lib/preloadScreens'
 import {ErrorNotice,PageBoundary} from './components/WorkspaceUI'
 import ServerAlert from './components/ServerAlert'
 import {workspaceErrors} from '../server/workspace'
-import {TAB_HOME,TAB_HISTORY,TAB_PUBLICATION} from './constants'
+import {TAB_HOME,TAB_HISTORY,TAB_PUBLICATION,TAB_TOOLS} from './constants'
 const HistoryTab=lazy(()=>import('./components/HistoryTab'))
 const PhotoPreparation=lazy(()=>import('./components/PhotoPreparation'))
 import { supabase } from './lib/supabase'
@@ -85,7 +86,7 @@ export default function App() {
   }, [activeTab])
 
   useEffect(() => {
-    if(profile && profile.role!=='admin' && [TAB_RESOURCES,TAB_BUDGET,TAB_COMPTES_VINTED,TAB_LISTINGS,TAB_AGENT].includes(activeTab))setActiveTab(TAB_HOME)
+    if(profile && profile.role!=='admin' && [TAB_RESOURCES,TAB_BUDGET,TAB_COMPTES_VINTED,TAB_LISTINGS,TAB_AGENT,TAB_TOOLS].includes(activeTab))setActiveTab(TAB_HOME)
     if(activeTab===TAB_RESOURCES&&profile?.role==='admin'){
       if(navigationFilters.section==='listings')setActiveTab(TAB_LISTINGS,navigationFilters.profile?{profile:navigationFilters.profile}:{})
       else setActiveTab(TAB_COMPTES_VINTED,{section:'fonds'})
@@ -522,6 +523,7 @@ export default function App() {
       {activeTab === TAB_BUDGET && isAdmin && <BudgetTab onOpenSale={row=>setActiveTab(TAB_SALES,row.order?{id:row.order,account:row.account}:{id:row.id,filter:'archive'})} />}
       {activeTab===TAB_SUGGESTIONS && isAdmin && <Suggestions/>}
       {activeTab===TAB_RIVALS && isAdmin && <Rivals/>}
+      {activeTab===TAB_TOOLS && isAdmin && <Tools/>}
       {activeTab === TAB_CATALOG && (userRole==='admin'||userRole==='stock') && <CatalogueTab initialProduct={navigationFilters.product} openGoals={navigationFilters.repartition==='1'} pickFor={navigationFilters.pour} isAdmin={isAdmin} onPreparePhoto={isAdmin?setPhotoArticle:undefined} onCreateListing={isAdmin?sku=>setActiveTab(TAB_LISTINGS,{sku}):undefined} />}
       </PageBoundary></Suspense>
 

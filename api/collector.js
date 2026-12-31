@@ -10,6 +10,7 @@ import {reconcileCatalogMeasures} from '../src/lib/library.js'
 import {recordCollection,requestPriceCheck} from '../server/shein-quotes.js'
 import {queueDuePriceChecks,recordNextPriceCheck} from '../server/shein-price-cadence.js'
 import { collectionReferences, isClothesRobot } from '../src/lib/collector.js'
+import {askRestart,hasCommands,listCommands,takeCommands} from '../server/robot-tools.js'
 import {importSheinOrder} from '../server/shein-orders.js'
 import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from '../server/shein-assistant.js'
 
@@ -84,10 +85,10 @@ export function robotDiagnostic(input,job){
   return {at:new Date().toISOString(),code:shortText(d.code),sku:shortText(job.expected_sku||job.expected_supplier_id,80),version:shortText(d.version,20),
     hidden:flag(d.hidden),focused:flag(d.focused),first_attempt_hidden:flag(d.first_attempt_hidden),retried:flag(d.retried)}
 }
-const deviceActions=new Set(['wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','rival_status','temu_next','temu_report','temu_orders_next','temu_orders_report','phone_next','phone_report'])
+const deviceActions=new Set(['commands','wake_config','claim','retry_missing_colors','preparation_tick','heartbeat','journal','complete','fail','resume_blocked','orders_context','orders_import','orders_finish','orders_report','assistant_summary','returns_claim','returns_track','returns_report','returns_label','cart_claim','cart_sync','cart_report','scout_next','scout_report','rival_next','rival_report','rival_checked','rival_scout','rival_status','temu_next','temu_report','temu_orders_next','temu_orders_report','phone_next','phone_report'])
 // Le robot des vêtements n'a pas de session SHEIN : il ne prend ni fiche, ni commande, ni retour, ni panier. Ce que tout robot
 // demande au passage reçoit une réponse vide, le reste est refusé.
-const clothesWork=/^(?:wake_config|heartbeat|journal|temu_\w+|phone_\w+|rival_\w+)$/,clothesIdle={claim:{paused:false,job:null},retry_missing_colors:{queued:0},preparation_tick:{ok:true}}
+const clothesWork=/^(?:commands|wake_config|heartbeat|journal|temu_\w+|phone_\w+|rival_\w+)$/,clothesIdle={claim:{paused:false,job:null},retry_missing_colors:{queued:0},preparation_tick:{ok:true}}
 
 async function handler(req,res) {
   res.setHeader('Cache-Control','no-store')
@@ -103,6 +104,8 @@ async function handler(req,res) {
         return res.json(clothesIdle[body.action])
       }
       if(body.action==='wake_config')return res.json({wake:wakeSettings()})
+      // « Relancer » depuis l'onglet Outils : le robot prend ses demandes, chacune une seule fois.
+      if(body.action==='commands')return res.json(device.enabled?await takeCommands(db,device.id):{restart:[]})
       if(body.action==='retry_missing_colors')return res.json({queued:device.enabled?await retryManualColorFailures(db,device.id):0})
       if(body.action==='preparation_tick'){
         if(!device.enabled)return res.json({paused:true})
@@ -202,7 +205,7 @@ async function handler(req,res) {
         if(Object.values(told).some(Boolean))await noteRobot(db,device,Object.fromEntries(Object.entries(told).filter(([,v])=>v))).catch(()=>{})
         // A failure here must not cost the robot its heartbeat: the request stays for the next one.
         const open_photos=body.photos===true&&device.enabled&&!clothes?await claimChainOpen(db).catch(()=>false):false
-        return res.json({enabled:device.enabled,...(clothes&&{clothes}),...(open_photos&&{open_photos})})
+        return res.json({enabled:device.enabled,...(clothes&&{clothes}),...(open_photos&&{open_photos}),...(device.enabled&&await hasCommands(db,device.id).catch(()=>false)&&{commands:true})})
       }
       if(!isId(body.job_id)||!isId(body.lease))throw new AppError('Récupération invalide.')
       const {data:job,error}=await db.from('catalog_collection_jobs').select('*').eq('id',body.job_id).eq('collector_id',device.id).eq('lease',body.lease).maybeSingle()
@@ -256,12 +259,14 @@ async function handler(req,res) {
       ]);[devices,jobs,counts,progress].forEach(x=>check(x.error))
       const statuses=devices.data.length?await db.from('scalency_settings').select('id,value').in('id',devices.data.map(d=>statusKey(d.id))):{data:[]}
       const health=new Map((statuses.data||[]).map(r=>[r.id,r.value]))
-      // Journal du robot : seulement sur demande (?journal=1) et pour un administrateur, la page ne le charge jamais.
-      const wanted=role==='admin'&&new URL(req.url||'/','http://site').searchParams.get('journal')==='1'&&devices.data.length
+      // Journal du robot : seulement sur demande (?journal=1) et pour un administrateur. ?tools=1 : l'onglet Outils, avec où en est chaque relance.
+      const asks=new URL(req.url||'/','http://site').searchParams,tools=role==='admin'&&asks.get('tools')==='1'
+      const wanted=role==='admin'&&asks.get('journal')==='1'&&devices.data.length
+      const restarts=tools?await listCommands(db).catch(()=>({})):null
       const logs=wanted?await db.from('scalency_settings').select('id,value').in('id',devices.data.map(d=>journalKey(d.id))):{data:[]}
       check(logs.error)
       const journals=new Map((logs.data||[]).map(r=>[r.id,r.value]))
-      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null,...(wanted&&{journal:journals.get(journalKey(d.id))||null})})),jobs:[...jobs.data,...counts.data.filter(a=>!jobs.data.some(j=>j.id===a.id))],pending:counts.count,progress:progress.data})
+      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null,...(wanted&&{journal:journals.get(journalKey(d.id))||null}),...(restarts&&{restarts:restarts[d.id]||{}})})),jobs:[...jobs.data,...counts.data.filter(a=>!jobs.data.some(j=>j.id===a.id))],pending:counts.count,progress:progress.data})
     }
     if(role!=='admin')throw new AppError('Seul un administrateur peut piloter la récupération.',403)
     const body=req.body
@@ -286,6 +291,14 @@ async function handler(req,res) {
       const credential=newCollectorToken()
       const r=await db.from('catalog_collectors').insert({id:credential.id,name,token_hash:credential.token_hash,created_by:user.id});check(r.error)
       return res.json({token:credential.token,id:credential.id})
+    }
+    // Onglet Outils, « Relancer » : tout le robot d'un PC, ou une de ses parties.
+    if(body.action==='restart_tool') {
+      if(!isId(body.id))throw new AppError('PC invalide.')
+      const found=await db.from('catalog_collectors').select('id,name,enabled,revoked_at').eq('id',body.id).is('revoked_at',null).maybeSingle();check(found.error)
+      if(!found.data)throw new AppError('Ce PC n’est plus associé.',404)
+      if(!found.data.enabled)throw new AppError('Ce PC est en pause : réactive-le avant de le relancer.',409)
+      return res.json(await askRestart(db,{device:found.data.id,tool:body.tool,clothesRobot:isClothesRobot(found.data)}))
     }
     if(['pause_device','revoke_device'].includes(body.action)) {
       if(!isId(body.id)||body.action==='pause_device'&&typeof body.enabled!=='boolean')throw new AppError('PC invalide.')

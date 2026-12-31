@@ -4,7 +4,7 @@ import {catalogRequest} from './api'
 import {act,query} from './scalency'
 import {startRivalPhotos} from './rivalPhotos'
 import {museRoom,rivalEngine,rivalEngines} from './rivalPost'
-import {postable,raiseSteps,ratioDefault,ratioSteps,shownPrice,sourceOf,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
+import {aimDefault,aimSteps,postable,ratioDefault,ratioSteps,shownPrice,sourceOf,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
 
 // Réglages gardés dans ce navigateur, un jeu par côté (articles, vêtements).
 const read=name=>{try{return localStorage.getItem(name)}catch{return null}}
@@ -14,13 +14,14 @@ const key=(name,kind)=>'stock-vinted:rival-'+name+(kind==='clothes'?'-clothes':'
 // servent aussi aux robes du Catalogue. L'ancien réglage, 10 d'office des deux côtés, n'est plus lu.
 export const savedSize=kind=>{const raw=read(key('spread-count',kind)),n=Number(raw);return raw!==null&&spreadSizes.includes(n)?n:kind==='clothes'?10:0}
 export const saveSize=(kind,n)=>write(key('spread-count',kind),String(n))
-// Marge minimum (ratio), hausse des prix (raise) et prix trop bas montés au lieu d'être écartés (lift). L'ancienne marge en
-// euros n'est plus lue.
+// Marge minimum (ratio) et prix trop bas montés (aim : jusqu'à combien de fois le prix d'achat ; ×2,5 tant que rien n'est
+// choisi). L'ancienne marge en euros, l'ancienne hausse en pour cent et l'ancienne case « monter à la marge minimum » ne sont
+// plus lues.
 export function savedPricing(kind){
-  const ratio=Number(read(key('ratio',kind))),raise=Number(read(key('raise',kind)))
-  return {ratio:ratioSteps.includes(ratio)?ratio:ratioDefault,raise:raiseSteps.includes(raise)?raise:0,lift:read(key('lift',kind))==='1'}
+  const ratio=Number(read(key('ratio',kind))),raw=read(key('aim',kind)),aim=Number(raw)
+  return {ratio:ratioSteps.includes(ratio)?ratio:ratioDefault,aim:raw!==null&&aimSteps.includes(aim)?aim:aimDefault}
 }
-export const savePricing=(kind,{ratio,raise,lift})=>{write(key('ratio',kind),String(ratio));write(key('raise',kind),String(raise));write(key('lift',kind),lift?'1':null)}
+export const savePricing=(kind,{ratio,aim})=>{write(key('ratio',kind),String(ratio));write(key('aim',kind),String(aim))}
 
 // Ce qu'il faut pour proposer une liste : les ventes des concurrents sur 30 jours, les comptes et leurs places du jour.
 export async function readSpread(kind,{now=new Date(),pricing=savedPricing(kind)}={}){

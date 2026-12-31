@@ -15,8 +15,12 @@ export const spreadSizes=[0,5,10,20]
 // Marge minimum : combien de fois le prix du fournisseur (Temu ou SHEIN) l'article est vendu. Jamais sous ×1,8.
 export const ratioSteps=[1.8,2,2.5,3],ratioDefault=1.8
 export const shownRatio=n=>'×'+String(Math.floor(n*10+1e-6)/10).replace('.',',')
-// Hausse des prix de vente par rapport à celui du concurrent, en pour cent.
-export const raiseSteps=[0,10,20,30]
+// Prix trop bas montés (demandé le 31/12/2026) : un article que le concurrent a vendu moins de « aim » fois son prix d'achat
+// est affiché à « aim » fois ce prix, parce que l'acheteur va négocier. Celui qui se vend déjà au-dessus garde le prix du
+// concurrent. 0 : aucun prix n'est monté. Remplace l'ancienne hausse en pour cent, qui montait tous les articles pareil.
+export const aimSteps=[0,2,2.5,3],aimDefault=2.5
+// Jusqu'où un prix trop bas est monté : jamais moins que la marge minimum. 0 : on ne monte rien.
+export const aimOf=({ratio=0,aim=0}={})=>aim>0?Math.max(aim,ratio):0
 // En ligne chez toi depuis ce nombre de jours sans une seule vente : l'article n'est plus reposté.
 export const staleDays=10
 // Départs entre 9 h et 21 h 30, à 45 minutes d'écart au moins sur un même compte. Le premier attend 40 minutes : le temps
@@ -59,25 +63,26 @@ export const marginOf=(item,price=item?.price)=>{const n=Number(String(price??''
 // Combien de fois le prix du fournisseur. null : ce prix n'est pas connu.
 export const ratioOf=(item,price=item?.price)=>{const n=Number(String(price??'').replace(',','.'));return item?.temu?.price>0&&n>0?n/item.temu.price:null}
 export const under=(item,price,ratio)=>{const r=ratioOf(item,price);return r!==null&&r<ratio-1e-9}
-// Le prix proposé : celui du concurrent, monté de raise % à l'euro du dessus. Sous la marge minimum, ou prix d'achat inconnu :
-// null, l'article attend. Avec lift, un prix trop bas est monté juste à la marge minimum au lieu d'attendre.
-export function askPrice(item,{ratio=0,raise=0,lift=false}={}){
-  const whole=n=>Math.ceil(n-1e-6),price=raise>0?whole(item.price*(1+raise/100)):item.price
-  if(!(ratio>0))return price
-  if(ratioOf(item)===null)return null
-  return !under(item,price,ratio)?price:lift?whole(item.temu.price*ratio):null
+// Le prix proposé : celui du concurrent. Avec aim, un prix sous « aim » fois le prix d'achat est monté jusque-là, à l'euro du
+// dessus. Sous la marge minimum sans aim, ou prix d'achat inconnu : null, l'article attend.
+export function askPrice(item,{ratio=0,aim=0}={}){
+  const whole=n=>Math.ceil(n-1e-6),price=item.price,goal=aimOf({ratio,aim})
+  if(!(ratio>0)&&!goal)return price
+  if(ratioOf(item)===null)return ratio>0?null:price
+  if(goal&&under(item,price,goal))return whole(item.temu.price*goal)
+  return under(item,price,ratio)?null:price
 }
 // Les articles à répartir, les plus vendus d'abord. kind : « articles » (tout sauf les vêtements) ou « clothes ».
-// ratio, raise, lift : marge minimum et prix de vente (voir askPrice). price : le prix proposé pour l'article.
+// ratio, aim : marge minimum et prix trop bas montés (voir askPrice). price : le prix proposé pour l'article.
 // unsure : ceux où le robot hésite, laissés au bouton « Poster ». thin : ceux écartés pour leur marge.
-export function postable(accounts,{kind='articles',ratio=0,raise=0,lift=false}={}){
-  const clothes=kind==='clothes'
+export function postable(accounts,{kind='articles',ratio=0,aim=0}={}){
+  const clothes=kind==='clothes',goal=aimOf({ratio,aim})
   const sales=(accounts||[]).flatMap(a=>(a.sold||[]).filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login})))
   const ready=[];let unsure=0,thin=0
   for(const group of groupSales(sales)){
-    const good=group.items.filter(i=>sure(i)&&sound(i,clothes)),ask=lifted=>{const item=good.find(i=>askPrice(i,{ratio,raise,lift:lifted})!==null);return item&&{item,price:askPrice(item,{ratio,raise,lift:lifted})}}
+    const good=group.items.filter(i=>sure(i)&&sound(i,clothes)),ask=rules=>{const item=good.find(i=>askPrice(i,rules)!==null);return item&&{item,price:askPrice(item,rules)}}
     // Une vente du même article qui passe sans toucher à son prix est préférée.
-    const pick=ask(false)||lift&&ask(true)
+    const pick=ask({ratio:goal||ratio})||goal&&ask({ratio,aim})
     if(pick)ready.push({...group,...pick})
     else if(good.length)thin++
     else if(group.items.some(i=>(i.temu?.state==='found'||i.temu?.state==='maybe')&&sound(i,clothes)))unsure++

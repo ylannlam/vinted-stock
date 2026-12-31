@@ -197,6 +197,20 @@ test('la boucle : cherche, rend les produits, puis le lien demandé par le site 
   assert.equal(await loop.turn(),false);assert.equal(rested,1)
   assert.equal(await loop.turn(),false);assert.equal(sent.length,4,'il attend avant de redemander')
 })
+test('« Relancer » depuis le site : la recherche par photo repart tout de suite, téléphone relancé, et la recherche coupée ne rend rien',async()=>{
+  const sent=[];let clock=1e6,restarted=0,finish
+  const phone={ready:async()=>true,rest:async()=>{},close:async()=>{},restart:async()=>{restarted++},search:()=>new Promise(done=>{finish=done}),link:async()=>({link:'L'})}
+  const loop=createPhoneSearch({phone,log:()=>{},now:()=>clock,wait:async()=>{},api:async b=>{sent.push(b.action);return b.action==='phone_next'?(sent.length>3?{wait:300}:{job:{id:'1',shop:'temu',image:'i'}}):{saved:true}}})
+  // Relancé pendant une recherche : ce qu'elle rend ensuite n'est pas envoyé au site.
+  const searching=loop.turn()
+  for(let k=0;k<20&&!finish;k++)await new Promise(r=>setTimeout(r,5))
+  await loop.restart();assert.equal(restarted,1)
+  finish({problem:'page_unavailable'});assert.equal(await searching,false);assert.deepEqual(sent,['phone_next'])
+  // En attente (rien à chercher avant cinq minutes) : la relance redemande du travail tout de suite.
+  const idle=createPhoneSearch({phone:{...phone,search:async()=>({cards:[]})},log:()=>{},now:()=>clock,wait:async()=>{},api:async b=>{sent.push(b.action);return {wait:300}}})
+  sent.length=0;await idle.turn();await idle.turn();assert.equal(sent.length,1)
+  await idle.restart();await idle.turn();assert.equal(sent.length,2);assert.equal(restarted,2)
+})
 test('le lecteur d’écran livré est bien un programme Android, et sa source est fournie',async()=>{
   const data=Buffer.from(phoneReader,'base64')
   assert.equal(data.subarray(0,4).toString(),'dex\n');assert.equal(data.readUInt32LE(32),data.length)

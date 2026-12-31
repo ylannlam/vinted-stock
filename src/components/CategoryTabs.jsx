@@ -3,7 +3,7 @@ import Logo from './Logo'
 import MenuIcon from './MenuIcon'
 import PageSteps from './PageSteps'
 import {
-  TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED, TAB_AGENT, TAB_HISTORY,
+  TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED, TAB_AGENT, TAB_HISTORY, TAB_TOOLS,
   TAB_CATALOG, TAB_SUGGESTIONS, TAB_RIVALS, TAB_BUDGET, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS, TAB_ALICIA, TAB_ADSPOWER,
 } from '../constants'
 
@@ -15,7 +15,7 @@ const groups=[
   ['Expédier',[[TAB_SALES,'Ventes','bag'],[TAB_PARCELS,'Colis et retours','box'],[TAB_AGENT,'Messages','message','admin']]],
   ['Mettre en ligne',[[TAB_ALICIA,'Préparation',1],[TAB_LISTINGS,'Annonces',2,'admin'],[TAB_PUBLICATION,'Publication',3,'admin']]],
   ['Articles',[[TAB_TOUT,'Stock','shelf'],[TAB_CATALOG,'Catalogue','book'],[TAB_SUGGESTIONS,'Suggestions','star','admin'],[TAB_ADSPOWER,'Dressing','tag'],[TAB_RIVALS,'Concurrents','find','admin']]],
-  ['Gestion',[[TAB_COMPTES_VINTED,'Comptes','user','admin'],[TAB_BUDGET,'Budget','euro','admin'],[TAB_HISTORY,'Historique','history']]],
+  ['Gestion',[[TAB_COMPTES_VINTED,'Comptes','user','admin'],[TAB_BUDGET,'Budget','euro','admin'],[TAB_HISTORY,'Historique','history'],[TAB_TOOLS,'Outils','tool','admin']]],
 ]
 const allowed=role=>groups.map(([title,links])=>[title,links.filter(([,,,only])=>!only||only===role)]).filter(([,links])=>links.length)
 const isOpen=(id,active)=>id===active||(id===TAB_TOUT&&stockTabs.includes(active))

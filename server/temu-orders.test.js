@@ -19,7 +19,9 @@ function base(drafts=[]){
   const listing=()=>{const api={select:()=>api,eq:(c,v)=>{asked.push([c,v]);return api},not:(...a)=>{asked.push(a);return api},order:()=>api,limit:()=>api,then:(ok,ko)=>Promise.resolve({data:structuredClone(drafts),error:null}).then(ok,ko)};return api}
   return {db:{from:table=>table==='scalency_settings'?settings():table==='listing_drafts'?listing():assert.fail('table inattendue '+table)},rows,asked}
 }
-const m=60000,h=60*m,t0=Date.parse('2026-12-31T08:00:00Z'),sec=t=>Math.floor(t/1000)
+const m=60000,h=60*m,t0=Date.parse('2027-05-31T08:00:00Z'),sec=t=>Math.floor(t/1000)
+// Ce que le robot reçoit pour s'arrêter aux commandes d'avant le premier jour suivi (31/12/2026, deux heures de marge).
+const since=Math.floor(Date.parse('2026-12-30T22:00:00Z')/1000)
 const long=(head,n)=>head+String(n).padStart(16,'0'),goods=n=>String(601000000000000+n)
 // Une commande telle que le robot la rend (temu-orders.mjs).
 const sent=(n,more={})=>({sn:'PO-211-'+long('1',n),time:sec(t0-2*24*h)+n,status:null,status_text:'En cours',tabs:['all'],total:'38.10',currency:'EUR',
@@ -50,35 +52,35 @@ test('état d’une commande : remboursée, annulée, retournée, livrée, impay
 
 test('le robot demande : première lecture large, puis toutes les trois heures ; éteint ou en pause, rien',async()=>{
   const {db,rows}=base()
-  assert.deepEqual(await ordersJob(db,t0),{job:{pages:temuOrdersPace.first}})
+  assert.deepEqual(await ordersJob(db,t0),{job:{pages:temuOrdersPace.first,since}})
   assert.deepEqual(await ordersJob(db,t0+m),{wait:600},'lecture déjà demandée : pas redonnée tout de suite')
-  assert.deepEqual(await ordersJob(db,t0+16*m),{job:{pages:temuOrdersPace.first}},'jamais rendue (robot coupé) : redonnée')
+  assert.deepEqual(await ordersJob(db,t0+16*m),{job:{pages:temuOrdersPace.first,since}},'jamais rendue (robot coupé) : redonnée')
   assert.deepEqual(await ordersResult(db,{orders:[sent(1)],complete:true,pages:1},t0+17*m),{saved:true,orders:1,fresh:1})
   assert.deepEqual(await ordersJob(db,t0+18*m),{wait:3600});assert.equal(rows.get(temuOrdersKey).seen_at,new Date(t0+18*m).toISOString())
   assert.deepEqual(await ordersJob(db,t0+17*m+temuOrdersPace.every-30*m),{wait:1800})
-  assert.deepEqual(await ordersJob(db,t0+17*m+temuOrdersPace.every),{job:{pages:temuOrdersPace.pages}},'lecture complète du jour déjà faite : lecture courte')
+  assert.deepEqual(await ordersJob(db,t0+17*m+temuOrdersPace.every),{job:{pages:temuOrdersPace.pages,since}},'lecture complète du jour déjà faite : lecture courte')
   assert.equal(temuOrdersPace.every,3*h)
   await configTemuOrders(db,{on:false},t0)
   assert.deepEqual(await ordersJob(db,t0+30*h),{wait:3600})
   await configTemuOrders(db,{on:true,now:true},t0)
-  assert.deepEqual(await ordersJob(db,t0+30*h),{job:{pages:temuOrdersPace.first}},'un jour après : lecture large de nouveau')
+  assert.deepEqual(await ordersJob(db,t0+30*h),{job:{pages:temuOrdersPace.first,since}},'un jour après : lecture large de nouveau')
 })
 
 test('lecture rendue : commandes rangées par jour, nouvelles comptées, changement d’état daté ; une relecture ne duplique rien',async()=>{
   const {db,rows}=base()
   await ordersResult(db,{orders:[sent(1),sent(2,{time:sec(t0-5*24*h)})],pages:1},t0)
   const keys=[...rows.keys()].filter(k=>k.startsWith(temuOrdersKey+':')).sort()
-  assert.deepEqual(keys,['temu-orders:2026-12-26','temu-orders:2026-12-29'])
-  const first=rows.get('temu-orders:2026-12-29').orders['PO-211-10000000000000001']
+  assert.deepEqual(keys,['temu-orders:2027-05-26','temu-orders:2027-05-29'])
+  const first=rows.get('temu-orders:2027-05-29').orders['PO-211-10000000000000001']
   assert.deepEqual([first.state,first.first_seen,first.changed_at,first.seen_at],['processing',...Array(3).fill(new Date(t0).toISOString())])
-  assert.deepEqual(rows.get(temuOrdersKey).last,{orders:2,fresh:2,moved:0,at:new Date(t0).toISOString()})
+  assert.deepEqual(rows.get(temuOrdersKey).last,{orders:2,fresh:2,moved:0,at:new Date(t0).toISOString(),since:'2026-12-31'})
   // Trois heures après : la n° 1 est expédiée, la n° 2 n'a pas bougé.
   assert.deepEqual(await ordersResult(db,{orders:[sent(1,{status_text:'Expédié',parcels:[parcel()]}),sent(2,{time:sec(t0-5*24*h)})],pages:1},t0+3*h),{saved:true,orders:2,fresh:0})
-  const moved=rows.get('temu-orders:2026-12-29').orders['PO-211-10000000000000001'],same=rows.get('temu-orders:2026-12-26').orders['PO-211-10000000000000002']
+  const moved=rows.get('temu-orders:2027-05-29').orders['PO-211-10000000000000001'],same=rows.get('temu-orders:2027-05-26').orders['PO-211-10000000000000002']
   assert.deepEqual([moved.state,moved.first_seen,moved.changed_at,moved.parcels[0].tracking],['shipped',new Date(t0).toISOString(),new Date(t0+3*h).toISOString(),'6A10000000001'])
   assert.deepEqual([same.changed_at,same.seen_at],[new Date(t0).toISOString(),new Date(t0+3*h).toISOString()])
-  assert.deepEqual(rows.get(temuOrdersKey).last,{orders:2,fresh:0,moved:1,at:new Date(t0+3*h).toISOString()})
-  assert.equal(Object.keys(rows.get('temu-orders:2026-12-29').orders).length,1)
+  assert.deepEqual(rows.get(temuOrdersKey).last,{orders:2,fresh:0,moved:1,at:new Date(t0+3*h).toISOString(),since:'2026-12-31'})
+  assert.equal(Object.keys(rows.get('temu-orders:2027-05-29').orders).length,1)
   // Lecture courte (pas complète, moins de pages que la lecture large) : la lecture large du jour reste à faire.
   assert.equal(rows.get(temuOrdersKey).full_at,null)
   await ordersResult(db,{orders:[],complete:true,pages:1},t0+6*h);assert.equal(rows.get(temuOrdersKey).full_at,new Date(t0+6*h).toISOString())
@@ -94,12 +96,12 @@ test('connexion ou vérification demandée par Temu : le site le dit, puis met l
   let view=await listTemuOrders(db,user,t0+32*m)
   assert.deepEqual([view.status.reason,view.status.paused_until,view.status.waiting,view.status.next_at],['login',new Date(t0+31*m+temuOrdersPace.login).toISOString(),null,null])
   assert.deepEqual(await ordersJob(db,t0+40*m),{wait:3600})
-  assert.deepEqual(await ordersJob(db,t0+31*m+temuOrdersPace.login),{job:{pages:temuOrdersPace.first}})
+  assert.deepEqual(await ordersJob(db,t0+31*m+temuOrdersPace.login),{job:{pages:temuOrdersPace.first,since}})
   await ordersResult(db,{problem:'human_check'},t0+4*h)
   assert.equal(rows.get(temuOrdersKey).paused_until,new Date(t0+4*h+temuOrdersPace.check).toISOString())
   // « Relire maintenant » lève la pause.
   await configTemuOrders(db,{now:true},t0+5*h)
-  assert.deepEqual(await ordersJob(db,t0+5*h),{job:{pages:temuOrdersPace.first}})
+  assert.deepEqual(await ordersJob(db,t0+5*h),{job:{pages:temuOrdersPace.first,since}})
   // Page illisible, ou commandes rendues mais aucune lisible (Temu a changé sa page) : une demi-heure, puis une heure…
   await ordersResult(db,{problem:'page_unavailable'},t0+5*h);assert.equal(rows.get(temuOrdersKey).next_at,new Date(t0+5*h+temuOrdersPace.unread).toISOString())
   await ordersResult(db,{orders:[{sn:'x'}],pages:1},t0+6*h);assert.equal(rows.get(temuOrdersKey).next_at,new Date(t0+6*h+2*temuOrdersPace.unread).toISOString())
@@ -140,17 +142,40 @@ test('écran : commandes les plus récentes d’abord, comptées par état, reli
   assert.equal((await listTemuOrders(broken,user,t0+m,tools)).orders.length,4)
   // Une commande ancienne reste affichée : quatre mois après, elles sont toujours là.
   assert.equal((await listTemuOrders(db,user,t0+120*24*h,tools)).orders.length,4)
-  assert.deepEqual(rows.get(temuOrdersKey).days,['2026-12-30','2026-12-29','2026-12-21','2026-12-11'],'les jours qui ont des commandes, du plus récent au plus ancien')
+  assert.deepEqual(rows.get(temuOrdersKey).days,['2027-05-30','2027-05-29','2027-05-21','2027-05-11'],'les jours qui ont des commandes, du plus récent au plus ancien')
   // Commandes rangées avant la liste des jours (première version) : retrouvées en parcourant les jours, et la liste est écrite.
   const state=rows.get(temuOrdersKey);delete state.days;rows.set(temuOrdersKey,state)
   assert.equal((await listTemuOrders(db,user,t0+60*24*h,tools)).orders.length,4)
-  assert.deepEqual(rows.get(temuOrdersKey).days,['2026-12-30','2026-12-29','2026-12-21','2026-12-11'])
+  assert.deepEqual(rows.get(temuOrdersKey).days,['2027-05-30','2027-05-29','2027-05-21','2027-05-11'])
   // Sans la liste, une nouvelle lecture du robot ne perd pas les anciens jours.
   delete state.days;rows.set(temuOrdersKey,state)
   await ordersResult(db,{orders:[sent(9,{time:sec(t0+24*h)})],pages:1},t0+30*h)
-  assert.deepEqual(rows.get(temuOrdersKey).days,['2027-01-01','2026-12-30','2026-12-29','2026-12-21','2026-12-11'])
+  assert.deepEqual(rows.get(temuOrdersKey).days,['2027-06-01','2027-05-30','2027-05-29','2027-05-21','2027-05-11'])
   assert.equal((await listTemuOrders(db,user,t0+31*h,tools)).orders.length,5)
   assert.deepEqual([followed.length,jobs.length],[1,1],'rien d’autre n’a été suivi')
+})
+
+test('premier jour suivi : une commande passée avant le 31/12/2026 n’est ni rangée, ni comptée, ni affichée, ni reliée à une vente',async()=>{
+  const start=Date.parse('2026-12-31T09:00:00Z'),at=t=>sec(Date.parse(t))
+  const drafts=[{id:'d1',state:'draft',vinted_id:null,fields:{sku:'TEMU-AAAA111100',title:'Lampe',drop:{sale:'1',temu:'https://www.temu.com/fr/lampe-g-'+goods(1)+'.html'}}}]
+  const {db,rows}=base(drafts)
+  // Déjà rangées par la première version, avant ce réglage : une commande de septembre et une du 30 décembre.
+  rows.set('temu-orders:2026-09-02',{orders:{'PO-211-10000000000000005':{sn:'PO-211-10000000000000005',at:'2026-09-02T10:00:00.000Z',state:'delivered',items:[{goods:goods(1),qty:1}],parcels:[]}}})
+  rows.set(temuOrdersKey,{on:true,read_at:'2026-12-31T00:43:18.000Z',last:{orders:37,fresh:37,moved:0,at:'2026-12-31T00:43:18.000Z'},days:['2026-09-02']})
+  let view=await listTemuOrders(db,user,start)
+  assert.deepEqual([view.orders.length,view.counts.delivered,view.status.last,view.status.since],[0,0,null,'2026-12-31'],'l’ancien compte (37) ne s’affiche plus')
+  assert.deepEqual(await temuSkuOrders(db,user,start),{})
+  // Le robot rend trois commandes : 30 décembre 22 h 59 à Paris, 31 décembre 0 h 05 à Paris, et septembre.
+  const answer=await ordersResult(db,{orders:[sent(2,{time:at('2026-12-30T21:59:00Z')}),sent(1,{time:at('2026-12-30T23:05:00Z')}),sent(3,{time:at('2026-09-02T10:00:00Z')})],pages:1},start)
+  assert.deepEqual(answer,{saved:true,orders:1,fresh:1})
+  assert.deepEqual([...rows.keys()].filter(k=>k.startsWith(temuOrdersKey+':')).sort(),['temu-orders:2026-09-02','temu-orders:2026-12-31'],'rien de neuf rangé avant le 31')
+  assert.deepEqual(rows.get(temuOrdersKey).last,{orders:1,fresh:1,moved:0,at:new Date(start).toISOString(),since:'2026-12-31'})
+  view=await listTemuOrders(db,user,start+m)
+  assert.deepEqual([view.orders.map(o=>o.sn.slice(-1)),view.status.last.orders],[['1'],1])
+  assert.deepEqual(Object.keys(await temuSkuOrders(db,user,start+m)),['TEMU-AAAA111100'])
+  // Que des commandes anciennes : la page est lisible, il n'y a simplement rien à suivre.
+  await ordersResult(db,{orders:[sent(3,{time:at('2026-09-02T10:00:00Z')})],pages:1},start+h)
+  assert.deepEqual([rows.get(temuOrdersKey).bad,rows.get(temuOrdersKey).last.orders,rows.get(temuOrdersKey).read_at],[0,0,new Date(start+h).toISOString()])
 })
 
 test('liens de partage : suivis seulement s’il y a une commande récente à relier ; un lien muet est réessayé le lendemain ; une annonce supprimée sort de la mémoire',async()=>{

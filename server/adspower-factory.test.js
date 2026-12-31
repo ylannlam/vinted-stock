@@ -339,7 +339,7 @@ test('the central navigation exposes each permitted section directly',async()=>{
   const buttons=()=>[...document.querySelectorAll('nav[aria-label="Navigation principale"] button')]
   try{
     await render(TAB_COMPTES_VINTED)
-    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Ventes','Colis et retours','Messages','Préparation','Annonces','Publication','Stock','Catalogue','Suggestions','Dressing','Concurrents','Comptes','Budget','Historique'])
+    assert.deepEqual(buttons().map(b=>b.textContent),['Accueil','Ventes','Colis et retours','Messages','Préparation','Annonces','Publication','Stock','Catalogue','Suggestions','Dressing','Concurrents','Comptes','Budget','Historique','Outils'])
     assert.equal(buttons().find(b=>b.getAttribute('aria-current')==='page').textContent,'Comptes')
     await act(async()=>buttons().find(b=>b.textContent==='Budget').click())
     assert.deepEqual(changes,[TAB_BUDGET])

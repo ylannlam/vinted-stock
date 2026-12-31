@@ -539,22 +539,33 @@ test('marge minimum : chaque ligne montre sa marge, les articles trop justes att
   try{
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
     const titles=()=>planRows(p).map(li=>li.querySelector('.ra-name b').textContent).sort(),margin=()=>p.field(spread(p),'Marge minimum')
-    // ×1,8 par défaut : la lampe (40 / 8,47) passe ; le vase (12 / 8,47) et le tapis (prix d'achat pas lu) attendent.
+    const aim=()=>p.field(spread(p),'Monter les prix trop bas'),row=title=>planRows(p).find(li=>li.textContent.includes(title)),price=title=>row(title).querySelector('input').value
+    // Au départ, les prix trop bas sont montés jusqu'à ×2,5 : la lampe (40 / 8,47 = ×4,7) garde le prix du concurrent, le vase
+    // (12 / 8,47 = ×1,4) est affiché à 22 € (8,47 × 2,5, à l'euro du dessus). Le tapis attend son prix d'achat.
+    assert.deepEqual([margin().value,aim().value,titles()],['1.8','2.5',['Lampe champignon chromée','Vase céramique blanc strié']])
+    assert.deepEqual([...aim().querySelectorAll('option')].map(o=>o.textContent),['Non','Jusqu’à ×2','Jusqu’à ×2,5','Jusqu’à ×3'])
+    assert.deepEqual([price('Lampe'),price('Vase')],['40','22'])
+    assert.match(row('Vase').textContent,/Vendu 12,00 € par le concurrent/);assert.doesNotMatch(row('Lampe').textContent,/par le concurrent/)
+    assert.match(spread(p).textContent,/Un article vendu moins de ×2,5 son prix d’achat est affiché à ×2,5, pour garder ta marge après la négociation de l’acheteur\. Les autres gardent le prix du concurrent\./)
+    assert.match(spread(p).textContent,/1 article écarté : prix d’achat pas encore lu\./)
+    assert.equal(spread(p).querySelector('input[type=checkbox]'),null,'plus de case à cocher ni de hausse en pour cent')
+    assert.doesNotMatch(spread(p).textContent,/Concurrent \+|Comme le concurrent/)
+    // « Non » : rien n'est monté. Le vase, sous ×1,8, est écarté comme le tapis.
+    await p.set(aim(),'0')
     assert.deepEqual([margin().value,titles()],['1.8',['Lampe champignon chromée']])
     assert.equal(planRows(p)[0].querySelector('.rs-price small').textContent,'×4,7 · marge 31,53 €')
     assert.match(spread(p).textContent,/2 articles écartés : moins de ×1,8 le prix d’achat, ou prix d’achat pas encore lu\./)
+    assert.match(spread(p).textContent,/Aucun prix n’est monté/)
     assert.deepEqual([...margin().querySelectorAll('option')].map(o=>o.textContent),['×1,8','×2','×2,5','×3'],'jamais sous ×1,8')
-    // « Monter les prix trop bas » : le vase revient, juste à ×1,8 et à l'euro du dessus. Le tapis attend toujours son prix d'achat.
-    const lift=()=>[...spread(p).querySelectorAll('input[type=checkbox]')].find(i=>/Monter à ×1,8 les prix trop bas/.test(i.closest('label').textContent)),row=title=>planRows(p).find(li=>li.textContent.includes(title)),price=title=>row(title).querySelector('input').value
-    const tick=async on=>{const el=lift();await p.act(async()=>{el[Object.keys(el).find(k=>k.startsWith('__reactProps'))].onChange({target:{checked:on}})})}
-    assert.ok(!lift().checked);await tick(true)
-    assert.deepEqual(titles(),['Lampe champignon chromée','Vase céramique blanc strié']);assert.deepEqual([price('Lampe'),price('Vase')],['40','16'])
-    assert.match(row('Vase').textContent,/Vendu 12,00 € par le concurrent/);assert.doesNotMatch(row('Lampe').textContent,/par le concurrent/)
-    assert.match(spread(p).textContent,/1 article écarté : moins de ×1,8/)
-    // Hausse des prix : chaque prix monte, arrondi à l'euro du dessus. Le tout est gardé pour la prochaine fois.
-    await p.set(p.field(spread(p),'Prix de vente'),'10');assert.deepEqual([price('Lampe'),price('Vase')],['44','16'])
-    assert.deepEqual(['ratio','raise','lift'].map(k=>p.storage.get('stock-vinted:rival-'+k)),['1.8','10','1'])
-    await p.set(p.field(spread(p),'Prix de vente'),'0')
+    // Jusqu'à ×2 : le vase revient, à 17 € (8,47 × 2, à l'euro du dessus). La lampe ne bouge toujours pas. Le choix est gardé
+    // pour la prochaine fois.
+    await p.set(aim(),'2')
+    assert.deepEqual(titles(),['Lampe champignon chromée','Vase céramique blanc strié']);assert.deepEqual([price('Lampe'),price('Vase')],['40','17'])
+    assert.deepEqual(['ratio','aim'].map(k=>p.storage.get('stock-vinted:rival-'+k)),['1.8','2'])
+    // La marge minimum passe au-dessus : les prix trop bas montent au moins jusqu'à elle.
+    await p.set(margin(),'3');assert.deepEqual([price('Lampe'),price('Vase')],['40','26'])
+    assert.match(spread(p).textContent,/vendu moins de ×3 son prix d’achat est affiché à ×3/)
+    await p.set(margin(),'1.8')
     // Prix changé à la main sous ×1,8 : signalé, mais permis. C'est ton choix.
     await p.set(spread(p).querySelector('[aria-label="Prix de vente de Vase céramique blanc strié"]'),'14')
     assert.match(row('Vase').querySelector('.rs-doubt').textContent,/moins de ×1,8/);assert.ok(!p.within(spread(p),'Lancer la répartition').disabled)
@@ -566,12 +577,13 @@ test('marge minimum : chaque ligne montre sa marge, les articles trop justes att
   }finally{await p.close()}
 })
 test('réglages de prix : repris à l’ouverture suivante, l’ancienne marge en euros oubliée, et le prix monté part avec l’annonce',async()=>{
-  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:12})],storage:{'stock-vinted:rival-margin':'0','stock-vinted:rival-ratio':'2','stock-vinted:rival-raise':'20','stock-vinted:rival-lift':'1'}})
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:12})],storage:{'stock-vinted:rival-margin':'0','stock-vinted:rival-ratio':'2','stock-vinted:rival-raise':'20','stock-vinted:rival-lift':'1','stock-vinted:rival-aim':'3'}})
   try{
     await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
-    assert.deepEqual([p.field(spread(p),'Marge minimum').value,p.field(spread(p),'Prix de vente').value,planRows(p).length],['2','20',2])
+    // L'ancienne hausse de 20 % n'est plus lue : la lampe part au prix du concurrent (40 €), le vase monté à ×3 (26 €).
+    assert.deepEqual([p.field(spread(p),'Marge minimum').value,p.field(spread(p),'Monter les prix trop bas').value,planRows(p).length],['2','3',2])
     await p.click(p.within(spread(p),'Lancer la répartition (2 annonces)'));await p.settle(24)
-    assert.deepEqual(p.calls.filter(c=>c[0]==='drop-create').map(c=>c[1].price).sort(),['17','48'])
+    assert.deepEqual(p.calls.filter(c=>c[0]==='drop-create').map(c=>c[1].price).sort(),['26','40'])
   }finally{await p.close()}
 })
 test('liste par compte : résumé, filtres, photos agrandies ; une ligne corrigée reste sous les yeux',async()=>{

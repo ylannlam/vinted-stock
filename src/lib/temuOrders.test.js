@@ -27,6 +27,9 @@ test('commandes Temu : la ligne d’état dit ce que fait le robot et quoi faire
   assert.match(ordersLine({on:true,read_at:null},when),/n’a pas encore lu tes commandes Temu/)
   assert.equal(ordersLine({on:true,read_at:'r',next_at:'n',last:{orders:12,fresh:3,moved:1}},when),'Dernière lecture le le-r : 12 commandes lues, dont 3 nouvelles, 1 a changé d’état. Prochaine lecture le le-n.')
   assert.equal(ordersLine({on:true,read_at:'r',last:{orders:0}},when),'Dernière lecture le le-r : aucune commande sur Temu.')
+  // Premier jour suivi : le site le dit, et ne redonne pas le compte d'une lecture faite avant.
+  assert.equal(ordersLine({on:true,read_at:'r',last:{orders:0},since:'2026-12-31'},when),'Dernière lecture le le-r : aucune commande depuis le 31 décembre.')
+  assert.equal(ordersLine({on:true,read_at:'r',last:null,since:'2026-12-31',next_at:'n'},when),'Dernière lecture le le-r : les commandes passées avant le 31 décembre ne sont pas suivies. Prochaine lecture le le-n.')
   assert.match(ordersLine({on:true,unreadable:true,read_at:'r'},when),/n’arrive pas à lire.*Dernière lecture réussie le le-r\./)
 })
 test('commandes Temu : les filtres',()=>{

@@ -101,8 +101,10 @@ export function readReviews(){
 // onRead : appelé à chaque page Vinted lue pour de bon (le contrôle de démarrage s'en sert pour se corriger).
 export function createVintedWatch({open,api:ask,lane,log:say=console.log,now=()=>Date.now(),wait=pause,patience=15000,settle=6000,onRead}){
   const api=body=>ask(lane?{...body,lane}:body),log=message=>say(lane?'Vêtements · '+message:message)
-  let next=0,asked=0,session=null,ended=false
+  let next=0,asked=0,session=null,ended=false,life=0,turnLife=0
   const close=async()=>{const old=session;session=null;await old?.close().catch(()=>{})}
+  // Le passage en cours est abandonné : robot arrêté, ou relancé depuis le site pendant ce passage.
+  const off=()=>ended||turnLife!==life
   // Le robot s'arrête : la fenêtre ne se rouvre plus.
   const end=async()=>{ended=true;await close()}
   const page=async()=>{
@@ -213,12 +215,12 @@ export function createVintedWatch({open,api:ask,lane,log:say=console.log,now=()=
   // quelque chose à lire.
   async function turn(){
     if(now()<next)return false
-    asked=now()
+    asked=now();turnLife=life
     if(lane)await page()
     const plan=await api({action:'rival_next',scout:true}),job=plan?.closet
     if(plan?.scout){
       const task=plan.scout,found=await safely(()=>scout(task))
-      if(ended)return false
+      if(off())return false
       await api({action:'rival_scout',kind:task.kind,...found})
       if(blocked(found.problem)){
         log('Recherche de comptes : '+refusal(found.problem))
@@ -234,7 +236,7 @@ export function createVintedWatch({open,api:ask,lane,log:say=console.log,now=()=
     // Rien à lire pour l'instant : la fenêtre reste ouverte, prête pour la suite.
     if(!job){next=now()+Math.min(3600000,Math.max(60000,(Number(plan?.wait)||600)*1000));return false}
     const read=await safely(()=>closet(job))
-    if(ended)return false
+    if(off())return false
     const answer=await api({action:'rival_report',id:job.id,...read})
     if(blocked(read.problem)){log('Concurrents : '+refusal(read.problem));next=now()+retry;return false}
     if(!read.problem)onRead?.()
@@ -243,7 +245,7 @@ export function createVintedWatch({open,api:ask,lane,log:say=console.log,now=()=
     for(const item of Array.isArray(answer?.check)?answer.check:[]){
       await wait(itemGap)
       const found=await safely(()=>state(item.url))
-      if(ended)return false
+      if(off())return false
       if(blocked(found.problem)){problem=found.problem;break}
       results.push({id:item.id,state:found.state||'unknown',...(found.details&&{details:found.details})})
     }
@@ -264,11 +266,15 @@ export function createVintedWatch({open,api:ask,lane,log:say=console.log,now=()=
   async function run(stopped){
     while(!stopped()){
       let more=false
+      const mine=life
       try{more=await turn()}
       catch(e){
-        await close()
-        next=now()+300000
-        if(!stopped())log('Concurrents à reprendre dans 5 minutes : '+e.message)
+        // Relancé pendant ce passage : la fenêtre est déjà refermée, et rien n'attend cinq minutes.
+        if(mine===life){
+          await close()
+          next=now()+300000
+          if(!stopped())log('Concurrents à reprendre dans 5 minutes : '+e.message)
+        }
       }
       if(!more&&!stopped())await wait(5000)
     }
@@ -277,5 +283,13 @@ export function createVintedWatch({open,api:ask,lane,log:say=console.log,now=()=
   // Le site prévient qu'il y a du nouveau (« Reprendre maintenant », par exemple) : le robot redemande du travail sans finir
   // son attente, mais jamais plus d'une fois par minute. Si la pause tient toujours, le site le redit et l'attente reprend.
   const soon=()=>{next=Math.min(next,Math.max(now(),asked+60000))}
-  return {turn,run,close:end,soon,probe}
+  // « Relancer » depuis le site (onglet Outils) : la fenêtre est fermée puis rouverte au passage suivant, sans finir une
+  // attente ni le passage en cours.
+  const restart=async()=>{
+    if(ended)return
+    life++;next=0
+    await close()
+    log('Concurrents : relance demandée depuis le site, la fenêtre Vinted se rouvre.')
+  }
+  return {turn,run,close:end,soon,probe,restart}
 }

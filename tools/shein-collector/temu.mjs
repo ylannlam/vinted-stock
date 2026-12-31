@@ -58,8 +58,10 @@ export function readTemuSearch(){
 // rythme le robot regarde si la page a changé (sans la recharger).
 // orders : lire aussi les commandes passées sur Temu (temu-orders.mjs), dans la même fenêtre, quand le site le demande.
 export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wait=pause,gap=pageGap,hold=holdFor,look=5000,patience=20000,orders=true}){
-  let next=0,asked=0,session=null,ended=false,ordersNext=0,ordersAsked=0
+  let next=0,asked=0,session=null,ended=false,ordersNext=0,ordersAsked=0,life=0,turnLife=0
   const close=async()=>{const old=session;session=null;await old?.close().catch(()=>{})}
+  // Le passage en cours est abandonné : robot arrêté, ou relancé depuis le site pendant ce passage.
+  const off=()=>ended||turnLife!==life
   const end=async()=>{ended=true;await close()}
   const page=async()=>{
     if(ended)throw Error('Robot arrêté.')
@@ -67,9 +69,9 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
     return session.page
   }
   // Attente coupée en petits morceaux : l'arrêt du robot n'attend pas la fin d'une pause.
-  async function rest(ms){for(const stop=now()+ms;!ended&&now()<stop;)await wait(Math.min(1000,stop-now()))}
+  async function rest(ms){for(const stop=now()+ms;!off()&&now()<stop;)await wait(Math.min(1000,stop-now()))}
   async function until(read,ms,step=400){
-    for(const stop=now()+ms;!ended;){const value=await read().catch(()=>null);if(value)return value;if(now()>=stop)return null;await wait(step)}
+    for(const stop=now()+ms;!off();){const value=await read().catch(()=>null);if(value)return value;if(now()>=stop)return null;await wait(step)}
     return null
   }
   const state=tab=>until(()=>tab.evaluate(temuState),patience)
@@ -114,7 +116,7 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
           if(where==='away'||where==='login'||where==='check')return stuck
         }
         await rest(gap)
-        if(ended)return {problem:'page_unavailable'}
+        if(off())return {problem:'page_unavailable'}
         seen=here(tab)?await state(tab):await load(tab,url)
         if(seen==='refused')return {problem:'human_check'}
         if(seen!=='login'&&seen!=='check'){log('Temu : c’est débloqué, la recherche reprend.');break}
@@ -138,19 +140,20 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
     try{
       const plan=await api({action:'temu_orders_next'}),job=plan?.job
       if(!job){ordersNext=now()+Math.min(6*3600000,Math.max(60000,(Number(plan?.wait)||600)*1000));return}
-      const found=await readTemuOrders(await page(),job,{until,rest,wait,now,ended:()=>ended,patience,hold,look,log,told:kind=>api({action:'temu_orders_report',waiting:kind}).catch(()=>{})}).catch(()=>({problem:'page_unavailable'}))
-      if(ended)return
+      const found=await readTemuOrders(await page(),job,{until,rest,wait,now,ended:off,patience,hold,look,log,told:kind=>api({action:'temu_orders_report',waiting:kind}).catch(()=>{})}).catch(()=>({problem:'page_unavailable'}))
+      if(off())return
       await api({action:'temu_orders_report',...found})
       log('Commandes Temu : '+(found.problem==='login'?'pas de connexion à Temu, la lecture attend.':found.problem==='human_check'?'Temu demande une vérification, la lecture attend.':found.problem?'page illisible, nouvel essai plus tard.'
         :found.orders.length+' commande(s) lue(s).'))
-    }catch(e){if(!ended)log('Commandes Temu à relire plus tard : '+e.message)}
+    }catch(e){if(!off())log('Commandes Temu à relire plus tard : '+e.message)}
     // La fenêtre ne reste pas ouverte pour rien : la recherche la rouvre quand elle en a besoin.
     if(now()<next)await close()
   }
   // Une recherche. Rend true tant qu'il reste un article à chercher.
   async function turn(){
+    turnLife=life
     if(orders&&now()>=ordersNext)await ordersTurn()
-    if(ended)return false
+    if(off())return false
     if(now()<next)return false
     asked=now()
     const plan=await api({action:'temu_next'}),job=plan?.job
@@ -160,7 +163,7 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
       return false
     }
     const found=await safely(()=>search(job))
-    if(ended)return false
+    if(off())return false
     await api({action:'temu_report',id:job.id,text:job.text,...found})
     if(found.problem==='login'||found.problem==='human_check'){
       log('Temu : '+(found.problem==='login'?'toujours pas de connexion':'la vérification est toujours là')+'. La recherche Temu se met en pause ; le site dit quand elle reprend.')
@@ -176,11 +179,15 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
   async function run(stopped){
     while(!stopped()){
       let more=false
+      const mine=life
       try{more=await turn()}
       catch(e){
-        await close()
-        next=now()+300000
-        if(!stopped())log('Recherche Temu à reprendre dans 5 minutes : '+e.message)
+        // Relancé pendant ce passage : la fenêtre est déjà refermée, et rien n'attend cinq minutes.
+        if(mine===life){
+          await close()
+          next=now()+300000
+          if(!stopped())log('Recherche Temu à reprendre dans 5 minutes : '+e.message)
+        }
       }
       if(!more&&!stopped())await wait(5000)
     }
@@ -189,5 +196,13 @@ export function createTemuSearch({open,api,log=console.log,now=()=>Date.now(),wa
   // Le site prévient qu'il y a du nouveau (« Réessayer maintenant », par exemple) : le robot redemande du travail sans finir
   // son attente, mais jamais plus d'une fois par minute. Si la pause tient toujours, le site le redit et l'attente reprend.
   const soon=()=>{next=Math.min(next,Math.max(now(),asked+60000));ordersNext=Math.min(ordersNext,Math.max(now(),ordersAsked+60000))}
-  return {turn,run,close:end,soon}
+  // « Relancer » depuis le site (onglet Outils) : la fenêtre Temu est fermée puis rouverte au passage suivant ; la recherche
+  // et la lecture des commandes repartent sans finir une attente.
+  const restart=async()=>{
+    if(ended)return
+    life++;next=0;ordersNext=0
+    await close()
+    log('Temu : relance demandée depuis le site, la fenêtre Temu se rouvre.')
+  }
+  return {turn,run,close:end,soon,restart}
 }

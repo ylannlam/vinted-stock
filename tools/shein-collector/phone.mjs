@@ -136,7 +136,7 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
   installed||=()=>Promise.all([adb,path.join(folder,'sdk','emulator','emulator.exe'),path.join(folder,'avd','robot-temu.ini')].map(f=>access(f))).then(()=>true,()=>false)
   // Le téléphone est ouvert par l'icône du bureau (telephone.ps1), pour s'y connecter à la main : le robot n'y touche pas. Oublié plus de 3 heures, le signal ne compte plus.
   const busy=()=>stat(path.join(folder,'occupe')).then(s=>Date.now()-s.mtimeMs<10800000,()=>false)
-  let offUntil=0,mine=false,lastUse=0,lastLink='',shown=null,ended=false,failed=0,force=null,bootedAt=-1e9,offs=0,setFor=null,scrolls=0
+  let offUntil=0,mine=false,lastUse=0,lastLink='',shown=null,ended=false,failed=0,force=null,bootedAt=-1e9,offs=0,setFor=null,scrolls=0,restarting=null
   // La liaison avec le téléphone saute parfois une seconde : la commande est refaite.
   // Un appui (touch) n'est refait que si le téléphone était introuvable, donc sûrement pas appuyé : deux appuis de suite
   // pourraient tomber sur un bouton de la page suivante.
@@ -363,13 +363,20 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
     search,link,installed,
     // Le téléphone est-il utilisable sur ce PC ? Rien n'est démarré ici.
     ready:async()=>{
+      await restarting
       if(await busy()){mine=false;return false}
       return !ended&&now()>=offUntil&&await installed()
     },
     // Plus rien à chercher depuis un quart d'heure : le téléphone s'éteint et rend sa mémoire au PC. Jamais celui que
     // l'utilisateur a démarré lui-même.
     rest:async()=>{if(mine&&lastUse&&now()-lastUse>900000&&!await busy()){log('Téléphone Android : éteint, plus rien à chercher.');await off()}},
-    close:async()=>{ended=true;if(mine&&!await busy()){mine=false;await run(['-s',serial,'emu','kill'],8000).catch(()=>{})}}
+    close:async()=>{ended=true;if(mine&&!await busy()){mine=false;await run(['-s',serial,'emu','kill'],8000).catch(()=>{})}},
+    // « Relancer » depuis le site : les attentes après un démarrage raté sont levées, et le téléphone démarré par le robot est
+    // éteint pour repartir de zéro à la recherche suivante. Jamais celui que l'utilisateur a ouvert lui-même.
+    restart:()=>restarting||=(async()=>{
+      offUntil=0;offs=0;failed=0
+      if(mine&&!ended&&!await busy()){log('Téléphone Android : relance demandée depuis le site, il redémarre.');await off()}
+    })().catch(()=>{}).finally(()=>{restarting=null})
   }
 }
 
@@ -377,10 +384,11 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
 // le bon produit, et le robot rend son lien. Sans téléphone sur ce PC, elle ne fait rien : la recherche par mots continue seule.
 export function createPhoneSearch({phone,api,log=console.log,now=()=>Date.now(),wait=pause,gap=15000}){
   const names={temu:'Temu',shein:'SHEIN'}
-  let next=0,asked=0,ended=false
+  let next=0,asked=0,ended=false,life=0
   async function turn(){
     if(now()<next)return false
-    if(!await phone.ready()){next=now()+60000;return false}
+    const mine=life,off=()=>ended||mine!==life
+    if(!await phone.ready()){if(!off())next=now()+60000;return false}
     asked=now()
     const plan=await api({action:'phone_next'}),job=plan?.job
     if(!job?.id||!apps[job.shop]){
@@ -390,7 +398,7 @@ export function createPhoneSearch({phone,api,log=console.log,now=()=>Date.now(),
     }
     const report=more=>api({action:'phone_report',id:job.id,shop:job.shop,...more})
     const found=await phone.search(job)
-    if(ended)return false
+    if(off())return false
     const answer=await report(found)
     if(found.problem){
       if(['login','human_check'].includes(found.problem))log(names[job.shop]+' : l’appli '+(found.problem==='login'?'demande une connexion':'demande une vérification')+'. Le robot n’y touche pas : cette appli se met en pause.')
@@ -398,7 +406,7 @@ export function createPhoneSearch({phone,api,log=console.log,now=()=>Date.now(),
     }
     if(answer?.open){
       const share=await phone.link({shop:job.shop,title:answer.open})
-      if(ended)return false
+      if(off())return false
       await report(share)
       log('Recherche par photo sur '+names[job.shop]+' : '+(share.link?'produit trouvé.':'produit trouvé, lien non copié.'))
     }else log('Recherche par photo sur '+names[job.shop]+' : '+found.cards.length+' produit(s) lu(s), pas le bon.')
@@ -408,12 +416,15 @@ export function createPhoneSearch({phone,api,log=console.log,now=()=>Date.now(),
   async function run(stopped){
     while(!stopped()){
       let more=false
+      const mine=life
       try{more=await turn()}
-      catch(e){next=now()+300000;if(!stopped())log('Recherche par photo à reprendre dans 5 minutes : '+e.message)}
+      catch(e){if(mine===life){next=now()+300000;if(!stopped())log('Recherche par photo à reprendre dans 5 minutes : '+e.message)}}
       if(!more&&!stopped())await wait(5000)
     }
     await end()
   }
   const end=async()=>{ended=true;await phone.close()}
-  return {turn,run,close:end,soon:()=>{next=Math.min(next,Math.max(now(),asked+60000))}}
+  // « Relancer » depuis le site (onglet Outils) : la recherche repart tout de suite, téléphone redémarré.
+  const restart=async()=>{if(ended)return;life++;next=0;await phone.restart?.()}
+  return {turn,run,close:end,soon:()=>{next=Math.min(next,Math.max(now(),asked+60000))},restart}
 }

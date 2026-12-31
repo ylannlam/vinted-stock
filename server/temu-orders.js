@@ -16,9 +16,15 @@ const minute=60*1000,hour=60*minute,day=24*hour
 // illisible. waiting : temps pendant lequel « le robot attend devant sa fenêtre » reste affiché. shown : jours de commandes
 // affichés (les plus récents). keep : jours gardés dans la liste. scan : jours parcourus une fois si la liste manque.
 // resolve : liens de partage suivis par série. link : une commande plus vieille ne sert plus à relier une annonce.
-export const temuOrdersKey='temu-orders',temuOrdersPace={every:3*hour,pages:3,first:10,login:12*hour,check:12*hour,unread:30*minute,waiting:40*minute,shown:150,keep:500,scan:400,resolve:40,link:45*day}
+// since : premier jour suivi (jour de Paris). Demandé le 31/12/2026 : « toutes les anciennes ventes temu ne les affiche pas
+// ça sert à rien, on commence aujourd'hui ». Une commande passée avant n'est ni rangée, ni affichée, ni reliée à une vente.
+export const temuOrdersKey='temu-orders',temuOrdersPace={every:3*hour,pages:3,first:10,login:12*hour,check:12*hour,unread:30*minute,waiting:40*minute,shown:150,keep:500,scan:400,resolve:40,link:45*day,since:'2026-12-31'}
 const dayKey=d=>temuOrdersKey+':'+d,goodsKey='temu-orders-goods',locked=queue()
 const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)
+const followed=d=>d>=temuOrdersPace.since
+// Pour le robot : il arrête de tourner les pages de Temu dès qu'il arrive à des commandes d'avant (secondes ; deux heures de
+// marge, minuit à Paris n'étant pas minuit à Londres).
+const sinceSeconds=()=>Math.floor((Date.parse(temuOrdersPace.since+'T00:00:00Z')-2*hour)/1000)
 const check=r=>{if(r.error)throw r.error;return r.data},ago=(now,t)=>now-(Date.parse(t||'')||0),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const readState=async db=>{
   const v=await read(db,temuOrdersKey)
@@ -81,7 +87,7 @@ export const ordersJob=(db,now)=>locked(async()=>{
   if(ago(now,s.asked_at)<15*minute)return rest(600)
   s.asked_at=iso(now)
   await save(db,temuOrdersKey,s)
-  return {job:{pages:ago(now,s.full_at)<day?temuOrdersPace.pages:temuOrdersPace.first}}
+  return {job:{pages:ago(now,s.full_at)<day?temuOrdersPace.pages:temuOrdersPace.first,since:sinceSeconds()}}
 })
 export const ordersResult=(db,body,now)=>locked(async()=>{
   const s=await readState(db),done=async more=>{await save(db,temuOrdersKey,{...s,seen_at:iso(now)});return {saved:true,...more}}
@@ -98,9 +104,11 @@ export const ordersResult=(db,body,now)=>locked(async()=>{
     s.bad+=1;s.next_at=iso(now+temuOrdersPace.unread*Math.min(8,s.bad))
     return done()
   }
-  const orders=body.orders.slice(0,120).map(o=>cleanOrder(o,now)).filter(Boolean),byDay=new Map()
+  const readable=body.orders.slice(0,120).map(o=>cleanOrder(o,now)).filter(Boolean),byDay=new Map()
+  // Les commandes d'avant le premier jour suivi sont laissées de côté.
+  const orders=readable.filter(o=>followed(parisDay(Date.parse(o.at))))
   // Des commandes rendues mais aucune de lisible : Temu a changé sa page. C'est une page illisible, pas « aucune commande ».
-  if(body.orders.length&&!orders.length){s.bad+=1;s.next_at=iso(now+temuOrdersPace.unread*Math.min(8,s.bad));return done()}
+  if(body.orders.length&&!readable.length){s.bad+=1;s.next_at=iso(now+temuOrdersPace.unread*Math.min(8,s.bad));return done()}
   for(const o of orders){const d=parisDay(Date.parse(o.at));if(!byDay.has(d))byDay.set(d,[]);byDay.get(d).push(o)}
   let fresh=0,moved=0
   const before=await knownDays(db,s,now)
@@ -120,7 +128,7 @@ export const ordersResult=(db,body,now)=>locked(async()=>{
   s.days=[...new Set([...before,...byDay.keys()])].sort().reverse().slice(0,temuOrdersPace.keep)
   const pages=whole(body.pages)||1
   if(body.complete===true||pages>=temuOrdersPace.first)s.full_at=iso(now)
-  Object.assign(s,{read_at:iso(now),next_at:iso(now+temuOrdersPace.every),paused_until:null,reason:null,bad:0,last:{orders:orders.length,fresh,moved,at:iso(now)}})
+  Object.assign(s,{read_at:iso(now),next_at:iso(now+temuOrdersPace.every),paused_until:null,reason:null,bad:0,last:{orders:orders.length,fresh,moved,at:iso(now),since:temuOrdersPace.since}})
   return done({orders:orders.length,fresh})
 })
 
@@ -171,9 +179,9 @@ function fillGoods(db,pending,ids,now,resolve){
 // Les liens de partage ne sont suivis que s'il y a de quoi relier : une commande récente dont un article n'a pas encore
 // d'annonce. background reçoit le travail lancé en arrière-plan (les essais l'attendent).
 async function loadOrders(db,user,now,{resolve=shareGoods,background}={}){
-  const s=await readState(db),all=await knownDays(db,s,now)
+  const s=await readState(db),known=await knownDays(db,s,now),all=known.filter(followed)
   // Liste des jours retrouvée : gardée, pour ne pas reparcourir les jours à chaque affichage.
-  if(!s.days)await locked(async()=>{const fresh=await readState(db);if(!fresh.days)await save(db,temuOrdersKey,{...fresh,days:all})}).catch(()=>{})
+  if(!s.days)await locked(async()=>{const fresh=await readState(db);if(!fresh.days)await save(db,temuOrdersKey,{...fresh,days:known})}).catch(()=>{})
   const [rows,found]=await Promise.all([Promise.all(chunks(all.slice(0,temuOrdersPace.shown),100).map(part=>db.from('scalency_settings').select('id,value').in('id',part.map(dayKey)).then(check))).then(parts=>parts.flat()),
     dropGoods(db,user.id,now).catch(error=>{console.warn('temu_orders_drops_failed',{code:error?.code||'unknown'});return {byGoods:new Map(),pending:[],ids:new Set()}})])
   const orders=rows.flatMap(r=>Object.values(r.value?.orders||{})).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:a.sn<b.sn?1:-1),drops=found.byGoods
@@ -186,7 +194,9 @@ export async function listTemuOrders(db,user,now=Date.now(),tools={}){
   const orders=all.map(o=>({...o,items:o.items.map(i=>({...i,...(drops.get(i.goods)&&{for:drops.get(i.goods).slice(0,4)})}))}))
   const paused=Date.parse(s.paused_until||'')>now,count=state=>orders.filter(o=>o.state===state).length
   return {status:{on:s.on,read_at:s.read_at,seen_at:s.seen_at,next_at:s.on&&!paused?s.next_at:null,paused_until:paused?s.paused_until:null,reason:paused?s.reason:null,
-    waiting:s.waiting&&ago(now,s.waiting.at)<temuOrdersPace.waiting?s.waiting.kind:null,last:s.last,...(s.bad>=2&&{unreadable:true})},
+    waiting:s.waiting&&ago(now,s.waiting.at)<temuOrdersPace.waiting?s.waiting.kind:null,
+    // Le compte d'une lecture faite avant ce réglage parlait aussi des anciennes commandes : il n'est plus affiché.
+    last:s.last?.since===temuOrdersPace.since?s.last:null,since:temuOrdersPace.since,...(s.bad>=2&&{unreadable:true})},
     counts:{processing:count('processing'),shipped:count('shipped'),delivered:count('delivered'),other:orders.length-count('processing')-count('shipped')-count('delivered')},orders}
 }
 // Pour l'onglet Ventes : sous le SKU de chaque annonce préparée, les commandes Temu en cours ou livrées de son produit.

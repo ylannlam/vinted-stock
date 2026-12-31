@@ -17,6 +17,8 @@ export function parcelLine(p,day){
   if(p.eta_to)return head+' · arrivée prévue avant le '+day(p.eta_to)
   return head+(p.status_text?' · '+p.status_text.toLowerCase():'')
 }
+// « 2026-12-31 » → « 31 décembre ».
+export const longDay=d=>new Date(d+'T12:00:00Z').toLocaleDateString('fr-FR',{timeZone:'UTC',day:'numeric',month:'long'})
 // Où en est la lecture du robot. when : écrit une date et une heure (« 31 déc. à 09:40 »).
 export function ordersLine(s,when){
   if(!s)return ''
@@ -32,7 +34,7 @@ export function ordersLine(s,when){
   if(s.unreadable)return 'Le robot n’arrive pas à lire la page des commandes de Temu : il réessaie tout seul.'+(s.read_at?' Dernière lecture réussie le '+when(s.read_at)+'.':'')
   if(!s.read_at)return 'Le robot n’a pas encore lu tes commandes Temu : première lecture à son prochain passage, PC du robot allumé.'
   const last=s.last||{}
-  return 'Dernière lecture le '+when(s.read_at)+' : '+(last.orders?plural(last.orders,'commande lue','commandes lues')+(last.fresh?', dont '+plural(last.fresh,'nouvelle','nouvelles'):'')+(last.moved?', '+plural(last.moved,'a changé d’état','ont changé d’état'):''):'aucune commande sur Temu')+'.'+next
+  return 'Dernière lecture le '+when(s.read_at)+' : '+(!s.last&&s.since?'les commandes passées avant le '+longDay(s.since)+' ne sont pas suivies':last.orders?plural(last.orders,'commande lue','commandes lues')+(last.fresh?', dont '+plural(last.fresh,'nouvelle','nouvelles'):'')+(last.moved?', '+plural(last.moved,'a changé d’état','ont changé d’état'):''):s.since?'aucune commande depuis le '+longDay(s.since):'aucune commande sur Temu')+'.'+next
 }
 export const orderFilters=[['all','Toutes'],['processing','En préparation'],['shipped','En route'],['delivered','Livrées'],['other','Autres']]
 export const inFilter=(o,filter)=>filter==='all'||(filter==='other'?!['processing','shipped','delivered'].includes(o.state):o.state===filter)

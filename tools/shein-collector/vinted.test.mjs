@@ -281,3 +281,34 @@ test('« Reprendre maintenant » : prévenu par le site, le robot redemande du t
   t+=300000;await watch.turn();assert.equal(asked,2,'sans réveil, les dix minutes tiennent')
   t+=300000;await watch.turn();assert.equal(asked,3)
 })
+
+test('« Relancer » depuis le site : l’attente est levée tout de suite, la fenêtre refermée, et le passage en cours ne rend rien au site',async()=>{
+  // 1. En attente (rien à lire avant dix minutes) : après la relance, le robot redemande du travail sans attendre.
+  let t=1e9,asked=0;const logs=[]
+  const idle=createVintedWatch({open:async()=>{throw Error('x')},api:async()=>{asked++;return {wait:600}},log:m=>logs.push(m),wait:async()=>{},now:()=>t})
+  assert.equal(await idle.turn(),false);t+=5000;await idle.turn();assert.equal(asked,1)
+  await idle.restart();await idle.turn();assert.equal(asked,2)
+  assert.match(logs.at(-1),/relance demandée depuis le site/)
+  // 2. Relancé pendant la lecture d'un dressing : la fenêtre est fermée, la lecture coupée ne part pas vers le site comme
+  //    « dressing illisible », et le passage suivant rouvre une fenêtre.
+  let opened=0,closed=0,fail;const sent=[]
+  const page={isClosed:()=>false,goto:()=>new Promise((_,reject)=>{fail=reject}),url:()=>'about:blank',evaluate:async()=>null,on(){},off(){}}
+  const busy=createVintedWatch({open:async()=>{opened++;return {page,close:async()=>{closed++}}},log:()=>{},wait:async()=>{},now:()=>t,
+    api:async b=>{sent.push(b.action);return b.action==='rival_next'?{closet:{id:'c1',url:'https://www.vinted.fr/member/12-x',limit:100}}:{}}})
+  const reading=busy.turn()
+  for(let k=0;k<20&&!fail;k++)await new Promise(r=>setTimeout(r,5))
+  assert.ok(fail,'la page du dressing est en cours de chargement')
+  await busy.restart();assert.deepEqual([opened,closed],[1,1])
+  fail(Error('fenêtre fermée'));assert.equal(await reading,false)
+  assert.deepEqual(sent,['rival_next'],'rien de rendu pour ce dressing')
+  // 3. Une panne arrivée pendant la relance ne remet pas cinq minutes d'attente.
+  let calls=0,stop=false,hang,spins=0
+  const loop=createVintedWatch({open:async()=>{throw Error('x')},log:()=>{},wait:async()=>{},now:()=>t,
+    api:()=>{calls++;if(calls===1)return new Promise((_,reject)=>{hang=reject});stop=true;return Promise.resolve({wait:600})}})
+  const running=loop.run(()=>stop||++spins>200)
+  for(let k=0;k<20&&!hang;k++)await new Promise(r=>setTimeout(r,5))
+  await loop.restart();hang(Error('site injoignable'));await running
+  assert.equal(calls,2,'le robot a redemandé du travail tout de suite')
+  // Robot arrêté : la relance ne rouvre rien.
+  await loop.close();await loop.restart();assert.equal(await loop.turn().catch(()=>'x'),false)
+})
