@@ -24,5 +24,6 @@ details.cl-more .cl-more-list>:is(button,a){display:block;width:100%;min-height:
 details.cl-more .cl-more-list>:is(button,a):hover:not(:disabled){background:var(--fill)}
 details.cl-more .cl-more-list>button[aria-pressed=true]::before{content:"✓ ";color:var(--act)}
 details.cl-more .cl-more-list>button:disabled{opacity:.5;cursor:default}
+details.cl-more .cl-more-list>.danger{color:var(--late)}
 details.cl-more .cl-more-list>hr{border:0;border-top:1px solid var(--hair);margin:4px 0}
 details.cl-more .cl-more-list>p{margin:0;padding:6px 12px 2px;font-size:12.5px;font-weight:650;color:var(--soft)}

@@ -7,6 +7,7 @@ import PreparationPhotos,{acceptsPhotoDrag} from './PreparationPhotos'
 import TitleAiNotice from './TitleAiNotice'
 import PhotoRobot,{forgetChainTried} from './PhotoRobot'
 import MusePhotos from './MusePhotos'
+import MoreMenu from './MoreMenu'
 import {museStore} from '../lib/musePhotos.js'
 import {requestPhotoExtension} from '../lib/chatPhotoExtension'
 import {samePhoto} from '../lib/dressViews'
@@ -105,7 +106,7 @@ function SupplierPhotos({id,refs,children}){
 }
 // One wrong article: remove it, replace it or move it, without touching the rest of the queue.
 function TaskActions({row,actions,disabled,hasPhotos=false}){
-  const [to,setTo]=useState(''),[size,setSize]=useState(''),[running,setRunning]=useState(''),[message,setMessage]=useState(''),[ask,setAsk]=useState('')
+  const [to,setTo]=useState(''),[size,setSize]=useState(''),[running,setRunning]=useState(''),[message,setMessage]=useState(''),[ask,setAsk]=useState(''),[moving,setMoving]=useState(false)
   const others=actions.accounts.filter(a=>a.remote_id!==row.account)
   async function run(kind,fn){
     if(running)return
@@ -114,15 +115,19 @@ function TaskActions({row,actions,disabled,hasPhotos=false}){
   }
   function confirm(kind,fn){setAsk('');return run(kind,fn)}
   return <div className="sh-task-actions" style={{display:'flex',flexWrap:'wrap',gap:'.4rem .8rem',alignItems:'center',fontSize:'.82rem',margin:'.4rem 0 .6rem'}}>
-    <button type="button" className="sh-secondary" disabled={disabled||!!running} aria-expanded={ask==='remove'} onClick={()=>setAsk(ask==='remove'?'':'remove')}>{running==='remove'?'Retrait…':'Supprimer la robe'}</button>
-    {(row.problem==='staged'||row.images_generated&&!hasPhotos)&&!row.blocked&&<button type="button" className="sh-secondary" disabled={disabled||!!running} aria-expanded={ask==='redo'} onClick={()=>setAsk(ask==='redo'?'':'redo')}>{running==='redo'?'Remise en file…':row.problem==='staged'?'Supprimer les photos et refaire':'Refaire la génération'}</button>}
-    {actions.canAllocate&&<button type="button" className="sh-secondary" disabled={disabled||!!running||hasPhotos} title={hasPhotos?'Cette fiche a déjà des photos : retire-les avant de la remplacer.':undefined} onClick={()=>run('replace',()=>actions.replace(row))}>{running==='replace'?'Remplacement…':'Remplacer par un autre article'}</button>}
-    {actions.canAllocate&&others.length>0&&<details><summary style={{cursor:'pointer'}}>Déplacer vers un autre compte</summary>
-      <div style={{display:'flex',flexWrap:'wrap',gap:'.4rem',alignItems:'end',marginTop:'.35rem'}}>
+    <MoreMenu label="Autres actions pour cette robe">
+      <button type="button" disabled={disabled||!!running} aria-expanded={ask==='remove'} onClick={()=>setAsk(ask==='remove'?'':'remove')}>{running==='remove'?'Retrait…':'Supprimer la robe'}</button>
+      {(row.problem==='staged'||row.images_generated&&!hasPhotos)&&!row.blocked&&<button type="button" disabled={disabled||!!running} aria-expanded={ask==='redo'} onClick={()=>setAsk(ask==='redo'?'':'redo')}>{running==='redo'?'Remise en file…':row.problem==='staged'?'Supprimer les photos et refaire':'Refaire la génération'}</button>}
+      {actions.canAllocate&&<button type="button" disabled={disabled||!!running||hasPhotos} title={hasPhotos?'Cette fiche a déjà des photos : retire-les avant de la remplacer.':undefined} onClick={()=>run('replace',()=>actions.replace(row))}>{running==='replace'?'Remplacement…':'Remplacer par un autre article'}</button>}
+      {actions.canAllocate&&others.length>0&&<button type="button" aria-expanded={moving} onClick={()=>setMoving(!moving)}>Déplacer vers un autre compte</button>}
+    </MoreMenu>
+    {moving&&actions.canAllocate&&others.length>0&&<div className="sh-notice" role="group" aria-label="Déplacer vers un autre compte" style={{flexBasis:'100%'}}>
+      <div style={{display:'flex',flexWrap:'wrap',gap:'.4rem',alignItems:'end'}}>
         <label>Compte <select value={to} onChange={e=>setTo(e.target.value)}><option value="">Choisir…</option>{others.map(a=><option key={a.remote_id} value={a.remote_id}>{a.login||a.remote_id}</option>)}</select></label>
         <label>Taille <input value={size} maxLength={80} placeholder="Taille du compte" onChange={e=>setSize(e.target.value)} style={{maxWidth:'8rem'}}/></label>
-        <button type="button" className="sh-secondary" disabled={disabled||!!running||!to||hasPhotos} onClick={()=>run('move',()=>actions.move(row,to,size.trim()||null))}>{running==='move'?'Déplacement…':'Déplacer'}</button></div>
-      <small>{hasPhotos?'Cette fiche a déjà des photos : retire-les d’abord, ou retire l’article de la file puis répartis-le sur l’autre compte.':'Seul un article sans photo peut être déplacé. Sans taille saisie, la taille enregistrée du compte est utilisée.'}</small></details>}
+        <button type="button" className="sh-secondary" disabled={disabled||!!running||!to||hasPhotos} onClick={()=>run('move',()=>actions.move(row,to,size.trim()||null))}>{running==='move'?'Déplacement…':'Déplacer'}</button>
+        <button type="button" style={{textDecoration:'underline'}} onClick={()=>setMoving(false)}>Annuler</button></div>
+      <small>{hasPhotos?'Cette fiche a déjà des photos : retire-les d’abord, ou retire l’article de la file puis répartis-le sur l’autre compte.':'Seul un article sans photo peut être déplacé. Sans taille saisie, la taille enregistrée du compte est utilisée.'}</small></div>}
     {/* Asked on the page: the browser can silence its own confirm windows, and the click would then do nothing. */}
     {ask&&!running&&<div className="sh-notice" role="group" aria-label="Confirmation" style={{flexBasis:'100%',display:'flex',flexWrap:'wrap',gap:'.5rem .8rem',alignItems:'center'}}>
       <span>{ask==='redo'?(row.problem==='staged'?'Les photos actuelles sont perdues et la robe':'La robe n’est plus marquée comme générée et')+' repasse dans « À préparer ».':'La robe quitte la file de ce compte'+(hasPhotos?' avec ses photos':'')+'.'}</span>
@@ -449,17 +454,20 @@ export default function SheinPreparations({initialAccount='',initialOrder='',own
     }catch(error){setError(error.message)}
   }
   function saved(r,result){setId(r.id);setPage(0);setStage('submitted');setNotice(result.status==='error'?'Photos enregistrées. La rédaction peut être reprise ci-dessous.':'Photos enregistrées sur '+login+'.');setRevision(n=>n+1)}
-  return <main className="sh-prep sh-work"><header className="sh-heading"><div><h1>Articles à préparer</h1><p>Le robot fait les photos, tu vérifies le résultat. <a className="underline" href="#comptes/fonds">Fonds et prompts</a></p></div>
-    <div className="sh-heading-buttons">{list?.can_allocate&&active&&!group?.unavailable&&<a className="sh-secondary" href={'#catalogue?'+new URLSearchParams({pour:active})}>Choisir les robes de {login}</a>}{list?.can_allocate&&<a className="sh-secondary" href="#catalogue?repartition=1">Répartir les robes du jour</a>}<button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
-      {stage==='pending'&&!group?.unavailable&&<button type="button" className="sh-clear" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</div></header>
+  return <main className="sh-prep sh-work cl-wide"><header className="sh-heading"><div><h1>Préparation</h1><p>Le robot fait les photos, tu vérifies le résultat.</p></div>
+    <div className="sh-heading-buttons"><button className="sh-secondary" onClick={()=>setRevision(n=>n+1)} disabled={busy}>Actualiser</button>
+      <MoreMenu label="Autres actions de la page">{list?.can_allocate&&active&&!group?.unavailable&&<a href={'#catalogue?'+new URLSearchParams({pour:active})}>Choisir les robes de {login}</a>}
+        {list?.can_allocate&&<a href="#catalogue?repartition=1">Répartir les robes du jour</a>}<a href="#comptes/fonds">Fonds et prompts</a>
+        {stage==='pending'&&!group?.unavailable&&<hr/>}
+        {stage==='pending'&&!group?.unavailable&&<button type="button" className="danger" onClick={clearPending} disabled={busy||!clearIds.length}>{clearing?'Suppression…':'Tout supprimer'}</button>}</MoreMenu></div></header>
     {(error||clearError)&&<p role="alert">{error||clearError}</p>}{notice&&<p className="sh-notice" role="status">{notice}</p>}
     <TitleAiNotice/>
     {gone&&<p className="sh-warning" role="alert">Le compte {gone.account} demandé par ce lien n’est plus disponible (suspendu ou délié){gone.lot&&', ses articles de répartition ne peuvent pas s’afficher'}. La file affichée est celle de {login||'un autre compte'} : vérifie le compte avant de déposer des photos.
       <button type="button" style={{marginLeft:'.5rem',textDecoration:'underline'}} onClick={()=>setGone(null)}>Compris</button></p>}
     {group&&<div className="sh-toolbar"><label>Compte<select disabled={busy} aria-label="Compte" value={active} onChange={e=>chooseAccount(e.target.value)}>
       {list.groups.map(a=><option key={a.remote_id} value={a.remote_id}>{a.unavailable?'⚠ ':''}{a.login||a.remote_id}{a.unavailable?' · '+a.unavailable:''}{a.count?' · '+a.count+(a.unavailable?' article'+(a.count>1?'s':'')+' à déplacer':' à préparer'):''}{a.fix?' · '+a.fix+' à corriger':''}</option>)}</select></label>
-      <div className="sh-stages" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted],...(list.fix||stage==='fix'?[['fix','À corriger',list.fix||0]]:[])].map(([key,label,count])=>
-        <button key={key} disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}>{label} <span>{count}</span></button>)}</div></div>}
+      <div className="sh-stages cl-tiles" role="group" aria-label="État des articles">{[['pending','À préparer',list.order?.pending??group.count],['submitted','Photos déposées',list.submitted],...(list.fix||stage==='fix'?[['fix','À corriger',list.fix||0]]:[])].map(([key,label,count])=>
+        <button key={key} type="button" disabled={busy} aria-pressed={stage===key} onClick={()=>chooseStage(key)}><span>{label}</span><b>{count}</b></button>)}</div></div>}
     {loaded&&list.groups.some(a=>a.fix)&&<section className="sh-warning" role="status" aria-label="Robes à corriger"><strong>À corriger</strong> · ChatGPT n’a pas livré le bon nombre d’images ou l’annonce n’a pas pu être rédigée :
       {list.groups.filter(a=>a.fix).map(a=><button key={a.remote_id} type="button" disabled={busy} style={{marginLeft:'.5rem',textDecoration:'underline',fontWeight:600}}
         onClick={()=>{chooseAccount(a.remote_id);setStage('fix')}}>{a.login||a.remote_id} ({a.fix})</button>)}</section>}
