@@ -349,6 +349,28 @@ test('article Temu : taille demandée par la rubrique reprise de la vente, coule
   const old=db.tables.listing_drafts[0];old.fields.title='Coussin De Sol Rond Vert Style Bohème Patchwork'
   assert.equal((await saveReal(db,me,{id:old.id,version:old.version,fields:old.fields})).fields.title,'Coussin de sol rond vert style bohème patchwork')
 })
+test('article Temu : la couleur ne manque jamais — nom de Vinted, titres, texte, matière, sinon multicolore',async()=>{
+  const {db,me}=await dropDb();let n=100
+  const color=async more=>(await createDrop(db,me,{id:uuid(++n),...sheet,sale:'7'+n,color:'',...more})).fields.color_ids
+  assert.deepEqual(await color({color:'Transparence'}),[32]);assert.deepEqual(await color({color:'Marine, Fuchsia'}),[27,5])
+  assert.deepEqual(await color({title:'Lampe ronde de chevet',sold:'Lampe verte'}),[10],'le titre vendu nomme la couleur')
+  assert.deepEqual(await color({title:'Lampe ronde de chevet',description:'Petite lampe rouge.'}),[7])
+  assert.deepEqual(await color({title:'Figurines pour échiquier en bois clair',description:'Jeu complet.'}),[2])
+  assert.deepEqual(await color({title:'Huit demi-sphères couleur argent',description:'Décoration en bois.'}),[13],'la matière du titre passe avant celle du texte')
+  assert.deepEqual(await color({title:'Bol chantant et son coussin',description:'Pour méditer.'}),[15])
+})
+test('article Temu : une annonce qui attendait sa couleur est complétée à la lecture, une seule fois ; le reste ne bouge pas',async()=>{
+  const {db,me,path}=await dropDb()
+  await createDrop(db,me,{id:uuid(131),...sheet,title:'Trois lampes en bois clair',description:'Petites lampes.',photos:[{path}]})
+  const row=db.tables.listing_drafts[0];Object.assign(row,{updated_at:new Date().toISOString(),payload:{...row.payload,missing:['Couleur']}});row.fields.color_ids=[]
+  const read=async()=>({accounts:[]}),list=async()=>(await dropArticles(db,me,read)).articles[0],version=row.version
+  const seen=await list()
+  assert.deepEqual([seen.fields.color_ids,seen.missing,seen.ready,seen.version],[[2],[],true,version+1])
+  assert.equal((await list()).version,version+1)
+  // Rubrique inconnue ici, ou annonce déjà partie : rien n'est changé.
+  const now=db.tables.listing_drafts[0];now.fields.color_ids=[];now.payload.missing=['Couleur'];now.fields.catalog_id=77;assert.deepEqual((await list()).fields.color_ids,[])
+  now.fields.catalog_id=1960;now.state='attention';assert.deepEqual((await list()).fields.color_ids,[])
+})
 test('article Temu : un titre recopié du concurrent bloque l’annonce, réécrit il la libère',async()=>{
   const {db,me,path}=await dropDb(),copied='Titre trop proche de celui de l’annonce vendue'
   const row=await createDrop(db,me,{id:uuid(81),...sheet,sold:sheet.title,photos:[{path}]})
@@ -362,8 +384,8 @@ test('article Temu : un titre recopié du concurrent bloque l’annonce, réécr
 test('article Temu : sans photo il attend dans la réserve ; lien, coût, prix ou vente invalides ne passent pas',async()=>{
   const {db,me}=await dropDb()
   const row=await createDrop(db,me,{id:uuid(33),...sheet,temu:'https://www.temu.com.faux.fr/x',cost:-3,color:'Fluo',condition:'Comme neuf'})
-  assert.deepEqual(row.fields.drop,{sale:'8123456789',kind:'articles'});assert.equal(row.fields.real.condition,'Neuf sans étiquette');assert.deepEqual(row.fields.color_ids,[])
-  assert.deepEqual(row.missing,['Photos','Couleur']);assert.equal(row.ready,false)
+  assert.deepEqual(row.fields.drop,{sale:'8123456789',kind:'articles'});assert.equal(row.fields.real.condition,'Neuf sans étiquette');assert.deepEqual(row.fields.color_ids,[15])
+  assert.deepEqual(row.missing,['Photos']);assert.equal(row.ready,false)
   // Rubrique de l'annonce vendue illisible et rien à deviner : elle reste à choisir.
   const lost=await createDrop(db,me,{id:uuid(36),...sheet,catalog_id:'abc'})
   assert.equal(lost.fields.catalog_id,null);assert.ok(lost.missing.includes('Catégorie Vinted'))

@@ -6,7 +6,7 @@ import {goAll,goPlanned,plannedReady} from './rivalGo.js'
 const temu=n=>'https://img.kwcdn.com/product/fancy/abc-'+n+'.jpg',shot=n=>'https://images1.vinted.net/t/0'+n+'/a.webp?s=1'
 let next=100
 // Une vente trouvée et sûre, avec ses deux photos.
-const sale=(title,more={})=>({id:String(next++),title,price:30,image:shot(1),photos:[shot(1),shot(2)],at:'2026-12-29T10:00:00Z',temu:{state:'found',sure:true,price:8,image:temu(1),url:'https://www.temu.com/fr/x-g-1.html'},...more})
+const sale=(title,more={})=>({id:String(next++),title,price:30,category_id:'1960',image:shot(1),photos:[shot(1),shot(2)],at:'2026-12-29T10:00:00Z',temu:{state:'found',sure:true,price:8,image:temu(1),url:'https://www.temu.com/fr/x-g-1.html'},...more})
 const account=(login,sold)=>({login,sold})
 const articles=(id,free=5,login=id)=>({id,login,kind:'articles',free})
 const hm=d=>String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')
@@ -41,7 +41,7 @@ test('articles à répartir : sûrs seulement, jamais un vêtement, jamais à pe
   const {ready,unsure}=postable([
     account('a',[sale('Lampe champignon chromée'),sale('Robe longue fleurie',{clothes:true}),sale('Miroir soleil doré',{temu:{state:'maybe',price:9,image:temu(2)}}),
       sale('Vase céramique blanc',{temu:{state:'found',sure:true,price:35,image:temu(3)}}),sale('Tapis berbère rond',{temu:{state:'none'}}),sale('Plaid polaire gris',{temu:null})]),
-    account('b',[sale('Lampe champignon chromée rétro',{at:'2026-12-29T13:00:00Z',temu:{state:'found',sure:false,price:8,image:temu(1)}}),sale('Table bambou pliante',{price:0}),
+    account('b',[sale('Lampe champignon chromée rétro',{at:'2026-12-29T13:00:00Z',temu:{state:'found',sure:false,price:8,image:temu(1)}}),sale('Table bambou pliante',{price:0}),sale('Oiseaux en métal rouillé',{category_id:undefined}),
       sale('Boule disco murale',{photos:[shot(3)],temu:{state:'found',sure:true,price:5,image:''}}),sale('Horloge murale dorée',{temu:{state:'found',sure:false,price:6,image:temu(4)}})]),
     account('c',[sale('Lampe champignon chromée tactile',{at:'2026-12-29T12:00:00Z'})])])
   // La lampe : 3 ventes sur 3 comptes. La plus récente est celle où le robot hésite : c'est la vente sûre la plus récente qui sert de modèle. Le miroir (à vérifier) et l'horloge (le robot hésite) restent au bouton « Poster ».

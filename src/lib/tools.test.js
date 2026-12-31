@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {canRestart,isRobot,restartLine,restartPending,robotCard,robotParts,shownRobots} from './tools.js'
+import {canRestart,isRobot,partState,restartLine,restartPending,robotCard,robotParts,shownRobots} from './tools.js'
 
 const now=Date.parse('2026-12-31T12:00:00Z'),soon=new Date(now+86400000).toISOString()
 const device=(name,more={})=>({id:'d1',name,enabled:true,revoked_at:null,expires_at:soon,last_seen_at:new Date(now-20000).toISOString(),robot:{version:'1.24.0',seen_at:new Date(now-20000).toISOString()},...more})
@@ -26,6 +26,17 @@ test('la fiche d’un robot : en marche, éteint, en pause, en attente de toi, m
   assert.deepEqual([wait.state,wait.need,canRestart(wait)],[{tone:'wait',label:'Attend'},'SHEIN demande une vérification dans la fenêtre du robot.',true])
   // Un robot éteint ne garde pas son ancien message.
   assert.equal(robotCard(device('Robot Windows SHEIN',{last_seen_at:new Date(now-600000).toISOString(),robot:{needs:'human_check'}}),'1.24.0',now).need,'')
+})
+test('l’état de chaque partie, à côté de son nom',()=>{
+  const time=t=>t.slice(11,16),laptop=device('Robot Windows SHEIN',{parts:{vinted:{state:'on'},clothes:{state:'pause',until:'2026-12-31T12:08:00Z',why:'refused'},temu:{state:'wait',why:'login'},phone:{state:'off'}}})
+  const said=(d,tool)=>{const s=partState(d,tool,time,now);return s.tone+' '+s.label}
+  assert.deepEqual(['shein','vinted','clothes','temu','phone'].map(t=>said(laptop,t)),['on En marche','on En marche','wait En pause : Vinted bloque, reprise à 12:08','wait En pause : connecte-toi à Temu','off À l’arrêt'])
+  assert.equal(said({...laptop,parts:{temu:{state:'pause',until:'2026-12-31T20:00:00Z',why:'check'}}},'temu'),'wait En pause : Temu demande une vérification')
+  assert.equal(said({...laptop,parts:{phone:{state:'pause',until:'2026-12-31T14:00:00Z'}}},'phone'),'wait En pause : applis bloquées, reprise à 14:00')
+  assert.equal(said({...laptop,parts:{}},'phone'),'idle Vérification…');assert.equal(said(device('Robot Windows SHEIN'),'temu'),'idle Vérification…')
+  assert.equal(said({...laptop,robot:{needs:'login_required'}},'shein'),'wait En pause')
+  // Robot éteint ou en pause : tout est à l'arrêt, même si une partie vient d'appeler.
+  for(const d of [{...laptop,enabled:false},{...laptop,last_seen_at:new Date(now-600000).toISOString()}])assert.deepEqual(['shein','vinted','phone'].map(t=>said(d,t)),Array(3).fill('off À l’arrêt'))
 })
 test('le résultat d’une relance : rien, envoyée, prise par le robot, jamais reçue',()=>{
   const time=t=>t.slice(11,16)

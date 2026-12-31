@@ -11,6 +11,7 @@ import {recordCollection,requestPriceCheck} from '../server/shein-quotes.js'
 import {queueDuePriceChecks,recordNextPriceCheck} from '../server/shein-price-cadence.js'
 import { collectionReferences, isClothesRobot } from '../src/lib/collector.js'
 import {askRestart,hasCommands,listCommands,takeCommands} from '../server/robot-tools.js'
+import {listParts,notePart} from '../server/robot-parts.js'
 import {importSheinOrder} from '../server/shein-orders.js'
 import {sheinSyncContext,reportSheinSync,finishSheinSync,assistantSummary} from '../server/shein-assistant.js'
 
@@ -124,6 +125,8 @@ async function handler(req,res) {
         }
         return res.json(await claimQueued(db,device.id))
       }
+      // Chaque partie qui appelle est notée « en marche » pour l'onglet Outils. Une panne ici ne coûte rien au robot.
+      const answer=result=>{void notePart(db,device,body,result).catch(e=>console.warn('robot_part_unnoted',{code:e?.code||'unknown'}));return res.json(result)}
       const seen=await db.from('catalog_collectors').update(seenPatch(device)).eq('id',device.id);check(seen.error)
       if(body.action==='journal'){
         const saved=await db.from('scalency_settings').upsert({id:journalKey(device.id),value:robotJournal(body)},{onConflict:'id'});check(saved.error)
@@ -145,19 +148,19 @@ async function handler(req,res) {
         const asks=body.action==='temu_orders_next'
         if(!device.enabled||isClothesRobot(device))return res.json(asks?{wait:21600}:{saved:false})
         const orders=await import('../server/temu-orders.js')
-        return res.json(await (asks?orders.ordersJob(db,Date.now()):orders.ordersResult(db,body,Date.now())))
+        return answer(await (asks?orders.ordersJob(db,Date.now()):orders.ordersResult(db,body,Date.now())))
       }
       if(body.action.startsWith('temu_')){
         const rivals=await import('../server/rivals.js')
-        return res.json(await (body.action==='temu_next'?rivals.temuNext:rivals.temuReport)(db,device,body))
+        return answer(await (body.action==='temu_next'?rivals.temuNext:rivals.temuReport)(db,device,body))
       }
       if(body.action.startsWith('phone_')){
         const rivals=await import('../server/rivals.js')
-        return res.json(await (body.action==='phone_next'?rivals.phoneNext:rivals.phoneReport)(db,device,body))
+        return answer(await (body.action==='phone_next'?rivals.phoneNext:rivals.phoneReport)(db,device,body))
       }
       if(body.action.startsWith('rival_')){
         const rivals=await import('../server/rivals.js')
-        return res.json(await ({rival_next:rivals.rivalNext,rival_report:rivals.rivalReport,rival_checked:rivals.rivalChecked,rival_scout:rivals.rivalScout,rival_status:rivals.rivalStatus})[body.action](db,device,body))
+        return answer(await ({rival_next:rivals.rivalNext,rival_report:rivals.rivalReport,rival_checked:rivals.rivalChecked,rival_scout:rivals.rivalScout,rival_status:rivals.rivalStatus})[body.action](db,device,body))
       }
       if(body.action.startsWith('cart_')){
         const [cart,{readCartContext}]=await Promise.all([import('../server/shein-cart.js'),import('../server/parcel-logistics.js')])
@@ -262,11 +265,11 @@ async function handler(req,res) {
       // Journal du robot : seulement sur demande (?journal=1) et pour un administrateur. ?tools=1 : l'onglet Outils, avec où en est chaque relance.
       const asks=new URL(req.url||'/','http://site').searchParams,tools=role==='admin'&&asks.get('tools')==='1'
       const wanted=role==='admin'&&asks.get('journal')==='1'&&devices.data.length
-      const restarts=tools?await listCommands(db).catch(()=>({})):null
+      const [restarts,parts]=tools?await Promise.all([listCommands(db).catch(()=>({})),listParts(db).catch(()=>()=>({}))]):[null]
       const logs=wanted?await db.from('scalency_settings').select('id,value').in('id',devices.data.map(d=>journalKey(d.id))):{data:[]}
       check(logs.error)
       const journals=new Map((logs.data||[]).map(r=>[r.id,r.value]))
-      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null,...(wanted&&{journal:journals.get(journalKey(d.id))||null}),...(restarts&&{restarts:restarts[d.id]||{}})})),jobs:[...jobs.data,...counts.data.filter(a=>!jobs.data.some(j=>j.id===a.id))],pending:counts.count,progress:progress.data})
+      return res.json({devices:devices.data.map(d=>({...d,robot:health.get(statusKey(d.id))||null,...(wanted&&{journal:journals.get(journalKey(d.id))||null}),...(restarts&&{restarts:restarts[d.id]||{},parts:parts(d)})})),jobs:[...jobs.data,...counts.data.filter(a=>!jobs.data.some(j=>j.id===a.id))],pending:counts.count,progress:progress.data})
     }
     if(role!=='admin')throw new AppError('Seul un administrateur peut piloter la récupération.',403)
     const body=req.body

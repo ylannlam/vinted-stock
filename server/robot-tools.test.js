@@ -138,6 +138,11 @@ test('du bouton au robot : demandée par l’administrateur, annoncée au battem
   assert.equal((await server.send({action:'heartbeat',version:'1.24.0'})).body.commands,undefined)
   let shown=(await admin('GET',undefined,'/api/collector?tools=1')).body.devices
   assert.deepEqual(shown.find(d=>d.id===laptop.id).restarts.temu.waiting,true);assert.deepEqual(shown.find(d=>d.id===server.id).restarts,{})
+  // Une partie qui appelle le site est dite en marche dans Outils, et seulement là.
+  assert.deepEqual(shown.find(d=>d.id===laptop.id).parts,{})
+  await server.send({action:'phone_next'})
+  assert.deepEqual((await admin('GET',undefined,'/api/collector?tools=1')).body.devices.find(d=>d.id===server.id).parts,{phone:{state:'on'}})
+  assert.equal((await admin('GET')).body.devices[0].parts,undefined)
   assert.equal(shown[0].journal,undefined,'l’onglet Outils ne charge pas le journal')
   assert.equal((await admin('GET')).body.devices[0].restarts,undefined,'les autres pages ne reçoivent pas les relances')
   assert.deepEqual((await laptop.send({action:'commands'})).body,{restart:['temu']})

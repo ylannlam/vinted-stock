@@ -1,7 +1,7 @@
 import {lazy,Suspense,useEffect,useRef,useState} from 'react'
 import {authenticatedFetch,collectorRequest} from '../lib/api'
 import {extensionVersion} from '../lib/collector'
-import {canRestart,restartLine,restartPending,robotCard,robotParts,shownRobots} from '../lib/tools'
+import {canRestart,restartLine,partState,restartPending,robotCard,robotParts,shownRobots} from '../lib/tools'
 import {ShopHeader} from './ShopControls'
 import release from '../../public/downloads/shein-collector-version.json'
 import photoExtension from '../../extensions/chat-photo/manifest.json'
@@ -41,7 +41,7 @@ function Robot({device,title,busy,onRestart}){
       <button type="button" className={'tl-all'+(turning('all')?' turning':'')} disabled={!ready||turning('all')} onClick={()=>onRestart(device.id,'all')}><Draw name="again"/>Tout relancer</button></div>
     {card.need&&<p className="tl-note" role="status">{card.need}</p>}
     {!ready&&<p className="tl-note" role="status">{card.paused?'Le robot est en pause sur ce PC.':'Le robot est éteint : lance run.bat sur le PC portable.'}</p>}
-    <ul>{robotParts(device).map(p=><li key={p.tool} className="tl-row"><span className={'tl-tile '+p.tool}><Draw name={p.tool}/></span><div><strong>{p.label}</strong>{state(p.tool)}</div>
+    <ul>{robotParts(device).map(p=><li key={p.tool} className="tl-row"><span className={'tl-tile '+p.tool}><Draw name={p.tool}/></span><div><strong>{p.label}</strong><p className={'tl-live '+partState(device,p.tool,time).tone}><span><i aria-hidden="true"/>{partState(device,p.tool,time).label}</span>{state(p.tool)}</p></div>
       <button type="button" className={'tl-again'+(turning(p.tool)?' turning':'')} disabled={!ready||turning(p.tool)} aria-label={'Relancer '+p.label} onClick={()=>onRestart(device.id,p.tool)}><Draw name="again"/>Relancer</button></li>)}</ul>
   </section>
 }

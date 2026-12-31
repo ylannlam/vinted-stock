@@ -21,6 +21,10 @@
 .tl-tile{display:grid;place-items:center;width:44px;height:44px;border-radius:13px;flex:none;background:var(--tone);color:#33413a}
 .tl-tile.shein{background:#e9ebf0;color:#2b3344}.tl-tile.vinted{background:#fdf0cf;color:#8a5300}.tl-tile.clothes{background:#fbe3ea;color:#a02c54}
 .tl-tile.temu{background:#ffe6d5;color:#b04a08}.tl-tile.phone{background:#dfeaf8;color:#24507c}.tl-tile.file{background:var(--on);color:var(--act)}
+.tl-live{display:flex;flex-wrap:wrap;align-items:center;gap:1px 8px;margin:2px 0 0;font-size:.92rem;font-weight:600;line-height:1.35;color:var(--soft)}
+.tl-live i{display:inline-block;width:9px;height:9px;margin-right:7px;border-radius:50%;background:#9db3a9}
+.tl-live.on{color:var(--ok)}.tl-live.on i{background:#21b573}.tl-live.off{color:var(--late)}.tl-live.off i{background:var(--late)}.tl-live.wait{color:var(--warn)}.tl-live.wait i{background:#e09a1c}
+.tl-live .tl-state{color:var(--soft);font-weight:500}.tl-row>div{min-width:0}
 .tl-state{color:var(--ok);font-size:.9rem;font-weight:600}.tl-state.wait{color:var(--warn)}
 .tl-note{margin:0;padding:12px 22px;background:var(--warnt);color:var(--warn);font-size:.95rem;line-height:1.4}
 .tl-title{margin:0 0 12px;font:700 1.15rem/1.3 var(--disp)}

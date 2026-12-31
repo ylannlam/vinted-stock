@@ -28,6 +28,20 @@ export function restartLine(restart,time){
   if(restart.done)return 'Relancé à '+time(restart.done)
   return restart.waiting?'Relance en cours…':'Pas relancé : le robot était éteint.'
 }
+// L'état d'une partie, à côté de son nom : en marche, à l'arrêt, ou en pause avec la raison. SHEIN vit avec le robot entier ;
+// les autres viennent du site (parts), qui sait si chacune le rappelle à l'heure dite.
+const pauses={vinted:'Vinted bloque',clothes:'Vinted bloque',temu:'Temu bloque',phone:'applis bloquées'}
+const asks={login:'connecte-toi à Temu',check:'Temu demande une vérification',human_check:'Temu demande une vérification'}
+export function partState(device,tool,time,now=Date.now()){
+  const off={tone:'off',label:'À l’arrêt'},on={tone:'on',label:'En marche'},card=robotCard(device,'',now)
+  if(!card.online)return off
+  if(tool==='shein')return card.need?{tone:'wait',label:'En pause'}:on
+  const part=device.parts?.[tool]
+  if(!part)return {tone:'idle',label:'Vérification…'}
+  if(part.state==='wait')return {tone:'wait',label:'En pause : '+(asks[part.why]||asks.check)}
+  if(part.state==='pause')return {tone:'wait',label:'En pause : '+(tool==='temu'&&asks[part.why]||pauses[tool]+', reprise à '+time(part.until))}
+  return part.state==='on'?on:off
+}
 export const restartPending=device=>Object.values(device?.restarts||{}).some(r=>r?.waiting)
 // Le bouton : sans robot allumé, la relance ne peut pas arriver.
 export const canRestart=card=>card.online&&!card.paused

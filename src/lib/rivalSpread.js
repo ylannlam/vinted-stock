@@ -57,7 +57,8 @@ export const sourceOf=item=>({temu:item?.temu?.image||'',sold:soldPhotos(item)})
 // les photos nécessaires sont là.
 const sure=item=>item?.temu?.state==='found'&&item.temu.sure===true
 // Un vêtement part avec la taille de l'annonce vendue : sans elle, l'annonce resterait « à compléter ».
-const sound=(item,clothes)=>item?.price>0&&!(item.temu?.price>0&&item.price<=item.temu.price)&&!rivalFilesIssue(sourceOf(item))&&String(item.title||'').trim().length>=3&&(!clothes||!!String(item.size||'').trim())
+// Une vente dont le robot n'a pas lu la fiche (rubrique absente) n'est pas proposée : rien à reprendre, ni rubrique, ni mesures.
+const sound=(item,clothes)=>item?.price>0&&!!item.category_id&&!(item.temu?.price>0&&item.price<=item.temu.price)&&!rivalFilesIssue(sourceOf(item))&&String(item.title||'').trim().length>=3&&(!clothes||!!String(item.size||'').trim())
 // Ce qu'il reste entre le prix de vente et le prix du fournisseur. null : le prix du fournisseur n'est pas connu.
 export const marginOf=(item,price=item?.price)=>{const n=Number(String(price??'').replace(',','.'));return item?.temu?.price>0&&n>0?Math.round((n-item.temu.price)*100)/100:null}
 // Combien de fois le prix du fournisseur. null : ce prix n'est pas connu.

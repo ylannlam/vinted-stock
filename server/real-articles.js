@@ -205,7 +205,39 @@ export async function saveReal(db,user,b){
 
 // Article repris d'une vente vue chez un concurrent : même rubrique, même couleur et même état que l'annonce vendue, textes
 // réécrits, photos faites à partir de la photo du fournisseur. Il arrive dans la réserve ; le compte est choisi à l'envoi.
-const colorIds=value=>String(value||'').split(/,| et |\//).map(part=>listingColors.find(c=>c.title.toLocaleLowerCase('fr')===part.trim().toLocaleLowerCase('fr'))?.id).filter(Boolean).filter((id,i,all)=>all.indexOf(id)===i).slice(0,2)
+// Trois couleurs que Vinted affiche sous un autre nom que notre liste.
+const otherNames={transparence:'transparent',marine:'bleu marine',fuchsia:'rose'}
+const colorIds=value=>String(value||'').split(/,| et |\//).map(part=>part.trim().toLocaleLowerCase('fr')).map(name=>listingColors.find(c=>c.title.toLocaleLowerCase('fr')===(otherNames[name]||name))?.id).filter(Boolean).filter((id,i,all)=>all.indexOf(id)===i).slice(0,2)
+// La couleur d'une annonce reprise : celle de l'annonce vendue. Le concurrent l'a souvent laissée vide : la première nommée dans
+// les titres puis dans le texte, sinon celle de la matière, sinon « Multicolore ». Une annonce n'attend jamais pour sa couleur.
+const matters=[[/\b(?:argent\w*|chrom\w*|inox|acier|aluminium|alu)\b/,13],[/\b(?:dor[ée]\w*|laiton)\b/,14],[/\b(?:bois|rouill\w*|bambou|rotin|osier|cuivr\w*|bronze|noyer|acajou)\b/,2],[/\b(?:transparent\w*|cristal|verre)\b/,32]]
+function soldColors(said,titles,description){
+  const named=colorIds(said)
+  if(named.length)return named
+  for(const words of [...titles,description]){
+    const found=colorsInText(listingColors,words)
+    if(found.length)return found.map(c=>c.id)
+  }
+  // La matière du titre d'abord : « bois » dans la description peut ne décrire que l'emballage ou un accessoire.
+  for(const words of [titles.join(' '),description]){const matter=matters.find(([re])=>re.test(String(words||'').toLocaleLowerCase('fr')));if(matter)return [matter[1]]}
+  return [15]
+}
+// Les annonces préparées avant cette règle : leur couleur est complétée à la lecture de la liste, et elles partent seules.
+async function settleColors(db,user,drafts){
+  const waiting=drafts.filter(d=>d.state==='draft'&&d.fields.drop&&d.fields.catalog_id&&!d.fields.color_ids?.length&&d.payload?.missing?.includes('Couleur'))
+  if(!waiting.length)return drafts
+  const saved=checked(await db.from('scalency_settings').select('id,value').in('id',[...new Set(waiting.map(d=>'category-options-fr:'+d.fields.catalog_id))]))
+  const known=new Map(saved.map(r=>[r.id,r.value?.options])),done=new Map()
+  await Promise.all(waiting.map(async d=>{
+    const options=known.get('category-options-fr:'+d.fields.catalog_id)
+    if(Number(options?.catalog?.id)!==d.fields.catalog_id)return
+    const fields={...d.fields,color_ids:soldColors('',[d.fields.title,d.fields.drop.sold],d.fields.description)}
+    const row=checked(await db.from('listing_drafts').update({fields,payload:{...d.payload,...noted(fields,options,d.photos?.length||0)},version:d.version+1}).eq('id',d.id).eq('owner_id',user.id)
+      .eq('state','draft').eq('version',d.version).select(columns).maybeSingle())
+    if(row)done.set(d.id,row)
+  }))
+  return drafts.map(d=>done.get(d.id)||d)
+}
 const temuLink=value=>{try{const u=new URL(value);return u.protocol==='https:'&&['www.temu.com','share.temu.com','onelink.shein.com','fr.shein.com'].includes(u.hostname)&&!u.port&&!u.username?u.href.slice(0,600):''}catch{return ''}}
 // Répartition des Concurrents : le compte et l'heure choisis d'avance pour une annonce. Elle part seule une fois ses photos là.
 function plannedOn(value){
@@ -246,8 +278,7 @@ export async function createDrop(db,user,b){
   }
   // La taille de l'annonce vendue, que la rubrique traduit en taille Vinted (« M », « 40 x 40 cm », « Autre »).
   const said=text(b.size,40,'Taille').replace(/\s+/g,' '),size=b.clothes===true?said:''
-  // Couleur absente de l'annonce vendue : la première nommée dans son titre.
-  const named=colorIds(b.color),colors=named.length?named:colorsInText(listingColors,title).map(c=>c.id)
+  const colors=soldColors(b.color,[title,b.sold],description)
   let fields=listingFields({account_id:'',sku:dropSku(b.id),price:String(b.price),size_text:size,color_ids:colors,title,description,notes:'',item_attributes:[]},{scalency:true})
   fields={...fields,real,brand_title:'Sans marque',drop:{sale:String(b.sale),...(b.sold?{sold:text(b.sold,200,'Titre vendu')}:{}),kind:b.clothes===true?'clothes':'articles',...(plan?{plan}:{}),...(temu?{temu}:{}),...(cost>0&&cost<100000?{cost:Math.round(cost*100)/100}:{}),...(source.temu||source.sold.length?{source}:{})},
     catalog_id:Number.isSafeInteger(wanted)&&wanted>0?wanted:guessCategory(title,catalogs)}
@@ -303,9 +334,10 @@ export async function saveDropSource(db,user,b){
 // qui attendent encore leurs photos. cap : son nombre d'annonces par jour, et de quoi le changer (« cadence-save »).
 export async function dropArticles(db,user,read=readStoredHealth,{day,capacities=cadenceReport}={}){
   const wanted=validDay(day)?day:parisDay()
-  const [health,drafts,places]=await Promise.all([read(db),
+  const [health,found,places]=await Promise.all([read(db),
     db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
     capacities(db,user.id,wanted).catch(()=>null)])
+  const drafts=await settleColors(db,user,found).catch(()=>found)
   // Vendue : la place de l'article se libère, et la page le compte dans tes résultats.
   const sold=await soldOnes(db,drafts).catch(()=>new Set())
   const room=new Map((places||[]).map(c=>[c.account,c]))
