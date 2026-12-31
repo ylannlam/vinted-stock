@@ -509,10 +509,10 @@ export default function App() {
       {activeTab===TAB_PARCELS && <ParcelLogistics canSync={isAdmin} stock={items}/>}
       {activeTab===TAB_ALICIA && (isAdmin||userRole==='stock') && <SheinPreparations key={user.id} owner={user.id} initialAccount={navigationFilters.account||''} initialOrder={navigationFilters.lot||''}/>}
       {activeTab===TAB_COMPTES_VINTED && isAdmin && <>
-        <PageSteps label="Gestion des comptes">
+        {!['registre','creation'].includes(accountSection)&&<PageSteps label="Gestion des comptes">
           {[['registre','Comptes'],['articles','Articles réels'],['fonds','Fonds et prompts'],['scalency','Scalency']].map(([id,label])=>
             <a key={id} href={'#comptes/'+id} aria-current={accountSection===id||id==='articles'&&accountSection==='ajout'||id==='registre'&&accountSection==='creation'?'page':undefined}>{label}</a>)}
-        </PageSteps>
+        </PageSteps>}
         {accountSection==='ajout' ? <RealQuickAdd/> : accountSection==='articles' ? <RealArticles article={navigationFilters.article||''}/> : accountSection==='fonds' ? <AccountPhotos account={navigationFilters.account||''}/> : accountSection==='scalency'
           ? <ScalencyWorkspace key={JSON.stringify(navigationFilters)} kind="accounts" admin={isAdmin} params={navigationFilters}/>
           : <VintedAccountsTab key={accountSection} initialView={accountSection==='creation'?'isolation':'ready'}/>}

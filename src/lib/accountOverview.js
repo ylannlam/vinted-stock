@@ -1,6 +1,6 @@
 export const ACCOUNT_VIEWS = [
-  {key:'ready',label:'Prêts'}, {key:'isolation',label:'Isolement'},
-  {key:'blocked',label:'Bloqués'}, {key:'shadowban',label:'Shadowban'},
+  {key:'ready',label:'Prêts'}, {key:'isolation',label:'En démarrage'},
+  {key:'blocked',label:'Bloqués'}, {key:'shadowban',label:'Abandonnés'},
 ]
 export function accountGroup(a) {
   if(a.is_shadowbanned)return 'shadowban'

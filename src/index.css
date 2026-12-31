@@ -31,12 +31,6 @@
   .sales-list td:nth-child(2)::before { content: 'Achat sur Shein'; }
   .sales-list td:nth-child(3)::before { content: 'Prochaine action'; }
   .sales-list td::before { display: block; color: #64748b; font-size: 12px; margin-bottom: 6px; }
-  .accounts-list table, .accounts-list tbody { display: block; width: 100%; min-width: 0; }
-  .accounts-list thead { display: none; }
-  .accounts-list tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); padding: 8px; }
-  .accounts-list td { display: block; min-width: 0; padding: 8px; overflow-wrap: anywhere; }
-  .accounts-list td:first-child, .accounts-list td:last-child, .accounts-list td[colspan], .accounts-list td:has(ol) { grid-column: 1 / -1; }
-  .accounts-list td button { min-height: 36px; }
 }
 
 * {
