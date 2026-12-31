@@ -8,6 +8,7 @@ import ShopRanking from './ShopRanking'
 import HiddenListings from './HiddenListings'
 import useShopBoard from './useShopBoard'
 import '../clean.css'
+import MoreMenu from './MoreMenu'
 import './ShopBoard.css'
 
 const orderLabels={cancelled:'Commande annulée',expired:'Commande expirée',refunded:'Commande remboursée',returning:'Retour en cours',returned:'Article retourné',suspended:'Commande suspendue'}
@@ -18,21 +19,30 @@ function dressingOrderLabel(order){
 }
 const outText=row=>row.soldOut.why==='all'?'Épuisée chez SHEIN, toutes tailles':'Taille '+row.soldOut.size+' épuisée chez SHEIN'
 function Card({row,selected,toggle,open,soldView,onEditSku}){
-  const name=row.title||'Annonce '+row.id
+  const name=row.title||'Annonce '+row.id,vinted='https://www.vinted.fr/items/'+encodeURIComponent(row.id)
   return <article className={'shop-card'+(selected?' selected':'')}>
     <div className="shop-photo"><button className="shop-photo-open" aria-label={'Ouvrir '+name} onClick={open}><ShopCover src={row.photo} thumbnail={row.thumbnail} title={name} card/></button>
       <label className="shop-check"><input type="checkbox" checked={selected} onChange={toggle} aria-label={'Sélectionner '+name}/></label>
       <span className={'shop-badge '+row.state}>{statusLabels[row.state]?.replace('Vendues','Vendue').replace('Masquées','Masquée').replace('Brouillons','Brouillon')}</span>
     </div>
     <div className="shop-card-body"><button className="shop-card-title" onClick={open}>{name}</button>
-      <div className="shop-sku-row">{(row.sku||!onEditSku)&&<p className={'shop-sku'+(!row.sku?' missing':'')}>{row.sku?'SKU '+row.sku:'SKU à identifier'}</p>}<CopySkuButton key={row.sku} sku={row.sku}/>
-        {onEditSku&&<button type="button" className="shop-edit-sku" aria-label={(row.sku?'Modifier':'Renseigner')+' le SKU de '+name} onClick={onEditSku}>{row.sku?'Modifier':'Renseigner le SKU'}</button>}</div>
+      <div className="shop-sku-row">{(row.sku||!onEditSku)&&<p className={'shop-sku'+(!row.sku?' missing':'')}>{row.sku?'SKU '+row.sku:'SKU à identifier'}</p>}<CopySkuButton key={row.sku} sku={row.sku}/></div>
       <p className="shop-card-price"><strong>{price(row.price,row.currency)}</strong><span>{row.account}</span></p>
       {soldView&&<p className="shop-card-date">{dressingOrderLabel(row.orderInfo)}</p>}
       {row.soldOut&&<p className="shop-soldout">{outText(row)}</p>}
       {!row.isDraft&&<p className="shop-metrics"><span>{row.views??'—'} vues</span><span>♡ {row.favourites??'—'} favoris</span></p>}
       <p className="shop-card-date">{row.date?(row.isDraft?'Modifié le ':row.approx?'Vers le ':'Publié le ')+calendar(row.date):'Date de publication inconnue'}</p>
-      {!row.isDraft&&<a className="shop-vinted" href={'https://www.vinted.fr/items/'+encodeURIComponent(row.id)} target="_blank" rel="noreferrer">Voir sur Vinted ↗</a>}
+      {/* Refonte épurée : un seul bouton, la chose à faire ; le reste dans « ⋯ ». */}
+      <div className="wd-act">
+        {onEditSku&&!row.sku?<button type="button" className="shop-primary" aria-label={'Renseigner le SKU de '+name} onClick={onEditSku}>Renseigner le SKU</button>
+          :row.isDraft?<a className="shop-button" href={'#annonces?'+new URLSearchParams({account:row.accountId||'',draft:row.id})}>Modifier le brouillon</a>
+          :<a className="shop-button" href={vinted} target="_blank" rel="noreferrer">Voir sur Vinted ↗</a>}
+        <MoreMenu label={'Autres actions pour '+name}>
+          <button type="button" onClick={open}>Voir la fiche</button>
+          {onEditSku&&row.sku&&<button type="button" aria-label={'Modifier le SKU de '+name} onClick={onEditSku}>Modifier le SKU</button>}
+          {onEditSku&&!row.sku&&!row.isDraft&&<a href={vinted} target="_blank" rel="noreferrer">Voir sur Vinted ↗</a>}
+        </MoreMenu>
+      </div>
     </div>
   </article>
 }
@@ -97,12 +107,12 @@ export function Gallery({board,admin,params,reread,accounts,soldView}){
   const rows=sortListings(match.filter(r=>status==='all'||r.state===status),sort)
   const picked=rows.filter(r=>selection.keys.has(recordKey(r))),size=36,here=Math.min(page,Math.max(0,Math.ceil(rows.length/size)-1))
   const displayed=rows.slice(here*size,(here+1)*size)
-  return <><ShopFilters search={search} setSearch={update(setSearch)} hint="Titre, compte, SKU ou n° d’annonce" account={account} setAccount={update(setAccount)} accounts={accounts}
+  return <><ShopFilters fold search={search} setSearch={update(setSearch)} hint="Titre, compte, SKU ou n° d’annonce" account={account} setAccount={update(setAccount)} accounts={accounts}
     sort={sort} setSort={value=>{setSort(value);setPage(0)}} options={[[ 'recent','Plus récentes'],['likes','Plus de favoris'],['views','Plus de vues'],['price','Prix décroissant']]}>
     <label><span>Ancienneté</span><select value={age} onChange={e=>update(setAge)(e.target.value)}><option value="all">Toutes les dates</option><option value="new">30 jours ou moins</option><option value="old">Plus de 30 jours</option></select></label>
     <label><span>Référence</span><select value={skuFilter} onChange={e=>update(setSkuFilter)(e.target.value)}><option value="all">Tous les SKU</option><option value="known">Avec SKU</option><option value="missing">SKU à identifier</option></select></label>
     {!soldView&&(outCount>0||supply==='out')&&<label><span>Chez SHEIN</span><select value={supply} onChange={e=>update(setSupply)(e.target.value)}><option value="all">Toutes</option><option value="out">Taille épuisée ({outCount})</option></select></label>}</ShopFilters>
-    {!soldView&&<FilterTabs options={statusLabels} counts={counts} value={status} onChange={update(setStatus)} label="État de l'annonce"/>}
+    {!soldView&&<FilterTabs tiles options={statusLabels} counts={counts} value={status} onChange={update(setStatus)} label="État de l'annonce"/>}
     <SelectionBar count={picked.length} totalVisible={rows.length} noun="annonces" selection={selection} pageKeys={displayed.map(recordKey)}>
       <button className="shop-primary" disabled={!picked.length} onClick={()=>setPrint(picked.map(r=>({...r,reference:r.isDraft?'Brouillon':'Annonce n° '+r.id})))}>Imprimer les fiches{picked.length?' ('+picked.length+')':''}</button>
     </SelectionBar>

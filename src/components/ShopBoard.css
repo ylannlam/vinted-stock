@@ -119,3 +119,16 @@
 .sg-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
 .shop-card:has(.sg-act){display:flex;flex-direction:column}.shop-card:has(.sg-act) .shop-card-body{flex:1;display:flex;flex-direction:column}.shop-card:has(.sg-act) .shop-card-price strong{white-space:nowrap}
 .sg-act{display:flex;gap:8px;margin-top:auto;padding-top:10px}.sg-act>.shop-primary{flex:1;min-height:40px}.sg-act>.shop-button{flex:none;width:44px;min-height:40px;padding:0}
+
+/* Dressing (refonte épurée) : états en cases, tri replié, un bouton par carte. */
+.shop-statuses.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;padding:14px 0 4px}
+.shop-statuses.tiles button{flex-direction:column;align-items:flex-start;gap:5px;min-width:0;min-height:0;padding:13px 16px;border:1.5px solid var(--line);border-radius:12px;background:#fff;font:600 14.5px/1.3 var(--body);color:var(--soft);text-align:left}
+.shop-statuses.tiles button span{order:-1;padding:0;background:none;color:var(--ink);font:700 26px/1 var(--disp);letter-spacing:-.03em}
+.shop-statuses.tiles button[aria-pressed=true]{border-color:var(--act);background:var(--on);color:var(--act2)}
+.shop-statuses.tiles button[aria-pressed=true] span{background:none;color:var(--ink)}
+.shop-fold{flex:1 1 100%}.shop-fold>summary{display:inline-block;min-height:32px;padding:6px 0;color:var(--soft);font-size:.86rem;font-weight:600;cursor:pointer;list-style:none}
+.shop-fold>summary::-webkit-details-marker{display:none}.shop-fold>summary::after{content:" ▾"}.shop-fold[open]>summary::after{content:" ▴"}
+.shop-fold>div{display:flex;flex-wrap:wrap;align-items:end;gap:12px;padding-top:6px}
+.shop-card:has(.wd-act){display:flex;flex-direction:column}.shop-card:has(.wd-act) .shop-card-body{flex:1;display:flex;flex-direction:column}
+.wd-act{display:flex;gap:8px;align-items:center;margin-top:auto;padding-top:10px}.wd-act>:first-child{flex:1;padding:0 8px;white-space:nowrap;font-size:.86rem;display:flex;align-items:center;justify-content:center;min-height:40px;text-align:center;text-decoration:none}
+@media(max-width:700px){.shop-statuses.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}

@@ -308,8 +308,8 @@ export default function Rivals(){
         {sorted&&<FilterTabs label="Recherche du produit" options={{'':'Tous',...Object.fromEntries(groups.map(([key])=>[key,matchGroups[key]]))}} value={kept}
           counts={{'':ranked.length,...Object.fromEntries(groups.map(([key,list])=>[key,list.length]))}} onChange={k=>{setMatch(k);setPage(0)}}/>}
         {view==='articles'&&sales.length>0&&<p className="shop-sort-note" role="status">Le même article vendu plusieurs fois est regroupé, même quand des comptes différents l’ont vendu. Les plus vendus sont en premier.</p>}
-        {view==='sales'&&sales.length>1&&<div className="shop-filterbar" style={{marginTop:14}}><div className="shop-sorts" role="group" aria-label="Trier par"><span>Trier par <small>· plusieurs choix possibles</small></span>
-          <div>{Object.entries(sorts).map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>{setSort(toggleSort(sort,key));setPage(0)}}>{label}</button>)}</div></div></div>}
+        {view==='sales'&&sales.length>1&&<div className="shop-filterbar" style={{marginTop:14}}><details className="shop-fold"><summary>Trier</summary><div><div className="shop-sorts" role="group" aria-label="Trier par"><span>Trier par <small>· plusieurs choix possibles</small></span>
+          <div>{Object.entries(sorts).map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>{setSort(toggleSort(sort,key));setPage(0)}}>{label}</button>)}</div></div></div></details></div>}
         {view==='sales'&&sort.includes('margin')&&sales.some(i=>temuMargin(i)===null)&&<p className="shop-sort-note" role="status">La marge est connue quand l’article a été trouvé sur Temu ou SHEIN avec son prix. Les autres passent à la fin. Attention aux lots : le titre du produit dit combien de pièces sont vendues.</p>}
         {view==='sales'&&sort.includes('fast')&&sales.some(i=>!i.hours)&&<p className="shop-sort-note" role="status">La durée est connue pour les articles mis en ligne après le début du suivi. Les autres passent à la fin.</p>}
         {sales.length?<>{groups.map(([key,list])=>{

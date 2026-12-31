@@ -18,18 +18,23 @@ export function ShopCover({src,title,small=false,thumbnail,card=false}){
 export function ShopHeader({title,children,busy,refresh}){
   return <header className="shop-header"><div><h1>{title}</h1>{children}</div><button className="shop-button" disabled={busy} onClick={()=>refresh(true)}>{busy?'Actualisation…':'Actualiser'}</button></header>
 }
-export function ShopFilters({search,setSearch,hint,account,setAccount,accounts,sort,setSort,options,children}){
+// Un type de composant stable : le bloc replié garde son état (ouvert ou fermé) d'un affichage à l'autre.
+function Fold({on,children}){
+  return on?<details className="shop-fold"><summary>Trier et filtrer</summary><div>{children}</div></details>:children
+}
+export function ShopFilters({search,setSearch,hint,account,setAccount,accounts,sort,setSort,options,fold,children}){
+  // fold : le tri et les filtres secondaires sont repliés (refonte épurée), les plus récents restent en premier.
   return <><div className="shop-filterbar"><label className="shop-search"><span>Rechercher</span><input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={hint}/></label>
     <label><span>Compte</span><select value={account} onChange={e=>setAccount(e.target.value)}><option value="">Tous les comptes</option>{accounts.map(a=><option key={a}>{a}</option>)}</select></label>
-    {Array.isArray(sort)
+    <Fold on={fold}>{Array.isArray(sort)
       // Plusieurs critères à la fois : des boutons à cocher à la place de la liste.
       ?<div className="shop-sorts" role="group" aria-label="Trier par"><span>Trier par <small>· plusieurs choix possibles</small></span>
         <div>{options.map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>setSort(toggleSort(sort,key))}>{label}</button>)}</div></div>
-      :<label><span>Trier par</span><select value={sort} onChange={e=>setSort(e.target.value)}>{options.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>}{children}</div>
+      :<label><span>Trier par</span><select value={sort} onChange={e=>setSort(e.target.value)}>{options.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>}{children}</Fold></div>
     {Array.isArray(sort)&&sort.length>1&&<p className="shop-sort-note" role="status">Tri sur {sort.length} critères : les annonces bien placées sur chacun passent en premier.</p>}</>
 }
-export function FilterTabs({options,counts,value,onChange,label}){
-  return <div className="shop-statuses" role="group" aria-label={label}>{Object.entries(options).map(([k,title])=><button key={k} aria-pressed={value===k} onClick={()=>onChange(k)}>{title}<span>{counts[k]||0}</span></button>)}</div>
+export function FilterTabs({options,counts,value,onChange,label,tiles}){
+  return <div className={'shop-statuses'+(tiles?' tiles':'')} role="group" aria-label={label}>{Object.entries(options).map(([k,title])=><button key={k} aria-pressed={value===k} onClick={()=>onChange(k)}>{title}<span>{counts[k]||0}</span></button>)}</div>
 }
 export function PageBar({page,setPage,total,size}){
   const pages=Math.ceil(total/size)
