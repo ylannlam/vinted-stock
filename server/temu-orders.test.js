@@ -124,6 +124,8 @@ test('écran : commandes les plus récentes d’abord, comptées par état, reli
   assert.deepEqual(view.orders[0].items[0].for,[{id:drafts[1].id,sku:'TEMU-BBBB222200',title:'Miroir vague',state:'posted',online:true}])
   assert.equal(view.orders[2].items[0].for,undefined)
   assert.deepEqual(asked.find(a=>a[0]==='owner_id'),['owner_id','u1'],'seulement les annonces de ce compte')
+  // Le même filtre que l'écran des articles repris (server/real-articles.js), déjà éprouvé sur la vraie base.
+  assert.deepEqual(asked.find(a=>a[1]==='is'),['fields->>drop','is',null])
   // Le lien de partage est suivi une seule fois : le produit retrouvé est gardé.
   assert.deepEqual(followed,['https://share.temu.com/abcDEF'])
   await listTemuOrders(db,user,t0+2*m,{resolve});assert.equal(followed.length,1)
@@ -131,8 +133,18 @@ test('écran : commandes les plus récentes d’abord, comptées par état, reli
   // Les annonces illisibles n'empêchent pas d'afficher les commandes.
   const broken={from:t=>t==='listing_drafts'?{select:()=>{throw Object.assign(Error('base'),{code:'X'})}}:db.from(t)}
   assert.equal((await listTemuOrders(broken,user,t0+m)).orders.length,4)
-  // Hors de la fenêtre affichée : une commande trop vieille n'est plus lue.
-  assert.equal((await listTemuOrders(db,user,t0+(temuOrdersPace.days+25)*24*h)).orders.length,0)
+  // Une commande ancienne reste affichée : quatre mois après, elles sont toujours là.
+  assert.equal((await listTemuOrders(db,user,t0+120*24*h)).orders.length,4)
+  assert.deepEqual(rows.get(temuOrdersKey).days,['2026-12-30','2026-12-29','2026-12-21','2026-12-11'],'les jours qui ont des commandes, du plus récent au plus ancien')
+  // Commandes rangées avant la liste des jours (première version) : retrouvées en parcourant les jours, et la liste est écrite.
+  const state=rows.get(temuOrdersKey);delete state.days;rows.set(temuOrdersKey,state)
+  assert.equal((await listTemuOrders(db,user,t0+60*24*h)).orders.length,4)
+  assert.deepEqual(rows.get(temuOrdersKey).days,['2026-12-30','2026-12-29','2026-12-21','2026-12-11'])
+  // Sans la liste, une nouvelle lecture du robot ne perd pas les anciens jours.
+  delete state.days;rows.set(temuOrdersKey,state)
+  await ordersResult(db,{orders:[sent(9,{time:sec(t0+24*h)})],pages:1},t0+30*h)
+  assert.deepEqual(rows.get(temuOrdersKey).days,['2027-01-01','2026-12-30','2026-12-29','2026-12-21','2026-12-11'])
+  assert.equal((await listTemuOrders(db,user,t0+31*h)).orders.length,5)
 })
 
 test('onglet Ventes : sous le SKU de chaque annonce, les commandes Temu de son produit, sans les annulées ni les remboursées',async()=>{

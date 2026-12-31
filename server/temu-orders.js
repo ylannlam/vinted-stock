@@ -2,7 +2,8 @@
 // commandes passées sur Temu »). Le robot lit la page « Vos commandes » de Temu dans sa fenêtre Temu (temu-orders.mjs) et rend
 // la liste ; le site la range, dit où en est chaque commande et la relie aux annonces préparées depuis un concurrent (même
 // produit Temu). Rien n'est acheté, annulé ni retourné ici : c'est une lecture.
-//   temu-orders          {on, next_at, asked_at, paused_until, reason, waiting, read_at, seen_at, full_at, last, bad}
+//   temu-orders          {on, next_at, asked_at, paused_until, reason, waiting, read_at, seen_at, full_at, last, bad, days}
+//                        days : les jours qui ont des commandes, du plus récent au plus ancien
 //   temu-orders:<jour>   {orders:{<numéro>:{…}}} : les commandes passées ce jour-là (jour de Paris)
 //   temu-orders-goods    {<id de l'annonce préparée>:{goods, at}} : le produit Temu de chaque annonce, retrouvé une fois
 import {parisDay} from './muse-photos.js'
@@ -12,14 +13,28 @@ const minute=60*1000,hour=60*minute,day=24*hour
 // every : écart entre deux lectures. pages : dizaines de commandes lues d'habitude ; first : à la première lecture et une fois
 // par jour. login / check : pause quand Temu demande une connexion ou une vérification que personne n'a faite (longue : la
 // fenêtre Temu ne s'ouvre pas toutes les trois heures pour rien ; « Relire maintenant » la lève). unread : page
-// illisible. waiting : temps pendant lequel « le robot attend devant sa fenêtre » reste affiché. days : jours gardés à l'écran.
-export const temuOrdersKey='temu-orders',temuOrdersPace={every:3*hour,pages:3,first:10,login:12*hour,check:12*hour,unread:30*minute,waiting:40*minute,days:90,resolve:4}
+// illisible. waiting : temps pendant lequel « le robot attend devant sa fenêtre » reste affiché. shown : jours de commandes
+// affichés (les plus récents). keep : jours gardés dans la liste. scan : jours parcourus une fois si la liste manque.
+export const temuOrdersKey='temu-orders',temuOrdersPace={every:3*hour,pages:3,first:10,login:12*hour,check:12*hour,unread:30*minute,waiting:40*minute,shown:150,keep:500,scan:400,resolve:4}
 const dayKey=d=>temuOrdersKey+':'+d,goodsKey='temu-orders-goods',locked=queue()
+const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)
 const check=r=>{if(r.error)throw r.error;return r.data},ago=(now,t)=>now-(Date.parse(t||'')||0),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const readState=async db=>{
   const v=await read(db,temuOrdersKey)
   return {on:v?.on!==false,next_at:v?.next_at||null,asked_at:v?.asked_at||null,paused_until:v?.paused_until||null,reason:v?.reason||null,waiting:v?.waiting?.kind?v.waiting:null,
-    read_at:v?.read_at||null,seen_at:v?.seen_at||null,full_at:v?.full_at||null,last:v?.last&&typeof v.last==='object'?v.last:null,bad:Number(v?.bad)||0}
+    read_at:v?.read_at||null,seen_at:v?.seen_at||null,full_at:v?.full_at||null,last:v?.last&&typeof v.last==='object'?v.last:null,bad:Number(v?.bad)||0,
+    days:Array.isArray(v?.days)?v.days.filter(validDay):null}
+}
+const days=(now,n)=>Array.from({length:n},(_,k)=>parisDay(now-k*day))
+const chunks=(rows,n)=>Array.from({length:Math.ceil(rows.length/n)},(_,k)=>rows.slice(k*n,k*n+n))
+// Les jours qui ont des commandes. La liste est tenue à chaque lecture du robot ; si elle manque (commandes rangées avant
+// elle), elle est retrouvée une fois en parcourant les jours un par un. Une commande peut dater de plusieurs mois : l'écran
+// ne se limite pas aux dernières semaines.
+async function knownDays(db,s,now){
+  if(s.days)return s.days
+  const found=[]
+  for(const part of chunks(days(now,temuOrdersPace.scan),100))found.push(...check(await db.from('scalency_settings').select('id').in('id',part.map(dayKey))).map(r=>String(r.id).slice(temuOrdersKey.length+1)))
+  return found.filter(validDay).sort().reverse()
 }
 
 // ——— Ce que le robot rend. ———
@@ -53,7 +68,8 @@ export function cleanOrder(o,now){
 }
 
 // ——— Le robot demande s'il doit lire, puis rend ce qu'il a lu. ———
-export async function ordersJob(db,now){
+// Tout ce qui relit puis réécrit l'état passe un par un (robot, réglage, écran).
+export const ordersJob=(db,now)=>locked(async()=>{
   const s=await readState(db)
   s.seen_at=iso(now)
   const rest=async wait=>{await save(db,temuOrdersKey,s);return {wait}}
@@ -65,8 +81,8 @@ export async function ordersJob(db,now){
   s.asked_at=iso(now)
   await save(db,temuOrdersKey,s)
   return {job:{pages:ago(now,s.full_at)<day?temuOrdersPace.pages:temuOrdersPace.first}}
-}
-export async function ordersResult(db,body,now){
+})
+export const ordersResult=(db,body,now)=>locked(async()=>{
   const s=await readState(db),done=async more=>{await save(db,temuOrdersKey,{...s,seen_at:iso(now)});return {saved:true,...more}}
   const kind=body?.waiting==='login'||body?.waiting==='check'?body.waiting:''
   // Le robot attend devant sa fenêtre Temu : le site le dit, la lecture n'est pas finie.
@@ -86,7 +102,8 @@ export async function ordersResult(db,body,now){
   if(body.orders.length&&!orders.length){s.bad+=1;s.next_at=iso(now+temuOrdersPace.unread*Math.min(8,s.bad));return done()}
   for(const o of orders){const d=parisDay(Date.parse(o.at));if(!byDay.has(d))byDay.set(d,[]);byDay.get(d).push(o)}
   let fresh=0,moved=0
-  await locked(async()=>{
+  const before=await knownDays(db,s,now)
+  {
     for(const [d,rows] of byDay){
       const doc=await read(db,dayKey(d)),known=doc?.orders&&typeof doc.orders==='object'?doc.orders:{}
       for(const o of rows){
@@ -98,12 +115,13 @@ export async function ordersResult(db,body,now){
       }
       await save(db,dayKey(d),{orders:known})
     }
-  })
+  }
+  s.days=[...new Set([...before,...byDay.keys()])].sort().reverse().slice(0,temuOrdersPace.keep)
   const pages=whole(body.pages)||1
   if(body.complete===true||pages>=temuOrdersPace.first)s.full_at=iso(now)
   Object.assign(s,{read_at:iso(now),next_at:iso(now+temuOrdersPace.every),paused_until:null,reason:null,bad:0,last:{orders:orders.length,fresh,moved,at:iso(now)}})
   return done({orders:orders.length,fresh})
-}
+})
 
 // ——— Pour le site. ———
 const goodsOf=link=>{
@@ -112,7 +130,7 @@ const goodsOf=link=>{
 // Le produit Temu de chaque annonce préparée depuis un concurrent. Un lien de partage (share.temu.com) ne dit pas le produit :
 // il est suivi une fois (resolve), quelques-uns par lecture, et le résultat est gardé.
 async function dropGoods(db,owner,now,{resolve}){
-  const drafts=check(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',owner).not('fields->drop->>sale','is',null).order('updated_at',{ascending:false}).limit(600))
+  const drafts=check(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',owner).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(600))
   const kept=await read(db,goodsKey)||{},byGoods=new Map();let asked=0,changed=false
   for(const d of drafts){
     const link=String(d.fields?.drop?.temu||'');let goods=goodsOf(link)
@@ -128,10 +146,12 @@ async function dropGoods(db,owner,now,{resolve}){
   if(changed)await save(db,goodsKey,kept).catch(()=>{})
   return byGoods
 }
-const days=(now,n)=>Array.from({length:n},(_,k)=>parisDay(now-k*day))
-// Les commandes des trois derniers mois, les plus récentes d'abord, et les annonces préparées rangées par produit Temu.
+// Toutes les commandes connues, les plus récentes d'abord, et les annonces préparées rangées par produit Temu.
 async function loadOrders(db,user,now,{resolve}={}){
-  const [s,rows,drops]=await Promise.all([readState(db),db.from('scalency_settings').select('id,value').in('id',days(now,temuOrdersPace.days).map(dayKey)).then(check),
+  const s=await readState(db),all=await knownDays(db,s,now)
+  // Liste des jours retrouvée : gardée, pour ne pas reparcourir les jours à chaque affichage.
+  if(!s.days)await locked(async()=>{const fresh=await readState(db);if(!fresh.days)await save(db,temuOrdersKey,{...fresh,days:all})}).catch(()=>{})
+  const [rows,drops]=await Promise.all([Promise.all(chunks(all.slice(0,temuOrdersPace.shown),100).map(part=>db.from('scalency_settings').select('id,value').in('id',part.map(dayKey)).then(check))).then(parts=>parts.flat()),
     dropGoods(db,user.id,now,{resolve}).catch(error=>{console.warn('temu_orders_drops_failed',{code:error?.code||'unknown'});return new Map()})])
   return {s,drops,orders:rows.flatMap(r=>Object.values(r.value?.orders||{})).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:a.sn<b.sn?1:-1)}
 }
@@ -161,10 +181,10 @@ export async function temuSkuOrders(db,user,now=Date.now()){
   return out
 }
 // L'interrupteur, et « Relire maintenant » : la prochaine lecture est avancée et la pause levée.
-export async function configTemuOrders(db,body,now=Date.now()){
+export const configTemuOrders=(db,body,now=Date.now())=>locked(async()=>{
   const s=await readState(db)
   if(typeof body?.on==='boolean')s.on=body.on
   if(body?.now===true)Object.assign(s,{next_at:null,paused_until:null,reason:null,asked_at:null,bad:0})
   await save(db,temuOrdersKey,s)
   return {on:s.on}
-}
+})

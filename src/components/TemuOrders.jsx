@@ -5,7 +5,8 @@ import './TemuOrders.css'
 
 // Suivi des commandes passées sur Temu : ce que le robot a lu sur la page « Vos commandes » de Temu. Lecture seule.
 const when=t=>new Date(t).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).replace(',',' à')
-const day=t=>new Date(t).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short'})
+// L'année est écrite quand ce n'est pas celle en cours (une commande peut dater de plusieurs mois).
+const day=t=>new Date(t).toLocaleDateString('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short',...(new Date(t).getFullYear()!==new Date().getFullYear()&&{year:'numeric'})})
 export default function TemuOrders(){
   const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[filter,setFilter]=useState('all'),asked=useRef(0)
   const load=async()=>{
@@ -33,7 +34,7 @@ export default function TemuOrders(){
         <button type="button" className="shop-button" disabled={busy} aria-pressed={status.on} onClick={()=>send({on:!status.on})}>{status.on?'Suivi allumé':'Suivi éteint'}</button>
       </div>
     </div>
-    {!shown.length&&<p className="shop-empty">{orders.length?'Aucune commande dans cet état.':status.read_at?'Aucune commande Temu sur les trois derniers mois.':'Les commandes s’affichent ici après la première lecture du robot.'}</p>}
+    {!shown.length&&<p className="shop-empty">{orders.length?'Aucune commande dans cet état.':status.read_at?'Aucune commande sur ton compte Temu.':'Les commandes s’affichent ici après la première lecture du robot.'}</p>}
     {shown.map(o=>{const label=orderLabel(o.state);return <article className="temu-order" key={o.sn}>
       <div className="temu-head"><span className={'pack-badge '+label.tone}>{label.text}</span><strong>{day(o.at)}{orderTotal(o)&&' · '+orderTotal(o)}</strong><small>{o.sn}{o.status_text&&label.text.toLowerCase()!==o.status_text.toLowerCase()?' · Temu : '+o.status_text:''}</small>
         <a className="shop-link" href={orderLink(o.sn)} target="_blank" rel="noreferrer">Voir sur Temu</a></div>
