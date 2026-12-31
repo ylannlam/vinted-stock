@@ -79,7 +79,7 @@ test('le stock privilégie sa photo puis le fournisseur exact et récupère une 
 
 test('stock : chaque bouton porte son nom et un geste qui change l’article demande une confirmation',async t=>{
   const rootPath=fileURLToPath(new URL('..',import.meta.url))
-  const bundle=await build({entryPoints:[rootPath+'/src/components/ItemCard.jsx'],bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',external:['../lib/bordereaux']})
+  const bundle=await build({entryPoints:[rootPath+'/src/components/ItemCard.jsx'],bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',loader:{'.css':'empty'},external:['../lib/bordereaux']})
   const {window}=parseHTML('<html><body><div id="root"></div></body></html>')
   Object.assign(globalThis,{window,document:window.document,IS_REACT_ACT_ENVIRONMENT:true})
   const require=createRequire(import.meta.url),React=require('react'),{createRoot}=require('react-dom/client')
@@ -91,16 +91,27 @@ test('stock : chaque bouton porte son nom et un geste qui change l’article dem
   const show=item=>React.act(async()=>root.render(React.createElement(mod.exports.default,{key:item.status,item:{id:'a',size:'S',emplacement:'A1',...item},onEdit:on('modifier'),onMarkSold:on('vendu'),onMarkSent:on('envoyé'),
     onMarkUnsent:on('à envoyer'),onRemettreEnStock:on('en stock'),onRemettreEnVente:on('refusé'),onDelete:on('corbeille'),onMarkReceived:on('reçu'),onToggleLot:on('lot')})))
   const press=async text=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent===text);assert.ok(b,'bouton « '+text+' »');await React.act(async()=>b.click())}
+  // Sans photo, le bouton de la carte est « Ajouter une photo » ; avec une photo, « Marquer vendu ». Un seul bouton hors du menu « ⋯ ».
+  const seen=()=>[...document.querySelectorAll('.st-body button')].filter(b=>!b.closest('details')&&!b.classList.contains('st-place')).map(b=>b.textContent)
+  await show({status:'en_stock',photo_url:'https://exemple.test/robe.jpg',id:'b'})
+  assert.deepEqual(seen(),['Marquer vendu'])
+  await React.act(async()=>document.querySelector('.st-photo img').dispatchEvent(new window.Event('error')))
+  assert.deepEqual(seen(),['Ajouter une photo'],'photo illisible : la carte propose d’en mettre une')
+  await React.act(async()=>root.render(null))
   await show({status:'en_stock'})
+  assert.deepEqual(seen(),['Ajouter une photo'])
   assert.equal([...document.querySelectorAll('button')].some(b=>!b.textContent.trim()),false,'aucun bouton sans texte')
   await press('Marquer vendu');await press('Modifier')
   await press('Supprimer');assert.deepEqual(calls,[['vendu','a'],['modifier','a']],'rien avant la confirmation')
   await press('Annuler');assert.equal(document.querySelector('[role=alertdialog]'),null)
   await press('Supprimer');await press('Corbeille');assert.deepEqual(calls.pop(),['corbeille','a'])
-  await show({status:'vendu',bordereau_url:'x.pdf'})
+  await press('Ajouter à un lot');assert.deepEqual(calls.pop(),['lot','a'])
+  await show({status:'vendu',bordereau_url:'x.pdf',sold_at:'2026-12-29T10:00:00Z'})
+  assert.deepEqual(seen(),['Marquer envoyé']);assert.match(document.body.textContent,/Vendue le 29 déc\./);assert.match(document.body.textContent,/Imprimer le bordereau/)
   await press('Marquer envoyé');await press('Oui, envoyé');assert.deepEqual(calls.pop(),['envoyé','a'])
   await press('Remettre en stock');assert.equal(calls.length,2);await React.act(async()=>document.querySelector('[role=alertdialog] .st-main').click());assert.deepEqual(calls.pop(),['en stock','a'])
-  await show({status:'envoye'})
+  await show({status:'envoye',sent_at:'2026-12-30T10:00:00Z'})
+  assert.deepEqual(seen(),[]);assert.match(document.body.textContent,/Envoyée le 30 déc\./)
   await press('Remettre à envoyer');assert.deepEqual(calls.pop(),['à envoyer','a'])
   await press('Colis refusé');await press('Remettre en stock');assert.deepEqual(calls.pop(),['refusé','a'])
   await show({status:'a_recevoir'})

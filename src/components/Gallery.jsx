@@ -10,7 +10,7 @@ import {query} from '../lib/scalency'
 let saved=null
 const savedPhotos=()=>saved||(saved=query('stock-photos').then(r=>r?.photos||{}).catch(()=>{saved=null;return {}}))
 
-export default function Gallery({ items, loading, lotSelected, onToggleLot, onMarkSold, onMarkSent, onMarkUnsent, onRemettreEnVente, onRemettreEnStock, onMarkReceived, onDelete, onUpdateEmplacement, onBordereauDrop, onPhotoDrop, onEdit, onLotMarkSent, onDeleteLot, isLotTab, empty='Aucun article ici.', onPreparePhoto }) {
+export default function Gallery({ items, loading, lotSelected, onToggleLot, onMarkSold, onMarkSent, onMarkUnsent, onRemettreEnVente, onRemettreEnStock, onMarkReceived, onDelete, onUpdateEmplacement, onBordereauDrop, onPhotoDrop, onEdit, onLotMarkSent, onDeleteLot, isLotTab, empty='Aucun article ici.', onPreparePhoto, picking }) {
   const [page,setPage]=useState(0)
   const itemIds=items.map(item=>item.id).join(',')
   useEffect(()=>setPage(0),[itemIds])
@@ -77,6 +77,7 @@ export default function Gallery({ items, loading, lotSelected, onToggleLot, onMa
           key={item.id}
           item={item}
           supplierPhoto={supplierPhotos.get(supplierId(item))}
+          picking={picking}
           isLotSelected={lotSelected?.has(item.id) ?? false}
           onToggleLot={onToggleLot}
           onMarkSold={onMarkSold}
