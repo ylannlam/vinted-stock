@@ -65,3 +65,8 @@
 /* Compteur du jour : une seule ligne ici, la grande carte reste sur l’accueil. */
 .pub-console .daily-publications{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin:0 0 14px;padding:8px 16px}.pub-console .daily-publications-head{display:contents}.pub-console .daily-publications-head>div{order:1}.pub-console .daily-publications-head h2{font-size:15px}.pub-console .daily-publications-head p{font-size:13px;margin:0}
 .pub-console .daily-publications-total{order:2;margin:0}.pub-console .daily-publications-total strong{font-size:26px;line-height:1.1}.pub-console .daily-publications-total span{font-size:14px}.pub-console .daily-publications-head>label{order:4;margin-left:auto;display:flex;align-items:center;gap:8px}.pub-console .daily-publications>:is(p,details){order:3;margin:0;font-size:14px}.pub-console .daily-publications>details[open]{flex-basis:100%;order:5}
+
+/* Refonte épurée : un seul bouton par annonce, le reste dans « ⋯ ». */
+.pub-console .pub-row-actions{gap:8px;justify-content:flex-end}
+.pub-console .pub-row-actions>:is(button,a){min-width:150px;min-height:40px;text-align:center}
+@media(max-width:640px){.pub-console .pub-row-actions>:is(button,a){min-width:0;flex:1}}

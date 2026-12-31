@@ -13,6 +13,7 @@ import PostAllAccounts from './PostAllAccounts'
 import {useCadence} from './PublicationCadence'
 import {isPublicationProfile,useAccountHealth} from './ScalencyAccountHealth'
 import {useCachedState} from '../lib/useCachedState'
+import MoreMenu from './MoreMenu'
 import './PublicationTracker.css'
 
 const tabs=[['planning','Planning'],['queue','À publier'],['drafts','Brouillons'],['live','Mises en ligne'],['history','Historique'],['lots','Par lot']]
@@ -57,6 +58,11 @@ function Confirm({choice,onClose,onApply,busy}){
 function Listing({row,login,selected,onSelect,onAction,disabled}){
   const info=progress(row),title=titleOf(row)
   const date=row.kind==='draft'?row.scheduled_for||row.date:row.done_at||row.sent_at||row.not_before||row.created_at
+  // Un seul bouton par ligne : mettre en file ou déplacer le créneau d'abord, sinon la première action. Le reste est dans « ⋯ ».
+  const items=[...(row.kind==='draft'&&row.state==='draft'?[{key:'edit',href:'#annonces?draft='+row.id,label:'Modifier'}]:[]),...row.actions.map(a=>({key:a,action:a,label:a==='discard'?'Supprimer':operations[a].label}))]
+  const lead=items.find(i=>['launch','move'].includes(i.action))||items[0],rest=items.filter(i=>i!==lead)
+  const show=(i,main)=>i.href?<a key={i.key} href={i.href}>{i.label}</a>
+    :<button type="button" disabled={disabled} key={i.key} className={main?(['launch','move'].includes(i.action)?'pub-launch':'pub-action'):i.action==='discard'?'danger':undefined} onClick={()=>onAction(i.action,[row])}>{i.label}</button>
   return <article className={'pub-row'+(selected?' chosen':'')}>
     <input type="checkbox" aria-label={'Sélectionner '+title} checked={selected} disabled={disabled||!row.actions.length} onChange={onSelect}/>
     {/* Toucher la photo coche l'annonce : sur téléphone, la case seule (17 px) est trop petite à viser. */}
@@ -67,8 +73,7 @@ function Listing({row,login,selected,onSelect,onAction,disabled}){
         <p>Demande n° {row.id}</p>{row.new_item_id&&row.removal!=='deleted'&&<a target="_blank" rel="noreferrer" href={'https://www.vinted.fr/items/'+row.new_item_id}>Voir sur Vinted ↗</a>}</details>}
       {row.kind==='draft'&&info.detail&&<p>{info.detail}</p>}
     </div>
-    <div className="pub-row-actions">{row.kind==='draft'&&row.state==='draft'&&<a href={'#annonces?draft='+row.id}>Modifier</a>}
-      {row.actions.map(a=><button disabled={disabled} key={a} className={['launch','move'].includes(a)?'pub-launch':'pub-action'} onClick={()=>onAction(a,[row])}>{a==='discard'?'Supprimer':operations[a].label}</button>)}</div>
+    <div className="pub-row-actions">{lead&&show(lead,true)}{rest.length>0&&<MoreMenu label={'Autres actions pour '+title}>{rest.map(i=>show(i))}</MoreMenu>}</div>
   </article>
 }
 
@@ -170,7 +175,7 @@ export default function PublicationTracker({params}){
   const groupFor=a=>picked.filter(r=>r.actions.includes(a)||(a==='cancel'&&r.actions.includes('stop-local')))
   const pageCount=Math.ceil((data?.draftTotal||0)/(data?.pageSize||20))
   const postAll=tab==='planning'&&!account
-  return <main className="sc-work pt-work pub-console">
+  return <main className="sc-work pt-work pub-console cl-wide">
     <header className="pub-header"><div><h1>Publication</h1><p>{dayTitle(parisDay())}, heure de Paris</p></div>
       <div className="pub-header-actions"><a className={postAll?'pub-secondary':'pub-primary'} href={'#annonces?nouvelle=1'+(account?'&account='+encodeURIComponent(account):'')}>Nouvelle annonce</a>
         {/* Reste monté pendant un envoi : une lecture des comptes en échec ne doit pas fermer le bilan en cours. */}
