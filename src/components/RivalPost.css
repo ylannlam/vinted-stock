@@ -190,3 +190,12 @@
   .rb-row .rb-where,.rb-row .rp-state,.rb-row .rp-actions{grid-column:1/-1;justify-content:flex-start;max-width:none}
   .rb-where{grid-auto-flow:column;justify-content:start;gap:8px;align-items:baseline}
 }
+
+/* Refonte épurée : les parties de l'onglet Concurrents en cases, sur toute la largeur. */
+.rv-parts.cl-tiles{display:grid;gap:12px;margin:0 0 14px;border-bottom:0;overflow:visible}
+.rv-parts.cl-tiles>button{flex:initial;min-height:0;padding:15px 18px;border:1.5px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);white-space:normal}
+.rv-parts.cl-tiles>button[aria-pressed=true]{border-color:var(--act);background:var(--on);color:var(--ink)}
+.rv-parts.cl-tiles>button>b{order:-1;font-size:26px}
+.rv-parts.cl-tiles>button>b:empty::before{content:"→";color:var(--soft)}
+.rv-parts.cl-tiles>button>span>i{display:none}
+@media(max-width:820px){.rv-parts.cl-tiles{gap:8px}.rv-parts.cl-tiles>button{padding:12px 14px}.rv-parts.cl-tiles>button>b{font-size:22px}}

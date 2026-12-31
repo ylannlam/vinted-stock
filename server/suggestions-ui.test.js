@@ -49,27 +49,33 @@ test('onglet Suggestions : cocher puis « Ajouter au Catalogue » envoie les rob
    assert.match(text(),/Aujourd’hui : 7 pages ouvertes sur 40 au plus, 5 robes retenues\..*2 robes attendent la vérification de leurs tailles\./)
    assert.match(text(),/Dernière page de résultats : 20 robes lues, 2 gardées \(9 trop chères, 5 note trop basse, 3 pas assez d’avis, 1 déjà connue\)\./)
    assert.match(text(),/Critères : robe à 25,00 € au plus · note de 4,5 ou plus avec au moins 100 avis · au moins 3 tailles disponibles parmi S, M, L, XL/)
-   assert.ok(button('Ajouter au Catalogue').disabled&&button('Refuser').disabled,'rien de coché : rien à envoyer')
-   // Cocher deux robes, en ajouter : seules celles-là partent.
-   await click(cards()[0].querySelector('input'));await click(cards()[2].querySelector('input'))
-   assert.equal(button('Ajouter au Catalogue').textContent,'Ajouter au Catalogue (2)')
-   // Échec : les robes restent à l'écran, cochées, avec le message.
+   // Refonte épurée : chaque robe a son bouton « Garder » et sa croix ; plus de cases à cocher.
+   const keep=n=>[...cards()[n].querySelectorAll('button')].find(e=>e.textContent==='Garder'),cross=n=>cards()[n].querySelector('button[aria-label^="Refuser "]')
+   assert.equal(document.querySelectorAll('.shop-card input').length,0)
+   assert.match(text(),/3 robes à trier/)
+   // Échec : la robe reste à l'écran, avec le message.
    fail=true
-   await click(button('Ajouter au Catalogue'))
+   await click(keep(0))
    assert.match([...document.querySelectorAll('[role=alert]')].map(e=>e.textContent).join(' | '),/indisponible/)
    assert.equal(cards().length,3)
    fail=false
-   await click(button('Ajouter au Catalogue'))
-   assert.deepEqual(calls.at(-1),{action:'suggestion-decide',ids:['1','3'],decision:'accept'})
-   assert.deepEqual(cards().map(c=>c.querySelector('.shop-card-title').textContent),['Robe longue 2'])
-   assert.match(text(),/2 robes ajoutées au Catalogue\. Le robot SHEIN lit leurs fiches/)
-   assert.ok(button('Ajouter au Catalogue').disabled,'la sélection est vidée')
-   // Refuser la dernière.
-   await click(cards()[0].querySelector('input'))
-   await click(button('Refuser'))
+   await click(keep(0))
+   assert.deepEqual(calls.at(-1),{action:'suggestion-decide',ids:['1'],decision:'accept'})
+   assert.deepEqual(cards().map(c=>c.querySelector('.shop-card-title').textContent),['Robe longue 2','Robe longue 3'])
+   assert.match(text(),/1 robe ajoutée au Catalogue\. Le robot SHEIN lit sa fiche/)
+   // La croix refuse une robe.
+   assert.equal(cross(0).getAttribute('aria-label'),'Refuser Robe longue 2')
+   await click(cross(0))
    assert.deepEqual(calls.at(-1),{action:'suggestion-decide',ids:['2'],decision:'reject'})
-   assert.equal(cards().length,0)
+   assert.equal(cards().length,1)
    assert.match(text(),/1 robe refusée : elle ne sera plus proposée\./)
+   // « Refuser tout le reste » demande d'abord une confirmation dans la page.
+   const before=calls.length
+   await click(button('Refuser tout le reste (1)'))
+   assert.equal(calls.length,before,'rien ne part avant le oui')
+   await click(button('Oui, refuser cette robe'))
+   assert.deepEqual(calls.at(-1),{action:'suggestion-decide',ids:['3'],decision:'reject'})
+   assert.equal(cards().length,0)
    assert.match(text(),/Aucune suggestion à trier pour l’instant/)
    // Vérification SHEIN : quoi faire est écrit, sans pause ni bouton. Une pause (page refusée) garde son bouton.
    Object.assign(data.robot,{waiting:'2026-12-28T10:00:00.000Z'})

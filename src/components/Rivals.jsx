@@ -15,6 +15,7 @@ import {PostPanel,Prepared,Stages} from './RivalPost'
 import {FilterTabs,PageBar} from './ShopControls'
 import SmallPhoto from './SmallPhoto'
 import './ShopBoard.css'
+import '../clean.css'
 
 // Concurrents Vinted : le robot lit leurs dressings, cette page montre ce qu'ils ont vendu, vente par vente ou article par article.
 // Il cherche aussi de lui-même de nouveaux comptes drop : ceux qu'il ajoute sont marqués, avec un bouton « Pas du drop ».
@@ -215,7 +216,7 @@ export default function Rivals(){
   const mine=board(prepared?.articles,photos,kind),current=stage||firstStage(mine.counts)
   const badge={mine:mine.total?' · '+mine.total:'',sales:data?' · '+sales.length:'',setup:kind==='clothes'?data?.train?.left?' · '+data.train.left+' à juger':'':data?.unsorted?' · '+data.unsorted+' à trier':''}
   const scout=kind==='clothes'?data?.scout_clothes||data?.scout:data?.scout
-  return <main className="shop-work rv">
+  return <main className="shop-work rv cl-wide">
     <header className="shop-header"><div><h1>Concurrents</h1>
       <p>Ce que d’autres comptes Vinted ont vendu, et tes annonces faites à partir de leurs ventes.</p></div>
       <div className="rv-head"><div className="shop-view-switch" role="group" aria-label="Genre">
@@ -233,8 +234,9 @@ export default function Rivals(){
       {kind==='clothes'&&data.train&&(training?<RivalTrain train={data.train} onClose={()=>{setTraining(false);load()}}/>
         :(data.train.left>0||!data.train.ready)&&<div className="rt-call"><p><strong>Entraînement du robot.</strong> {trainLine(data.train)}</p>
           <button type="button" className="shop-primary" onClick={()=>setTraining(true)}>{data.train.left?'Juger '+plural(data.train.left,'compte','comptes'):'Montrer un bon compte'}</button></div>)}
+      {/* Refonte épurée : les quatre parties sont des cases, avec leur nombre. Le texte lu reste « Mes annonces · 3 ». */}
+      <div className="rv-parts cl-tiles" role="group" aria-label="Parties de l’onglet Concurrents">{Object.entries(parts).map(([key,label])=><button type="button" key={key} aria-pressed={part===key} onClick={()=>pick(key)}><span>{label}<i>{badge[key]?' · ':''}</i></span><b>{(badge[key]||'').slice(3)}</b></button>)}</div>
       <Stages counts={mine.counts} current={part==='mine'?current:''} onPick={s=>{setStage(s);pick('mine')}}/>
-      <div className="rv-parts" role="group" aria-label="Parties de l’onglet Concurrents">{Object.entries(parts).map(([key,label])=><button type="button" key={key} aria-pressed={part===key} onClick={()=>pick(key)}>{label}{badge[key]||''}</button>)}</div>
       {notice&&<p className="shop-sku-notice rv-notice" role="status"><span>{notice}</span> <button type="button" className="shop-link" onClick={()=>setNotice('')}>Fermer</button></p>}
 
       <div hidden={part!=='spread'} data-part="spread">

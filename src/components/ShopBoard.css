@@ -114,3 +114,8 @@
 .shop-hidden-intro{margin:0 0 12px;color:var(--muted);font-size:.9rem;line-height:1.5;max-width:110ch}.shop-hidden-intro strong{color:var(--ink)}
 .shop-unmask{width:100%;margin-top:9px}
 .pack-cart{display:inline-flex;align-items:center;gap:6px 10px;flex-wrap:wrap}.pack-cart .shop-button{min-height:38px;padding-block:6px}.shop-card-note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+
+/* Suggestions (refonte épurée) : « Garder » et une croix sur chaque robe. */
+.sg-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.shop-card:has(.sg-act){display:flex;flex-direction:column}.shop-card:has(.sg-act) .shop-card-body{flex:1;display:flex;flex-direction:column}.shop-card:has(.sg-act) .shop-card-price strong{white-space:nowrap}
+.sg-act{display:flex;gap:8px;margin-top:auto;padding-top:10px}.sg-act>.shop-primary{flex:1;min-height:40px}.sg-act>.shop-button{flex:none;width:44px;min-height:40px;padding:0}
