@@ -95,9 +95,10 @@ test('pages à visiter : populaires, ressemblantes et nouveautés à tour de rô
   assert.equal(listUrl(list[2],1),'https://fr.shein.com/pdsearch/robe%20longue?sort=9&source=sort&sourceStatus=1&page=1')
   for(const s of list)assert.doesNotMatch(listUrl(s,2,24),/price/,'jamais le filtre de prix de SHEIN : il déclenche la vérification « humain »')
 })
-test('plafond de prix : le plus bas entre la règle du site (25 €), le filtre du Catalogue et les règles de publication',async()=>{
-  assert.equal(await priceCeiling(base().db),25)
-  assert.equal(await priceCeiling(base({scalency_settings:[{id:'catalog-allocation-filters-v1',value:{maxPrice:19.9,maxRise:null}}]}).db),19.9)
+test('plafond de prix des suggestions : 20 €, quel que soit le filtre de répartition du Catalogue ; les règles de publication restent prioritaires',async()=>{
+  assert.equal(await priceCeiling(base().db),20)
+  assert.equal(await priceCeiling(base({scalency_settings:[{id:'catalog-allocation-filters-v1',value:{maxPrice:15,maxRise:null}}]}).db),20)
+  assert.equal(await priceCeiling(base({scalency_settings:[{id:'shein-distribution-rules-v1',value:{categories:{robe:{maxCost:18}}}}]}).db),18)
 })
 
 test('le robot reçoit une page de liste, pas plus d’une toutes les cinq minutes, et seules les robes aux critères sont gardées',async()=>{
@@ -169,7 +170,7 @@ test('les tailles sont vérifiées sur la fiche : trois tailles de S à XL, sino
   assert.deepEqual(list.items[0],{id:'301',title:robe(301).title,url:robe(301).url,image:robe(301).image,price:18.5,rating:4.7,reviews:320,category:robe(301).category,sizes:['S','M','L'],from:null,found_at:'2026-12-27T08:00:00.000Z'})
   assert.equal(list.waiting,0)
   assert.equal(list.robot.pages,4)
-  assert.equal(list.criteria.ceiling,25)
+  assert.equal(list.criteria.ceiling,20)
 })
 
 test('cocher fait entrer la robe au Catalogue ; refuser l’écarte pour de bon ; un ajout qui échoue laisse la suggestion',async()=>{

@@ -6,7 +6,6 @@
 import {randomUUID} from 'node:crypto'
 import {AppError} from './dotb.js'
 import {readAll,readParts} from './paged-read.js'
-import {readAllocationFilters} from './catalog-allocation-filters.js'
 import {readRules} from './shein-rule-store.js'
 import {manualProductIds} from './manual-catalog.js'
 import {attachPerformance,parisDay} from './allocation-performance.js'
@@ -35,10 +34,12 @@ export function suggestionConfig(value){
 const readConfig=async db=>suggestionConfig(await readSetting(db,configKey))
 const readState=async db=>{const v=await readSetting(db,stateKey);return v&&typeof v==='object'?v:{}}
 
-// Le plafond d'achat d'une robe : le plus bas entre la règle du site, le filtre du Catalogue et les règles de publication.
+// Le plafond d'achat d'une robe proposée : 20 € (sa consigne du 31/12/2026), jamais au-dessus de la règle du site ni des règles
+// de publication. Le filtre de répartition du Catalogue est à part : il décide des robes réparties, pas des robes proposées.
+export const suggestionLimit=20
 export async function priceCeiling(db){
-  const [filters,policy]=await Promise.all([readAllocationFilters(db),readRules(db)]),rules=policy?.rules||{}
-  return Math.min(dressPurchaseLimit*100,moneyCents(filters.maxPrice)??Infinity,moneyCents(rules.maxCost)??Infinity,moneyCents(rules.categories?.robe?.maxCost)??Infinity)/100
+  const rules=(await readRules(db))?.rules||{}
+  return Math.min(dressPurchaseLimit*100,suggestionLimit*100,moneyCents(rules.maxCost)??Infinity,moneyCents(rules.categories?.robe?.maxCost)??Infinity)/100
 }
 
 const productUrl=(value,id)=>{
