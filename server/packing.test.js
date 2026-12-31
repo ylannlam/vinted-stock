@@ -182,6 +182,9 @@ test('31/12/2026 : la date limite s’écrit telle quelle, sans « en retard » 
   const arrivals=arrivalMap([{sale:'a',sale_line:1,state:'arrived'},{sale:'b',sale_line:1,state:'ordered'},{sale:'e',sale_line:1,state:'returned'}])
   assert.deepEqual(['a','b','c','d','e'].map(id=>toBuy(sale(id,id==='d'?{localPacked:true}:{}),arrivals)),[false,false,true,false,true])
   assert.equal(toBuy(sale('c'),null),false,'achats illisibles : rien n’est affirmé')
+  // Un lot compte dès qu'une seule de ses robes n'a pas d'achat ; une ligne annulée ou un article réel ne se commande pas.
+  const lot=(state,more={})=>toBuy(sale('l',{lines:[{id:1,sku:'sz1'},{id:2,sku:'sz2',...more}]}),arrivalMap([{sale:'l',sale_line:1,state:'transit'},...(state?[{sale:'l',sale_line:2,state}]:[])]))
+  assert.deepEqual([lot(null),lot('returned'),lot('ordered'),lot('arrived'),lot(null,{state:'cancelled'})],[true,true,false,false,false])
 })
 
 test('31/12/2026 : écran Ventes épuré — un seul bouton par ligne, le reste dans « ⋯ » ; article Temu à commander → « Commander sur Temu »',async()=>{

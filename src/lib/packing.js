@@ -34,8 +34,9 @@ export function dueText(deadline){
   if(!Number.isFinite(at))return 'Date limite inconnue'
   return 'À envoyer avant le '+dueDay.format(at)+(/[T ]\d{2}:\d{2}/.test(deadline)?' à '+hour.format(at):'')
 }
-// Vente dont l'article reste à commander : ni emballée, ni bloquée chez Vinted, et aucun achat livré, en route ou commandé.
-export const toBuy=(row,arrivals)=>!!arrivals&&packStage(row)!=='packed'&&!stalledSale(row)&&!['arrived','transit','ordered'].includes(arrivalInfo(row,arrivals)?.state)
+// Vente dont un article reste à commander : ni emballée, ni bloquée chez Vinted, et au moins un article du colis sans achat livré, en route ou commandé.
+// Un lot compte dès qu'il lui manque un seul achat, même si le reste est déjà en route.
+export const toBuy=(row,arrivals)=>!!arrivals&&packStage(row)!=='packed'&&!stalledSale(row)&&parcelLines(row).some(line=>!isRealSku(line.sku)&&!['arrived','transit','ordered'].includes(arrivals.get(row.id+'|'+line.id)?.state))
 // Ce qui va dans le colis : les lignes annulées d'un lot en sont exclues.
 export const parcelLines=row=>(row.lines.length?row.lines:[row.article||{title:row.title}]).filter(line=>!closedLine(line))
 // Rayon où prendre la robe : celui de la réception, sinon celui de la vente. Un lot se range à son premier rayon.
