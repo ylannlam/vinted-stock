@@ -6,7 +6,7 @@ import {readCartRobot} from './shein-cart.js'
 import {chainStatus} from './photo-chain-lease.js'
 import {starterSummary} from './real-articles.js'
 import {arrivalInfo,arrivalMap,deadlineInfo,dressMissing,packStage,stalledSale} from '../src/lib/packing.js'
-import {purchaseDay} from '../src/lib/dailyPurchases.js'
+import {purchaseDay,shiftPurchaseDay} from '../src/lib/dailyPurchases.js'
 import {saleBucket} from '../src/lib/shopView.js'
 import {returnGroups} from '../src/lib/sheinReturns.js'
 import {parisDay} from '../src/lib/publications.js'
@@ -36,6 +36,15 @@ export function daySales(sales,arrivals,now=Date.now()){
     // Échéance d'ici demain et robe pas encore là : la vente risque d'être annulée par Vinted.
     risk:rows.filter(r=>r.soon&&!r.late&&['coming','buy'].includes(r.step)).length,
     next:[...rows.filter(r=>r.step==='pack'),...rows.filter(r=>!['pack','drop','check'].includes(r.step)),...rows.filter(r=>r.step==='check')].slice(0,6)}
+}
+// Bandeau du haut de l'accueil : ventes d'aujourd'hui et d'hier (jour de Paris), en nombre et en euros.
+// Une vente annulée n'est pas comptée ; une vente sans date non plus.
+export function daySold(sales,now=Date.now()){
+  const today=purchaseDay(now),sum=day=>{
+    const rows=(sales||[]).filter(r=>saleBucket(r)!=='closed'&&Number.isFinite(Date.parse(r.date))&&purchaseDay(r.date)===day)
+    return {n:rows.length,amount:Math.round(rows.reduce((total,r)=>total+(!r.currency||r.currency==='EUR'?Number(r.amount)||0:0),0)*100)/100}
+  }
+  return {today:sum(today),yesterday:sum(shiftPurchaseDay(today,-1))}
 }
 // Panier SHEIN tenu par le robot : ce qui attend le paiement, et ce qui bloque un achat.
 export function dayCart(cart,now=Date.now()){
@@ -89,6 +98,7 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
   return {at:new Date(now).toISOString(),checkedAt:shop.salesCheckedAt||null,missing:[...new Set(missing)],
     // Sans les achats, l'étape de chaque vente est inconnue : l'écran garde l'ancien décompte au lieu d'inventer « à commander ».
     sales:arrivals?daySales(shop.sales,arrivals,now):null,
+    sold:daySold(shop.sales,now),
     cart:cart&&dayCart(cart,now),
     returns:groups&&{open:open.length,value:Math.round(open.reduce((n,r)=>n+(r.expected||0),0)*100)/100,first:open.map(r=>r.deadline).filter(Boolean).sort()[0]||null,
       soon:open.filter(r=>r.daysLeft!=null&&r.daysLeft<=7&&!handled.has(r.id)).length,today:returns.today,

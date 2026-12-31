@@ -54,8 +54,9 @@ test('accueil, annuaire et cadence suivent les comptes actuels et isolent les an
   }
   await show('home')
   const line=text=>Array.from(document.querySelectorAll('.day-line')).find(a=>a.textContent.includes(text))
-  assert.match(line('colis en retard').textContent,/^1colis en retardLa robe est là/)
-  assert.equal(line('colis en retard').getAttribute('href'),'#ventes?etape=retard')
+  assert.match(line('colis à envoyer en premier').textContent,/^1colis à envoyer en premierDate limite d’envoi dépassée · La robe est là/)
+  assert.equal(line('colis à envoyer en premier').getAttribute('href'),'#ventes?etape=retard')
+  assert.doesNotMatch(document.querySelector('.day').textContent,/en retard/i,'accueil épuré : la date limite se dit sans « en retard »')
   assert.match(line('attendent leur robe').textContent,/^3/)
   assert.match(document.querySelector('.day-robots').textContent,/Comptes Scalency3 reliés/)
   await show('accounts')

@@ -3,16 +3,17 @@ import Logo from './Logo'
 import MenuIcon from './MenuIcon'
 import PageSteps from './PageSteps'
 import {
-  TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED, TAB_AGENT, TAB_HISTORY, TAB_TOOLS,
+  TAB_HOME, TAB_TOUT, TAB_SALES, TAB_LISTINGS, TAB_PUBLICATION, TAB_COMPTES_VINTED, TAB_HISTORY, TAB_TOOLS,
   TAB_CATALOG, TAB_SUGGESTIONS, TAB_RIVALS, TAB_BUDGET, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_PARCELS, TAB_ALICIA, TAB_ADSPOWER,
 } from '../constants'
 
 const stockTabs=[TAB_TOUT,TAB_A_RECEVOIR,TAB_A_ENVOYER,TAB_A_ENVOYER_LOT,TAB_ENVOYES]
 const publishTabs=[TAB_ALICIA,TAB_LISTINGS,TAB_PUBLICATION]
+// « Messages » n'est plus dans le menu depuis le 31/12/2026 : les réponses aux acheteuses se font dans Scalency. Sa page reste joignable par #messages.
 // [onglet, nom, dessin, rôles] ; sans rôle : administrateur et stock. Les trois étapes de mise en ligne sont numérotées.
 const groups=[
   ['',[[TAB_HOME,'Accueil','home']]],
-  ['Expédier',[[TAB_SALES,'Ventes','bag'],[TAB_PARCELS,'Colis et retours','box'],[TAB_AGENT,'Messages','message','admin']]],
+  ['Expédier',[[TAB_SALES,'Ventes','bag'],[TAB_PARCELS,'Colis et retours','box']]],
   ['Mettre en ligne',[[TAB_ALICIA,'Préparation',1],[TAB_LISTINGS,'Annonces',2,'admin'],[TAB_PUBLICATION,'Publication',3,'admin']]],
   ['Articles',[[TAB_TOUT,'Stock','shelf'],[TAB_CATALOG,'Catalogue','book'],[TAB_SUGGESTIONS,'Suggestions','star','admin'],[TAB_ADSPOWER,'Dressing','tag'],[TAB_RIVALS,'Concurrents','find','admin']]],
   ['Gestion',[[TAB_COMPTES_VINTED,'Comptes','user','admin'],[TAB_BUDGET,'Budget','euro','admin'],[TAB_HISTORY,'Historique','history'],[TAB_TOOLS,'Outils','tool','admin']]],

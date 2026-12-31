@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {dayCart,dayRobots,daySales,readDay} from './day-board.js'
+import {dayCart,dayRobots,daySales,daySold,readDay} from './day-board.js'
 import {recentFailures} from './publication-failures.js'
 import {arrivalMap} from '../src/lib/packing.js'
-import {accountAlerts,robotLines,todayLines} from '../src/lib/today.js'
+import {accountAlerts,homeBoard,robotLines,todayLines} from '../src/lib/today.js'
 
 const now=Date.parse('2026-12-24T17:00:00Z')
 const sale=(id,more={})=>({id,account:'lola',state:'to_order',status:'ready',normalized_status:'ready',deadline:'2026-12-28T20:00:00Z',lines:[{id:1,title:'Robe '+id,sku:'SK'+id,size:'M',state:'to_order'}],hasLabel:true,...more})
@@ -122,4 +122,26 @@ test('25/12/2026 : vente payée depuis plus d’une semaine sans bordereau → �
   assert.equal(line.n,1);assert.equal(line.title,'vente payée sans bordereau depuis plus d’une semaine');assert.match(line.text,/vérifie-la sur Vinted/);assert.equal(line.href,'ventes?etape=bordereau')
   assert.equal(lines.later.find(l=>l.key==='buy').n,1,'elle n’est plus comptée parmi les ventes sans achat')
   assert.equal(todayLines({day:{sales:daySales([sale('a')],arrivalMap([at('a','arrived')]),now)},health:null,role:'admin',now}).later.some(l=>l.key==='sale-check'),false)
+})
+
+test('31/12/2026 : le bandeau de l’accueil compte les ventes du jour et de la veille, à l’heure de Paris, sans les annulées',()=>{
+  // « now » = 24/12 à 18 h à Paris. 23 h 30 UTC le 22 est déjà le 23 à Paris : c'est une vente d'hier.
+  const sold=daySold([sale('a',{date:'2026-12-24T08:00:00Z',amount:12.5}),sale('b',{date:'2026-12-24T16:59:00Z',amount:'7'}),sale('c',{date:'2026-12-22T23:30:00Z',amount:20}),
+    sale('d',{date:'2026-12-22T10:00:00Z',amount:99}),sale('e',{date:null,amount:5}),sale('f',{date:'2026-12-24T09:00:00Z',amount:30,status:'cancelled',normalized_status:'cancelled'})],now)
+  assert.deepEqual(sold,{today:{n:2,amount:19.5},yesterday:{n:1,amount:20}})
+  assert.deepEqual(daySold(null,now),{today:{n:0,amount:0},yesterday:{n:0,amount:0}})
+})
+test('31/12/2026 : accueil épuré — à faire d’un côté, alertes de l’autre, ni messages ni « en retard »',()=>{
+  const day={sales:{total:5,late:1,lateReady:1,pack:2,label:0,coming:1,buy:0,check:0,drop:0,empty:1,risk:1,next:[]},cart:{pay:1,sku:0,failed:2,decide:0,lost:0}}
+  const lines=todayLines({day,groups:{conversations:{total:9,rows:[]}},health:null,admin:false,at:now})
+  assert.ok(lines.now.some(l=>l.key==='messages'),'le résumé du matin garde la ligne des messages')
+  const board=homeBoard(lines,[{key:'shein',name:'Robot SHEIN',tone:'off',text:'Éteint',href:'catalogue'},{key:'photos',name:'Photos des annonces',tone:'on',text:'En cours',href:'alicia'}])
+  assert.deepEqual(board.todo.map(l=>l.key),['late','pack','pay'])
+  assert.deepEqual(board.alerts.map(l=>l.key),['risk','cart-failed','empty','auto-shein'])
+  assert.deepEqual([board.todo[0].title,board.todo[0].tone,board.todo[0].href],['colis à envoyer en premier','','ventes?etape=retard'])
+  assert.equal(JSON.stringify(board).toLowerCase().includes('en retard'),false)
+  assert.deepEqual(board.later,lines.later)
+  // Le robot SHEIN bloqué a déjà sa ligne : il n'est pas répété.
+  const blocked=todayLines({day:{robots:{shein:{needs:'human_check'}}},groups:{},health:null,admin:false,at:now})
+  assert.deepEqual(homeBoard(blocked,[{key:'shein',name:'Robot SHEIN',tone:'wait',text:'x',href:'catalogue'}]).alerts.map(l=>l.key),['robot'])
 })

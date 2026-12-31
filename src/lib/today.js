@@ -86,6 +86,17 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
   }
   return {now,later}
 }
+// Accueil épuré : à gauche ce qu'il y a à faire, à droite ce qui demande un coup d'œil, le reste replié.
+// Les messages se traitent dans Scalency (onglet retiré du menu le 31/12/2026) : leur ligne reste dans le résumé du matin.
+// Une date limite dépassée se dit sans « en retard » (demande du 31/12/2026) : le colis passe simplement en premier.
+const alertKeys=new Set(['risk','lost','cart-failed','robot','soldout','banned','check','failed','returns-auto-stop','returns-stop','returns-label','refunds','empty'])
+export function homeBoard({now,later},robots=[]){
+  const rows=now.filter(r=>r.key!=='messages').map(r=>r.key==='late'?{...r,title:'colis à envoyer en premier',text:'Date limite d’envoi dépassée · '+r.text,tone:''}:r)
+  // Un automatisme arrêté ou en attente est une alerte, sauf si une ligne le dit déjà (robot SHEIN bloqué).
+  const stopped=robots.filter(r=>['off','wait'].includes(r.tone)&&!(r.key==='shein'&&rows.some(x=>x.key==='robot')))
+    .map(r=>({key:'auto-'+r.key,n:'!',title:r.name,text:r.text,label:'Voir',href:r.href,tone:r.tone==='off'?'late':'warn'}))
+  return {todo:rows.filter(r=>!alertKeys.has(r.key)),alerts:[...rows.filter(r=>alertKeys.has(r.key)),...stopped],later}
+}
 const since=(at,now)=>{const m=Math.max(0,Math.round((now-Date.parse(at))/60000));return m<2?'à l’instant':m<90?'il y a '+m+' min':m<36*60?'il y a '+Math.round(m/60)+' h':'il y a '+Math.round(m/1440)+' jours'}
 const cartProblem={refused:'SHEIN refuse les pages pour l’instant : le robot fait une pause et reprendra seul',login_required:'SHEIN demande de te reconnecter, dans la fenêtre du robot',human_check:'SHEIN demande une vérification, dans la fenêtre du robot',cart_unreadable:'Le panier SHEIN n’a pas pu être lu',orders_unread:'Les commandes SHEIN n’ont pas pu être relues'}
 // État des automatismes : ce qui tourne, ce qui est arrêté et depuis quand.
