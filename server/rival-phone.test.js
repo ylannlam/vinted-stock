@@ -5,6 +5,7 @@ import {listRivals,phoneNext,phoneReport,rivalReport,saveRivals,temuNext,temuRep
 import {isClothing,phonePace,readShare,shopOrder} from './rival-phone.js'
 import {temuPace} from './rival-temu.js'
 import {keyOf} from './rival-log.js'
+import {musePace,museSecond} from './photo-muse.js'
 import {temuLine,temuNote} from '../src/lib/rivalTemu.js'
 import {dropSource,sheinPhoto} from '../src/lib/realArticles.js'
 
@@ -444,4 +445,62 @@ test('essai en double : il reçoit la photo vendue, les vignettes et la réponse
   await phoneReport(db,pc,{id:last.id,shop:last.shop,cards:[card('A'),card('B')]},t0+3*h,{...ai,trial:async(...a)=>{seenBy.push(a)}})
   assert.equal(seenBy.length,1,'pas d’essai quand l’IA gratuite n’a rien répondu')
   assert.equal(rows.has('rival-photo-trial'),false,'sans clé, l’essai par défaut n’écrit rien')
+})
+
+// 31/12/2026, « Ok branche l'ia de meta » : Muse compare les photos quand l'IA gratuite est au quota ou en panne.
+const museTools=(answers,rows)=>{const asked=[];return {asked,second:(db,q,now)=>museSecond(db,q,now,{key:'k',ask:async x=>{asked.push(x);const a=answers.shift();if(a instanceof Error)throw a;return a}})}}
+test('IA gratuite au quota : Muse compare à sa place, tout de suite ; l’IA gratuite se repose une heure puis reprend',async()=>{
+  const {db,rows}=base(),ai=tools([Object.assign(Error('quota'),{status:429}),yes]),muse=museTools([{match:2,sure:true,usd:.0002},{match:1,sure:false,usd:.0002},{match:0,sure:false,usd:.0002}]),seenBy=[]
+  const all={...ai,second:muse.second,trial:async(...a)=>{seenBy.push(a)}}
+  await sales(db,[1,3])
+  const job=(await phoneNext(db,pc,{},t0+h)).job
+  assert.deepEqual(await phoneReport(db,pc,{id:job.id,shop:job.shop,cards:[card('A'),card('B')]},t0+h,all),{saved:true,open:'B'})
+  assert.equal(ai.asked.length,1)
+  const q=muse.asked[0]
+  assert.deepEqual([q.title,q.shop,q.rule,q.candidates],[titles[job.id],'Temu','soft',[{n:1,title:'A',image:png},{n:2,title:'B',image:png}]]);assert.match(q.sold,/^data:image\/jpeg;base64,/)
+  assert.equal(seenBy.length,0,'pas d’essai en double quand c’est Muse qui a répondu')
+  await phoneReport(db,pc,{id:job.id,shop:'temu',link:links.temu},t0+h+1000,all)
+  const saved=rows.get(log).items[job.id]
+  assert.deepEqual([saved.state,saved.sure,saved.title,saved.ai],['found',true,'B','muse'])
+  const view=await seen(db,t0+h+m)
+  assert.equal(view.status.ai_late,false,'plus d’attente du quota : la recherche continue')
+  assert.deepEqual(view.status.paid,{usd:.0002,n:1,cap:musePace.cap})
+  assert.match(temuLine(view.status,()=>''),/L’IA de Meta a comparé 1 photo ce mois-ci \(0,00 \$\)\./)
+  // Dans l'heure : l'IA gratuite n'est pas redemandée, Muse répond directement.
+  const next=(await phoneNext(db,pc,{},t0+h+2*m)).job
+  assert.ok(next,'pas de pause : un autre article est donné');assert.notEqual(next.id,job.id)
+  assert.equal((await phoneReport(db,pc,{id:next.id,shop:next.shop,cards:[card('A'),card('B')]},t0+h+2*m,all)).open,'A')
+  assert.deepEqual([ai.asked.length,muse.asked.length],[1,2])
+  // Une heure après : l'IA gratuite est redemandée (réponse « yes »), et l'essai en double reprend.
+  await phoneReport(db,pc,{id:next.id,shop:next.shop,link:links[next.shop]},t0+h+3*m,all)
+  const later=(await phoneNext(db,pc,{},t0+2*h+5*m)).job
+  assert.equal((await phoneReport(db,pc,{id:later.id,shop:later.shop,cards:[card('A'),card('B')]},t0+2*h+5*m,all)).open,'B')
+  assert.deepEqual([ai.asked.length,muse.asked.length,seenBy.length],[2,2,1])
+  await phoneReport(db,pc,{id:later.id,shop:later.shop,link:links[later.shop]},t0+2*h+6*m,all)
+  assert.deepEqual([rows.get(log).items[later.id].state,rows.get(log).items[later.id].ai],['found',undefined],'réponse de l’IA gratuite : pas de marque Muse')
+})
+
+test('IA gratuite au quota et Muse en panne, absente ou au plafond : comme avant, une heure d’attente et l’article garde sa place',async()=>{
+  for(const second of [museTools([Object.assign(Error('muse_refus'),{status:402})]).second,async()=>null,undefined]){
+    const {db,rows}=base(),ai=tools([Object.assign(Error('quota'),{status:429}),yes])
+    const all={...ai,...(second&&{second})}
+    await sales(db,[1])
+    await phoneNext(db,pc,{},t0+h);assert.deepEqual(await phoneReport(db,pc,{id:'1',shop:'temu',cards:[card('A'),card('B')]},t0+h,all),{saved:true})
+    assert.deepEqual(await phoneNext(db,pc,{},t0+h+m),{wait:600});assert.equal((await seen(db,t0+h+m)).status.ai_late,true)
+    assert.equal((await seen(db,t0+h+m)).status.paid,undefined)
+    assert.equal((await phoneNext(db,pc,{},t0+2*h+m)).job.shop,'temu')
+    assert.equal((await phoneReport(db,pc,{id:'1',shop:'temu',cards:[card('A'),card('B')]},t0+2*h+m,all)).open,'B')
+    assert.equal(rows.get(log)?.items?.['1']?.ai,undefined)
+  }
+})
+
+test('IA gratuite en panne (pas le quota) : Muse répond aussi ; l’IA gratuite est redemandée dix minutes après',async()=>{
+  const {db}=base(),ai=tools([Error('panne'),yes]),muse=museTools([{match:1,sure:true,usd:.0002}]),all={...ai,second:muse.second}
+  await sales(db,[1,3])
+  const job=(await phoneNext(db,pc,{},t0+h)).job
+  assert.equal((await phoneReport(db,pc,{id:job.id,shop:job.shop,cards:[card('A'),card('B')]},t0+h,all)).open,'A')
+  await phoneReport(db,pc,{id:job.id,shop:'temu',link:links.temu},t0+h+1000,all)
+  const next=(await phoneNext(db,pc,{},t0+h+phonePace.aiShort)).job
+  assert.equal((await phoneReport(db,pc,{id:next.id,shop:next.shop,cards:[card('A'),card('B')]},t0+h+phonePace.aiShort,all)).open,'B')
+  assert.deepEqual([ai.asked.length,muse.asked.length],[2,1])
 })

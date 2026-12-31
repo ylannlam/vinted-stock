@@ -1,6 +1,7 @@
 // Concurrents : ce que la recherche sur Temu et SHEIN a trouvé pour un article vendu, dit en une ligne.
 const euros=value=>Number(value).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €'
 const plural=(n,one,many)=>n+' '+(n>1?many:one)
+const dollars=value=>Number(value).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' $'
 const shopName=t=>t?.shop==='shein'?'SHEIN':'Temu'
 // Prix vendu sur Vinted moins prix du fournisseur. Inconnue tant que l'un des deux manque.
 export const temuMargin=item=>item?.temu?.price&&item.price?Math.round((item.price-item.temu.price)*100)/100:null
@@ -30,6 +31,7 @@ function phoneLine(t,when){
     +(t.phone.off?' Le téléphone du robot ne répond pas : la recherche reprend quand il est rallumé.':'')
     +t.phone.paused.map(p=>' L’appli '+shopName(p)+' '+(stops[p.reason]||'est en pause')+' (nouvel essai le '+when(p.until)+').').join('')
     +(t.ai_late?' La comparaison des photos attend le quota gratuit de Gemini.':'')
+    +(t.paid?' L’IA de Meta a comparé '+plural(t.paid.n,'photo','photos')+' ce mois-ci ('+dollars(t.paid.usd)+')'+(t.paid.full?' : plafond de '+dollars(t.paid.cap)+' atteint, elle reprend le mois prochain.':'.'):'')
 }
 // Où en est la recherche. when : écrit une date (« 28 déc. à 22:00 »).
 export function temuLine(t,when){

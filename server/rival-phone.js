@@ -15,6 +15,7 @@ import {parisDay} from './allocation-performance.js'
 import {plain} from './drop-score.js'
 import {pickTemuMatch} from './listing-gemini-free.js'
 import {shadow} from './photo-trial.js'
+import {museSecond,museView} from './photo-muse.js'
 import {sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
 import {ago,iso,keyOf,list,locked,phoneKey,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 
@@ -41,7 +42,7 @@ const laneKey=clothes=>clothes?phoneKey+'-clothes':phoneKey
 async function readState(db,key){
   const v=await read(db,key)
   return {queue:list(v?.queue),current:v?.current&&typeof v.current==='object'?v.current:null,filled_at:v?.filled_at||null,seen_at:v?.seen_at||null,
-    shops:v?.shops&&typeof v.shops==='object'?v.shops:{},ai_until:v?.ai_until||null,today:v?.today&&typeof v.today==='object'?v.today:{},bad:v?.bad||0,off:v?.off===true}
+    shops:v?.shops&&typeof v.shops==='object'?v.shops:{},ai_until:v?.ai_until||null,free_until:v?.free_until||null,today:v?.today&&typeof v.today==='object'?v.today:{},bad:v?.bad||0,off:v?.off===true}
 }
 export const phoneActive=(v,now)=>!!v?.seen_at&&v.off!==true&&ago(now,v.seen_at)<phonePace.active
 const closed=(s,shop,now)=>Date.parse(s.shops[shop]?.until||'')>now
@@ -142,8 +143,23 @@ async function settle(db,s,item,shop,hit,now){
 const picture=v=>typeof v==='string'&&v.length<900000&&/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(v)?v:null
 const amount=v=>Number.isFinite(v)&&v>0&&v<100000?Math.round(v*100)/100:null
 
+// Qui compare les photos. L'IA gratuite d'abord ; au quota ou en panne, elle se repose (free_until) et Muse (Meta, payante)
+// répond à sa place. Muse absente, au plafond ou en panne : l'erreur de l'IA gratuite remonte, et l'article attend comme avant.
+async function judge(db,s,question,now,{pick,second}){
+  let failure=null
+  if(!(Date.parse(s.free_until||'')>now)){
+    try{const verdict=await pick(question);s.free_until=null;return {verdict,by:'free'}}
+    catch(error){failure=error;s.free_until=iso(now+(error?.status===429?phonePace.ai:phonePace.aiShort))}
+  }
+  const paid=await second(db,question,now).catch(error=>{failure=failure||error;return null})
+  if(paid)return {verdict:paid,by:'muse'}
+  if(failure)throw failure
+  s.free_until=null
+  return {verdict:await pick(question),by:'free'}
+}
+
 // Le robot rend les produits lus, puis le lien de celui que le site a choisi, ou dit ce qui l'a arrêté.
-export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,clothes:worn=false,trial=shadow}={}){
+export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSecond,request=fetch,clothes:worn=false,trial=shadow}={}){
   const key=laneKey(worn),s=await readState(db,key),cur=s.current,shop=body?.shop
   if(!cur||cur.id!==body?.id||cur.shop!==shop||!shops.includes(shop))return {saved:false}
   const item=s.queue.find(q=>q.id===cur.id),problem=text(body.problem,40),done=async more=>{await save(db,key,{...s,seen_at:iso(now)});return {saved:true,...more}}
@@ -176,11 +192,11 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,
   s.bad=0
   const cards=list(body.cards).slice(0,cur.deep?phonePace.deep:phonePace.cards).map(c=>({title:text(c?.title,200),price:amount(c?.price),from:c?.from===true,image:picture(c?.image)})).filter(c=>c.title&&c.image)
   if(!cards.length){await settle(db,s,item,shop,null,now);return done()}
-  let verdict=null,sold=null
+  let verdict=null,sold=null,by='free'
   const candidates=cards.map((c,k)=>({n:k+1,title:c.title,image:c.image}))
   try{
     sold=await small(cur.deep&&item.image2||item.image,request)
-    if(sold)verdict=await pick({sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates})
+    if(sold)({verdict,by}=await judge(db,s,{sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates},now,{pick,second}))
     item.ai=0
   }catch(error){
     // L'IA ne répond pas : l'article garde sa place, la photo sera recherchée plus tard. Quota atteint : une heure d'attente.
@@ -190,11 +206,11 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,request=fetch,
     item.ai=0
   }
   s.ai_until=null
-  // Essai : Claude Haiku répond aussi, sur les mêmes vignettes. Sa réponse est notée à part et ne change rien ici, panne comprise.
-  if(verdict)await Promise.resolve().then(()=>trial(db,{id:item.id,shop,deep:cur.deep===true,sold,title:item.title,candidates,free:verdict},now)).catch(()=>{})
+  // Essai : Claude Haiku et Muse répondent aussi quand l'IA gratuite a répondu. C'est noté à part et ne change rien ici, panne comprise.
+  if(verdict&&by==='free')await Promise.resolve().then(()=>trial(db,{id:item.id,shop,deep:cur.deep===true,sold,title:item.title,candidates,free:verdict},now)).catch(()=>{})
   const card=verdict&&cards[verdict.match-1]
   if(!card){await settle(db,s,item,shop,null,now);return done()}
-  s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure:verdict.sure===true}}
+  s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure:verdict.sure===true,...(by==='muse'&&{ai:'muse'})}}
   return done({open:card.title})
 }
 
@@ -207,8 +223,8 @@ export async function phoneView(db,now){
   const running=known.some(l=>l.active)?known.filter(l=>l.active):known,ids=[...new Set(known.flatMap(l=>l.s.queue.map(q=>q.id)))]
   const paused=shops.flatMap(shop=>running.filter(l=>closed(l.s,shop,now)).slice(0,1).map(l=>({shop,...l.s.shops[shop]})))
   // Ce qu'il reste à chercher de chaque côté : le robot des articles, puis celui des vêtements.
-  return {active:known.some(l=>l.active),paused,ids,queue:ids.length,queues:{articles:lanes[0]?.s.queue.length||0,clothes:lanes[1]?.s.queue.length||0},today,ai_late:running.some(l=>Date.parse(l.s.ai_until||'')>now)}
+  return {active:known.some(l=>l.active),paused,ids,queue:ids.length,queues:{articles:lanes[0]?.s.queue.length||0,clothes:lanes[1]?.s.queue.length||0},today,ai_late:running.some(l=>Date.parse(l.s.ai_until||'')>now),paid:await museView(db,now)}
 }
 export async function resumePhone(db){
-  for(const key of [laneKey(false),laneKey(true)])if(await read(db,key))await save(db,key,{...await readState(db,key),shops:{},ai_until:null,bad:0,filled_at:null})
+  for(const key of [laneKey(false),laneKey(true)])if(await read(db,key))await save(db,key,{...await readState(db,key),shops:{},ai_until:null,free_until:null,bad:0,filled_at:null})
 }

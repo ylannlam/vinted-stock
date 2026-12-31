@@ -201,7 +201,7 @@ export async function temuView(db,days,now){
   const paused=Date.parse(s.paused_until||'')>now,today=s.today.day===parisDay(now)?s.today:{},photos=phone?.today.day===parisDay(now)?phone.today:{}
   return {results,status:{on:s.on,paused_until:paused?s.paused_until:null,reason:paused?s.reason:null,waiting:s.waiting&&ago(now,s.waiting.at)<temuPace.waiting?s.waiting.kind:null,
     queue:s.queue.length+(photo&&phone?phone.queue:0),pages:today.pages||0,found:(today.found||0)+(photos.found||0),none:(today.none||0)+Math.max(0,(photos.none||0)-(today.saved||0)),
-    ai_late:Date.parse(s.ai_until||'')>now||!!phone?.ai_late,...(photo&&{phone:{paused:phone?.paused||[],...(!phone?.active&&{off:true})}}),...(photo&&phone?.queues&&{queues:phone.queues})}}
+    ai_late:Date.parse(s.ai_until||'')>now||!!phone?.ai_late,...(photo&&{phone:{paused:phone?.paused||[],...(!phone?.active&&{off:true})}}),...(photo&&phone?.queues&&{queues:phone.queues}),...(photo&&phone?.paid?.n>0&&{paid:phone.paid})}}
 }
 
 export async function setTemu(db,{on,resume}){
