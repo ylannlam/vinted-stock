@@ -15,8 +15,9 @@ details.cl-more>summary::-webkit-details-marker{display:none}
 details.cl-more>summary>span{margin-top:-10px}
 details.cl-more>summary:hover,details.cl-more[open]>summary{background:var(--tone2)}
 details.cl-more>summary:focus-visible{outline:3px solid var(--act);outline-offset:2px}
-details.cl-more .cl-more-list{position:absolute;z-index:30;top:calc(100% + 6px);right:0;display:grid;gap:2px;width:max-content;min-width:220px;max-width:min(330px,84vw);padding:6px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 10px 28px #10352a2e}
+details.cl-more .cl-more-list{scroll-margin-bottom:var(--bot);position:absolute;z-index:30;top:calc(100% + 6px);right:0;display:grid;gap:2px;width:max-content;min-width:220px;max-width:min(330px,84vw);padding:6px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 10px 28px #10352a2e}
 details.cl-more.left .cl-more-list{right:auto;left:0}
+details.cl-more.up .cl-more-list{top:auto;bottom:calc(100% + 6px)}
 details.cl-more .cl-more-list>:is(button,a){display:block;width:100%;min-height:40px;margin:0;padding:10px 12px;border:0;border-radius:7px;background:none;color:var(--ink);font:600 14.5px/1.3 var(--body);text-align:left;text-decoration:none;white-space:normal;cursor:pointer}
 details.cl-more .cl-more-list>:is(button,a):hover:not(:disabled){background:var(--fill)}
 details.cl-more .cl-more-list>button[aria-pressed=true]::before{content:"✓ ";color:var(--act)}

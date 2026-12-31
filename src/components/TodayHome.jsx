@@ -15,7 +15,7 @@ const shown=6
 function Lines({rows,main}){
   const first=rows.slice(0,shown),rest=rows.slice(shown)
   return <>{first.map((row,i)=><Line key={row.key} row={row} main={main&&!i}/>)}
-    {rest.length>0&&<details className="day-rest"><summary>Voir les {rest.length} autres</summary>{rest.map(row=><Line key={row.key} row={row}/>)}</details>}</>
+    {rest.length>0&&<details className="day-rest"><summary>Voir la suite · {rest.length}</summary>{rest.map(row=><Line key={row.key} row={row}/>)}</details>}</>
 }
 // Un chiffre qui change sous les yeux est remonté (clé) avec la classe « bump » et se fait remarquer un instant.
 // Le premier affichage d'une ligne, lui, ne s'anime pas : la classe n'est posée que sur un chiffre qui a remplacé un autre.

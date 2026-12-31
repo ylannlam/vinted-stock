@@ -207,3 +207,18 @@ test('31/12/2026 : écran Ventes épuré — un seul bouton par ligne, le reste 
   const ordered=html(row([{id:'l1',title:'Lampe',sku:'TEMU-ABC',size:'',dropUrl:'https://www.temu.com/fr/lampe-g-1.html'}]),new Map([['v1|l1',{sale:'v1',sale_line:'l1',shop:'temu',state:'ordered',at:new Date().toISOString()}]]))
   assert.match(ordered.split('class="pack-actions"')[1].split('<details')[0],/>Imprimer</);assert.match(ordered.split('cl-more-list')[1],/Voir sur Temu ↗/)
 })
+
+test('31/12/2026 : le menu « ⋯ » s’ouvre vers le haut quand la barre du téléphone cacherait ses dernières actions',async()=>{
+  const {readFile}=await import('node:fs/promises')
+  const source=(await readFile(new URL('../src/components/MoreMenu.jsx',import.meta.url),'utf8')).replace(/\r/g,''),body=source.match(/const place=\(\)=>\{([\s\S]*?)\n {2}\}\n/)[1]
+  const menu=(top,open=true)=>{
+    const names=new Set(['up']),list={getBoundingClientRect:()=>({height:180})}
+    const el={open,querySelector:()=>list,getBoundingClientRect:()=>({top,bottom:top+44}),classList:{add:n=>names.add(n),remove:n=>names.delete(n)}}
+    new Function('box','window','getComputedStyle',body)({current:el},{innerHeight:812},()=>({scrollMarginBottom:'57px'}))
+    return names.has('up')
+  }
+  assert.equal(menu(300),false,'assez de place en dessous')
+  assert.equal(menu(525),true,'la place en dessous est prise par la barre du téléphone')
+  assert.equal(menu(100),false)
+  assert.equal(menu(525,false),false,'refermé : la position est oubliée')
+})
