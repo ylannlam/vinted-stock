@@ -21,6 +21,7 @@
 .pack-rack{flex:none;display:grid;place-content:center;min-width:52px;height:38px;padding:0 8px;border:2px solid var(--ink);border-radius:6px;background:#fff;font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}.pack-rack.none{border:2px dashed var(--edge);background:none;color:var(--soft)}
 .pack-photo{flex:none;width:64px;height:80px;padding:0;border:0;border-radius:8px;overflow:hidden;background:var(--tone);cursor:zoom-in}.pack-photo:disabled{cursor:default;opacity:1!important}.pack-photo img{width:100%;height:100%;object-fit:cover;display:block}
 .pack-line a{display:inline-block;color:var(--ink);font-weight:650;font-size:15px;line-height:1.35;text-decoration:none;overflow-wrap:anywhere}.pack-line a:hover{text-decoration:underline}
+.pack-line>div>a.pack-shop{flex:none;color:var(--act);font-size:14px;text-decoration:underline;text-underline-offset:2px}
 .pack-facts{display:flex;flex-wrap:wrap;gap:6px;margin:0;font-size:13px;color:var(--soft)}.pack-facts b{background:var(--tone);color:var(--ink);border-radius:6px;padding:2px 8px;font-weight:650}.pack-row.picked .pack-facts b{background:#fff}
 .pack-row small,.pack-print small{display:block;color:var(--soft);font-size:13px;line-height:1.4;overflow-wrap:anywhere}.pack-line small .shop-copy-control{margin-left:4px}
 .pack-sale b{overflow-wrap:anywhere;font-size:15px;font-weight:650}.pack-state{display:grid;gap:6px;justify-items:start}
@@ -53,7 +54,7 @@
 .pack-work .shop-selectbar{padding-inline:12px}.pack-group{padding-inline:12px}.pack-group button{min-height:42px}
 .pack-row{grid-template-columns:22px minmax(0,1fr);gap:9px 10px;padding:13px 12px}.pack-line{gap:10px;flex-wrap:nowrap}.pack-rack{min-width:46px;padding-inline:5px}.pack-photo{width:64px;height:82px}
 .pack-state,.pack-sale,.pack-actions{grid-area:auto;grid-column:2}.pack-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.pack-state small{flex-basis:100%}.pack-state small:empty{display:none}
-.pack-actions{grid-auto-flow:column;grid-auto-columns:1fr}.pack-actions button{min-height:44px}
+.pack-line>div>a.pack-shop{padding-block:10px}.pack-actions{grid-auto-flow:column;grid-auto-columns:1fr}.pack-actions button{min-height:44px}
 .pack-print{grid-template-columns:1fr}.pack-print ol{max-height:34vh}.pack-print-act{order:-1}
 .pack-bar{bottom:calc(var(--bot) + 8px);margin-inline:-4px;padding:10px;gap:6px}.pack-bar b{flex:1 1 100%;padding-inline:6px}.pack-bar .shop-button{flex:1 1 auto;min-height:46px}.pack-bar .pack-quiet{flex:1 1 40%;min-height:42px}}
 /* La fiche d'une vente a ses propres boutons : dans la fenêtre d'impression, l'action principale reste verte. */

@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {act,formatDate,formatMoney} from '../lib/scalency'
-import {dropSource,supplierPhoto} from '../lib/realArticles'
+import {dropLink,dropSource,supplierPhoto} from '../lib/realArticles'
 import {rivalFilesIssue,rivalPhase,rivalPhotoCount} from '../lib/rivalPost'
 import {accountOf,board,daysOnline,firstStage,gainOf,slow,stageAccounts,stageEmpty,stageHelp,stageNames,stages} from '../lib/rivalBoard'
 import {cancelRivalPhotos,recoverRivalPhotos,startRivalPhotos} from '../lib/rivalPhotos'
@@ -182,6 +182,8 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
     a.movable&&{key:'out',lead:!!a.lost,node:<button type="button" disabled={working} onClick={giveBack}>Retirer de la file</button>},
     a.state==='published'&&a.vinted_id&&{key:'vinted',lead:true,quiet:true,node:<a href={'https://www.vinted.fr/items/'+a.vinted_id} target="_blank" rel="noreferrer">Voir sur Vinted ↗</a>},
   ]
+  // Vendue : il reste à la commander, le lien du produit passe donc devant.
+  const shop=a.sold?dropLink(a.fields.drop?.temu):null
   const all=acts.filter(Boolean),first=all.find(x=>x.lead),rest=all.filter(x=>x!==first)
   const tone=label==='Départ annulé'?'warn':label==='Prête à programmer'||a.state==='published'?'ok':phase.kind==='failed'||phase.kind==='attention'||label==='À compléter'||a.state==='attention'||a.checkable||a.lost?'warn':''
   return <li className="rb-row">
@@ -192,6 +194,7 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
       {auto&&<small className="rp-plan">Elle part seule sur son compte dès qu’elle est prête.</small>}
       {plan?.stopped&&!a.ready&&<small>Départ annulé : {plan.stopped}</small>}</div>
     <div className="rp-actions">
+      {shop&&<span><a href={shop.url} target="_blank" rel="noreferrer">Voir sur {shop.name} ↗</a></span>}
       {first&&<span className={first.quiet?'':'rb-lead'}>{first.node}</span>}
       {rest.length>0&&<details className="rb-more"><summary>Autres actions</summary><div>{rest.map(x=><span key={x.key}>{x.node}</span>)}</div></details>}
       {draft&&<button type="button" className="ra-link" disabled={working} onClick={remove}>Supprimer</button>}

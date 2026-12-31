@@ -822,6 +822,18 @@ test('mes annonces : une annonce partie se suit ici — ses 3 photos, changer l�
     await p.click(p.within(document.querySelector('.rv-notice'),'Fermer'));assert.equal(document.querySelector('.rv-notice'),null)
   }finally{await p.close()}
 })
+test('mes annonces : une annonce vendue montre où la commander (Temu ou SHEIN) puis Vinted ; en ligne, seulement Vinted',async()=>{
+  const online=(n,link,more={})=>{const a=gone(n,'published','clea',{vinted_id:'55'+n,published_at:'2026-12-30T10:00:00Z',...more});a.fields.drop.temu=link;return a}
+  const p=await page({articles:[online(1,'https://share.temu.com/EssaiLien01',{sold:true}),online(2,'https://onelink.shein.com/1/essai0001',{sold:true}),online(3,'https://share.temu.com/EssaiLien03')]})
+  try{
+    const links=n=>[...p.row(n).querySelectorAll('.rp-actions a')].map(a=>[a.textContent,a.getAttribute('href')])
+    await p.click(document.querySelectorAll('.rb-strip button')[4])
+    assert.deepEqual(links(1),[['Voir sur Temu ↗','https://share.temu.com/EssaiLien01'],['Voir sur Vinted ↗','https://www.vinted.fr/items/551']])
+    assert.deepEqual(links(2).map(l=>l[0]),['Voir sur SHEIN ↗','Voir sur Vinted ↗'])
+    await p.click(document.querySelectorAll('.rb-strip button')[3])
+    assert.deepEqual(links(3).map(l=>l[0]),['Voir sur Vinted ↗'])
+  }finally{await p.close()}
+})
 test('mes annonces : compte bloqué avant l’envoi — l’annonce en file revient d’elle-même dans « À faire », une seule fois',async()=>{
   const lost=(n,kind='articles')=>{const a=gone(n,'scheduled','ex',{movable:true,lost:true,scheduled_at:'2026-12-30T10:00:00Z'});a.fields.drop.kind=kind;return a}
   const p=await page({articles:[lost(1),lost(2,'clothes'),gone(3,'scheduled','clea',{movable:true})]})

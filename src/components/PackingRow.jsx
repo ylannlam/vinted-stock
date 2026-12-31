@@ -5,6 +5,7 @@ import {arrivalInfo,deadlineInfo,dressMissing,packStage,placeOf,stalledSale} fro
 import {calendar,price} from '../lib/shopView'
 import {saleDateLabel} from '../lib/salesOrder'
 import {saleCartNotes} from '../lib/sheinCart'
+import {dropLink} from '../lib/realArticles'
 
 function saleDate({date,estimated}){
   if(!Number.isFinite(Date.parse(date)))return 'Date inconnue'
@@ -22,14 +23,15 @@ export default function PackingRow({row:r,lines,arrivals,checked,busy,main,racks
   return <li className={'pack-row'+(checked?' picked':'')}>
     <label className="pack-tick"><input type="checkbox" checked={checked} aria-label={'Sélectionner la commande '+r.id} onChange={onToggle}/></label>
     <div className="pack-lines">{lines.map((line,i)=>{
-      const closed=closedLine(line),place=placeOf(r,line,arrivals)
+      const closed=closedLine(line),place=placeOf(r,line,arrivals),shop=closed?null:dropLink(line.dropUrl)
       return <div className={'pack-line'+(closed?' closed':'')} key={line.id||i}>
         {racks&&(place?<b className="pack-rack"><span className="sr-only">Emplacement </span>{place}</b>:<span className="pack-rack none" title="Rayon inconnu" aria-label="Rayon inconnu">–</span>)}
         <button type="button" className="pack-photo" disabled={!line.photo} aria-label={'Agrandir la photo de '+(line.title||'l’article')} onClick={()=>onPhoto(line)}><ShopCover src={line.photo} title={line.title} small/></button>
         <div><a href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{line.title||r.title||'Commande'}</a>
           {closed?<p className="pack-bad">Annulée · ne pas mettre dans le colis</p>:<p className="pack-facts">
             {line.size?<b>Taille {line.size}</b>:<span>Taille inconnue</span>}{line.quantity>1&&<b>× {line.quantity}</b>}{line.quantity===null&&<span>Quantité à vérifier</span>}</p>}
-          <small>{line.sku?'SKU '+line.sku:'SKU à identifier'} <CopySkuButton key={line.sku} sku={line.sku}/></small></div></div>})}{unread&&<p className="pack-bad">{unread}</p>}</div>
+          <small>{line.sku?'SKU '+line.sku:'SKU à identifier'} <CopySkuButton key={line.sku} sku={line.sku}/></small>
+          {shop&&<a className="pack-shop" href={shop.url} target="_blank" rel="noreferrer">Voir sur {shop.name} ↗</a>}</div></div>})}{unread&&<p className="pack-bad">{unread}</p>}</div>
     <div className="pack-sale"><b>{r.account}</b><small>{saleDate(r)}</small><small>{[r.carrier,price(r.amount,r.currency)].filter(Boolean).join(' · ')}</small></div>
     <div className="pack-state"><span className={'pack-due '+(stalled?'today':deadline.tone)}>{stalled?'À vérifier sur Vinted':deadline.label}</span>
       {arrival&&(stage!=='packed'||dressMissing(r,arrivals))&&!(arrival.state==='unknown'&&notes.length>0)&&<span className={'pack-badge '+arrival.state}>{arrival.label}</span>}

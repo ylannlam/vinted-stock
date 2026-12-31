@@ -6,6 +6,7 @@ import {skuReferences,skuSourceRows} from './scalency-sku.js'
 import {buildSkuActivity} from '../src/lib/skuActivity.js'
 import {inSalesPeriod,salesStart} from '../src/lib/shopPeriod.js'
 import {listingCovers} from './listing-covers.js'
+import {addDropLinks} from './sold-drops.js'
 import {supplierLink} from '../src/lib/catalog.js'
 import {sizeFromLabel,sizeFromTitle} from '../src/lib/soldSize.js'
 import {saleBucket} from '../src/lib/shopView.js'
@@ -217,6 +218,7 @@ export async function readShopBoard(db,user,admin){
     orders:orderRows.map(r=>r.payload),references,listingCovers:media.map(r=>r.value),postedRefs:posted.map(r=>r.value),drafts:drafts.map(d=>({id:d.id,account:d.fields.account_id,sku:d.fields.sku,title:d.fields.title,
       size:d.fields.size_text,price:d.fields.price,photo:covers.get(d.photo)?.original,thumbnail:covers.get(d.photo)?.preview,status:'brouillon',seen:d.updated_at,isDraft:true}))})
   markSoldOut(dataset.groups,soldOut)
+  await addDropLinks(db,dataset.sales)
   const stale=applyLocalPacks(dataset.sales,localPacks)
   if(stale.length)await db.from('scalency_settings').delete().in('id',stale.slice(0,50)).then(()=>{},()=>{})
   const stamps=sync.map(r=>r.value?.at).filter(Boolean).sort()

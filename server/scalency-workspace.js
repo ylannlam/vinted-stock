@@ -31,6 +31,7 @@ import {localPackPrefix,readShopBoard,readSalesToSend} from './shop-board.js'
 import {readServerMemory} from './server-memory.js'
 import {refreshShopPage,saveListingSku} from './shop-refresh.js'
 import {salesStart,restrictOrderPage} from '../src/lib/shopPeriod.js'
+import {addDropLinks} from './sold-drops.js'
 import {beyond} from './pagination.js'
 const fail=(message,status)=>{throw new ScalencyError(message,status)}
 const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -211,6 +212,7 @@ async function orderDetails(db,id,account){
     const ad=line?.listing&&line.account_id?checked(await db.from('scalency_inventory').select('size,emplacement').eq('remote_id',line.listing).eq('account',line.account_id).maybeSingle()):null
     return {...item,location:ad?.emplacement||old?.location||item.location,size:sizeFromLabel(item.size)||ad?.size||line?.size_text||sizeFromTitle(item.title||order.title),sku:item.sku||line?.sku,notes:saved?.notes??old?.notes,actual_cost:saved?saved.actual_cost:old?.actual_cost,fees:saved?.fees_amount??old?.fees_amount,refund:saved?.refund_amount??old?.refund_amount,confirmed:saved?saved.finance_confirmed:old?.finance_confirmed}
   }))
+  await addDropLinks(db,[{lines:items}])
   return {...order,items,local_packed:packRow.data?.value?.at||null}
 }
 const requestId=(action,key)=>action+'-'+createHash('sha256').update(key).digest('hex')

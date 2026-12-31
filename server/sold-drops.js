@@ -1,0 +1,31 @@
+import {readAll,readParts} from './paged-read.js'
+import {closedLine,orderClosure,preferOrder} from '../src/lib/scalencyOrderStatus.js'
+import {dropLink,isDropSku} from '../src/lib/realArticles.js'
+
+const checked=r=>{if(r.error)throw r.error;return r.data}
+// Les annonces vendues d'après les ventes elles-mêmes. La fiche d'une annonce peut manquer ici, ou rester « en ligne » chez
+// Scalency après la vente (30/12/2026 : 2 ventes de lilyaapm absentes de « Vendues »). Une vente annulée ou retournée ne
+// compte pas ; de deux copies d'une même vente, la plus récente décide.
+export async function soldInOrders(db,ids){
+  const wanted=new Set([...ids].map(String)),sold=new Set(),latest=new Map()
+  if(!wanted.size)return sold
+  const rows=await readAll(()=>db.from('scalency_records').select('payload').eq('kind','orders').not('sort_at','is',null).order('remote_id').order('account'))
+  for(const {payload:order} of rows){
+    const key=String(order.vinted_transaction_id||order.id)
+    if(preferOrder(order,latest.get(key)))latest.set(key,order)
+  }
+  for(const order of latest.values())if(!orderClosure(order))
+    for(const line of order.items||[])if(wanted.has(String(line.vinted_id))&&!closedLine(line))sold.add(String(line.vinted_id))
+  return sold
+}
+// Où commander chaque article vendu repris d'un concurrent : le lien Temu ou SHEIN gardé avec son annonce, retrouvé par son SKU.
+// Un plus : sa lecture en panne ne doit jamais cacher les ventes.
+export async function addDropLinks(db,sales){
+  const lines=sales.flatMap(s=>[...s.lines||[],...(s.article?[s.article]:[])]).filter(line=>isDropSku(line.sku)),keyOf=line=>String(line.sku).trim().toUpperCase()
+  if(!lines.length)return
+  try{
+    const rows=(await readParts([...new Set(lines.map(keyOf))],part=>db.from('listing_drafts').select('fields').in('fields->>sku',part).then(checked))).flat()
+    const links=new Map(rows.map(r=>[r.fields?.sku,dropLink(r.fields?.drop?.temu)?.url]))
+    for(const line of lines)if(links.get(keyOf(line)))line.dropUrl=links.get(keyOf(line))
+  }catch(error){console.warn('drop_links_failed',{code:error?.code||'unknown'})}
+}

@@ -15,6 +15,13 @@ export const smallParcel=options=>options?.package_sizes?.find(p=>String(p.title
 export const dropPrefix='TEMU-'
 export const isDropSku=sku=>/^TEMU-/i.test(String(sku||'').trim())
 export const dropSku=id=>dropPrefix+String(id).replace(/-/g,'').slice(0,10).toUpperCase()
+// Où l'acheter : le lien gardé avec l'annonce, chez Temu ou chez SHEIN. Toute autre adresse est refusée.
+export function dropLink(value){
+  try{
+    const u=new URL(String(value||'').trim()),name=/(?:^|\.)temu\.com$/i.test(u.hostname)?'Temu':/(?:^|\.)shein\.com$/i.test(u.hostname)?'SHEIN':''
+    return name&&u.protocol==='https:'&&!u.port&&!u.username?{name,url:u.href}:null
+  }catch{return null}
+}
 // Son colis : le plus petit que la catégorie accepte (un objet n'entre pas toujours dans un petit colis). Il reste modifiable.
 export function dropParcel(options){
   const sizes=options?.package_sizes||[],name=p=>String(p.title||p.name).trim().toLowerCase()

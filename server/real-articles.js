@@ -18,6 +18,7 @@ import {colorsInText} from './listing-local-copy.js'
 import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos,distinctPhotos} from './real-photos.js'
 import {managePublication} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
+import {soldInOrders} from './sold-drops.js'
 import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,isOneSize,oneSize,dropSku,dropParcel,dropSource,soonAt} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -251,7 +252,7 @@ async function soldOnes(db,drafts){
   const ids=[...new Set(drafts.filter(d=>d.state==='published'&&d.vinted_id).map(d=>String(d.vinted_id)))]
   if(!ids.length)return new Set()
   const rows=checked(await db.from('scalency_records').select('remote_id,payload').eq('kind','items').in('remote_id',ids))
-  return new Set(rows.filter(r=>r.payload?.sold===true).map(r=>String(r.remote_id)))
+  return new Set([...rows.filter(r=>r.payload?.sold===true).map(r=>String(r.remote_id)),...await soldInOrders(db,ids)])
 }
 export async function createDrop(db,user,b){
   if(!isId(b.id))fail('Article invalide.')
