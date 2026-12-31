@@ -10,7 +10,7 @@
 .sc-work .day-hero a{margin-left:auto;padding:12px 20px;border-radius:9px;background:#fff;color:var(--side);font-size:15px;font-weight:650;text-decoration:none}.sc-work .day-hero a:hover{background:var(--on)}
 .day-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:stretch}
 .day-empty.fine{color:var(--ok);font-weight:600}
-.day-todo .day-line>strong{color:inherit}
+.day-card.day-todo .day-line>strong{color:inherit}
 .day-line>i{min-width:96px;text-align:center}
 .day-rest>summary,.day-fold>summary{cursor:pointer;font:650 14.5px/1.3 var(--body);color:var(--ink)}
 .day-rest{border-top:1px solid var(--hair)}.day-rest>summary{padding:13px 18px;color:var(--act)}.day-rest[open]>summary{border-bottom:1px solid var(--hair)}

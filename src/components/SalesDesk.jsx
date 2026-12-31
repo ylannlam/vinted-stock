@@ -1,6 +1,7 @@
 import {Suspense,lazy,useEffect,useMemo,useState} from 'react'
 import useShopBoard from './useShopBoard'
-import {PageBar,PrintArticles,SelectionBar,ShopFilters,ShopHeader,useShopSelection} from './ShopControls'
+import {PageBar,PrintArticles,SelectionBar,ShopHeader,useShopSelection} from './ShopControls'
+import MoreMenu from './MoreMenu'
 import ResourceDialog from './ResourceDialog'
 import PackingLabels from './PackingLabels'
 import PackingRow from './PackingRow'
@@ -8,7 +9,7 @@ import ScalencyLinkNotice from './ScalencyLinkNotice'
 import ScalencyPurchaseCart from './ScalencyPurchaseCart'
 import {saleBucket,sortSales,textMatch} from '../lib/shopView'
 import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
-import {nextParcel,arrivalInfo,arrivalMap,withTemuArrivals,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack} from '../lib/packing'
+import {nextParcel,arrivalInfo,arrivalMap,withTemuArrivals,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack,toBuy} from '../lib/packing'
 import {logisticsRequest} from '../lib/logisticsRequest'
 import {cartAlert} from '../lib/sheinCart'
 import {act} from '../lib/scalency'
@@ -26,31 +27,43 @@ const kept={at:0}
 // Robes livrées par SHEIN : relues au plus toutes les 5 minutes, ou sur « Actualiser ».
 // Dans la même lecture : l'état du panier SHEIN tenu par le robot (cartKept), sans requête de plus.
 let arrivalsAt=0,arrivalsKept=null,cartKept=null,temuKept=null
-function useArrivals(checkedAt){
+// `on` : la lecture attend le tableau des ventes, pour ne pas partir deux fois à l'ouverture de la page.
+function useArrivals(checkedAt,on=true){
   const [state,setState]=useState({map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false})
   useEffect(()=>{
     let live=true
+    if(!on)return
     if(arrivalsKept&&Date.now()-arrivalsAt<300000){setState(before=>before.map===arrivalsKept&&before.cart===cartKept?before:{map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false});return}
     logisticsRequest({view:'arrivals'}).then(r=>{arrivalsKept=arrivalMap(r.rows);cartKept=r.cart||null;temuKept=r.temu||null;arrivalsAt=Date.now();if(live)setState({map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false})})
       .catch(()=>{if(live)setState(before=>({...before,failed:true}))})
     return ()=>{live=false}
-  },[checkedAt])
+  },[checkedAt,on])
   return {...state,setCart:cart=>{cartKept=cart;setState(before=>({...before,cart}))}}
 }
 // Lien de l'accueil (« ventes?etape=retard ») : la bonne étape et le bon filtre, sur une liste neuve.
 export function openingView(step,sales){
   const late=stage=>sales.some(r=>saleBucket(r)==='dispatch'&&packStage(r)===stage&&deadlineInfo(r.deadline).tone==='late')
-  return {retard:{tab:late('pack')||!late('waiting')?'pack':'waiting',focus:'late'},emballer:{tab:'pack',focus:'arrived'},urgent:{tab:'pack',focus:'soon'},deposer:{tab:'packed'},bordereau:{tab:'waiting'}}[step]||null
+  return {retard:{tab:late('pack')||!late('waiting')?'pack':'waiting',focus:'late'},emballer:{tab:'pack',focus:'arrived'},'a-emballer':{tab:'pack'},urgent:{tab:'pack',focus:'soon'},deposer:{tab:'packed'},bordereau:{tab:'waiting'}}[step]||null
 }
-function SalesGrid({board,params,reread}){
+// Refonte épurée (31/12/2026) : quatre cases en haut de page, qui servent aussi d'onglets.
+// « À commander » ouvre le panier SHEIN et les commandes Temu ; les trois autres sont les étapes du colis.
+const tiles=[['buy','À commander','#ventes/panier'],['pack',packStages.pack,'#ventes?etape=a-emballer'],['packed',packStages.packed,'#ventes?etape=deposer'],['waiting',packStages.waiting,'#ventes?etape=bordereau']]
+function SalesTiles({counts,current,onPick}){
+  return <nav className="cl-tiles pack-tabs" aria-label="Étapes des ventes">{tiles.map(([key,label,href])=>
+    <a key={key} href={href} aria-current={current===key?'page':undefined} onClick={onPick&&key!=='buy'?e=>{e.preventDefault();onPick(key)}:undefined}><b>{counts[key]??'–'}</b><span>{label}</span></a>)}</nav>
+}
+const sorts=[['recent','Plus récentes en premier'],['due','Date limite la plus proche'],['place','Par rayon'],['amount','Montant le plus élevé']]
+function SalesGrid({board,params,reread,arrive}){
   const [back]=useState(()=>openingView(params.etape,board.sales)||(params.login||params.account||Date.now()-kept.at>900000?{}:{...kept}))
   const accounts=useMemo(()=>[...new Set(board.sales.filter(r=>saleBucket(r)==='dispatch').map(r=>r.account).filter(Boolean))].sort(),[board])
   const [account,setAccount]=useState(params.login||board.sales.find(r=>r.accountId===params.account)?.account||params.account||back.account||''),[search,setSearch]=useState(back.search||'')
-  const [tab,setTab]=useState(back.tab||'pack'),[focus,setFocus]=useState(back.focus||''),[sort,setSort]=useState(back.sort||'due'),[page,setPage]=useState(back.page||0)
+  const [tab,setTab]=useState(back.tab||'pack'),[focus,setFocus]=useState(back.focus||''),[sort,setSort]=useState(back.sort||'recent'),[page,setPage]=useState(back.page||0)
   const [labels,setLabels]=useState(null),[sheets,setSheets]=useState(null),[photo,setPhoto]=useState(null)
   // Emballage enregistré à l'instant : affiché tout de suite, puis confirmé par la lecture suivante du tableau.
   const [marks,setMarks]=useState(()=>new Map()),[busy,setBusy]=useState(()=>new Set()),[notice,setNotice]=useState(null),[error,setError]=useState('')
-  const selection=useShopSelection(back.keys),{map:shein,temu:temuOrders,cart,setCart,failed:noArrivals}=useArrivals(board.salesCheckedAt)
+  const selection=useShopSelection(back.keys),{map:shein,temu:temuOrders,cart,setCart,failed:noArrivals}=arrive
+  // Les cases à cocher ne s'affichent que sur demande (menu « ⋯ » de la page), ou si des ventes sont déjà cochées.
+  const [choosing,setChoosing]=useState(()=>!!back.keys?.size)
   // Les ventes d'articles repris d'un concurrent reçoivent l'état de leur commande Temu.
   const arrivals=useMemo(()=>withTemuArrivals(shein,board.sales,temuOrders),[shein,board.sales,temuOrders])
   const [cartBusy,setCartBusy]=useState(false),robotAlert=cartAlert(cart)
@@ -78,7 +91,7 @@ function SalesGrid({board,params,reread}){
   const found=sales.filter(r=>(!account||account===r.account)&&textMatch(r.article?{...r,lines:shown(r)}:r,search))
   const staged=found.filter(r=>packStage(r,r.isPacked)===tab)
   const today=purchaseDay(),yesterday=shiftPurchaseDay(today,-1),soldOn=r=>Number.isFinite(Date.parse(r.date))?purchaseDay(r.date):''
-  const focuses=[['','Toutes',()=>true],['late','En retard',r=>deadlineInfo(r.deadline).tone==='late'],['soon','Urgentes : d’ici demain',r=>deadlineInfo(r.deadline).soon],['arrived','Robe livrée',r=>arrivalInfo(r,arrivals)?.state==='arrived'],
+  const focuses=[['','Toutes',()=>true],['late','Date limite dépassée',r=>deadlineInfo(r.deadline).tone==='late'],['soon','À envoyer d’ici demain',r=>deadlineInfo(r.deadline).soon],['arrived','Robe livrée',r=>arrivalInfo(r,arrivals)?.state==='arrived'],
     ['today','Vendues aujourd’hui',r=>soldOn(r)===today],['yesterday','Vendues hier',r=>soldOn(r)===yesterday]]
   const inOrder=list=>sort==='place'?sortByRack(sortSales(list,'due'),arrivals):sortSales(list,sort)
   const rows=inOrder(staged.filter((focuses.find(f=>f[0]===focus)||focuses[0])[2])),racks=rows.some(r=>rackOf(r,arrivals))
@@ -87,6 +100,7 @@ function SalesGrid({board,params,reread}){
   const picked=inOrder(sales.filter(r=>packStage(r,r.isPacked)===tab&&selection.keys.has(key(r)))),hidden=picked.filter(r=>!rows.includes(r)).length
   const printable=picked.filter(r=>r.hasLabel),returnable=picked.filter(r=>!r.packed)
   const go=next=>{setTab(next);setFocus('');setPage(0);selection.clear()}
+  const stopChoosing=()=>{selection.clear();setChoosing(false)}
   async function mark(list,packed,{printed=false}={}){
     const ids=list.map(r=>r.id)
     setBusy(before=>new Set([...before,...ids]));setError('');setNotice(null)
@@ -102,9 +116,10 @@ function SalesGrid({board,params,reread}){
   // Une ligne annulée d'un lot ne va pas dans le colis : elle n'est pas imprimée.
   const printSheets=()=>setSheets(picked.flatMap(r=>parcelLines(r).map(line=>({...line,account:r.account,reference:'Commande '+r.id}))))
   const count=stage=>found.filter(r=>packStage(r,r.isPacked)===stage).length
-  const late=stage=>found.some(r=>packStage(r,r.isPacked)===stage&&deadlineInfo(r.deadline).tone==='late')
   // Un titre coupé par le changement de page compte et coche toutes ses ventes, pas seulement celles affichées.
-  const groups=packGroups(rows,sort,arrivals),first=tab==='pack'&&!picked.length?nextParcel(displayed,arrivals):null
+  // Le bouton du haut imprime d'un coup les bordereaux dont l'article est là : c'est la seule action verte de la page.
+  const ready=tab==='pack'&&!picked.length?rows.filter(r=>r.hasLabel&&arrivalInfo(r,arrivals)?.state==='arrived'):[]
+  const groups=packGroups(rows,sort,arrivals),first=tab==='pack'&&!picked.length&&!ready.length?nextParcel(displayed,arrivals):null
   const day={today,yesterday}[focus],working=picked.some(r=>busy.has(r.id))
   const carriers=tab==='packed'?Object.entries(rows.reduce((n,r)=>({...n,[r.carrier||'Transporteur inconnu']:(n[r.carrier||'Transporteur inconnu']||0)+1}),{})).sort((a,b)=>b[1]-a[1]):[]
   const actions=<>
@@ -112,15 +127,25 @@ function SalesGrid({board,params,reread}){
     {tab==='packed'&&<button className="shop-button" disabled={!returnable.length||working} onClick={()=>mark(returnable,false)}>{working?'Enregistrement…':'Remettre à emballer'}</button>}
     {tab!=='waiting'&&<button className="shop-button main" disabled={!printable.length||working} onClick={()=>setLabels(printable)}>{tab==='packed'?'Réimprimer':'Imprimer'} {printable.length>1?'les '+printable.length+' bordereaux':'le bordereau'}</button>}
   </>
+  const names=account&&!accounts.includes(account)?[...accounts,account].sort():accounts
   return <div className="pack-work">
-    <div className="pack-tabs" role="group" aria-label="Étape du colis">{Object.entries(packStages).map(([stage,label])=>
-      <button type="button" key={stage} aria-pressed={tab===stage} onClick={()=>go(stage)}>{label}<span className={late(stage)?'late':''}>{count(stage)}</span></button>)}</div>
-    <ShopFilters search={search} setSearch={change(setSearch)} hint="Titre, SKU, compte ou n° de commande" account={account} setAccount={change(setAccount)} accounts={account&&!accounts.includes(account)?[...accounts,account].sort():accounts}
-      sort={sort} setSort={change(setSort)} options={[['due','Échéance la plus proche'],['place','Rayon'],['recent','Ventes récentes'],['amount','Montant décroissant']]}/>
+    <SalesTiles counts={{buy:arrivals?found.filter(r=>toBuy(r,arrivals)).length:null,pack:count('pack'),packed:count('packed'),waiting:count('waiting')}} current={tab} onPick={go}/>
+    <div className="shop-filterbar pack-tools">
+      <label className="shop-search"><span className="sr-only">Rechercher</span><input type="search" value={search} onChange={e=>change(setSearch)(e.target.value)} placeholder="Rechercher : titre, SKU, compte ou n° de commande"/></label>
+      <label><span className="sr-only">Compte</span><select value={account} onChange={e=>change(setAccount)(e.target.value)}><option value="">Tous les comptes</option>{names.map(a=><option key={a}>{a}</option>)}</select></label>
+      {ready.length>0&&<button type="button" className="shop-primary" onClick={()=>setLabels(ready)}>Imprimer {ready.length>1?'les '+ready.length+' bordereaux prêts':'le bordereau prêt'}</button>}
+      <MoreMenu label="Autres actions de la page">
+        <button type="button" aria-pressed={choosing} onClick={()=>choosing?stopChoosing():setChoosing(true)}>Choisir plusieurs ventes</button>
+        <hr/><p>Ordre de la liste</p>
+        {sorts.map(([value,label])=><button type="button" key={value} aria-pressed={sort===value} onClick={()=>change(setSort)(value)}>{label}</button>)}
+        <hr/><a href="#ventes/temu">Commandes Temu</a><a href="#dressing/sku">Meilleures ventes par SKU</a>
+      </MoreMenu>
+    </div>
     <div className="pack-focus" role="group" aria-label="Filtrer les ventes">{focuses.map(([value,label,test])=>{
       const n=staged.filter(test).length
-      return (!value||n>0||focus===value)&&<button type="button" key={value} className={['late','soon'].includes(value)&&n?'hot':''} aria-pressed={focus===value} onClick={()=>change(setFocus)(value)}>{label} · {n}</button>})}
-      <a className="shop-link" href={'#ventes/panier'+(day?'?jour='+day+'&seul=1':'')}>Robes à commander chez SHEIN</a></div>
+      // « Date limite dépassée » n'est proposé que si on vient de l'accueil avec ce filtre : la date de chaque ligne suffit.
+      return (!value||focus===value||n>0&&value!=='late')&&<button type="button" key={value} aria-pressed={focus===value} onClick={()=>change(setFocus)(value)}>{label} · {n}</button>})}
+      {day&&<a className="shop-link" href={'#ventes/panier?jour='+day+'&seul=1'}>Robes de ce jour à commander</a>}</div>
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     {notice&&<p className="pack-notice" role="status">{notice.packed?plural(notice.rows.length,'vente marquée emballée','ventes marquées emballées'):plural(notice.rows.length,'vente remise à emballer','ventes remises à emballer')}.
       {notice.packed&&!labels&&<button className="shop-link" onClick={()=>mark(notice.rows,false)}>Annuler</button>}<button className="shop-link" onClick={()=>setNotice(null)}>Masquer</button></p>}
@@ -129,17 +154,19 @@ function SalesGrid({board,params,reread}){
     {strange.length>0&&<details className="pack-strange"><summary>{plural(strange.length,'vente au statut inconnu : vérifie si elle est à envoyer','ventes au statut inconnu : vérifie si elles sont à envoyer')}</summary>
       {strange.map(r=><a key={key(r)} href={'#ventes?'+new URLSearchParams({id:r.id,account:r.accountId||r.account})}>{r.account} · {shown(r)[0].title||r.title||r.id} · {r.label||r.status||r.state||'sans statut'}</a>)}</details>}
     {carriers.length>0&&<p className="pack-carriers">À déposer · {carriers.map(([name,n])=>name+' : '+n).join(' · ')}</p>}
-    {rows.length>0&&<SelectionBar count={0} label="Tout cocher" totalVisible={rows.length} noun={rows.length>1?'ventes':'vente'} selection={selection} pageKeys={rows.map(key)}/>}
+    {choosing&&rows.length>0&&<SelectionBar count={0} label="Tout cocher" totalVisible={rows.length} noun={rows.length>1?'ventes':'vente'} selection={selection} pageKeys={rows.map(key)}/>}
     {rows.length?<div className={'pack-list'+(racks?' racks':'')}>{groups.map(group=>{
         const visible=group.rows.filter(r=>displayed.includes(r)),keys=group.rows.map(key),all=keys.every(k=>selection.keys.has(k))
-        return visible.length>0&&<section key={group.title}>{group.title&&<h2 className={'pack-group '+group.tone}>{group.title}<span>{group.rows.length}</span>
-            <button type="button" className="shop-link" aria-label={(all?'Décocher : ':'Cocher : ')+group.title} onClick={()=>selection.togglePage(keys)}>{all?'Décocher':'Cocher'}</button></h2>}
-          <ul>{visible.map(r=><PackingRow key={key(r)} row={r} lines={shown(r)} arrivals={arrivals} racks={racks} main={r===first} checked={selection.keys.has(key(r))} busy={busy.has(r.id)}
+        // Le tri par date limite garde ses titres ; « En retard » y est dit « Date limite dépassée », sans couleur d'alarme.
+        const title=group.tone==='late'?'Date limite dépassée':group.title
+        return visible.length>0&&<section key={group.title}>{title&&<h2 className="pack-group">{title}<span>{group.rows.length}</span>
+            {choosing&&<button type="button" className="shop-link" aria-label={(all?'Décocher : ':'Cocher : ')+title} onClick={()=>selection.togglePage(keys)}>{all?'Décocher':'Cocher'}</button>}</h2>}
+          <ul>{visible.map(r=><PackingRow key={key(r)} row={r} lines={shown(r)} arrivals={arrivals} racks={racks} main={r===first} choosing={choosing} checked={selection.keys.has(key(r))} busy={busy.has(r.id)}
             onToggle={()=>selection.toggle(key(r))} onPhoto={setPhoto} onPrint={()=>setLabels([r])} onMark={packed=>mark([r],packed)} cart={cart} cartBusy={cartBusy} onCart={cartDo}/>)}</ul></section>})}</div>
       :<p className="shop-empty">{staged.length||search||account?'Aucune vente ne correspond à ces filtres.':{pack:'Rien à emballer : tous les bordereaux disponibles sont traités.',packed:'Aucun colis en attente de dépôt.',waiting:'Toutes les ventes ont leur bordereau.'}[tab]}</p>}
     <PageBar page={here} setPage={setPage} total={rows.length} size={size}/>
     {picked.length>0&&!labels&&<div className="pack-bar" role="region" aria-label="Ventes cochées"><b aria-live="polite">{plural(picked.length,'vente cochée','ventes cochées')+(hidden?' (dont '+hidden+' hors de la liste affichée)':'')}</b>
-      <button className="pack-quiet" onClick={selection.clear}>Tout décocher</button><button className="pack-quiet" onClick={printSheets}>Fiches articles</button>{actions}</div>}
+      <button className="pack-quiet" onClick={stopChoosing}>Tout décocher</button><button className="pack-quiet" onClick={printSheets}>Fiches articles</button>{actions}</div>}
     {labels&&<PackingLabels rows={labels} arrivals={arrivals} mark={mark} onClose={()=>setLabels(null)}/>}
     {sheets&&<PrintArticles rows={sheets} onClose={()=>setSheets(null)}/>}
     {photo&&<ResourceDialog title={photo.title||'Article'} onClose={()=>setPhoto(null)}><img className="pack-zoom" src={photo.photo} alt={photo.title||'Article'}/></ResourceDialog>}
@@ -148,14 +175,22 @@ function SalesGrid({board,params,reread}){
 export default function SalesDesk({params}){
   const {board,busy,error,refresh,reread}=useShopBoard(true)
   const cart=params.section==='panier',temu=params.section==='temu'
+  const arrive=useArrivals(board?.salesCheckedAt,!!board)
   const update=force=>{if(force)arrivalsAt=0;return refresh(force)}
-  return <main className="shop-work"><ShopHeader title="Ventes" busy={busy} refresh={update}><p>{salesPeriodLabel} · <a href="#dressing/sku">Meilleures ventes par SKU</a>
-      {busy?' · Actualisation…':board?.salesCheckedAt&&<> · Vérifié sur Scalency le {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</>}</p>
-    <nav className="shop-views" aria-label="Ventes"><a href="#ventes" aria-current={!cart&&!temu?'page':undefined}>Colis à préparer</a><a href="#ventes/panier" aria-current={cart?'page':undefined}>Panier du jour SHEIN</a><a href="#ventes/temu" aria-current={temu?'page':undefined}>Commandes Temu</a></nav></ShopHeader>
+  // Hors de la liste des colis, les cases comptent toutes les ventes à envoyer (sans recherche ni compte choisi).
+  const counts=useMemo(()=>{
+    if(!board)return {}
+    const rows=board.sales.filter(r=>saleBucket(r)==='dispatch'),arrivals=withTemuArrivals(arrive.map,board.sales,arrive.temu),n=stage=>rows.filter(r=>packStage(r)===stage).length
+    return {buy:arrivals?rows.filter(r=>toBuy(r,arrivals)).length:null,pack:n('pack'),packed:n('packed'),waiting:n('waiting')}
+  },[board,arrive.map,arrive.temu])
+  return <main className="shop-work"><ShopHeader title="Ventes" busy={busy} refresh={update}><p>{salesPeriodLabel}
+      {busy?' · Actualisation…':board?.salesCheckedAt&&<> · Vérifié sur Scalency le {new Date(board.salesCheckedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</>}</p></ShopHeader>
     {error&&<p className="shop-alert" role="alert">{error}</p>}
     <ScalencyLinkNotice/>
+    {(cart||temu)&&<><SalesTiles counts={counts} current="buy"/>
+      <nav className="shop-views pack-shops" aria-label="Où commander"><a href="#ventes/panier" aria-current={cart?'page':undefined}>Panier SHEIN</a><a href="#ventes/temu" aria-current={temu?'page':undefined}>Commandes Temu</a></nav></>}
     {temu&&<Suspense fallback={<p role="status" className="shop-empty">Chargement des commandes Temu…</p>}><TemuOrders/></Suspense>}
     {!temu&&!board&&!error&&<p role="status" className="shop-empty">Chargement des ventes…</p>}
-    {!temu&&board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params} checkedAt={board.salesCheckedAt} refresh={refresh} busy={busy}/>:<SalesGrid board={board} params={params} reread={reread}/>)}
+    {!temu&&board&&(cart?<ScalencyPurchaseCart sales={board.sales} params={params} checkedAt={board.salesCheckedAt} refresh={refresh} busy={busy}/>:<SalesGrid board={board} params={params} reread={reread} arrive={arrive}/>)}
   </main>
 }

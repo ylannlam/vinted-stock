@@ -172,3 +172,38 @@ test('écran Ventes : la robe au panier SHEIN est dite « dans ton panier », la
   const ordered=html({status:'gone'},new Map([['v1|l1',{sale:'v1',sale_line:'l1',state:'ordered'}]]))
   assert.match(ordered,/Commandée chez SHEIN/);assert.doesNotMatch(ordered,/Remettre au panier/)
 })
+
+test('31/12/2026 : la date limite s’écrit telle quelle, sans « en retard » ; « à commander » ne compte que les ventes sans achat',async()=>{
+  const {dueText,toBuy,arrivalMap}=await import('../src/lib/packing.js')
+  assert.equal(dueText('2026-12-19T16:40:00Z'),'À envoyer avant le sam. 19 déc. à 17:40')
+  assert.equal(dueText('2026-12-19'),'À envoyer avant le sam. 19 déc.')
+  assert.equal(dueText(null),'Date limite inconnue')
+  const sale=(id,more={})=>({id,account:'lola',hasLabel:true,date:'2026-12-18T10:00:00Z',deadline:'2026-12-28T20:00:00Z',lines:[{id:1,title:'Robe',sku:'sz1',size:'M'}],...more})
+  const arrivals=arrivalMap([{sale:'a',sale_line:1,state:'arrived'},{sale:'b',sale_line:1,state:'ordered'},{sale:'e',sale_line:1,state:'returned'}])
+  assert.deepEqual(['a','b','c','d','e'].map(id=>toBuy(sale(id,id==='d'?{localPacked:true}:{}),arrivals)),[false,false,true,false,true])
+  assert.equal(toBuy(sale('c'),null),false,'achats illisibles : rien n’est affirmé')
+})
+
+test('31/12/2026 : écran Ventes épuré — un seul bouton par ligne, le reste dans « ⋯ » ; article Temu à commander → « Commander sur Temu »',async()=>{
+  const {createRequire,Module}=await import('node:module'),{fileURLToPath}=await import('node:url'),{build}=await import('esbuild')
+  const require=createRequire(import.meta.url),React=require('react'),{renderToStaticMarkup}=require('react-dom/server')
+  const source=fileURLToPath(new URL('../src/components/PackingRow.jsx',import.meta.url))
+  const compiled=await build({entryPoints:[source],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external',loader:{'.css':'empty'}})
+  const mod=new Module(source);mod.require=require;mod._compile(compiled.outputFiles[0].text,source)
+  const row=(lines,more={})=>({id:'v1',account:'lola',accountId:'7',title:'Lampe',status:'label_sent',state:'to_order',hasLabel:true,deadline:new Date(Date.now()-3*86400000).toISOString(),date:new Date(Date.now()-5*86400000).toISOString(),amount:12,currency:'EUR',lines,...more})
+  const html=(r,arrivals=new Map(),more={})=>renderToStaticMarkup(React.createElement(mod.exports.default,{row:r,lines:r.lines,arrivals,checked:false,busy:false,main:false,racks:false,onToggle(){},onPhoto(){},onPrint(){},onMark(){},...more}))
+  const buttons=page=>(page.split('class="pack-actions"')[1].split('<details')[0].match(/<(button|a) /g)||[]).length
+  // Robe SHEIN arrivée : « Imprimer » seul ; « Marquer emballée », la vente et le SKU sont dans le menu.
+  const dress=html(row([{id:'l1',title:'Robe',sku:'sz1',size:'M'}]),new Map([['v1|l1',{sale:'v1',sale_line:'l1',state:'arrived'}]]))
+  assert.equal(buttons(dress),1);assert.match(dress,/>Imprimer</)
+  assert.match(dress.split('cl-more-list')[1],/Marquer emballée.*Ouvrir la vente.*Copier le SKU/)
+  assert.doesNotMatch(dress,/en retard/i,'date limite dépassée de trois jours : écrite telle quelle');assert.match(dress,/À envoyer avant le /)
+  assert.doesNotMatch(dress,/type="checkbox"/);assert.match(html(row([{id:'l1',title:'Robe',sku:'sz1',size:'M'}]),new Map(),{choosing:true}),/type="checkbox"/)
+  // Article repris d'un concurrent, pas encore commandé : le bouton mène à sa boutique, le bordereau passe dans le menu.
+  const drop=html(row([{id:'l1',title:'Lampe',sku:'TEMU-ABC',size:'',dropUrl:'https://www.temu.com/fr/lampe-g-1.html'}]))
+  assert.equal(buttons(drop),1);assert.match(drop,/href="https:\/\/www\.temu\.com\/fr\/lampe-g-1\.html"[^>]*>Commander sur Temu ↗</)
+  assert.match(drop.split('cl-more-list')[1],/Imprimer le bordereau.*Marquer emballée/)
+  // Une fois la commande Temu connue, la ligne retrouve « Imprimer ».
+  const ordered=html(row([{id:'l1',title:'Lampe',sku:'TEMU-ABC',size:'',dropUrl:'https://www.temu.com/fr/lampe-g-1.html'}]),new Map([['v1|l1',{sale:'v1',sale_line:'l1',shop:'temu',state:'ordered',at:new Date().toISOString()}]]))
+  assert.match(ordered.split('class="pack-actions"')[1].split('<details')[0],/>Imprimer</);assert.match(ordered.split('cl-more-list')[1],/Voir sur Temu ↗/)
+})

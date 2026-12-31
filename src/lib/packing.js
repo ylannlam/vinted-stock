@@ -27,6 +27,15 @@ export function deadlineInfo(deadline,now=Date.now()){
   if(days===1)return {tone:'today',label:'À envoyer avant demain'+(timed?' '+hour.format(at):''),days,soon:true}
   return {tone:'later',label:'À envoyer avant le '+short.format(at),days,soon:false}
 }
+const dueDay=new Intl.DateTimeFormat('fr-FR',{weekday:'short',day:'numeric',month:'short',timeZone:'Europe/Paris'})
+// Date limite d'envoi écrite telle quelle, sans « en retard » (demande du 31/12/2026) : « À envoyer avant le sam. 2 janv. à 17:40 ».
+export function dueText(deadline){
+  const at=Date.parse(deadline)
+  if(!Number.isFinite(at))return 'Date limite inconnue'
+  return 'À envoyer avant le '+dueDay.format(at)+(/[T ]\d{2}:\d{2}/.test(deadline)?' à '+hour.format(at):'')
+}
+// Vente dont l'article reste à commander : ni emballée, ni bloquée chez Vinted, et aucun achat livré, en route ou commandé.
+export const toBuy=(row,arrivals)=>!!arrivals&&packStage(row)!=='packed'&&!stalledSale(row)&&!['arrived','transit','ordered'].includes(arrivalInfo(row,arrivals)?.state)
 // Ce qui va dans le colis : les lignes annulées d'un lot en sont exclues.
 export const parcelLines=row=>(row.lines.length?row.lines:[row.article||{title:row.title}]).filter(line=>!closedLine(line))
 // Rayon où prendre la robe : celui de la réception, sinon celui de la vente. Un lot se range à son premier rayon.

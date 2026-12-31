@@ -50,7 +50,8 @@ test('chaque vente d’un article repris reçoit son lien par son SKU ; une pann
   try{const broken=sales();await addDropLinks(memory({listing_drafts:Object.assign(Error('base'),{code:'57014'})}),broken);assert.deepEqual(broken,sales());assert.deepEqual(said,[['drop_links_failed',{code:'57014'}]])}finally{console.warn=warn}
   const none=memory({});await addDropLinks(none,[{lines:[{sku:'sz1'}]}]);assert.deepEqual(none.reads,[])
 })
-test('écran Ventes : « Voir sur Temu » ou « Voir sur SHEIN » sur la ligne, et l’étiquette nomme le même site ; rien sur une robe',async()=>{
+// Refonte épurée (31/12/2026) : tant que l'article reste à commander, le lien est le bouton de la ligne (« Commander sur … »).
+test('écran Ventes : « Commander sur Temu » ou « Commander sur SHEIN » sur la ligne, et l’étiquette nomme le même site ; rien sur une robe',async()=>{
   const {createRequire,Module}=await import('node:module'),{fileURLToPath}=await import('node:url'),{build}=await import('esbuild')
   const require=createRequire(import.meta.url),React=require('react'),{renderToStaticMarkup}=require('react-dom/server')
   const source=fileURLToPath(new URL('../src/components/PackingRow.jsx',import.meta.url))
@@ -59,9 +60,9 @@ test('écran Ventes : « Voir sur Temu » ou « Voir sur SHEIN » sur la ligne, 
   const row=lines=>({id:'v1',account:'lola',title:'Lampe',status:'label_sent',state:'to_order',hasLabel:true,deadline:null,date:'2026-12-30T21:00:00Z',amount:20,currency:'EUR',lines})
   const html=lines=>renderToStaticMarkup(React.createElement(mod.exports.default,{row:row(lines),lines,arrivals:new Map(),checked:false,busy:false,main:false,racks:false,onToggle(){},onPhoto(){},onPrint(){},onMark(){}}))
   const line=more=>({id:'l',title:'Lampe',sku:'TEMU-AAAAAAAAAA',quantity:1,...more})
-  const one=html([line({dropUrl:temu})]);assert.match(one,/href="https:\/\/share\.temu\.com\/EssaiLien01" target="_blank" rel="noreferrer">Voir sur Temu ↗</);assert.match(one,/Article Temu : à commander sur Temu/)
-  const other=html([line({dropUrl:shein})]);assert.match(other,/>Voir sur SHEIN ↗</);assert.match(other,/Article SHEIN : à commander sur SHEIN/);assert.doesNotMatch(other,/Temu :/)
-  assert.doesNotMatch(html([line({})]),/Voir sur/);assert.doesNotMatch(html([line({sku:'sz1'})]),/Voir sur/)
-  assert.doesNotMatch(html([line({dropUrl:temu,state:'cancelled'})]),/Voir sur/,'ligne annulée : rien à commander')
+  const one=html([line({dropUrl:temu})]);assert.match(one,/href="https:\/\/share\.temu\.com\/EssaiLien01" target="_blank" rel="noreferrer">Commander sur Temu ↗</);assert.match(one,/Article Temu : à commander sur Temu/)
+  const other=html([line({dropUrl:shein})]);assert.match(other,/>Commander sur SHEIN ↗</);assert.match(other,/Article SHEIN : à commander sur SHEIN/);assert.doesNotMatch(other,/Temu :/)
+  assert.doesNotMatch(html([line({})]),/Voir sur|Commander sur/);assert.doesNotMatch(html([line({sku:'sz1'})]),/Voir sur|Commander sur/)
+  assert.doesNotMatch(html([line({dropUrl:temu,state:'cancelled'})]),/Voir sur|Commander sur/,'ligne annulée : rien à commander')
   assert.equal(arrivalInfo(row([line({dropUrl:temu}),line({id:'m',dropUrl:shein})]),new Map()).label,'Article Temu et SHEIN : à commander sur Temu et SHEIN')
 })
