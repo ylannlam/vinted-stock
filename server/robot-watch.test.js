@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createECDH} from 'node:crypto'
-import {readRobots,silenceText,watchPace,watchRobots} from './robot-watch.js'
+import {readRobots,silenceText,tellPhones,watchPace,watchRobots} from './robot-watch.js'
 
 // Fausse base : les robots associés (catalog_collectors) et les réglages (scalency_settings).
 function base(devices,settings={}){
@@ -109,4 +109,14 @@ test('aucun téléphone abonné, ou envoi raté partout : l’alerte reste à fa
   assert.deepEqual([two.rows.has('push-device:a'),two.rows.has('push-device:b')],[false,true])
   // Sans clé de notification (personne ne s'est jamais abonné) : rien, sans erreur.
   assert.deepEqual(await watchRobots(base([robot('Robot vêtements',ago(noon,40))],{'push-device:a':a}),{now:noon,send}),[])
+})
+
+test('une notification : chaque téléphone abonné la reçoit, jamais la nuit, et le robot sait si elle est arrivée',async()=>{
+  const db=base([],{...keys,'push-device:a':phone(),'push-device:b':phone()}),sent=[],note={title:'SHEIN demande une vérification',url:'/#suggestions',tag:'shein-check'}
+  const send=async(device,payload)=>{sent.push(payload);return {ok:sent.length===1}}
+  const night=Date.parse('2026-12-30T22:00:00Z')
+  assert.equal(await tellPhones(db,note,{now:night,send}),false);assert.equal(sent.length,0)
+  assert.equal(await tellPhones(db,note,{now:noon,send}),true);assert.deepEqual(sent,[note,note])
+  assert.equal(await tellPhones(db,note,{now:noon,send}),false,'aucun téléphone ne l’a reçue')
+  assert.equal(await tellPhones(base([]),note,{now:noon,send}),false,'aucun téléphone abonné')
 })

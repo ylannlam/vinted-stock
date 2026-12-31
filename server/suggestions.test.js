@@ -202,13 +202,38 @@ test('cocher fait entrer la robe au Catalogue ; refuser l’écarte pour de bon 
   assert.equal(b.suggestion('403').status,'rejected')
 })
 
-test('SHEIN demande une vérification : la recherche s’arrête un jour ; un refus de page, deux heures ; « reprendre » relance',async()=>{
+test('SHEIN demande une vérification : l’utilisateur est prévenu une fois, aucune pause, et la même page est lue dès qu’il a validé',async()=>{
+  const b=base(),first=await scoutNext(b.db,device,{},t0),told=[]
+  const tell=async()=>{told.push(1);return told.length>1}
+  const wait=at=>scoutReport(b.db,device,{ref:first.page.ref,waiting:'human_check'},at,{tell})
+  assert.deepEqual(await wait(t0+min),{saved:true,waiting:true})
+  let shown=await listSuggestions(b.db,t0+2*min)
+  assert.deepEqual([shown.robot.waiting,shown.robot.paused_until],[new Date(t0+min).toISOString(),null])
+  // Pas encore reçue (la nuit) : retentée au rappel, puis plus jamais pour cette vérification.
+  await wait(t0+31*min);await wait(t0+61*min)
+  assert.equal(told.length,2)
+  assert.deepEqual(await scoutReport(b.db,device,{ref:first.page.ref,kind:'list',products:[robe(701)]},t0+62*min),{saved:true,read:1,added:1})
+  shown=await listSuggestions(b.db,t0+63*min)
+  assert.equal(shown.robot.waiting,null)
+  assert.ok((await scoutNext(b.db,device,{},t0+63*min)).page,'la recherche continue aussitôt')
+})
+test('robot redémarré pendant une vérification : la même page lui est rendue ; une ancienne pause d’un jour ne compte plus',async()=>{
+  const b=base(),first=await scoutNext(b.db,device,{},t0),tell=async()=>true
+  await scoutReport(b.db,device,{ref:first.page.ref,waiting:'human_check'},t0+min,{tell})
+  assert.deepEqual(await scoutNext(b.db,device,{},t0+2*min),{wait:180},'jamais deux pages en moins de cinq minutes')
+  const again=await scoutNext(b.db,device,{},t0+6*min)
+  assert.equal(again.page.url,first.page.url);assert.notEqual(again.page.ref,first.page.ref);assert.equal(b.state().pages,1)
+  const old=base({scalency_settings:[{id:'suggest-state',value:{day:'2026-12-27',pages:1,last_at:'2026-12-27T01:00:00.000Z',paused_until:new Date(t0+20*3600000).toISOString(),reason:'human_check'}}]})
+  assert.equal((await listSuggestions(old.db,t0)).robot.paused_until,null)
+  assert.ok((await scoutNext(old.db,device,{},t0)).page)
+})
+
+test('un refus de page arrête la recherche deux heures ; « reprendre » relance',async()=>{
   const b=base(),first=await scoutNext(b.db,device,{},t0)
-  assert.deepEqual(await scoutReport(b.db,device,{ref:first.page.ref,problem:'human_check'},t0+min),{saved:true,paused:true})
-  assert.deepEqual(await scoutNext(b.db,device,{},t0+2*60*min),{wait:22*3600+60},'encore 22 h 01 de pause')
-  const shown=await listSuggestions(b.db,t0+2*60*min)
-  assert.equal(shown.robot.reason,'human_check')
-  assert.equal(shown.robot.paused_until,new Date(t0+min+24*3600000).toISOString())
+  assert.deepEqual(await scoutReport(b.db,device,{ref:first.page.ref,problem:'refused'},t0+min),{saved:true,paused:true})
+  const shown=await listSuggestions(b.db,t0+60*min)
+  assert.equal(shown.robot.reason,'refused')
+  assert.equal(shown.robot.paused_until,new Date(t0+min+2*3600000).toISOString())
   await saveSuggestionConfig(b.db,{resume:true})
   assert.equal((await listSuggestions(b.db,t0+2*60*min)).robot.paused_until,null)
   const again=await scoutNext(b.db,device,{},t0+2*60*min)

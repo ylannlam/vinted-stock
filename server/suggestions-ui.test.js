@@ -71,10 +71,14 @@ test('onglet Suggestions : cocher puis « Ajouter au Catalogue » envoie les rob
    assert.equal(cards().length,0)
    assert.match(text(),/1 robe refusée : elle ne sera plus proposée\./)
    assert.match(text(),/Aucune suggestion à trier pour l’instant/)
-   // Pause après une vérification SHEIN : elle est expliquée, et un bouton relance.
-   Object.assign(data.robot,{paused_until:'2026-12-28T10:00:00.000Z',reason:'human_check'})
+   // Vérification SHEIN : quoi faire est écrit, sans pause ni bouton. Une pause (page refusée) garde son bouton.
+   Object.assign(data.robot,{waiting:'2026-12-28T10:00:00.000Z'})
    await click(button('Actualiser'))
-   assert.match(text(),/SHEIN a demandé une vérification « humain » au robot : la recherche est en pause jusqu’à/)
+   assert.match(text(),/SHEIN demande une vérification depuis le .+ : fais-la dans la fenêtre SHEIN du robot, sur le PC portable\. La recherche reprend aussitôt\./)
+   assert.ok(!text().includes('en pause')&&!button('Reprendre la recherche maintenant'))
+   Object.assign(data.robot,{waiting:null,paused_until:'2026-12-28T10:00:00.000Z',reason:'refused'})
+   await click(button('Actualiser'))
+   assert.match(text(),/SHEIN a refusé une page au robot : la recherche est en pause jusqu’à/)
    await click(button('Reprendre la recherche maintenant'))
    assert.deepEqual(calls.at(-1),{action:'suggestion-config',resume:true})
    assert.ok(!text().includes('en pause'))

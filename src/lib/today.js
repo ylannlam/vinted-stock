@@ -46,7 +46,7 @@ export function todayLines({day,groups={},health,admin,at=Date.now()}){
     add(now,'cart-failed',cart.failed,x(cart.failed,'robe refusée par SHEIN','robes refusées par SHEIN'),'Taille épuisée, fiche introuvable ou ajout raté : le détail est dans le panier','Voir','ventes/panier','warn')
   }
   const needs=day?.robots?.shein?.needs
-  add(now,'robot',['login_required','human_check'].includes(needs)?1:0,'robot SHEIN bloqué',(needs==='login_required'?'Reconnecte-toi à SHEIN':'Termine la vérification SHEIN')+' dans sa fenêtre, sur le PC portable : achats et retours attendent','Voir','catalogue','late')
+  add(now,'robot',['login_required','human_check'].includes(needs)?1:0,'robot SHEIN bloqué',needs==='login_required'?'Reconnecte-toi à SHEIN dans sa fenêtre, sur le PC portable : achats et retours attendent':'Fais la vérification SHEIN dans sa fenêtre, sur le PC portable : il reprend aussitôt','Voir','catalogue','late')
   add(now,'messages',conversations?.total,x(conversations?.total,'message non lu','messages non lus'),some((conversations?.rows||[]).map(r=>r.payload?.login),conversations?.total)||'Des acheteurs attendent une réponse','Répondre','messages?filter=unread','warn')
   add(now,'withdraw',items?.total,x(items?.total,'annonce à retirer','annonces à retirer'),'Robes déjà vendues, encore en ligne sur un autre compte','Retirer','dressing?filter=withdraw','warn')
   const out=day?.soldOut

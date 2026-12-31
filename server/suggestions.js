@@ -117,6 +117,10 @@ export const listUrl=(source,page)=>{
 
 const items=db=>db.from('scalency_settings').select('id,value').like('id',prefix+'%')
 
+// La fin de la pause en cours. Une vérification SHEIN n'en crée plus (demandé le 31/12/2026) : celles d'avant ne comptent plus.
+const pausedUntil=state=>state.reason==='human_check'?NaN:Date.parse(state.paused_until||'')
+export const checkNotice={title:'SHEIN demande une vérification',body:'Fais-la dans la fenêtre SHEIN du robot, sur le PC portable. La recherche de robes reprend aussitôt.',url:'/#suggestions',tag:'shein-check'}
+const tellCheck=async(db,now)=>(await import('./robot-watch.js')).tellPhones(db,checkNotice,{now})
 // Le robot demande quoi ouvrir. Une page au plus toutes les cinq minutes, quarante par jour, rien pendant une pause.
 export async function scoutNext(db,device,body,now=Date.now()){
   if(!device?.enabled)return {wait:1800}
@@ -124,11 +128,18 @@ export async function scoutNext(db,device,body,now=Date.now()){
   if(!config.on)return {wait:900}
   const day=parisDay(now)
   if(state.day!==day)Object.assign(state,{day,pages:0,found:0})
-  const until=Date.parse(state.paused_until||'')
+  const until=pausedUntil(state)
   if(until>now)return {wait:seconds(until-now)}
+  const last=Date.parse(state.last_at||''),soon=now-last<pace.spacing?{wait:seconds(pace.spacing-(now-last))}:null
+  // Le robot a redémarré pendant une vérification SHEIN : la même page lui est rendue, l'utilisateur la valide, elle est lue.
+  if(state.waiting&&state.current){
+    if(soon)return soon
+    Object.assign(state,{current:{...state.current,ref:randomUUID()},last_at:iso(now)})
+    await saveSetting(db,stateKey,state)
+    return {page:{ref:state.current.ref,kind:state.current.kind,url:state.current.url}}
+  }
   if(state.pages>=pace.dailyPages)return {wait:3600}
-  const last=Date.parse(state.last_at||'')
-  if(now-last<pace.spacing)return {wait:seconds(pace.spacing-(now-last))}
+  if(soon)return soon
   const [ready,waiting]=await Promise.all([
     items(db).eq('value->>status','ready').limit(pace.maxReady).then(check),
     items(db).eq('value->>status','candidate').order('value->>found_at').limit(1).then(check)])
@@ -159,14 +170,22 @@ async function knownIds(db,ids){
   return new Set([...library.flat().map(r=>r.supplier_id),...jobs.flat().map(r=>r.expected_supplier_id),...seen.flat().map(r=>r.id.slice(prefix.length))])
 }
 
-// Le robot rend ce qu'il a lu. Une vérification demandée par SHEIN arrête la recherche pour un jour.
-export async function scoutReport(db,device,body,now=Date.now()){
+// Le robot rend ce qu'il a lu. waiting : SHEIN demande une vérification, la page reste ouverte chez lui ; l'utilisateur est
+// prévenu une fois, et la lecture de cette même page suit dès qu'il l'a validée. Le robot ne fait jamais la vérification.
+export async function scoutReport(db,device,body,now=Date.now(),{tell=tellCheck}={}){
   const state=await readState(db),current=state.current
   if(!current||typeof body?.ref!=='string'||current.ref!==body.ref)throw new AppError('Cette recherche a expiré.',409)
-  state.current=null
   const problem=typeof body.problem==='string'?body.problem.slice(0,40):null,at=iso(now)
-  if(problem==='human_check'||problem==='refused'){
-    Object.assign(state,{paused_until:iso(now+(problem==='human_check'?24:2)*3600000),reason:problem})
+  if(body.waiting==='human_check'||problem==='human_check'){
+    Object.assign(state,{waiting:state.waiting||{at},paused_until:null,reason:null})
+    await saveSetting(db,stateKey,state)
+    // La nuit, ou si aucun téléphone n'a répondu : retenté au prochain rappel du robot.
+    if(!state.waiting.told&&await tell(db,now).catch(()=>false)){state.waiting={...state.waiting,told:at};await saveSetting(db,stateKey,state)}
+    return {saved:true,waiting:true}
+  }
+  state.current=null;state.waiting=null
+  if(problem==='refused'){
+    Object.assign(state,{paused_until:iso(now+2*3600000),reason:problem})
     await saveSetting(db,stateKey,state)
     return {saved:true,paused:true}
   }
@@ -220,12 +239,12 @@ export async function listSuggestions(db,now=Date.now()){
   const [config,state,rows,ceiling]=await Promise.all([readConfig(db),readState(db),
     readAll(()=>items(db).in('value->>status',['ready','candidate']).order('id')),priceCeiling(db)])
   const ready=rows.map(r=>r.value).filter(v=>v?.status==='ready').sort((a,b)=>Date.parse(b.checked_at||b.found_at)-Date.parse(a.checked_at||a.found_at)||(a.id<b.id?-1:1))
-  const paused=Date.parse(state.paused_until||'')>now
+  const paused=pausedUntil(state)>now
   return {
     items:ready.map(v=>({id:v.id,title:v.title,url:v.url,image:v.image||'',price:v.price,rating:v.rating,reviews:v.reviews,category:v.category||'',sizes:v.sizes||[],from:v.from||null,found_at:v.found_at})),
     waiting:rows.length-ready.length,config,criteria:{...criteria,ceiling},
     robot:{pages:state.day===parisDay(now)?state.pages||0:0,found:state.day===parisDay(now)?state.found||0:0,daily:pace.dailyPages,last_at:state.last_at||null,
-      paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,full:ready.length>=pace.maxReady,last_list:state.last_list||null},
+      paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,waiting:state.waiting?.at||null,full:ready.length>=pace.maxReady,last_list:state.last_list||null},
   }
 }
 

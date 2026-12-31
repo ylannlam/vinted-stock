@@ -52,6 +52,21 @@ export const silenceText=robot=>({title:robot.name+' muet',
   body:(robot.closed?'Sa fenêtre noire a été fermée le '+clock(robot.seen_at)+'. Sur '+roles[robot.role].place+', relance « run.bat ».'
     :'Il ne répond plus depuis le '+clock(robot.seen_at)+'. Sur '+roles[robot.role].place+', vérifie que sa fenêtre noire est ouverte, sinon relance « run.bat ».')})
 
+// Une notification sur chaque téléphone abonné, jamais la nuit. Vrai dès qu'un téléphone l'a reçue.
+export async function tellPhones(db,payload,{now=Date.now(),send=sendPush}={}){
+  const hour=parisHour(now)
+  if(hour<watchPace.from||hour>=watchPace.to)return false
+  const [devices,keys]=await Promise.all([readDevices(db),pushKeys(db)])
+  if(!devices.length||!keys)return false
+  const results=await Promise.all(devices.map(async device=>{
+    try{
+      const result=await send(device.value,payload,keys,{subject,now})
+      if(!result.ok&&result.gone)await db.from('scalency_settings').delete().eq('id',device.id)
+      return !!result.ok
+    }catch{return false}
+  }))
+  return results.some(Boolean)
+}
 // Un tour de garde. Renvoie les rôles signalés à ce tour.
 export async function watchRobots(db,{now=Date.now(),send=sendPush}={}){
   const hour=parisHour(now)
@@ -60,21 +75,9 @@ export async function watchRobots(db,{now=Date.now(),send=sendPush}={}){
   const told=saved?.value&&typeof saved.value==='object'?saved.value:{}
   const silent=robots.filter(r=>!r.window&&now-Date.parse(r.seen_at)>=watchPace.quiet&&told[r.role]!==r.seen_at)
   if(!silent.length)return []
-  const [devices,keys]=await Promise.all([readDevices(db),pushKeys(db)])
-  if(!devices.length||!keys)return []
   const done=[]
-  for(const robot of silent){
-    const text=silenceText(robot)
-    const results=await Promise.all(devices.map(async device=>{
-      try{
-        const result=await send(device.value,{...text,url:'/#concurrents',tag:'robot-'+robot.role},keys,{subject,now})
-        if(!result.ok&&result.gone)await db.from('scalency_settings').delete().eq('id',device.id)
-        return !!result.ok
-      }catch{return false}
-    }))
-    // Aucun téléphone ne l'a reçue : elle sera retentée au tour suivant.
-    if(results.some(Boolean))done.push(robot.role)
-  }
+  // Aucun téléphone ne l'a reçue : elle sera retentée au tour suivant.
+  for(const robot of silent)if(await tellPhones(db,{...silenceText(robot),url:'/#concurrents',tag:'robot-'+robot.role},{now,send}))done.push(robot.role)
   if(done.length){
     const next={...told}
     for(const robot of silent)if(done.includes(robot.role))next[robot.role]=robot.seen_at

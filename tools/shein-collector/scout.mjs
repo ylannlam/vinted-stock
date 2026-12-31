@@ -6,7 +6,8 @@ import {closeTab} from './diagnostics.mjs'
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 // Jamais plus d'une page de recherche toutes les cinq minutes, quoi que demande le site : SHEIN affiche vite sa vérification.
 export const scoutGap=5*60000
-const afterCheck=6*3600000,afterRefusal=2*3600000
+// remind : la vérification attend toujours, le site le réentend (il ne prévient qu'une fois).
+const remind=30*60000,afterRefusal=2*3600000
 const section=url=>{try{return new URL(url).pathname.split('/')[1]||''}catch{return ''}}
 // Les deux seules sortes de pages que la recherche ouvre : des résultats de recherche et des fiches produit. Jamais le panier ni le paiement.
 export function scoutPage(job){
@@ -61,7 +62,9 @@ export function readSheinList(){
 }
 
 export function createScoutRobot({context,allowed,api,log=console.log,now=()=>Date.now(),wait=pause,gap=scoutGap,patience=20000}){
-  let next=0,page=null
+  // held : la page que SHEIN retient avec sa vérification. Elle reste ouverte, l'utilisateur la valide lui-même, et la lecture
+  // reprend sur cette page. Le robot n'y touche jamais.
+  let next=0,page=null,held=null
   const close=async()=>{const tab=page;page=null;await closeTab(tab)}
   async function until(read,ms=patience){
     for(const end=now()+ms;;){const value=await read().catch(()=>null);if(value)return value;if(now()>=end)return null;await wait(400)}
@@ -75,6 +78,10 @@ export function createScoutRobot({context,allowed,api,log=console.log,now=()=>Da
     }
     // SHEIN a renvoyé ailleurs (connexion, autre site) : rien n'est lu.
     if(!allowed(page.url()))return {problem:'page_unavailable'}
+    return read(job)
+  }
+  // La page déjà ouverte, telle qu'elle est.
+  async function read(job){
     if(job.kind==='fiche'){
       // La fiche sert à une seule chose : voir quelles tailles sont disponibles. Aucun clic.
       // Les tailles s'affichent un instant après le titre : on les attend, sans dépasser la patience.
@@ -90,7 +97,36 @@ export function createScoutRobot({context,allowed,api,log=console.log,now=()=>Da
     if(!list&&(!allowed(page.url())||section(page.url())!==section(job.url)))return {problem:'page_unavailable'}
     return {kind:'list',products:list?.products||[]}
   }
+  const hold=(job,told)=>api({action:'scout_report',ref:job.ref,waiting:'human_check'}).catch(()=>{told=0}).then(()=>{held={job,told}})
+  async function resume(){
+    const {job,told}=held
+    if(!page||page.isClosed()){
+      held=null;page=null;next=now()+gap
+      log('Recherche de robes : la page de vérification a été fermée. Nouvel essai dans cinq minutes.')
+      return false
+    }
+    const seen=await page.evaluate(job.kind==='fiche'?readSheinPage:readSheinList,...(job.kind==='fiche'?['cart']:[])).catch(()=>null)
+    // Page en train de changer (illisible un instant), ou vérification encore là : on regarde de nouveau au passage suivant.
+    if(!seen)return false
+    if(seen.error==='human_check'){
+      if(now()-told>=remind)await hold(job,now())
+      return false
+    }
+    let result=allowed(page.url())?await read(job).catch(()=>null):null
+    // Vérification passée, mais SHEIN est resté ailleurs ou sur une page vide : la même page est rouverte une fois.
+    if(!result||result.problem&&result.problem!=='human_check'||result.kind==='list'&&!result.products.length){
+      const old=page
+      result=await look(job).catch(()=>({problem:'page_unavailable'}))
+      await closeTab(old)
+    }
+    if(result.problem==='human_check'){held={job,told};return false}
+    held=null;next=now()+gap
+    await close()
+    log('Recherche de robes : vérification passée, la recherche reprend.')
+    return finish(job,result)
+  }
   async function turn(){
+    if(held)return resume()
     if(now()<next)return false
     next=now()+gap
     const plan=await api({action:'scout_next'}),job=plan?.page
@@ -98,11 +134,18 @@ export function createScoutRobot({context,allowed,api,log=console.log,now=()=>Da
     if(!job){next=now()+Math.min(3600000,Math.max(gap,(Number(plan?.wait)||600)*1000));return false}
     let result
     if(!allowed(job.url)||!scoutPage(job))result={problem:'page_unavailable'}
-    else try{result=await look(job)}catch{result={problem:'page_unavailable'}}finally{await close()}
+    else try{result=await look(job)}catch{result={problem:'page_unavailable'}}
     if(result.problem==='human_check'){
-      next=now()+afterCheck
-      log('Recherche de robes : SHEIN demande une vérification. La recherche s’arrête ; le reste du robot continue.')
-    }else if(result.problem==='refused'){
+      log('Recherche de robes : SHEIN demande une vérification. Valide-la dans la fenêtre SHEIN du robot : la recherche reprendra aussitôt.')
+      await page?.bringToFront?.().catch(()=>{})
+      await hold(job,now())
+      return true
+    }
+    await close()
+    return finish(job,result)
+  }
+  async function finish(job,result){
+    if(result.problem==='refused'){
       next=now()+afterRefusal
       log('Recherche de robes : SHEIN refuse la page. Pause de deux heures.')
     }else if(result.problem)log('Recherche de robes : page illisible ('+result.problem+').')
@@ -110,5 +153,5 @@ export function createScoutRobot({context,allowed,api,log=console.log,now=()=>Da
     await api({action:'scout_report',ref:job.ref,...result})
     return true
   }
-  return {turn,close,needs:()=>null}
+  return {turn,close,needs:()=>held?'human_check':null}
 }

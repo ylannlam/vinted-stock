@@ -47,7 +47,7 @@ async function run({plans,site={},turns=plans.length,between}){
     const robot=createScoutRobot({context:()=>context,allowed:allowedPage,log:l=>logs.push(l),patience:2500,now:()=>Date.now()+shift,wait:ms=>new Promise(r=>setTimeout(r,Math.min(ms,60))),
       api:async body=>{calls.push(structuredClone(body));if(body.action==='scout_next'){askedAt.push(turn);return plans[asked++]||{wait:600}}return {saved:true}}})
     const answers=[]
-    for(let k=0;k<turns;k++){turn=k;answers.push(await robot.turn());await between?.(k,ms=>{shift+=ms},robot)}
+    for(let k=0;k<turns;k++){turn=k;answers.push(await robot.turn());await between?.(k,ms=>{shift+=ms},robot,context)}
     return {calls,logs,visits,writes,answers,askedAt,reports:calls.filter(c=>c.action==='scout_report'),asks:calls.filter(c=>c.action==='scout_next').length,pages:context.pages().length,advance:ms=>{shift+=ms},robot}
   }finally{await app.close()}
 }
@@ -90,22 +90,51 @@ test('jamais deux pages en moins de cinq minutes, quoi que dise le site',{skip:!
   assert.deepEqual(r.reports.map(c=>c.ref),['r1','r2'])
 })
 
-test('SHEIN affiche sa vérification : la recherche le signale, ne touche à rien et s’arrête six heures',{skip:!chrome},async()=>{
-  const r=await run({plans:[list('robe cocktail'),list('robe cocktail','r2')],site:{challenge:'robe cocktail'},turns:3,
-    between:(k,advance)=>{if(k===0)advance(5*3600000);if(k===1)advance(3600000+1000)}})
-  assert.deepEqual(r.answers,[true,false,true])
-  assert.deepEqual(r.reports[0],{action:'scout_report',ref:'r1',problem:'human_check'})
+test('SHEIN affiche sa vérification : le site est prévenu tout de suite, la page reste ouverte et rien n’est touché',{skip:!chrome},async()=>{
+  const needs=[],waits={action:'scout_report',ref:'r1',waiting:'human_check'}
+  const r=await run({plans:[list('robe cocktail'),list('robe cocktail','r2')],site:{challenge:'robe cocktail'},turns:4,
+    between:(k,advance,robot)=>{needs.push(robot.needs());if(k===1)advance(31*60000)}})
+  assert.deepEqual(r.answers,[true,false,false,false])
+  assert.deepEqual(r.reports,[waits,waits],'dit tout de suite, puis rappelé une demi-heure plus tard')
+  assert.deepEqual(needs,['human_check','human_check','human_check','human_check'])
+  assert.equal(r.asks,1,'aucune autre page n’est demandée pendant l’attente')
+  assert.equal(r.visits.filter(v=>v.startsWith('/pdsearch/')).length,1,'la page n’est pas rouverte')
   assert.deepEqual(r.writes,[],'le bouton « Je suis humain » n’est jamais cliqué')
-  assert.equal(r.pages,1,'la page de vérification est refermée')
+  assert.equal(r.pages,2,'la page de vérification reste ouverte pour l’utilisateur')
   assert.match(r.logs[0],/vérification/)
   // Autre forme : la page de résultats elle-même est remplacée par un mur « je ne suis pas un robot », sans aucune robe.
   const wall=await run({plans:[list('robe satin')],site:{wall:'robe satin'}})
-  assert.deepEqual(wall.reports,[{action:'scout_report',ref:'r1',problem:'human_check'}])
+  assert.deepEqual(wall.reports,[waits])
   assert.deepEqual(wall.writes,[])
   // Troisième forme, celle vue en vrai : la fenêtre « Je suis humain » par-dessus une page sans robes.
   const overlay=await run({plans:[list('robe plissée')],site:{overlay:'robe plissée'}})
-  assert.deepEqual(overlay.reports,[{action:'scout_report',ref:'r1',problem:'human_check'}])
+  assert.deepEqual(overlay.reports,[waits])
   assert.deepEqual(overlay.writes,[],'la case « Je suis humain » n’est jamais cochée')
+})
+
+test('vérification validée par l’utilisateur : la même page est lue aussitôt, puis la recherche reprend son rythme',{skip:!chrome},async()=>{
+  const words='robe cocktail',address=list(words).page.url,site={challenge:words,lists:{[words]:[item('7')]}}
+  const solved=async(context,url)=>{site.challenge='';await context.pages().at(-1).goto(url)}
+  const r=await run({plans:[list(words),list(words,'r2')],site,turns:4,between:async(k,advance,robot,context)=>{
+    if(k===0)await solved(context,address)
+    if(k===1)assert.equal(robot.needs(),null)
+    if(k===2)advance(scoutGap)
+  }})
+  assert.deepEqual(r.answers,[true,true,false,true],'lue au passage suivant, puis cinq minutes entre deux pages')
+  assert.deepEqual(r.reports.map(c=>[c.ref,c.waiting||c.products.length]),[['r1','human_check'],['r1',1],['r2',1]])
+  assert.equal(r.pages,1,'l’onglet est refermé une fois lu');assert.deepEqual(r.writes,[])
+  // SHEIN laisse l'utilisateur sur une page vide après la vérification : la page prévue est rouverte une fois.
+  Object.assign(site,{challenge:words})
+  const away=await run({plans:[list(words)],site,turns:2,between:(k,advance,robot,context)=>k===0&&solved(context,'https://fr.shein.com/accueil')})
+  assert.deepEqual(away.reports.map(c=>c.waiting||c.products?.length),['human_check',1]);assert.equal(away.pages,1)
+  // Page fermée par l'utilisateur (validée ou non) : cinq minutes sans rien rouvrir, puis le site est de nouveau interrogé.
+  Object.assign(site,{challenge:words})
+  const closed=await run({plans:[list(words),list(words,'r2')],site,turns:4,between:async(k,advance,robot,context)=>{
+    if(k===0)await context.pages().at(-1).close()
+    if(k===1)advance(scoutGap-20000)
+    if(k===2)advance(20000)
+  }})
+  assert.deepEqual(closed.answers,[true,false,false,true]);assert.equal(closed.asks,2)
 })
 
 test('page refusée, renvoi vers la connexion, adresse hors de SHEIN : un problème est rendu, sans rien lire',{skip:!chrome},async()=>{
@@ -139,6 +168,10 @@ test('dans le robot, la recherche ne passe que lorsque la file est vide, jamais 
   const source=await readFile(new URL('./collector.mjs',import.meta.url),'utf8')
   assert.match(source,/alone=clothes\|\|process\.argv\.includes\('--once'\)/);assert.match(source,/const scout=alone\?null:createScoutRobot\(/)
   const idle=source.slice(source.indexOf('if(!job){'),source.indexOf('currentJob=job'))
-  assert.match(idle,/if\(paused\)\{await wait\(30000\);continue\}\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if\(!refusals&&!attention\(\)\)await turnOf\(scout,'Recherche de robes',3\*60000\)/)
+  assert.match(idle,/if\(paused\)\{await wait\(30000\);continue\}\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*await searchDresses\(\)/)
+  assert.match(source,/const attention=\(\)=>blocked\(\)\|\|scout\?\.needs\(\)\|\|null/,'le site sait que SHEIN attend l’utilisateur')
+  assert.match(source,/const searchDresses=async\(\)=>!refusals&&!blocked\(\)&&turnOf\(scout,'Recherche de robes',3\*60000\)/)
+  assert.match(source,/if\(await userBusy\(\)\)\{if\(scout\?\.needs\(\)\)await searchDresses\(\);/,'validée pendant que l’utilisateur est sur la page : reprise sans attendre')
+  assert.match(idle,/if\(scout\?\.needs\(\)\)await wait\(15000\)/,'la page de vérification est regardée souvent')
   assert.equal(source.split('turnOf(scout').length,2,'un seul endroit lance la recherche')
 })

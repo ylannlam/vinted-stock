@@ -268,7 +268,9 @@ async function main() {
   // SHEIN refuse les pages (trop de demandes) : tout s'arrête 10, 20, 40 puis 60 minutes, au lieu d'insister.
   let restUntil=0,refusals=0
   let sheetCheck=false,busySince=0
-  const attention=()=>Date.now()<restUntil?'refused':sheetCheck?'human_check':returns?.needs()||cart?.needs()||orders?.needs()||null
+  const blocked=()=>Date.now()<restUntil?'refused':sheetCheck?'human_check':returns?.needs()||cart?.needs()||orders?.needs()||null
+  // La vérification de la recherche de robes se voit sur le site comme les autres, mais elle ne retient qu'elle-même.
+  const attention=()=>blocked()||scout?.needs()||null
   // Orders and returns: read in their own tab, between two sheets. --once only handles one sheet.
   const orders=alone?null:createOrdersReader({context:()=>page.context(),allowed:allowedPage,load:loadJSON,save:saveJSON,
     api:body=>apiCall(connection.token,body),interval:Number(process.env.STOCK_SHEIN_ORDERS_MS)||ordersInterval})
@@ -393,9 +395,10 @@ async function main() {
     if(stuckTabs()>=5&&!stopping)restart('Plusieurs onglets ne se ferment plus.')
     return orderTurn
   }
+  const searchDresses=async()=>!refusals&&!blocked()&&turnOf(scout,'Recherche de robes',3*60000)
   // L'utilisateur est en train de se connecter ou de vérifier dans un onglet du robot : la fiche attend, son écran n'est pas repris.
   const userBusy=async()=>{
-    if(!(orders?.needs()||returns?.needs()||cart?.needs())){busySince=0;return false}
+    if(!(orders?.needs()||returns?.needs()||cart?.needs()||scout?.needs())){busySince=0;return false}
     const tabs=page.context().pages().filter(p=>p!==page)
     const typing=(await Promise.all(tabs.map(p=>within(p.evaluate(()=>document.hasFocus()),2000).catch(()=>false)))).some(Boolean)
     if(!typing){busySince=0;return false}
@@ -557,7 +560,8 @@ async function main() {
         if(ordersTurn==='again')continue
         if(stopping)break
         if(browserClosed)continue
-        if(await userBusy()){await wait(5000);continue}
+        // L'utilisateur est peut-être en train de valider la vérification de la recherche : elle repart dès que c'est fait.
+        if(await userBusy()){if(scout?.needs())await searchDresses();await wait(5000);continue}
         const checkSchedule=Date.now()>=nextScheduledClaim
         const {job,paused}=await apiCall(connection.token,{action:'claim',queued_only:!checkSchedule&&!currentJob})
         if(checkSchedule)nextScheduledClaim=Date.now()+60000
@@ -566,8 +570,10 @@ async function main() {
           if(paused){await wait(30000);continue}
           // File vide : le robot en profite pour chercher des robes à proposer. Jamais après un refus récent de SHEIN,
           // ni tant que SHEIN attend quelque chose de l'utilisateur (vérification, connexion).
-          if(!refusals&&!attention())await turnOf(scout,'Recherche de robes',3*60000)
-          if(ordersTurn!=='busy')await wake.wait()
+          await searchDresses()
+          // SHEIN attend l'utilisateur sur la page de recherche : elle est regardée souvent, pour repartir dès que c'est validé.
+          if(scout?.needs())await wait(15000)
+          else if(ordersTurn!=='busy')await wake.wait()
           continue
         }
         currentJob=job
