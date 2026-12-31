@@ -6,6 +6,8 @@ import { budgetTotals, euro, mergeExpenses, combinedBudgetRows, budgetPeriodRows
 import {AiSpending} from './AtelierParts'
 import {listingStudioRequest} from '../lib/api'
 import SalesFinance from './SalesFinance'
+import '../clean.css'
+import MoreMenu from './MoreMenu'
 const defaultRequest = (...args) => import('../lib/api').then(m=>m.authenticatedFetch(...args))
 const today = () => new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
 const field = 'w-full border border-gray-200 rounded-lg bg-white px-3 py-2 text-sm focus:outline-none focus:border-teal-400'
@@ -68,9 +70,9 @@ export default function BudgetTab({request=defaultRequest,onOpenSale,financeRequ
   const rows=periodRows.filter(e=>(kind==='all'||e.type===kind)&&`${e.cat} ${e.label}`.toLowerCase().includes(search.toLowerCase())).sort((a,b)=>b.date.localeCompare(a.date))
   const limit=record?.payload.settings.budget||0
   const categories=[...new Set(['Stock Shein','Comptes Vinted','Emballage','Frais de port','Employés','Outils / abonnements',...(record?.payload.expenses||[]).map(e=>e.cat)])]
-  return <main className="workspace-page max-w-screen-2xl mx-auto p-4 space-y-4">
+  return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-[30px] leading-tight font-bold tracking-[-.025em] text-gray-900">Budget</h1><p className="text-sm text-gray-500">Ventes, dépenses et solde prévisionnel.</p></div>
-      <div className="flex flex-wrap gap-2"><button aria-expanded={aiOpen} onClick={()=>setAiOpen(v=>!v)} className={button}>Dépenses IA</button><button disabled={busy} onClick={load} className={button}>Actualiser</button><button disabled={!record||!incomeKnown||busy} onClick={exportBudget} className={button}>Exporter</button><button disabled={!record||busy} onClick={()=>file.current.click()} className={button}>Importer le budget</button><input hidden ref={file} type="file" accept="application/json" onChange={importBudget}/><button disabled={!record||busy} onClick={()=>setDraft({id:crypto.randomUUID(),date:today(),type:'out',cat:'',label:'',amount:''})} className="px-4 py-2 text-sm font-semibold rounded-lg bg-teal-500 text-white disabled:opacity-50">+ Ajouter une opération</button></div>
+      <div className="flex flex-wrap gap-2 items-center">{/* Refonte épurée : un bouton principal, le reste dans « ⋯ ». */}<input hidden ref={file} type="file" accept="application/json" onChange={importBudget}/><button disabled={!record||busy} onClick={()=>setDraft({id:crypto.randomUUID(),date:today(),type:'out',cat:'',label:'',amount:''})} className="px-4 py-2 text-sm font-semibold rounded-lg bg-teal-500 text-white disabled:opacity-50">+ Ajouter une opération</button><MoreMenu label="Autres actions du budget"><button type="button" disabled={busy} onClick={load}>Actualiser</button><button type="button" aria-expanded={aiOpen} onClick={()=>setAiOpen(v=>!v)}>Dépenses IA</button><button type="button" disabled={!record||!incomeKnown||busy} onClick={exportBudget}>Exporter</button><button type="button" disabled={!record||busy} onClick={()=>file.current.click()}>Importer le budget</button></MoreMenu></div>
     </div>
     {aiOpen&&<AiSpending request={listingStudioRequest}/>}
     {error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 text-red-700 p-3 text-sm">{error}</p>}

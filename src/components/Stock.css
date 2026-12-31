@@ -1,8 +1,8 @@
-.st-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;max-width:1520px;margin:0 auto;padding:26px clamp(12px,2.4vw,32px) 0}
+.st-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;max-width:none;margin:0 auto;padding:26px clamp(12px,2.4vw,32px) 0}
 .st-head h1{font:700 30px/1.15 var(--disp);letter-spacing:-.025em}
 .st-head button{min-height:44px;padding:0 18px;border-radius:8px;background:var(--act);color:#fff;font-weight:600}
 .st-head button:hover{background:var(--act2)}
-.st-wrap,.st-filters{max-width:1520px;margin:0 auto;padding:18px clamp(12px,2.4vw,32px)}
+.st-wrap,.st-filters{max-width:none;margin:0 auto;padding:18px clamp(12px,2.4vw,32px)}
 .st-filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px;padding-bottom:0}
 .st-filters label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
 .st-filters :is(input,select),.st-filters>button{min-height:44px;padding:0 12px;border:1px solid var(--edge);border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-size:15px}

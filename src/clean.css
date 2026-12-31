@@ -27,3 +27,5 @@ details.cl-more .cl-more-list>button:disabled{opacity:.5;cursor:default}
 details.cl-more .cl-more-list>.danger{color:var(--late)}
 details.cl-more .cl-more-list>hr{border:0;border-top:1px solid var(--hair);margin:4px 0}
 details.cl-more .cl-more-list>p{margin:0;padding:6px 12px 2px;font-size:12.5px;font-weight:650;color:var(--soft)}
+/* La barre d'étapes au-dessus d'une page en pleine largeur s'aligne sur elle. */
+.page-steps:has(~ main.cl-wide){max-width:none}

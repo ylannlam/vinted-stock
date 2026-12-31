@@ -11,6 +11,7 @@ import AccountFormModal from './AccountFormModal'
 import AccountDetails, { CopyValue } from './AccountDetails'
 import {act,query} from '../lib/scalency'
 import {creationSteps} from '../lib/accountTracking'
+import '../clean.css'
 
 const secondary = 'rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50'
 const selectClass = 'border border-gray-200 bg-white rounded-lg px-3 py-2 text-sm text-gray-600 focus:outline-none focus:border-teal-400'
@@ -140,7 +141,7 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
   function reset(){setSearch('');setDueOnly(false)}
   function openEdit(account){setSelectedId(null);setError('');setEditAccount(account)}
 
-  return <main className="workspace-page max-w-screen-2xl mx-auto p-4 space-y-4">
+  return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 space-y-4">
     <header className="flex flex-wrap justify-between items-center gap-3">
       <div><div className="flex items-center gap-2"><h1 className="text-xl font-bold text-gray-900">Comptes</h1><span className="text-sm text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{accounts.length}</span></div><p className="text-sm text-gray-500 mt-1">Les comptes en isolement et les comptes abandonnés restent séparés des comptes prêts.</p></div>
       <div className="flex flex-wrap gap-2"><button disabled={loading||busy} onClick={fetchAll} className={secondary}>Actualiser</button><button disabled={busy} onClick={()=>openEdit(null)} className="px-4 py-2 bg-teal-500 text-white rounded-lg text-sm font-semibold disabled:opacity-50">+ Ajouter un compte</button></div>

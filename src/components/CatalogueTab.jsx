@@ -17,6 +17,8 @@ import {groupPosted,productCategory,bestSellers} from '../lib/library'
 import {visibleCatalog} from '../lib/catalogRemoval'
 import SmallPhoto from './SmallPhoto'
 import AccountPick,{pickLink} from './AccountPick'
+import '../clean.css'
+import MoreMenu from './MoreMenu'
 const defaultRequest = (...args) => import('../lib/api').then(m => m.catalogRequest(...args))
 const defaultCollectorRequest = (...args) => import('../lib/api').then(m => m.collectorRequest(...args))
 const input = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-teal-600 bg-white'
@@ -296,19 +298,25 @@ export default function CatalogueTab({initialProduct,openGoals=false,pickFor,isA
   const withoutSku=data.items.filter(i=>!i.sku).length
   const historyRows=history?.observations.filter(o=>historyFilter==='all'||JSON.stringify([o.size,o.color])===historyFilter)||[]
   const tool=['collector','sku'].includes(tab)?tab:isAdmin?'robot':''
-  return <main className="workspace-page max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
+  return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-2xl font-bold">{goalsOpen?'Répartition du jour':picking?'Choisir les robes d’un compte':'Catalogue'}</h1><p className="mt-1 text-sm text-slate-600">{goalsOpen?'Le site choisit les robes de chaque compte, puis tu les prépares.':picking?'Tu choisis les robes, le site les prépare pour ce compte.':'Les modèles SHEIN que tu peux revendre'}</p></div>
-      <div className="flex flex-wrap gap-2">
-        {isAdmin&&<button type="button" className={button} aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}>Filtres de répartition</button>}
-        {!goalsOpen&&isAdmin&&data.library_ready&&<button type="button" className={button} aria-expanded={pricingOpen} onClick={()=>setPricingOpen(!pricingOpen)}>Prix de vente{data.pricing?.above?' : achat × '+String(data.pricing.above).replace('.',','):''}</button>}
-        {goalsOpen?<><a className={button} href="#alicia/preparations">Aller à la préparation</a><a className={button} href="#catalogue">Retour au catalogue</a></>:<><button type="button" className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button>
-        <button type="button" className={button} aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>{
-          if(toolsOpen&&['collector','sku'].includes(tab))setTab('added')
-          setToolsOpen(!toolsOpen)
-        }}>Outils</button>
-        {isAdmin&&!picking&&<a className={button} href={pickLink('')}>Choisir pour un compte</a>}
-        {isAdmin&&!picking&&<a className={primary} href="#catalogue?repartition=1">Répartir les robes du jour</a>}</>}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* Refonte épurée : un bouton principal, le reste dans « ⋯ ». */}
+        {goalsOpen?<>{isAdmin&&<button type="button" className={button} aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}>Filtres de répartition</button>}
+          <a className={button} href="#alicia/preparations">Aller à la préparation</a><a className={button} href="#catalogue">Retour au catalogue</a></>:<>
+        {isAdmin&&!picking?<a className={primary} href="#catalogue?repartition=1">Répartir les robes du jour</a>
+          :<button type="button" className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button>}
+        <MoreMenu label="Autres actions du catalogue">
+          {isAdmin&&!picking&&<button type="button" disabled={busy} onClick={()=>run(load)}>Actualiser</button>}
+          {isAdmin&&!picking&&<a href={pickLink('')}>Choisir pour un compte</a>}
+          {isAdmin&&<button type="button" aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}>Filtres de répartition</button>}
+          {isAdmin&&data.library_ready&&<button type="button" aria-expanded={pricingOpen} onClick={()=>setPricingOpen(!pricingOpen)}>Prix de vente{data.pricing?.above?' : achat × '+String(data.pricing.above).replace('.',','):''}</button>}
+          <button type="button" aria-expanded={toolsOpen} aria-controls="catalog-tools" onClick={()=>{
+            if(toolsOpen&&['collector','sku'].includes(tab))setTab('added')
+            setToolsOpen(!toolsOpen)
+          }}>Outils</button>
+        </MoreMenu></>}
       </div>
     </header>
     {goalsOpen&&<PreparationGoals selection={selection} onClearSelection={()=>setSelection([])}/>}
