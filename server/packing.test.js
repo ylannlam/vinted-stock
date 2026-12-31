@@ -214,14 +214,20 @@ test('31/12/2026 : écran Ventes épuré — un seul bouton par ligne, le reste 
 test('31/12/2026 : le menu « ⋯ » s’ouvre vers le haut quand la barre du téléphone cacherait ses dernières actions',async()=>{
   const {readFile}=await import('node:fs/promises')
   const source=(await readFile(new URL('../src/components/MoreMenu.jsx',import.meta.url),'utf8')).replace(/\r/g,''),body=source.match(/const place=\(\)=>\{([\s\S]*?)\n {2}\}\n/)[1]
-  const menu=(top,open=true)=>{
-    const names=new Set(['up']),list={getBoundingClientRect:()=>({height:180})}
+  let moved=''
+  const menu=(top,open=true,left=100,right=320)=>{
+    const names=new Set(['up']),list={style:{translate:'3px'},getBoundingClientRect:()=>({height:180,left,right})}
     const el={open,querySelector:()=>list,getBoundingClientRect:()=>({top,bottom:top+44}),classList:{add:n=>names.add(n),remove:n=>names.delete(n)}}
-    new Function('box','window','getComputedStyle',body)({current:el},{innerHeight:812},()=>({scrollMarginBottom:'57px'}))
+    new Function('box','window','getComputedStyle','document',body)({current:el},{innerHeight:812},()=>({scrollMarginBottom:'57px'}),{documentElement:{clientWidth:375}})
+    moved=list.style.translate
     return names.has('up')
   }
   assert.equal(menu(300),false,'assez de place en dessous')
   assert.equal(menu(525),true,'la place en dessous est prise par la barre du téléphone')
   assert.equal(menu(100),false)
   assert.equal(menu(525,false),false,'refermé : la position est oubliée')
+  // Sur les côtés : la liste entière reste à l'écran, et ne bouge pas quand elle tient déjà.
+  menu(300);assert.equal(moved,'')
+  menu(300,true,-90,158);assert.equal(moved,'98px','coupée à gauche')
+  menu(300,true,308,600);assert.equal(moved,'-233px','coupée à droite')
 })

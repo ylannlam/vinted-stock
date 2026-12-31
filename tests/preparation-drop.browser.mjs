@@ -110,6 +110,7 @@ test('un dépôt ouvre la robe suivante pendant le transfert, conserve chaque lo
     await clear.click()
     await page.getByText('1 article supprimé de la file de Test.').waitFor()
     assert.deepEqual([...removed],['id-3'])
+    await menu.click()
     assert.equal(await clear.isDisabled(),true)
     assert.equal(submits.length,2)
     for(const submission of submits){
