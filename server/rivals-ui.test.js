@@ -110,6 +110,20 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    assert.deepEqual([...seller().querySelectorAll('option')].map(o=>o.textContent),['Tous les vendeurs (6)','c10 (3)','lea (2)','nina (1)'])
    await click(button('Vêtements'));assert.deepEqual([...seller().querySelectorAll('option')].map(o=>o.textContent),['Tous les vendeurs (2)','c8 (1)','c9 (1)'])
    await click(button('Articles'));assert.equal(seller().querySelector('option').textContent,'Tous les vendeurs (6)')
+   // 31/12/2026 : côté Vêtements, les plus likés d'abord, dans « Leurs ventes » et dans « À poster » ; les Articles restent du plus récent au plus ancien.
+   const before=data.accounts,worn=(id,likes,h,more)=>({...sale(id,30,'2026-01-05T'+h+':00:00.000Z'),likes,clothes:true,title:['Jupe plissée','Gilet torsadé','Manteau laine','Chapeau loup'][id-61],...more})
+   const hit=(sure,price=8)=>({temu:{state:'found',sure,price,image:'https://img.kwcdn.com/product/a.jpg',url:'https://www.temu.com/fr/a-g-1.html'}})
+   data.accounts=[account('7','lea',{sold:[worn(61,3,'11',hit(true)),worn(62,144,'08',hit(true)),worn(63,0,'12',hit(false)),worn(64,50,'09',hit(false)),{...sale(1,30,'2026-01-05T07:00:00.000Z'),likes:900,...hit(true)},{...sale(2,30,'2026-01-05T08:00:00.000Z'),likes:1,...hit(true)}]})]
+   await click(button('Actualiser'));const order=()=>cards().map(c=>/(Jupe|Gilet|Manteau|Chapeau|Robe \d)/.exec(c.querySelector('.shop-card-title').textContent)[0]),liked=()=>cards().map(c=>c.querySelector('.rc-likes')?.textContent)
+   assert.deepEqual(order(),['Robe 2','Robe 1']);assert.deepEqual(liked(),[undefined,undefined])
+   await click(button('Vêtements'));assert.deepEqual(order(),['Gilet','Chapeau','Jupe','Manteau']);assert.deepEqual(liked(),['♥ 144','♥ 50','♥ 3',undefined])
+   assert.match(part('sales').textContent,/Les plus likées en haut/);assert.equal(tri('Likes').getAttribute('aria-pressed'),'true')
+   await click(tri('Vendus récemment'));await click(tri('Likes'));assert.deepEqual(order(),['Manteau','Jupe','Chapeau','Gilet'],'l’autre tri reste possible')
+   await click(button('Articles'));assert.deepEqual(order(),['Robe 2','Robe 1'],'chaque côté garde son tri')
+   await click(button('À poster'));assert.deepEqual(order(),['Robe 2','Robe 1']);assert.match(part('post').textContent,/Les plus récents en haut/)
+   // Les produits sûrs restent devant ceux à vérifier ; dans chaque liste, les plus likés d'abord.
+   await click(button('Vêtements'));assert.deepEqual(order(),['Gilet','Jupe','Chapeau','Manteau']);assert.match(part('post').textContent,/Les plus likés en haut/)
+   await click(button('Articles'));await click(button('Leurs ventes'));data.accounts=before;await click(button('Actualiser'))
    await click(button('Voir les 14 comptes'));assert.equal(rows().length,14)
    await click(button('Voir seulement les 10 premiers'));assert.equal(rows().length,10)
    data.accounts=usual;await click(button('Actualiser'));assert.ok(!button('Voir les'))

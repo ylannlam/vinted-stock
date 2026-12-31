@@ -29,7 +29,7 @@ const dayHour=value=>new Date(value).toLocaleString('fr-FR',{day:'numeric',month
 const sameDay=(a,b)=>new Date(a).toDateString()===new Date(b).toDateString()
 const moment=value=>dayHour(value).replace(/,? (?=\d\d:\d\d$)/,' à ')
 const periods={today:'Aujourd’hui',yesterday:'Hier',week:'7 jours',month:'30 jours'}
-const sorts={recent:'Vendus récemment',fast:'Vendus le plus vite',price:'Prix',likes:'Favoris',margin:'Marge'}
+const sorts={recent:'Vendus récemment',fast:'Vendus le plus vite',price:'Prix',likes:'Likes',margin:'Marge'}
 const size=60,top=10
 // Les quatre parties de l'onglet : une seule à l'écran. La répartition s'ouvre par le bouton du haut (partie « spread »).
 const parts={sales:'Leurs ventes',post:'À poster',mine:'Mes annonces',setup:'Comptes'}
@@ -100,16 +100,19 @@ export function laneOf(item){
   return state==='found'&&item.temu.sure===true&&ratio!==null?'good':'check'
 }
 const names=list=>list.slice(0,3).join(', ')+(list.length>3?' et '+plural(list.length-3,'autre','autres'):'')
+// Les likes d'une carte : ceux de l'annonce vendue, ou de la plus aimée du groupe. Vinted ne montre pas les vues des autres vendeurs.
+const likesOf=x=>Math.max(0,...(x.items||[x]).map(i=>i.likes||0))
 // Une vente, ou plusieurs ventes du même article (group) : grande photo, prix, produit trouvé, marge, et un seul bouton.
 function SaleCard({item,group,made,onPost}){
   const t=item.temu,known=t?.state==='found'||t?.state==='maybe',sure=t?.state==='found'&&t.sure===true,note=known?temuNote(item):null
   const margin=temuMargin(item),ratio=ratioOf(item),low=ratio!==null&&ratio<ratioSteps[0]-1e-9,count=group?.items.length||1,sellers=group?.accounts||[item.login]
-  const hours=group?.fastest||item.hours,label=made?'Poster encore':sure?'Poster':known?'Comparer':'Donner le lien',title=item.title||'cet article'
+  const hours=group?.fastest||item.hours,likes=item.clothes?likesOf(group||item):0,label=made?'Poster encore':sure?'Poster':known?'Comparer':'Donner le lien',title=item.title||'cet article'
   return <article className="shop-card rc-card">
     <div className="shop-photo">
       <a href={item.url} target="_blank" rel="noreferrer" aria-label={(count>1?'Ouvrir la dernière annonce vendue : ':'Ouvrir l’annonce : ')+title}>
         {item.image||group?.image?<SmallPhoto src={item.image||group.image} alt="" referrerPolicy="no-referrer"/>:<span className="shop-placeholder">Sans photo</span>}</a>
       {count>1&&<span className="rc-tag">Vendu {count} fois</span>}
+      {likes>0&&<span className="rc-likes" aria-label={plural(likes,'like','likes')}>♥ {likes}</span>}
       <span className="rc-who" title={sellers.join(', ')}>{names(sellers)}</span>
       {t?.image&&known&&<a className="rc-inset" href={note.href} target="_blank" rel="noreferrer" tabIndex={-1} aria-hidden="true"><img src={t.image} alt="" loading="lazy" referrerPolicy="no-referrer"/><em>{t.shop==='shein'?'SHEIN':'TEMU'}</em></a>}
     </div>
@@ -132,7 +135,7 @@ function Switch({label,on,disabled,onChange,children}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sort,setSort]=useState(['recent']),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[adding,setAdding]=useState(false),[ownOpen,setOwnOpen]=useState(false),[judged,setJudged]=useState(false),[jump,setJump]=useState(''),[go,setGo]=useState(0),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState('')
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sortBy,setSortBy]=useState({articles:['recent'],clothes:['likes']}),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[adding,setAdding]=useState(false),[ownOpen,setOwnOpen]=useState(false),[judged,setJudged]=useState(false),[jump,setJump]=useState(''),[go,setGo]=useState(0),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState('')
   const asked=useRef(0),closePost=useCallback(()=>setPosting(null),[])
   // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
   const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
@@ -176,11 +179,13 @@ export default function Rivals(){
   // Les comptes qui vendent le plus sur la période d'abord : avec des centaines de comptes, ce sont eux qu'on veut voir.
   const accounts=[...data?.accounts||[]].sort((a,b)=>b.sold.length-a.sold.length),chosen=accounts.some(a=>a.id===only)?only:''
   // Le choix du vendeur compte les ventes du côté affiché (articles ou vêtements) : les nombres sont ceux de la page.
+  // Chaque côté garde son tri : les vêtements s'ouvrent sur les plus aimés, les articles sur les plus récents.
+  const sort=sortBy[kind],setSort=next=>setSortBy(all=>({...all,[kind]:next}))
   const clothes=kind==='clothes',mineOf=a=>a.sold.filter(i=>!!i.clothes===clothes).length,sellers=accounts.map(a=>({id:a.id,login:a.login,n:mineOf(a)})).filter(a=>a.n||a.id===chosen)
   // Deux côtés : les articles et les vêtements. Ils ne vont pas sur les mêmes comptes.
   const newest=(a,b)=>a.at<b.at?1:a.at>b.at?-1:0
   const every=useMemo(()=>(data?.accounts||[]).flatMap(a=>a.sold.filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login,seller:a.id}))),[data,clothes])
-  // « À poster » : les produits trouvés, une carte par article, les plus récents en haut. Ceux qui ont déjà leur annonce n'y sont plus.
+  // « À poster » : les produits trouvés, une carte par article, les plus récents en haut (vêtements : les plus aimés). Ceux qui ont déjà leur annonce n'y sont plus.
   const lanes=useMemo(()=>{
     const taken=new Set((prepared?.articles||[]).map(a=>String(a.fields?.drop?.sale||''))),out={good:[],check:[]}
     for(const g of groupSales(every.filter(i=>laneOf(i)))){
@@ -188,9 +193,9 @@ export default function Rivals(){
       const item=g.items.find(i=>laneOf(i)==='good')||g.items[0]
       out[laneOf(item)].push({...g,item})
     }
-    const last=(a,b)=>newest(a.items[0],b.items[0])
+    const last=(a,b)=>(clothes?likesOf(b)-likesOf(a):0)||newest(a.items[0],b.items[0])
     return {good:out.good.sort(last),check:out.check.sort(last),low:every.filter(i=>{const r=ratioOf(i);return r!==null&&r<ratioSteps[0]-1e-9}).length}
-  },[every,prepared])
+  },[every,prepared,clothes])
   const sales=every.filter(i=>!chosen||i.seller===chosen),lane=part==='sales'?'sales':'post'
   const listed=lane==='post'?[...lanes.good,...lanes.check]:view==='articles'?groupSales(sales).map(g=>({...g,item:g.items.find(i=>laneOf(i)==='good')||g.items.find(i=>laneOf(i))||g.items[0]})):rankSort(sales,sort,values,newest,'recent')
   const shown=Math.min(page,Math.max(0,Math.ceil(listed.length/size)-1)),screen=listed.slice(shown*size,(shown+1)*size)
@@ -292,7 +297,7 @@ export default function Rivals(){
       <div hidden={part!=='sales'&&part!=='post'} data-part={lane}>
         {!accounts.length&&<p className="shop-empty">Aucun compte suivi pour l’instant. <button type="button" className="shop-link" onClick={()=>pick('setup','comptes-suivis')}>Suivre un compte</button></p>}
         {accounts.length>0&&lane==='post'&&<>
-          <div className="rc-bar"><h2>À poster · {lanes.good.length}</h2><p>Trouvés sur Temu ou SHEIN, marge d’au moins ×1,8. Les plus récents en haut.</p><div className="rc-tools">{periodBar}</div></div>
+          <div className="rc-bar"><h2>À poster · {lanes.good.length}</h2><p>Trouvés sur Temu ou SHEIN, marge d’au moins ×1,8. {clothes?'Les plus likés en haut.':'Les plus récents en haut.'}</p><div className="rc-tools">{periodBar}</div></div>
           {screen.some(g=>laneOf(g.item)==='good')&&<div className="shop-grid rc-grid">{screen.filter(g=>laneOf(g.item)==='good').map(card)}</div>}
           {!lanes.good.length&&<p className="shop-empty">{clothes?'Aucun vêtement':'Aucun article'} prêt à poster {span}. {(period==='today'||period==='yesterday')&&<button type="button" className="shop-link" onClick={()=>{setPeriod('week');setPage(0)}}>Voir les 7 derniers jours</button>}</p>}
           {screen.some(g=>laneOf(g.item)==='check')&&<><div className="rc-bar"><h2>À vérifier · {lanes.check.length}</h2><p>Le robot n’est pas sûr que ce soit le même produit. Compare les deux photos.</p></div>
@@ -300,7 +305,7 @@ export default function Rivals(){
           {lanes.low>0&&<p className="ra-note rc-low">{plural(lanes.low,'autre vente trouvée rapporte','autres ventes trouvées rapportent')} moins de ×1,8 : {lanes.low>1?'elles sont':'elle est'} seulement dans « Leurs ventes ».</p>}
         </>}
         {accounts.length>0&&lane==='sales'&&<>
-          <div className="rc-bar"><h2>Leurs ventes · {sales.length}</h2><p>{view==='articles'?'Le même article vendu plusieurs fois est regroupé. Les plus vendus en haut.':sort.join()==='recent'?'Les plus récentes en haut.':'Triées par : '+sort.map(k=>sorts[k].toLowerCase()).join(', ')+'.'}</p>
+          <div className="rc-bar"><h2>Leurs ventes · {sales.length}</h2><p>{view==='articles'?'Le même article vendu plusieurs fois est regroupé. Les plus vendus en haut.':sort.join()==='recent'?'Les plus récentes en haut.':sort.join()==='likes'?'Les plus likées en haut.':'Triées par : '+sort.map(k=>sorts[k].toLowerCase()).join(', ')+'.'}</p>
             <div className="rc-tools">{sellers.length>1&&<label className="rv-seller"><select aria-label="Vendeur" value={chosen} onChange={e=>{setOnly(e.target.value);setPage(0)}}>
               <option value="">Tous les vendeurs ({sellers.reduce((n,a)=>n+a.n,0)})</option>{sellers.map(a=><option key={a.id} value={a.id}>{a.login} ({a.n})</option>)}</select></label>}
             {periodBar}
