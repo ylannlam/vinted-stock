@@ -24,7 +24,8 @@ export async function takenTimes(db,{account=null,except=null,now=Date.now()}={}
   for(const {account:id,payload:p} of gone)add(id,p?.done_at||p?.updated_at)
   for(const d of waiting){
     // Scalency peut avoir repoussé l'annonce : l'heure de sa propre file compte, pas celle de notre fiche.
-    if(d.id===except||d.job&&queued.has(String(d.job)))continue
+    // Revenue de Scalency avec son reçu (refusée, annulée) : elle ne partira pas, son heure est libre.
+    if(d.id===except||d.job&&(d.state==='attention'||queued.has(String(d.job))))continue
     add(d.account,d.scheduled_at||(d.state==='preparing'?d.updated_at:null))
   }
   for(const d of online)add(d.account,d.published_at)
