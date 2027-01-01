@@ -25,11 +25,21 @@ async function generate(request){
   return result
 }
 // Même dépôt que l'extension ChatGPT : envoi des fichiers, puis enregistrement sur l'annonce (prix, mise de côté, rédaction).
-async function deposit(target,images){
+// Image payée : son envoi est refait trois fois avant d'abandonner. Un refus du site (robe remplacée…) n'est pas répété.
+async function send(data,delay){
+  for(let turn=0;;turn++){
+    try{return await patient(()=>receivePhotoDeposit(data))}
+    catch(error){
+      if(turn>=3||error?.down||error?.status>=400&&error.status<500)throw error
+      await new Promise(resolve=>setTimeout(resolve,delay*(turn+1)))
+    }
+  }
+}
+async function deposit(target,images,delay){
   const token=crypto.randomUUID(),reference=crypto.randomUUID()
   authorizePhotoDeposit(token,{sku:target.sku,reference,minimum:images.length,id:target.id,account:target.account,size:target.size,productId:target.productId})
   try{
-    const photos=await Promise.all(images.map(image=>patient(()=>receivePhotoDeposit({operation:'upload',token,id:target.id,reference,base64:image.base64,mime:image.mime}))))
+    const photos=await Promise.all(images.map(image=>send({operation:'upload',token,id:target.id,reference,base64:image.base64,mime:image.mime},delay)))
     // Site coupé : les images sont payées, le dépôt attend son retour, même si l'arrêt a été demandé.
     const submit=()=>patient(()=>receivePhotoDeposit({operation:'submit',token,id:target.id,reference,photos}))
     // Réponse perdue pendant la rédaction de l'annonce : la même demande reprend le dépôt déjà commencé.
@@ -41,7 +51,7 @@ async function deposit(target,images){
 const claims=body=>catalogRequest('POST',{action:'photo-claims',station:museStation(),...body})
 
 // loadAllRows(accept) : les robes à préparer de tous les comptes ; allCount : leur nombre. Sans eux, seul le compte ouvert est proposé.
-export default function MusePhotos({rows,getTask,getViews,loadAllRows=null,allCount=0,autoDelay=4000}){
+export default function MusePhotos({rows,getTask,getViews,loadAllRows=null,allCount=0,autoDelay=4000,retryDelay=3000}){
   const run=useSyncExternalStore(museStore.subscribe,museStore.get)
   const [status,setStatus]=useState(null),[error,setError]=useState('')
   // Case cochée : page ouverte, toutes les robes à préparer partent seules, compte après compte. Décochée au départ : Muse est payant.
@@ -62,7 +72,7 @@ export default function MusePhotos({rows,getTask,getViews,loadAllRows=null,allCo
   const total=loadAllRows?allCount:0,active=run.busy||run.chain
   const price=status?.price||0.01,cost=waiting.length*MUSE_PHOTOS*price,allCost=total*MUSE_PHOTOS*price
   const left=status?.ready?Math.max(0,status.cap-status.spent):0
-  const api={getTask,getViews,generate,deposit,claim:ids=>claims({ids}).then(r=>r.taken||[]),release:release=>claims({release})}
+  const api={getTask,getViews,generate,deposit:(target,images)=>deposit(target,images,retryDelay),claim:ids=>claims({ids}).then(r=>r.taken||[]),release:release=>claims({release})}
   async function launch(){
     if(active||!waiting.length||!status?.ready)return
     setError('')
