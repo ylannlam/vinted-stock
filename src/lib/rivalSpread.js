@@ -37,12 +37,37 @@ export function spreadDay(now=new Date()){
   const next=new Date(now);next.setDate(next.getDate()+1)
   return {day:dayOf(next),start:atMinute(next,opens),end:atMinute(next,closes),today:false}
 }
-// Combien d'annonces un compte peut encore recevoir ce jour-là, à 45 minutes d'écart.
-export const slotRoom=({start,end})=>Math.floor((end-start)/60000/gap)+1
+// Les heures déjà prises d'un compte (annonces programmées, en file chez Scalency, tout juste parties) qui comptent ce jour-là.
+const far=gap*60000,busy=(taken,{start,end})=>[...new Set((taken||[]).map(t=>new Date(t).getTime()))].filter(t=>t>start-far&&t<+end+far).sort((a,b)=>a-b)
+// Jusqu'à n départs, « step » minutes entre eux, en sautant les 45 minutes autour de chaque heure prise.
+function fill(n,{start,end},times,step){
+  const out=[]
+  for(let at=+start;out.length<n;at+=step*60000){
+    for(const t of times)if(Math.abs(t-at)<far)at=t+far
+    if(at>+end)break
+    out.push(at)
+  }
+  return out
+}
+// Combien d'annonces un compte peut encore recevoir ce jour-là, à 45 minutes d'écart. taken : ses heures déjà prises.
+export function slotRoom(window,taken){
+  const times=busy(taken,window)
+  return times.length?fill(Infinity,window,times,gap).length:Math.floor((window.end-window.start)/60000/gap)+1
+}
 // Les heures de n annonces d'un même compte : étalées jusqu'au soir, 2 h d'écart au plus, quelques minutes au hasard.
-export function slotTimes(n,{start,end},random=Math.random){
-  const count=Math.min(n,slotRoom({start,end}))
+export function slotTimes(n,{start,end},random=Math.random,taken=[]){
+  const count=Math.min(n,slotRoom({start,end},taken)),times=busy(taken,{start,end})
   if(count<1)return []
+  if(times.length){
+    let step=wide
+    while(step>gap&&fill(count,{start,end},times,step).length<count)step--
+    const list=fill(count,{start,end},times,step)
+    for(let i=list.length-1;i>=0;i--){
+      const next=Math.min(+end,...(i+1<list.length?[list[i+1]-far]:[]),...times.filter(t=>t>list[i]).map(t=>t-far))
+      list[i]=Math.min(next,list[i]+Math.floor(random()*12)*60000)
+    }
+    return list.map(t=>new Date(t))
+  }
   const step=count>1?Math.min(wide,(end-start)/60000/(count-1)):0
   return Array.from({length:count},(_,i)=>{
     // Le hasard ne rapproche jamais deux annonces à moins de 45 minutes, et ne dépasse jamais l'heure de fin.
@@ -115,7 +140,7 @@ const minutes=(a,b)=>Math.abs(a-b)/60000
 // Les deux annonces d'un même article ne partent jamais à la même heure. Elles s'écartent de 2 h, sinon d'au moins 45 minutes :
 // en échangeant l'heure de deux annonces d'un compte, sinon en déplaçant l'une d'elles à une heure libre de son compte.
 // Rend les annonces qui n'ont pas pu être écartées.
-function spreadPairs(rows,{start,end}){
+function spreadPairs(rows,{start,end},takenOn){
   const twin=r=>rows.find(x=>x!==r&&x.group===r.group),mates=r=>rows.filter(x=>x!==r&&x.account===r.account)
   const apart=(r,at,want)=>{const t=twin(r);return !t||minutes(at,t.at)>=want}
   const seconds=rows.filter(r=>r.second)
@@ -126,19 +151,35 @@ function spreadPairs(rows,{start,end}){
     const swap=pair.flatMap(r=>mates(r).map(m=>[r,m])).find(([r,m])=>apart(r,m.at,want)&&apart(m,r.at,twin(m)?Math.min(want,minutes(m.at,twin(m).at)):0))
     if(swap){const [r,m]=swap,at=r.at;r.at=m.at;m.at=at;continue}
     move:for(const r of pair)for(let t=start.getTime();t<=end.getTime();t+=5*60000){
-      if(apart(r,t,want)&&mates(r).every(m=>minutes(m.at,t)>=gap)){r.at=new Date(t);break move}
+      if(apart(r,t,want)&&mates(r).every(m=>minutes(m.at,t)>=gap)&&takenOn(r.account).every(x=>minutes(x,t)>=gap)){r.at=new Date(t);break move}
     }
   }
   return seconds.filter(r=>!apart(r,r.at,gap))
 }
+// Ceux que tu as déjà vendus d'abord, puis les plus vendus par les concurrents ; sans ceux qui attendent ou sont déjà en place.
+function spreadOrder(groups,used){
+  const mine=groups.filter(g=>used.get(g.key)?.sold>0)
+  return [...mine,...groups.filter(g=>!mine.includes(g))].filter(g=>!closed(used.get(g.key)))
+}
+// Une place que son article ne peut pas remplir (aucun titre possible, déjà prévu sur ce compte) : même compte, même heure, et
+// le premier article pas encore proposé. rows : la liste proposée au départ, lignes que tu as retirées comprises.
+export function spareFor({ready,articles},rows,now=Date.now()){
+  const used=usage(ready,articles,now),offered=new Set(rows.map(r=>r.group.key)),order=spreadOrder(ready,used)
+  return row=>{
+    const group=order.find(g=>!offered.has(g.key)&&!used.get(g.key).accounts.has(row.account))
+    if(!group)return null
+    offered.add(group.key)
+    return {key:group.key+'@'+row.account,group,item:group.item,account:row.account,login:row.login,at:row.at,mine:used.get(group.key).sold,price:shownPrice(group.price??group.item.price)}
+  }
+}
 // La liste proposée : chaque article va sur le compte le moins servi qui a encore une place et ne l'a pas déjà. Ceux que tu
 // as déjà vendus passent en premier, puis les plus vendus par les concurrents. Un winner prend 2 comptes tout de suite.
-// accounts : ceux de « drop-articles » ({id,login,kind,free}). limit : nombre d'annonces voulu, 0 pour remplir les places
+// accounts : ceux de « drop-articles » ({id,login,kind,free,taken}) ; taken : les heures déjà prises, toujours évitées. limit : nombre d'annonces voulu, 0 pour remplir les places
 // de chaque compte. kind : le côté réparti.
 export function spreadPlan({groups,accounts,prepared,limit=0,now=new Date(),random=Math.random,window=spreadDay(now),kind='articles'}){
-  const used=usage(groups,prepared,now.getTime()),room=slotRoom(window),none={count:0,accounts:new Set(),sold:0,stale:false,waiting:false},most=limit>0?limit:Infinity
-  const open=(accounts||[]).filter(a=>a.kind===kind&&a.free>0).map(a=>({...a,left:Math.min(a.free,room),got:[]}))
-  const mine=groups.filter(g=>used.get(g.key)?.sold>0),order=[...mine,...groups.filter(g=>!mine.includes(g))].filter(g=>!closed(used.get(g.key)))
+  const used=usage(groups,prepared,now.getTime()),none={count:0,accounts:new Set(),sold:0,stale:false,waiting:false},most=limit>0?limit:Infinity
+  const open=(accounts||[]).filter(a=>a.kind===kind&&a.free>0).map(a=>({...a,left:Math.min(a.free,slotRoom(window,a.taken)),got:[]}))
+  const order=spreadOrder(groups,used)
   const seenOf=g=>used.get(g.key)||none,planned=new Set()
   for(const group of order){
     const seen=seenOf(group),winner=group.items.length>=winnerSales||seen.sold>0
@@ -151,11 +192,11 @@ export function spreadPlan({groups,accounts,prepared,limit=0,now=new Date(),rand
   }
   // Première annonce d'un winner tôt dans la journée de son compte, la seconde tard dans celle de l'autre.
   const rows=open.flatMap(a=>{
-    const times=slotTimes(a.got.length,window,random)
+    const times=slotTimes(a.got.length,window,random,a.taken)
     return [...a.got.filter(x=>!x.second),...a.got.filter(x=>x.second)].map((x,i)=>({...x,account:a.id,login:a.login,at:times[i]}))
   })
   // Journée trop courte pour écarter les deux annonces d'un article : la seconde laisse sa place à un autre article.
-  for(const row of spreadPairs(rows,window)){
+  for(const row of spreadPairs(rows,window,id=>busy(open.find(a=>a.id===id)?.taken,window))){
     const other=order.find(g=>!planned.has(g)&&!seenOf(g).accounts.has(row.account))
     if(other){row.group=other;row.second=false;planned.add(other)}else rows.splice(rows.indexOf(row),1)
   }
@@ -164,16 +205,16 @@ export function spreadPlan({groups,accounts,prepared,limit=0,now=new Date(),rand
 }
 // Les places qu'une répartition peut remplir ce jour-là : celles de chaque compte, sans dépasser les heures de la journée.
 export function spreadRoom({accounts,kind='articles',window}){
-  const room=slotRoom(window)
-  return {room,places:(accounts||[]).filter(a=>a.kind===kind&&a.free>0).reduce((n,a)=>n+Math.min(a.free,room),0)}
+  return {room:slotRoom(window),places:(accounts||[]).filter(a=>a.kind===kind&&a.free>0).reduce((n,a)=>n+Math.min(a.free,slotRoom(window,a.taken)),0)}
 }
 const sideName=kind=>kind==='clothes'?'Vêtements':'Articles'
 // Pourquoi il n'y a rien à répartir, en une phrase. '' quand la liste peut se faire.
-export function spreadIssue({ready,accounts,kind='articles',thin=0}){
+export function spreadIssue({ready,accounts,kind='articles',thin=0,window}){
   const mine=(accounts||[]).filter(a=>a.kind===kind),clothes=kind==='clothes'
   if(!mine.length)return clothes?'Aucun compte Vêtements disponible : un compte neuf, bloqué ou coché « Articles » ne reçoit pas de vêtements.':'Aucun compte Articles : coche d’abord les comptes qui reçoivent des articles.'
   if(mine.every(a=>a.free===null))return 'Les places du jour sont indisponibles pour le moment. Actualise dans un instant.'
   if(!mine.some(a=>a.free>0))return 'Tes comptes '+sideName(kind)+' n’ont plus de place ce jour-là.'
+  if(window&&!mine.some(a=>a.free>0&&slotRoom(window,a.taken)>0))return 'Tes comptes '+sideName(kind)+' n’ont plus d’heure libre ce jour-là : 45 minutes d’écart entre deux départs.'
   if(!ready.length)return thin?(clothes?'Aucun vêtement':'Aucun article')+' n’atteint ta marge minimum : baisse-la pour en voir.':clothes?'Aucun vêtement sûr à répartir pour l’instant : le robot continue de chercher.':'Aucun article sûr à répartir pour l’instant : le robot continue de chercher.'
   return ''
 }
@@ -192,12 +233,13 @@ export const validPrice=text=>/^\d{1,5}(?:[.,]\d{1,2})?$/.test(String(text).trim
 
 // « Poster » : la première heure libre d'un compte, à 45 minutes au moins de ses autres départs déjà prévus. Le temps des
 // photos est compté (spreadDay). Journée pleine : le lendemain matin.
-export function soonSlot(articles,account,now=new Date()){
+// known : les heures déjà prises de ce compte (celles de « drop-articles »), file de Scalency comprise.
+export function soonSlot(articles,account,now=new Date(),known=[]){
   const taken=(articles||[]).flatMap(a=>{
     const plan=a.state==='draft'?a.fields?.drop?.plan:null
     const at=plan?plan.account===account&&!plan.stopped&&plan.at:['scheduled','preparing'].includes(a.state)&&a.fields?.account_id===account&&a.scheduled_at
     return Date.parse(at||'')||[]
-  })
+  }).concat((known||[]).map(t=>Date.parse(t)))
   let day=spreadDay(now),at=day.start.getTime()
   for(let turn=0;turn<500;turn++){
     const near=taken.filter(t=>Math.abs(t-at)<gap*60000)

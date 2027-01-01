@@ -25,7 +25,7 @@ async function all(query){
 
 // Only unscheduled drafts belong in the preparation stock. The planning RPC already counts reservations.
 export async function dayInputs(db,day,account){
-  const [tasks,drafts,orders,sizes,categories,stockOnly]=await Promise.all([
+  const [tasks,drafts,orders,sizes,categories,stockOnly,spread]=await Promise.all([
     all(()=>{
       const q=db.from('shein_preparations').select('id,account,product_id,sku,size_label').is('submitted_at',null)
       return account?q.eq('account',account):q
@@ -43,6 +43,11 @@ export async function dayInputs(db,day,account){
     all(()=>db.from('scalency_settings').select('id,value').like('id','listing-size:%')),
     all(()=>db.from('scalency_settings').select('id,value').like('id','listing-category:%')),
     all(()=>db.from('scalency_settings').select('id,value').like('id','listing-stock:%')),
+    // Vêtements répartis depuis les Concurrents : ils partiront seuls dès que leurs photos seront là.
+    all(()=>{
+      const q=db.from('listing_drafts').select('id,plan:fields->drop->plan').eq('state','draft').not('fields->drop->>plan','is',null).eq('fields->>account_id','')
+      return account?q.eq('fields->drop->plan->>account',account):q
+    }),
   ])
   // Submitting a task retains its ID on the draft. Parallel reads can see both sides of that transition.
   const draftIds=new Set(drafts.map(d=>d.id).filter(Boolean))
@@ -63,7 +68,10 @@ export async function dayInputs(db,day,account){
     draftDetail.set(draft.account,detail)
     if(kind!=='error')draftCounts.set(draft.account,(draftCounts.get(draft.account)||0)+1)
   }
-  return {day,counts,draftCounts,draftDetail,orders,sizes:new Map(sizes.map(s=>[s.id.slice('listing-size:'.length),s.value.size])),
+  // Leur place du jour est prise : sinon la préparation la remplit, et leur envoi est refusé. Ceux d'un jour suivant attendent.
+  const planned=new Map()
+  for(const {plan} of spread)if(plan?.account&&!plan.stopped&&parisDay(plan.at)<=day)planned.set(plan.account,(planned.get(plan.account)||0)+1)
+  return {day,planned,counts,draftCounts,draftDetail,orders,sizes:new Map(sizes.map(s=>[s.id.slice('listing-size:'.length),s.value.size])),
     categories:new Map((categories||[]).map(c=>[c.id.slice('listing-category:'.length),c.value?.category]).filter(([,c])=>c)),
     // Comptes « stock seulement » : ils ne reçoivent que les robes en rayon.
     stockOnly:new Set((stockOnly||[]).filter(s=>s.value?.only===true).map(s=>s.id.slice('listing-stock:'.length)))}
@@ -88,6 +96,6 @@ export async function accountDay(db,input,account,userId=null){
   const lastToday=mine.filter(o=>o.value.day===day&&o.value.status==='completed'&&o.value.result).sort((a,b)=>(b.value.sequence||0)-(a.value.sequence||0))[0]
   return {day,account,size:sizes.get(account)||'',category:categories?.get(account)||null,stock_only:input.stockOnly?.has(account)||false,limit:capacity.day_limit,remaining:capacity.remaining,pending,drafts,
     drafts_ready:detail.ready,drafts_todo:detail.todo,drafts_error:detail.error,drafts_others:others,
-    needed:Math.max(0,capacity.remaining-pending-drafts),sequence:resume?latest.value.sequence:(latest?.value.sequence||0)+1,
+    needed:Math.max(0,capacity.remaining-pending-drafts-(input.planned?.get(account)||0)),sequence:resume?latest.value.sequence:(latest?.value.sequence||0)+1,
     shortage:lastToday?.value.result.missing>0?[shortageOf(lastToday)]:[],latest_lot:completed?.id.slice(dayOrderPrefix.length)||null}
 }

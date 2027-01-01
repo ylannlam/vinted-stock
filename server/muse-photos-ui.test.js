@@ -79,6 +79,31 @@ export const forgetPhotoDeposit=()=>globalThis.museDeposit.push(['forget'])`}))
   }finally{await p.close()}
 })
 
+test('Muse : l’envoi d’une image payée rate, il est refait sans redemander l’image ; un refus du site n’est pas répété',async()=>{
+  const p=page(),asked=[],uploads=[],submits=[]
+  globalThis.museCatalog=async method=>method==='GET'?{ready:true,price:0.01,balance:10,spent:0,cap:3}:{taken:[]}
+  globalThis.museFetch=async(url,options)=>{const body=JSON.parse(options.body);asked.push(body.expected.sku+':'+body.view);return {ok:true,status:200,json:async()=>({mime:'image/webp',base64:body.view+':'+body.expected.sku})}}
+  globalThis.museDeposit=async data=>{
+    if(data.operation==='submit'){submits.push(data.photos.map(f=>f.path));return {deposited:true}}
+    uploads.push(data.base64)
+    if(data.base64==='back:SKU1'&&uploads.filter(u=>u===data.base64).length<3)throw Error('La photo n’a pas pu être envoyée. Réessaie.')
+    if(data.base64==='front:SKU2')throw Object.assign(Error('Une autre robe a été attribuée à cette place.'),{status:409})
+    return {path:data.base64}
+  }
+  try{
+    const MusePhotos=await compile('/src/components/MusePhotos.jsx',b=>{
+      b.onResolve({filter:/generatedPhotoDeposit$/},()=>({path:'deposit',namespace:'deposit'}))
+      b.onLoad({filter:/.*/,namespace:'deposit'},()=>({contents:'export const authorizePhotoDeposit=()=>{};export const forgetPhotoDeposit=()=>{};export const receivePhotoDeposit=data=>globalThis.museDeposit(data)'}))
+    })
+    const two=rows.slice(0,2)
+    await p.act(async()=>p.root.render(p.createElement(MusePhotos,{rows:two,retryDelay:5,getTask:async id=>({sku:two.find(r=>r.id===id).sku,size:'M',product:{id:'p-'+id}}),getViews:async()=>({front:'f',back:'b'})})))
+    await p.settle();await p.act(async()=>p.button('Générer').click());await p.settle(150)
+    assert.deepEqual(submits,[['front:SKU1','back:SKU1']]);assert.equal(asked.length,4,'aucune image repayée')
+    assert.equal(uploads.filter(u=>u==='front:SKU2').length,1)
+    assert.match(document.querySelector('.sh-robot-result').textContent,/1 \/ 2 robes déposées.*SKU2 · M : Une autre robe/)
+  }finally{await p.close()}
+})
+
 test('Muse sur tous les comptes : un bouton pour tout lancer, et la case « Génération automatique » fait partir les robes sans clic',async()=>{
   const p=page(),asked=[],loads=[],others=[5,6,7,8,9,'a','b'].map(n=>({id:n+'1111111-1111-4111-8111-111111111111',sku:'AUTRE'+n,size_label:'S',account:'acc'+n}))
   globalThis.museDeposit=[]

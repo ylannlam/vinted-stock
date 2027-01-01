@@ -4,7 +4,7 @@ import {readAccountHealth,requireListingAccount} from './scalency-account-health
 import {readStarts,saveStart} from './account-start.js'
 import {draftPayload,ScalencyError} from './scalency-api.js'
 import {saveKind} from './account-kind.js'
-import {createDrop,createReal,dropArticles,dropPhotos,saveDropSource,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendPlanned,sendReal} from './real-articles.js'
+import {createDrop,createReal,dropArticles,dropPhotos,saveDropSource,moveReal,realArticles,realFacts,removeReal,returnReal,saveReal,sendPlanned,sendReal,starterSummary} from './real-articles.js'
 import {claimPhotos,lookOf,photoUsed,sameLook} from './real-photos.js'
 import {dropParcel,isDropSku,isRealSku,oneSize,realIssues,realSku,realText,spread,startProgress,startSlots,waitingText} from '../src/lib/realArticles.js'
 import {scalencyPurchaseCart} from '../src/lib/scalencyPurchaseCart.js'
@@ -16,8 +16,8 @@ const agent={paused:null,paused_until:null,publication_pause:null,paused_actions
 function memory(tables){
   const at=(row,key)=>key.split(/->>?/).reduce((v,k)=>v?.[k],row)
   return {tables,from(name){
-    let rows=tables[name]??=[],patch=null,gone=false,single=false,returning=false
-    const all=rows,q={select(){returning=true;return q},order:()=>q,limit:()=>q,range:()=>q,
+    let rows=tables[name]??=[],patch=null,gone=false,single=false,returning=false,alias=[],part=[0]
+    const all=rows,q={select(c=''){returning=true;alias=[...c.matchAll(/(\w+):([\w>-]+)/g)];return q},gte(k,v){rows=rows.filter(r=>String(at(r,k)??'')>=v);return q},lte(k,v){rows=rows.filter(r=>String(at(r,k)??'')<=v);return q},order:()=>q,limit(n){part=[0,n];return q},range(a,b){part=[a,b+1];return q},
       eq(k,v){rows=rows.filter(r=>String(at(r,k))===String(v));return q},
       in(k,v){rows=rows.filter(r=>v.includes(at(r,k)));return q},
       is(k,v){rows=rows.filter(r=>(at(r,k)??null)===v);return q},
@@ -28,7 +28,7 @@ function memory(tables){
       then(ok,ko){
         if(patch)rows.forEach(r=>Object.assign(r,structuredClone(patch)))
         if(gone)rows.forEach(r=>all.splice(all.indexOf(r),1))
-        const data=structuredClone(rows)
+        const data=structuredClone(rows.slice(...part)).map(r=>({...r,...Object.fromEntries(alias.map(([,as,path])=>[as,at(r,path)??null]))}))
         return Promise.resolve({error:null,count:data.length,data:single?data[0]??null:data}).then(ok,ko)
       }}
     return q
@@ -491,6 +491,24 @@ test('onglet Concurrents : seules les annonces préparées avec « Poster » son
   assert.deepEqual(await capOf({...full,mode:'normal',day_limit:6}),{limit:6,mode:'normal',starter:10,normal:6})
   for(const bad of [{mode:'autre'},{mode:undefined},{normal_limit:undefined},{starter_limit:-1},{day_limit:'10'},{day_limit:2.5}])assert.equal(await capOf({...full,...bad}),undefined,JSON.stringify(bad))
 })
+test('plus de 300 annonces des Concurrents : rien n’est oublié, ni les anciennes en ligne, ni celles qui attendent, ni les articles réels',async()=>{
+  const day=86400000,base=Date.parse('2026-12-31T10:00:00Z'),at=n=>new Date(base-n*day/10).toISOString()
+  const drop=(n,state,more={})=>({...draft(n,state,{account_id:'objets',title:'Annonce '+n,price:'30',drop:{sale:String(7000+n),kind:'articles',cost:9}}),payload:{missing:[]},updated_at:at(n-1000),...more})
+  const db=memory({vinted_accounts:[],scalency_settings:[{id:'account-start:known',value:{accounts:['objets']}},{id:'account-start:neuf',value:{mode:'starter',target:2}}],scalency_records:[{kind:'items',remote_id:'v1900',account:'objets',payload:{sold:true}}],listing_drafts:[
+    ...Array.from({length:900},(_,i)=>drop(1001+i,'published',{published_at:at(1+i),vinted_id:'v'+(1001+i)})),
+    drop(2000,'draft',{fields:{...drop(2000,'draft').fields,account_id:'',drop:{sale:'9000',kind:'articles',plan:{account:'objets',at:'2026-12-31T12:00:00Z'}}}}),
+    {...draft(1,'published',{account_id:'neuf'}),published_at:at(950),updated_at:at(950)},{...draft(2,'draft',{account_id:''}),payload:{missing:[]},updated_at:at(960)}]})
+  const health=async()=>({accounts:[{id:'objets',login:'deco',linked:true,kind:'articles',block:{kind:'articles'}},{id:'neuf',login:'neuf',linked:true,start:{target:2},block:{kind:'starter'}}]})
+  const {articles,accounts}=await dropArticles(db,user,health,{day:'2026-12-31',capacities:async()=>[{account:'objets',remaining:4}]})
+  assert.equal(articles.length,901);assert.equal(new Set(articles.map(a=>a.id)).size,901)
+  // L'annonce qui attend ses photos garde sa place, même la plus ancienne de la liste.
+  assert.equal(accounts[0].free,3)
+  const old=articles.find(a=>a.id===uuid(1900))
+  assert.deepEqual([old.state,old.login,old.sold,old.published_at,old.vinted_id],['published','deco',true,at(900),'v1900'])
+  assert.deepEqual(old.fields,{account_id:'objets',title:'Annonce 1900',price:'30',drop:{sale:'8900',kind:'articles',cost:9}})
+  const home=await starterSummary(db,user,base,health)
+  assert.deepEqual([home.accounts[0].online,home.ready],[1,1])
+})
 test('onglet Concurrents : une annonce partie dit ce qu’on peut en faire, et montre ses 3 photos tant qu’elle n’est pas en ligne',async()=>{
   const owner='22222222-2222-4222-8222-222222222222',me={id:owner},file=n=>owner+'/'+uuid(900+n)+'.jpg',three=[1,2,3].map(n=>({path:file(n)}))
   const row=(n,state,more={})=>({...draft(n,state,{account_id:'objets',sku:'TEMU-'+String(n).padStart(10,'A'),drop:{sale:String(700+n)},title:'Annonce '+n}),owner_id:owner,photos:three,payload:{missing:[]},updated_at:new Date().toISOString(),...more})
@@ -676,6 +694,20 @@ test('répartition : les annonces réparties qui attendent leurs photos occupent
   assert.equal((await dropArticles(db,user,health,{day:'2026-12-30',capacities:async()=>[{account:'objets',remaining:3}]})).accounts[0].free,3)
   assert.equal((await dropArticles(db,user,health,{day:'2027-01-01',capacities:async()=>[{account:'objets',remaining:3}]})).accounts[0].free,1)
 })
+test('répartition : chaque compte dit toutes ses heures déjà prises, file de Scalency et robes du Catalogue comprises',async()=>{
+  const min=60000,base=Math.ceil(Date.now()/min)*min,iso=m=>new Date(base+m*min).toISOString(),job=(id,account,payload)=>({kind:'jobs',account,remote_id:String(id),sort_at:iso(0),payload:{type:'publish',...payload}})
+  const put=(n,state,fields,more={})=>({...draft(n,state,{sku:'S'+n,...fields}),payload:{missing:[]},updated_at:iso(0),...more}),plain=row=>{delete row.fields.drop;delete row.fields.real;return row}
+  const db=memory({scalency_settings:[],scalency_records:[
+      job(1,'objets',{status:'queued',not_before:iso(60)}),job(2,'objets',{status:'done',done_at:iso(-20)}),job(3,'objets',{status:'cancelled',not_before:iso(90)}),
+      // Scalency a repoussé cette annonce : c'est son heure à lui qui compte, pas celle de notre fiche.
+      job(4,'objets',{status:'scheduled',not_before:iso(300)}),job(5,'autre',{status:'queued',not_before:iso(61)}),{...job(6,'objets',{status:'queued',not_before:iso(62)}),payload:{type:'bump',status:'queued',not_before:iso(62)}}],
+    listing_drafts:[put(1,'draft',{account_id:'',drop:{sale:'1',plan:{account:'objets',at:iso(120)}}}),put(2,'draft',{account_id:'',drop:{sale:'2',plan:{account:'objets',at:iso(125),stopped:'non'}}}),
+      plain(put(3,'preparing',{account_id:'objets'},{scheduled_at:iso(180),owner_id:'collegue'})),put(4,'scheduled',{account_id:'objets',drop:{sale:'4'}},{scheduled_at:iso(240),payload:{missing:[],scalency_job_id:'4'}}),
+      put(5,'published',{account_id:'objets',drop:{sale:'5'}},{published_at:iso(-10)}),put(6,'published',{account_id:'objets',drop:{sale:'6'}},{published_at:iso(-300)})]})
+  const health=async()=>({accounts:[{id:'objets',login:'deco',linked:true,kind:'articles',block:{kind:'articles'}}]})
+  const {accounts}=await dropArticles(db,user,health,{day:'2026-12-31',capacities:async()=>[]})
+  assert.deepEqual(accounts[0].taken,[-20,-10,60,120,180,300].map(iso))
+})
 test('tes ventes : une annonce vendue est dite vendue, et l’article peut repartir sur le même compte ; pas vendue, elle le bloque toujours',async()=>{
   const {db,me}=await dropDb(),at=new Date(Date.now()+3600000).toISOString()
   await createDrop(db,me,{id:uuid(91),...sheet,plan:{account:'objets',at}})
@@ -760,6 +792,25 @@ test('répartition : photos arrivées, l’annonce part seule sur son compte à 
     assert.equal(await go(base-60*m,[{scheduled_at:iso(base+60*m)},{scheduled_at:iso(base+10*m)}]),base+105*m)
     // Assez loin, autre article, ou annonce encore en préparation : l'heure prévue reste.
     for(const o of [{scheduled_at:iso(base+60*m)},{scheduled_at:iso(base+120*m),sale:'999999'},{state:'draft',scheduled_at:iso(base+120*m)}])assert.equal(await go(base+120*m,[o]),base+120*m)
+  })
+})
+test('répartition : photos en retard, l’annonce garde 45 minutes avec tout ce qui est prévu sur son compte ; deux départs demandés ensemble aussi',async()=>{
+  const m=60000,base=Date.now(),iso=t=>new Date(t).toISOString(),tools=db=>({photosFor:async()=>['https://stock.example/a.jpg'],queueListing:async(_db,_u,row,_p,at)=>{Object.assign(db.tables.listing_drafts.find(d=>d.id===row.id),{state:'scheduled',scheduled_at:at.toISOString()});return {job:{id:'9'}}}})
+  await withScalency(async()=>{
+    // Une robe du Catalogue dans la file de Scalency, et une annonce en préparation, sur le même compte.
+    const db=plannedDb({account:'neuf',at:iso(base-60*m)})
+    db.tables.scalency_records=[{kind:'jobs',account:'neuf',remote_id:'1',sort_at:iso(base),payload:{type:'publish',status:'queued',not_before:iso(base+20*m)}},{kind:'jobs',account:'autre',remote_id:'2',sort_at:iso(base),payload:{type:'publish',status:'queued',not_before:iso(base+70*m)}}]
+    db.tables.listing_drafts.push({id:uuid(85),owner_id:'collegue',version:1,state:'preparing',photos:[],payload:{},scheduled_at:iso(base+90*m),updated_at:iso(base),fields:{account_id:'neuf'}})
+    const at=Date.parse((await sendPlanned(db,user,{id:uuid(70)},tools(db))).at)
+    assert.ok([20,90].every(n=>Math.abs(at-base-n*m)>=45*m)&&at>=base+135*m,iso(at))
+    // Une heure prévue et libre n'est pas changée.
+    const calm=plannedDb({account:'neuf',at:iso(base+200*m)});calm.tables.scalency_records=structuredClone(db.tables.scalency_records)
+    assert.equal(Date.parse((await sendPlanned(calm,user,{id:uuid(70)},tools(calm))).at),base+200*m)
+    // Deux annonces en retard dont les photos arrivent au même instant : jamais la même heure.
+    const two=plannedDb({account:'neuf',at:iso(base-60*m)}),twin=structuredClone(row70(two));twin.id=uuid(71);twin.fields.drop.sale='99';two.tables.listing_drafts.push(twin)
+    two.tables.scalency_settings.push({id:'real-photo:y',value:{draft:uuid(71)}})
+    const [a,b]=await Promise.all([70,71].map(n=>sendPlanned(two,user,{id:uuid(n)},tools(two))))
+    assert.ok(Math.abs(Date.parse(a.at)-Date.parse(b.at))>=45*m,a.at+' et '+b.at)
   })
 })
 test('répartition : rien ne part tant que la fiche est incomplète, sans plan, ou déjà partie',async()=>{

@@ -9,7 +9,10 @@ export function createQueue({file=path.join(process.env.STOCK_VINTED_DATA||path.
   const load=async()=>{
     if(rows)return rows
     const text=await readFile(file,'utf8').catch(error=>{if(error.code==='ENOENT')return '[]';throw error})
-    const read=JSON.parse(text)
+    let read
+    // Abîmé par une coupure de courant : mis de côté, sinon chaque nouveau lot serait refusé. Les lots déjà acceptés repartent
+    // quand même : la base garde leurs annonces en attente et les redemande.
+    try{read=JSON.parse(text)}catch{await rename(file,file+'.abime-'+now()).catch(()=>{});read=[]}
     return rows??=Array.isArray(read)?read:[]
   }
   const save=()=>saving=saving.catch(()=>{}).then(async()=>{

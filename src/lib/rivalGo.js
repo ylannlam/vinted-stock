@@ -7,6 +7,29 @@ export function goPlanned(id,send){
   if(!flying.has(id))flying.set(id,Promise.resolve().then(()=>send('drop-go',{id})).catch(()=>null).finally(()=>flying.delete(id)))
   return flying.get(id)
 }
+// À l'arrivée des photos : le départ attendu est noté dans ce navigateur jusqu'à la réponse du site. Scalency demande une
+// pause (10 envois par minute), coupure, page fermée : il est redemandé toutes les 70 secondes, quelle que soit la page.
+// told(id) : l'annonce est partie, ou sa répartition est arrêtée.
+const key='stock-vinted:rival-go',twoDays=2*86400000
+function expected(){
+  try{const v=JSON.parse(localStorage.getItem(key)||'{}');return Object.fromEntries(Object.entries(v||{}).filter(([,at])=>Date.now()-at<twoDays))}catch{return {}}
+}
+function note(id,at){
+  const all=expected()
+  if(at)all[id]=at;else delete all[id]
+  try{localStorage.setItem(key,JSON.stringify(all))}catch{/* navigation privée : la page ouverte suffit */}
+}
+let later=null
+export async function goSure(id,send,told=()=>{},wait=70000){
+  note(id,expected()[id]||Date.now())
+  // Annonce supprimée entre-temps : plus rien à faire partir.
+  const result=await goPlanned(id,(action,body)=>send(action,body).catch(error=>{if([400,404].includes(error?.status))return {sent:false};throw error}))
+  if(result){note(id);if(result.sent||result.stopped)told(id);return result}
+  if(!later){later=setTimeout(()=>{later=null;void goExpected(send,told,wait)},wait);later.unref?.()}
+  return null
+}
+// Une annonce après l'autre : Scalency limite les envois.
+export async function goExpected(send,told,wait){for(const id of Object.keys(expected()))await goSure(id,send,told,wait)}
 // Les annonces réparties qui n'attendent plus rien : photos arrivées, fiche complète.
 export const plannedReady=articles=>(articles||[]).filter(a=>a.state==='draft'&&a.ready&&a.fields?.drop?.plan&&!a.fields.drop.plan.stopped)
 // Vrai quand au moins une annonce a changé (partie, ou répartition arrêtée) : la liste est à relire.

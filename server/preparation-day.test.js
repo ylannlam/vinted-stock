@@ -57,6 +57,19 @@ test('le quota compte les attributions existantes et ne double pas une tâche de
   assert.equal(restored.needed,4)
 })
 
+test('un vêtement réparti depuis les Concurrents, qui attend ses photos, garde sa place du jour',async()=>{
+  const day=todayInParis(),account='acc',at=n=>new Date(Date.now()+n*86400000).toISOString(),plan=(n,more={})=>({id:'p'+n,plan:{account,at:at(0),...more}})
+  // Pour aujourd'hui, en retard, pour dans trois jours, arrêté, sur un autre compte.
+  const planned=[plan(1),plan(2,{at:at(-1)}),plan(3,{at:at(3)}),plan(4,{stopped:'Refusé'}),plan(5,{account:'autre'})]
+  const db=createClient('https://fixture.test','fixture',{global:{fetch:async url=>{
+    const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop()
+    return Response.json(table==='listing_drafts'&&(q.get('select')||'').includes('plan:')?planned:[])
+  }}})
+  const capacity={rpc:async()=>({data:{day,remaining:10,day_limit:10},error:null})},inputs=await dayInputs(db,day)
+  assert.equal((await accountDay(capacity,inputs,account)).needed,8);assert.equal((await accountDay(capacity,inputs,'autre')).needed,9)
+  assert.equal((await accountDay(capacity,await dayInputs(db,day,account),account)).needed,8)
+})
+
 test('un brouillon en erreur ne couvre plus une place du jour et le détail est rendu',async()=>{
   const day=todayInParis(),account='acc'
   const input={day,counts:{acc:2},draftCounts:new Map([['acc',1]]),draftDetail:new Map([['acc',{ready:1,todo:0,error:2,owners:{me:1,other:2}}]]),
@@ -82,6 +95,7 @@ test('une rédaction interrompue ne couvre plus une place du jour : après 210 s
   const prepared=[id(1),id(2)],asked=[]
   const db=createClient('https://fixture.test','fixture',{global:{fetch:async url=>{
     const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop()
+    if(table==='listing_drafts'&&q.has('fields->drop->>plan'))return Response.json([])
     if(table==='listing_drafts'){assert.match(q.get('select'),/batch_started:payload->batch->>started/);return Response.json(drafts)}
     if(table==='shein_preparations'&&q.has('id')){asked.push(inside(q.get('id')));return Response.json(prepared.filter(p=>inside(q.get('id')).includes(p)).map(p=>({id:p})))}
     return Response.json([])

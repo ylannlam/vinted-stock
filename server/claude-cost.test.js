@@ -19,7 +19,7 @@ test('coût de Claude : prix lu et écrit, total par mois de Paris, aucun ajout 
 test('coût noté pour chaque annonce : les essais refusés comptent dans le prix, une annonce non créée aussi',async()=>{
   const notes=[],note=async(_db,usd,made)=>notes.push([usd,made]),good={title:'Veilleuse ronde de chevet',description:'Une petite lumière douce pour la table de nuit.'}
   let n=0;await rivalText({title:'Lampe champignon rouge'},{note,rewrite:async(_s,{spent})=>{spent(1);return n++?good:{...good,title:'Lampe champignon rouge'}}})
-  await assert.rejects(rivalText({title:'Lampe champignon rouge'},{note,rewrite:async(_s,{spent})=>{spent(1);return {...good,title:'Lampe champignon rouge'}}}))
+  await assert.rejects(rivalText({title:'Lampe champignon rouge'},{note,rewrite:async(_s,{spent})=>{spent(1);return {...good,description:'Trop court.'}}}))
   await rivalText({title:'Lampe champignon rouge'},{note,rewrite:async()=>good})
   assert.deepEqual(notes,[[2,1],[2,0]])
 })
