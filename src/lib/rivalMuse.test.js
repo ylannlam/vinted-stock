@@ -13,7 +13,7 @@ const stubs={
 }
 let code
 async function load(){
-  code||=(await build({stdin:{contents:"export * from './src/lib/rivalPhotos.js';export {runMuse} from './src/lib/rivalMuse.js'",resolveDir:rootDir},bundle:true,write:false,platform:'node',format:'cjs',packages:'external',
+  code||=(await build({stdin:{contents:"export * from './src/lib/rivalPhotos.js';export {runMuse} from './src/lib/rivalMuse.js';export {goSure} from './src/lib/rivalGo.js'",resolveDir:rootDir},bundle:true,write:false,platform:'node',format:'cjs',packages:'external',
     plugins:[{name:'fixtures',setup(b){
       b.onResolve({filter:/^\.\/(api|scalency|chatPhotoExtension)$/},a=>({path:a.path.slice(2),namespace:'fixture'}))
       b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:stubs[a.path]}))
@@ -44,7 +44,7 @@ async function page({kept=new Map([['stock-vinted:rival-engine','muse']]),versio
       return refused?new Response(JSON.stringify({error:refused[1]}),{status:refused[0]}):new Response(image)
     },
     async upload(blob){if(p.uploadFail?.())throw Error('La photo n’a pas pu être envoyée. Réessaie.');assert.equal(blob.type,'image/png');return {path:'moi/'+(++p.uploads)+'.png'}},
-    async act(action,fields){p.acts.push([action,structuredClone(fields)]);if(action==='drop-go')return {sent:true};if(p.actError)throw p.actError;return {deposited:true,count:fields.photos.length}},
+    async act(action,fields){p.acts.push([action,structuredClone(fields)]);if(action==='drop-go'){const refused=p.goError?.();if(refused)throw refused;return {sent:true}};if(p.actError)throw p.actError;return {deposited:true,count:fields.photos.length}},
     async request(body){p.ext.push(body.action);if(p.extFail)throw Error(p.extFail);return {}},
   }
   p.lib=await load();p.seen=[];p.lib.watchRivalPhotos(s=>p.seen.push(s));p.window=events
@@ -63,6 +63,25 @@ test('Muse : trois photos par annonce, la première sert de décor aux deux autr
     assert.equal(deposits(p).length,1);assert.equal(deposits(p)[0][1].photos.length,3);assert.equal(deposits(p)[0][1].photos[0].path,'moi/1.png')
     assert.deepEqual(p.acts.at(-1),['drop-go',{id:idOf(1)}]);assert.ok(p.jobs()[idOf(1)].closed);assert.deepEqual(p.ext,[],'l’extension n’est jamais sollicitée')
   }finally{p.close()}
+})
+test('annonce répartie : Scalency demande une pause à l’arrivée des photos, le départ est redemandé tout seul, même page fermée entre-temps',async()=>{
+  const p=await page(),go=q=>q.acts.filter(a=>a[0]==='drop-go').length
+  try{
+    p.goError=()=>Object.assign(Error('Limite Scalency atteinte. Réessaie après une minute.'),{status:429})
+    await p.lib.startRivalPhotos(article(1,true));await p.until(()=>go(p)===1,'premier essai');await new Promise(r=>setTimeout(r,20))
+    assert.ok(JSON.parse(p.kept.get('stock-vinted:rival-go'))[idOf(1)],'le départ attendu est gardé')
+  }finally{p.close()}
+  // Page rouverte ailleurs que dans les Concurrents : le départ est redemandé, puis oublié.
+  const q=await page({kept:p.kept})
+  try{
+    const sent=[];q.window.addEventListener('stock-vinted:rival-sent',e=>sent.push(e.detail.id))
+    q.lib.resumeRivalPhotos();await q.until(()=>sent.length,'départ')
+    assert.deepEqual([go(q),sent,q.kept.get('stock-vinted:rival-go')],[1,[idOf(1)],'{}'])
+    // Annonce supprimée entre-temps : plus rien à redemander. Panne : nouvel essai après l'attente.
+    await q.lib.goSure(idOf(2),async()=>{throw Object.assign(Error('introuvable'),{status:404})});assert.equal(q.kept.get('stock-vinted:rival-go'),'{}')
+    let turns=0;await q.lib.goSure(idOf(3),async()=>{if(!turns++)throw Error('coupure');return {sent:true}},()=>{},5)
+    await q.until(()=>turns===2&&q.kept.get('stock-vinted:rival-go')==='{}','second essai')
+  }finally{q.close()}
 })
 test('Muse : trois annonces à la fois au plus, toutes finies, sans extension ChatGPT',async()=>{
   const p=await page()

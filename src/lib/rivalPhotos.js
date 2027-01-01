@@ -7,7 +7,7 @@ import {registerExtensionPhotos,requestPhotoExtension,watchPhotoExtension} from 
 import {authorizePhotoDeposit,forgetPhotoDeposit} from './generatedPhotoDeposit'
 import {readRivalJobs,saveRivalJob,rivalEngine,rivalFilesIssue,rivalPhotoCount,rivalRequest,rivalExtension} from './rivalPost'
 import {clearMuseHalt,museHalt,museWaiting,runMuse} from './rivalMuse'
-import {goPlanned} from './rivalGo'
+import {goExpected,goSure} from './rivalGo'
 
 const setting=(name,fallback)=>{try{const v=JSON.parse(localStorage.getItem(name));return v??fallback}catch{return fallback}}
 async function base64(blob){
@@ -67,8 +67,9 @@ function deposited(event){
   if(job&&!job.deposited)saveRivalJob(id,{...job,deposited:Date.now()})
   tell()
   // Annonce répartie : elle part sur son compte sans attendre qu'on rouvre la page Concurrents.
-  if(job?.planned)void goPlanned(id,act).then(result=>{if(result?.sent||result?.stopped)window.dispatchEvent(new CustomEvent('stock-vinted:rival-sent',{detail:{id}}))})
+  if(job?.planned)void goSure(id,act,gone)
 }
+const gone=id=>window.dispatchEvent(new CustomEvent('stock-vinted:rival-sent',{detail:{id}}))
 function wire(){
   if(wired||typeof window==='undefined')return
   wired=true
@@ -80,8 +81,9 @@ const muse=()=>runMuse({changed:tell,done:(id,count)=>{
   window.dispatchEvent(new CustomEvent('stock-vinted:rival-deposited',{detail:{id,count,expected:rivalPhotoCount}}))
   close(id);tell()
 }})
-// À l'ouverture du site : les créations en cours reprennent leur suivi, quelle que soit la page affichée.
-export function resumeRivalPhotos(){wire();if(open().length&&usable())start();if(museWaiting())muse()}
+// À l'ouverture du site : les créations en cours reprennent leur suivi, et les départs restés sans réponse sont redemandés,
+// quelle que soit la page affichée.
+export function resumeRivalPhotos(){wire();void goExpected(act,gone);if(open().length&&usable())start();if(museWaiting())muse()}
 export function watchRivalPhotos(notify){
   wire();listeners.add(notify);notify(snapshot())
   if(open().length&&usable())start()
