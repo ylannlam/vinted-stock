@@ -55,7 +55,7 @@ export function readCards(shop,nodes){
     // Une photo presque toute cachée ne se compare pas : elle sera lue un peu plus bas.
     if(!photo||photo[3]-photo[1]<(photo[2]-photo[0])*.6)continue
     const words=nodes.filter(n=>n.text&&inside(n.box,frame)),at=words.findIndex(n=>priceOf(n.text)!==null)
-    cards.push({title:node.desc.slice(0,200),price:at<0?null:priceOf(words[at].text),from:at>0&&/^(?:dès|à partir de|from)$/i.test(words[at-1].text),photo})
+    cards.push({title:node.desc.slice(0,200).trim(),price:at<0?null:priceOf(words[at].text),from:at>0&&/^(?:dès|à partir de|from)$/i.test(words[at-1].text),photo})
   }
   return cards
 }
@@ -311,34 +311,38 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
     }
     await until((nodes,top)=>top.startsWith(apps[shop]+'/')&&results(shop,nodes),25000,'résultats')
     await wait(2500)
-    const cards=new Map()
+    const cards=[]
     // Un produit coupé par le bas de l'écran n'a pas encore son prix : un défilement de plus le montre.
     // Lecture longue : jusqu'à sept défilements, arrêtée dès que deux défilements de suite n'apportent rien (fin des résultats).
     scrolls=0
-    for(let k=0,dry=0;k<(deep?8:4)&&dry<2&&(cards.size<most||[...cards.values()].some(c=>c.price===null));k++){
+    for(let k=0,dry=0;k<(deep?8:4)&&dry<2&&(cards.length<most||cards.some(c=>c.price===null));k++){
       if(k){await swipe(false);await wait(2000);scrolls=k}
-      const nodes=await screen(),raw=await capture(),before=cards.size
+      const nodes=await screen(),raw=await capture(),before=cards.length
       for(const card of readCards(shop,nodes)){
-        const old=cards.get(card.title),tall=card.photo[3]-card.photo[1]
-        if(!old&&cards.size>=most)continue
+        // Le même titre à un autre prix : une autre boutique. Les deux sont gardés, le site prendra le moins cher.
+        const old=cards.find(c=>c.title===card.title&&(c.price===null||card.price===null||c.price===card.price)),tall=card.photo[3]-card.photo[1]
+        if(!old&&cards.length>=most)continue
         const image=old&&old.tall>=tall?old.image:'data:image/png;base64,'+cutScreen(raw,card.photo,deep?170:260).toString('base64')
-        cards.set(card.title,{title:card.title,price:card.price??old?.price??null,from:card.price!==null?card.from:old?.from||false,image,tall:Math.max(tall,old?.tall||0)})
+        const read={title:card.title,price:card.price??old?.price??null,from:card.price!==null?card.from:old?.from||false,image,tall:Math.max(tall,old?.tall||0)}
+        if(old)Object.assign(old,read);else cards.push(read)
       }
-      dry=deep&&k&&cards.size===before?dry+1:0
+      dry=deep&&k&&cards.length===before?dry+1:0
     }
     shown=shop
-    return {cards:fitCards([...cards.values()].map(({tall,...card})=>card))}
+    return {cards:fitCards(cards.map(({tall,...card})=>card))}
   })
   const at=(step,message)=>Object.assign(Error(message),{step})
   // Attend comme « until », et dit à quelle étape le lien a manqué : produit, fiche, partage ou bulle.
   const during=(step,work)=>work.catch(error=>{if(!error.problem&&!error.step)error.step=step;throw error})
   // Le produit choisi peut être plus haut que l'écran : la liste est remontée d'autant de fois qu'elle a été descendue
   // (et un peu plus), puis redescendue.
-  async function open(shop,title){
+  // price : donné par le site quand deux boutiques écrivent le même titre ; seul le produit à ce prix est alors ouvert.
+  async function open(shop,title,price){
     let spot=null
+    const wanted=String(title||'').trim(),chosen=c=>c.title===wanted&&(price==null||c.price===price)
     const up=Math.max(4,scrolls+2)
     for(let k=0;k<2*up+1&&!spot;k++){
-      const nodes=await screen(),card=readCards(shop,nodes).find(c=>c.title===title)
+      const nodes=await screen(),card=readCards(shop,nodes).find(chosen)
       if(card){
         // Le doigt vise la gauche de la photo, loin du panier qui flotte à droite.
         const top=Math.max(card.photo[1],560),low=Math.min(card.photo[3],1950),x=card.photo[0]+(card.photo[2]-card.photo[0])*.3
@@ -363,8 +367,9 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
     for(;down>0;down--){await shell('input swipe 540 1000 540 1700 700');await wait(600)}
     return until(share,6000,'fiche')
   }
-  async function copy(shop,title){
-    await open(shop,title)
+  async function copy(shop,title,price){
+    const name=String(title||'').trim()+'|'+(price??'')
+    await open(shop,title,price)
     const label=nodes=>nodes.filter(n=>copyLabel.test(n.text)||copyLabel.test(n.desc)).sort((a,b)=>a.box[1]-b.box[1])[0]
     const first=await during('fiche',sheetOf(shop,title)),icon=nodes=>!results(shop,nodes)&&nodes.find(n=>shareLabel.test(n.desc)&&n.box[3]<260)
     for(let k=0,sheet=first;k<3;k++){
@@ -383,7 +388,7 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
       for(let t=0;t<5;t++){
         await wait(700)
         const found=readLink(shop,await screen(true).catch(()=>''))
-        if(found&&(found!==lastLink||title===lastTitle)){lastLink=found;lastTitle=title;return found}
+        if(found&&(found!==lastLink||name===lastTitle)){lastLink=found;lastTitle=name;return found}
       }
       await wait(2000)
     }
@@ -400,13 +405,13 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
   }
   // Ouvre le produit choisi par le site et copie son lien. À appeler juste après « search ». Un raté en route (appui sans effet,
   // publicité, menu qui ne s'ouvre pas) : retour à la liste et un second essai, sans refaire la recherche.
-  const link=({shop,title})=>guarded(async()=>{
+  const link=({shop,title,price})=>guarded(async()=>{
     if(shown!==shop)throw Error('résultats fermés')
-    try{return {link:await copy(shop,title)}}
+    try{return {link:await copy(shop,title,price)}}
     catch(error){
       if(error.problem||ended||error.step==='produit'||!await backToList(shop))throw error
       log('Recherche par photo : '+error.message+', second essai.')
-      return {link:await copy(shop,title)}
+      return {link:await copy(shop,title,price)}
     }
   })
   return {
@@ -455,7 +460,7 @@ export function createPhoneSearch({phone,api,log=console.log,now=()=>Date.now(),
       return true
     }
     if(answer?.open){
-      const share=await phone.link({shop:job.shop,title:answer.open})
+      const share=await phone.link({shop:job.shop,title:answer.open,...(answer.price!=null&&{price:answer.price})})
       if(off())return false
       await report(share)
       log('Recherche par photo sur '+names[job.shop]+' : '+(share.link?'produit trouvé.':'produit trouvé, lien non copié.'))

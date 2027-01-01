@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createClient} from '@supabase/supabase-js'
 import {claudeMatch,haikuModel,haikuPrice,listTrial,museMatch,museModel,musePrice,shadow,trialKey,trialPace} from './photo-trial.js'
-import {matchPrompt,pickTemuMatch} from './listing-gemini-free.js'
+import {matchPrompt,matchSchema,pickTemuMatch,readMatch} from './listing-gemini-free.js'
 
 function base(){
   const rows=new Map()
@@ -27,7 +27,7 @@ test('Haiku reçoit la même question que l’IA gratuite : photo vendue, vignet
   assert.deepEqual(got,{match:2,sure:true,usd:one});assert.equal(haikuPrice({input_tokens:1e6,output_tokens:1e6}),.6)
   const [url,{headers,body}]=calls[0],asked=JSON.parse(body),content=asked.messages[0].content
   assert.equal(url,'https://api.anthropic.com/v1/messages');assert.equal(headers['x-api-key'],'secret');assert.ok(!body.includes('secret'))
-  assert.deepEqual([asked.model,asked.output_config.effort,asked.output_config.format.schema.required,asked.thinking,asked.temperature],[haikuModel,'low',['match','sure','words'],undefined,undefined])
+  assert.deepEqual([asked.model,asked.output_config.effort,asked.output_config.format.schema.required,asked.thinking,asked.temperature],[haikuModel,'low',matchSchema.required,undefined,undefined])
   assert.equal(haikuModel,'claude-haiku-5-5')
   assert.equal(content[0].text,matchPrompt(question.title,'Temu','strict'))
   assert.deepEqual(content[2],{type:'image',source:{type:'base64',media_type:'image/jpeg',data:'/9j/4AAQ'}})
@@ -58,7 +58,7 @@ test('Muse (Meta) reçoit la même question par Vercel : même consigne, mêmes 
   assert.deepEqual(got,{match:3,sure:false,usd:museOne})
   const [url,{headers,body}]=calls[0],asked=JSON.parse(body),content=asked.messages[0].content
   assert.equal(url,'https://ai-gateway.vercel.sh/v1/chat/completions');assert.equal(headers.Authorization,'Bearer secret');assert.ok(!body.includes('secret'))
-  assert.deepEqual([asked.model,museModel,asked.reasoning_effort,asked.response_format.type,asked.response_format.json_schema.schema.required],['meta/muse-ember-1.1','meta/muse-ember-1.1','minimal','json_schema',['match','sure','words']])
+  assert.deepEqual([asked.model,museModel,asked.reasoning_effort,asked.response_format.type,asked.response_format.json_schema.schema.required],['meta/muse-ember-1.1','meta/muse-ember-1.1','minimal','json_schema',matchSchema.required])
   assert.equal(content[0].text,matchPrompt(question.title,'Temu','strict'))
   assert.deepEqual(content[2],{type:'image_url',image_url:{url:jpeg}})
   assert.deepEqual(content.slice(3).map(b=>b.text||b.image_url.url),['Résultat 1 — « Tapis tigres » :',png,'Résultat 2 — « Tapis lions » :',png,'Résultat 3 — « Tapis ours » :',png])
@@ -189,4 +189,28 @@ test('bilan : d’accord avec l’IA gratuite, « sûr » des deux côtés, « s
 test('accès : le bilan de l’essai est réservé à l’administrateur',async()=>{
   const catalog=await readFile(new URL('../api/catalog.js',import.meta.url),'utf8'),route=catalog.slice(catalog.indexOf("'rival-train','rival-photo-trial'].includes(req.query?.view)"))
   assert.ok(route.indexOf("if(role!=='admin')throw")>0&&route.indexOf("if(role!=='admin')throw")<route.indexOf("view==='rival-photo-trial')return"))
+})
+
+// ——— La réponse de l'IA : l'écart d'abord, puis tous les mêmes produits. ———
+test('un écart de forme, de motif, de pièces ou de taille n’est jamais « sûr » ; seule la couleur peut changer',()=>{
+  const read=more=>readMatch({match:2,sure:true,words:'',same:[2],...more},cards)
+  for(const diff of ['rien','couleur'])assert.equal(read({diff}).sure,true,diff)
+  for(const diff of ['forme','motif','pieces','taille','objet','?',null])assert.equal(read({diff}).sure,false,String(diff))
+  assert.equal(read({diff:'rien',sure:false}).sure,false)
+})
+test('mêmes produits : le choisi toujours compris, les numéros inconnus laissés ; l’ancienne forme de réponse se lit comme avant',()=>{
+  assert.deepEqual(readMatch({match:2,diff:'rien',sure:true,same:[3,3,9,'1',null]},cards),{match:2,sure:true,same:[2,3]})
+  assert.deepEqual(readMatch({match:0,diff:'objet',sure:false,same:[1,3]},cards),{match:0,sure:false})
+  assert.deepEqual(readMatch({match:2,sure:true,words:''},cards),{match:2,sure:true});assert.deepEqual(readMatch({match:2,sure:true,same:'3'},cards),{match:2,sure:true})
+})
+test('les trois IA rendent la liste des mêmes produits, en une seule demande chacune',async()=>{
+  const full={match:2,diff:'couleur',sure:true,same:[2,3],words:'tapis'};let n=0
+  const openai=async()=>(n++,museSaid(full)),claude=async()=>(n++,said(full)),{usd:_a,...haiku}=await claudeMatch({...question,key:'k',fetcher:claude}),{usd:_b,...muse}=await museMatch({...question,key:'k',fetcher:openai})
+  const {words,...free}=await pickTemuMatch({sold:jpeg,title:'Tapis',candidates:cards,key:'k',wait:async()=>{},fetcher:openai})
+  for(const got of [haiku,muse,free])assert.deepEqual(got,{match:2,sure:true,same:[2,3]})
+  assert.deepEqual([n,words],[3,'tapis'])
+})
+test('consigne : plus de « plus petit numéro » ; même produit veut dire même modèle, même lot, même taille ; l’écart est demandé avant « sûr »',()=>{
+  for(const rule of ['strict','soft']){const ask=matchPrompt('Tapis','Temu',rule);assert.doesNotMatch(ask,/plus petit numéro/);assert.match(ask,/« same »[^»]+TOUS les résultats[^«]+« match »[^.]+même modèle, même nombre de pièces, même taille/)}
+  const order=Object.keys(matchSchema.properties);assert.ok(order.indexOf('diff')<order.indexOf('sure'));assert.deepEqual(order,matchSchema.required)
 })

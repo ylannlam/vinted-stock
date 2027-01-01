@@ -7,7 +7,7 @@
 import {parisDay} from './allocation-performance.js'
 import {plain} from './drop-score.js'
 import {pickTemuMatch} from './listing-gemini-free.js'
-import {ago,iso,keyOf,list,locked,logKey,phoneKey,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
+import {ago,cheapest,iso,keyOf,list,locked,logKey,phoneKey,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 import {noLink,phoneActive,phoneView,resumePhone} from './rival-phone.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
@@ -85,7 +85,7 @@ async function judge(db,s,now,{pick,request}){
     s.ai_until=null
     // Pas de comparaison possible : le premier résultat est gardé, marqué « à vérifier ».
     if(!verdict)return finish(db,s,sale,items[0].price?found(items[0],{state:'maybe',text:cur.text||''}):{state:'none'},now)
-    if(verdict.match)return finish(db,s,sale,found(items[verdict.match-1],{sure:verdict.sure===true,text:cur.text||''}),now)
+    if(verdict.match)return finish(db,s,sale,found(cheapest(items,verdict.sure===true?verdict:{match:verdict.match}).card,{sure:verdict.sure===true,text:cur.text||''}),now)
   }
   // Rien de pareil : un second essai avec les mots proposés par l'IA, sinon avec moins de mots. Puis on arrête.
   const tried=list(cur.tried),better=temuWords(verdict.words)[0]||text(String(verdict.words||'').replace(/[^\p{L}\p{N} ]+/gu,' '),60).toLowerCase()
