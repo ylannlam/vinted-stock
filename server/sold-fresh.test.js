@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {phoneJob,phonePace,phoneResult,phoneView} from './rival-phone.js'
 import {addDropLinks} from './sold-drops.js'
+import {temuSkuOrders} from './temu-orders.js'
 import {cheaper,freshKey,freshPace,goodsIn} from './sold-fresh.js'
 
 // Données inventées. Une base en mémoire : réglages, ventes et annonces.
@@ -144,6 +145,14 @@ test('le même article vendu deux fois le même jour : une recherche, deux liens
   assert.deepEqual([saved(b)['t2|l2'].state,saved(b)['t2|l2'].copy],['kept',true],'l’ancien prix de celui-ci est déjà plus bas')
   const c=base({orders:[order(1,{at:t0-2*h}),order(2)],drafts:[draft(1),draft(2,{sale:'91',cost:12})]});await search(c,[card('Lampe champignon',7.5)],tools([yes]));await next(c,t0+m)
   assert.deepEqual([saved(c)['t2|l2'].saved,await urls(c,2)],[4.5,newLink])
+})
+test('commandé avec le lien frais : la commande Temu est reconnue, comme avec l’ancien lien',async()=>{
+  for(const goods of ['601000000000002','601000000000001','601000000000009']){
+    const b=base({orders:[order(1)],drafts:[draft(1)]});await search(b,[card('Lampe champignon',7.5)],tools([yes]))
+    b.rows.set('temu-orders-goods',{d1:{goods:'601000000000001',at:iso(t0)}});b.rows.set('temu-orders',{on:true,days:['2027-01-10']})
+    b.rows.set('temu-orders:2027-01-10',{orders:{'PO-1':{sn:'PO-1',at:iso(t0),state:'processing',items:[{goods,qty:1}],parcels:[]}}})
+    const by=await temuSkuOrders(b.db,{id:'moi'},t0+m,{resolve:null});assert.deepEqual((by[sku(1)]||[]).map(o=>o.sn),goods.endsWith('9')?[]:['PO-1'],goods)
+  }
 })
 test('une lecture en panne ne bloque ni les concurrents ni l’écran Ventes',async()=>{
   const said=[],warn=console.warn;console.warn=(...a)=>said.push(a[0])

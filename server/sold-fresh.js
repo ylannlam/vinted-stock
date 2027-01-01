@@ -104,6 +104,12 @@ export async function saveFresh(db,own,state,now,{hit,why}={}){
       ...(why&&{why}),...(state==='failed'&&{again,retry_at:iso(now+freshPace.retry)})}
   })
 }
+// Les produits Temu trouvés au moment d'une vente, par SKU : une commande passée avec le lien frais est ainsi reconnue.
+export async function freshGoods(db){
+  const out=new Map()
+  for(const e of Object.values(await readFresh(db)))if(e.state==='found'&&e.fresh?.shop==='temu'&&e.fresh.goods)out.set(e.sku,[...new Set([...(out.get(e.sku)||[]),e.fresh.goods])])
+  return out
+}
 // Le lien d'achat frais de chaque ligne vendue, sous son SKU et le numéro de sa ligne.
 export const freshLinkKey=(sku,line)=>skuOf(sku)+'|'+String(line??'')
 export async function freshLinks(db){
