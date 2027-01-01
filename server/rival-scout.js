@@ -9,6 +9,7 @@
 // mais qui vend surtout ce que cherche l'autre lui est passé : il le relit et le juge à son tour. Les vendeurs d'habits sont
 // jugés par une note que l'utilisateur entraîne (clothes-train.js), et la recherche part aussi de ses propres robes vendues.
 import {isClothing} from './rival-phone.js'
+import {isJewel,searchable,wanted} from './rival-wanted.js'
 import {brandOf,dropScore,readyMade,titleKey,plain,stopWords} from './drop-score.js'
 import {parisDay} from './allocation-performance.js'
 import {askAbout,judgeClothes,learn,readTrain,recheck,trainPace} from './clothes-train.js'
@@ -21,13 +22,16 @@ const hour=3600000,day=24*hour,iso=time=>new Date(time).toISOString(),list=v=>Ar
 const isId=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
 // hour : pages par heure. gap : écart entre deux pages quand des comptes suivis attendent leur lecture. ads, sellers : annonces
 // ouvertes et vendeurs lus par recherche. added : comptes ajoutés par jour (garde-fou, jamais atteint). again : délai avant
-// de refaire une recherche.
-export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120,handed:10,mine:25,example:6}
+// de refaire une recherche. jewel : une recherche d'objets sur ce nombre est gardée pour les bijoux (essai du drop de bijoux).
+export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120,handed:10,mine:25,example:6,jewel:8}
 // Pour démarrer sans aucun compte suivi : des objets qu'on trouve sur Temu.
 const seeds=['lampe champignon','demi sphères disco miroir','organiseur bureau effet cuir','étagère murale acrylique','abat-jour bauhaus','tête de cerf murale résine','miroir soleil doré','tapis de couloir',
   'distributeur savon doré','dérouleur papier toilette original','miroir autocollant mural','suspension rotin','lampe de table rechargeable','horloge murale design','porte manteau mural doré','guirlande lumineuse décorative',
   'table d’appoint pliante','étagère d’angle murale','cadre photo mural lot','tableau décoratif lot','statue décorative résine','bougeoir design','vase céramique design','boîte à bijoux','arbre à chat design',
-  'organiseur voiture','support téléphone voiture','housse de volant','rangement coffre voiture','tapis de bain original','plateau décoratif','boîte musicale vintage','table de chevet d’appoint','coussin décoratif']
+  'organiseur voiture','support téléphone voiture','housse de volant','rangement coffre voiture','tapis de bain original','plateau décoratif','boîte musicale vintage','table de chevet d’appoint','coussin décoratif',
+  // Bijoux sans marque, comme on en trouve sur Temu (consigne du 01/01/2027 : essayer le drop de bijoux).
+  'collier acier inoxydable doré','bracelet jonc acier inoxydable','boucles d’oreilles pendantes dorées','créoles épaisses dorées','bague ajustable acier inoxydable','parure collier boucles d’oreilles',
+  'collier ras de cou perles','bracelet perles heishi','chaîne de cheville dorée','collier pendentif cœur','bague serpent ajustable','lot de bagues dorées']
 const clothesSeeds=['robe longue satin dos nu','robe de soirée fendue','robe corset dentelle','robe bohème longue fleurie','robe pull col roulé','robe de bal tulle','robe portefeuille satin','ensemble tailleur femme blazer pantalon','ensemble satin deux pièces',
   'combinaison pantalon élégante','corset bustier baleiné','jupe longue tulle','jupe patineuse taille haute','manteau long fausse fourrure','veste aviateur fausse fourrure','manteau cape femme','cardigan long grosse maille','pull torsadé oversize',
   'chemisier dentelle vintage','top asymétrique drapé','pantalon large palazzo','jean large brodé','blouson bomber brodé','sweat à capuche ailes','gilet sans manches costume','robe médiévale','robe gothique dentelle','kimono long fleuri','body dentelle manches longues','veste brodée ethnique']
@@ -69,10 +73,11 @@ function nextIdea(doc,now){
 }
 
 // Après chaque lecture d'un compte suivi : ses articles vendus et ses objets les plus aimés deviennent des recherches.
-// Un vêtement nourrit la recherche de vêtements, un objet l'autre.
+// Un vêtement nourrit la recherche de vêtements, un objet l'autre. Ce que le robot ne relève plus (chaussures, sacs de marque ou
+// peu aimés, bijoux de marque) ne donne aucune recherche.
 export async function scoutIdeas(db,ads,sold){for(const worn of [false,true])await laneIdeas(db,ads,sold,worn)}
 async function laneIdeas(db,ads,sold,worn){
-  const object=i=>(worn?isClothing(i):!i.size&&!isClothing(i))&&i.price>=scoutPace.price&&i.title,liked=ads.filter(object).sort((a,b)=>b.likes-a.likes)
+  const object=i=>(worn?isClothing(i):!i.size&&!isClothing(i))&&i.price>=scoutPace.price&&i.title&&wanted(i),liked=ads.filter(object).sort((a,b)=>b.likes-a.likes)
   const winners=[...sold.filter(object),...liked.filter(i=>i.likes>=scoutPace.liked).slice(0,2)]
   if(!winners.length&&!liked.length)return
   const doc=await readIdeas(db,worn);let changed=false
@@ -135,7 +140,10 @@ export async function scoutJob(db,{busy,now,closetUrl,itemUrl,clothes=false}){
   else{
     const doc=await readIdeas(db,clothes)
     if(clothes)await myIdeas(db,doc,now)
-    const idea=nextIdea(doc,now)
+    // Objets : les recherches de chaussures déjà en réserve sont jetées, et une recherche sur « jewel » va aux bijoux.
+    if(!clothes)doc.ideas=doc.ideas.filter(i=>searchable(i.q))
+    const jewels=!clothes&&(scout.today.day===parisDay(now)?scout.today.searches||0:0)%scoutPace.jewel===scoutPace.jewel-1
+    const idea=jewels&&nextIdea({ideas:doc.ideas.filter(i=>isJewel(i.q))},now)||nextIdea(doc,now)
     if(!idea){if(clothes)await save(db,ideasKey(true),doc);return null}
     idea.used=iso(now)
     await save(db,ideasKey(clothes),doc)
@@ -168,9 +176,10 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
     seen=await readSeen(db,clothes)
     tick(scout,now,'searches')
     // Les objets d'abord (annonces sans taille), puis les plus aimés. Le robot des vêtements n'ouvre que des vêtements, jamais
-    // une vraie marque, et les habits neufs d'abord : c'est là que sont les vendeurs SHEIN.
+    // une vraie marque, et les habits neufs d'abord : c'est là que sont les vendeurs SHEIN. Aucune chaussure n'est ouverte, ni
+    // un sac de marque ou à moins de 30 favoris, ni un bijou de marque.
     const worn=i=>/^neuf/i.test(i.state||'')
-    const fresh=items.filter(i=>i.price>=scoutPace.price&&!i.sold&&!seen.ads.includes(i.id)&&(!clothes||isClothing(i)&&(!brandOf(i.brand)||/shein/i.test(i.brand)))).sort((a,b)=>(clothes?worn(b)-worn(a):!b.size-!a.size)||b.likes-a.likes).slice(0,scoutPace.ads)
+    const fresh=items.filter(i=>i.price>=scoutPace.price&&!i.sold&&!seen.ads.includes(i.id)&&wanted(i)&&(!clothes||isClothing(i)&&(!brandOf(i.brand)||/shein/i.test(i.brand)))).sort((a,b)=>(clothes?worn(b)-worn(a):!b.size-!a.size)||b.likes-a.likes).slice(0,scoutPace.ads)
     scout.ads.push(...fresh.map(i=>({id:i.id,q:job.text})))
     seen.ads.push(...fresh.map(i=>i.id))
   }else if(job.kind==='ad'){

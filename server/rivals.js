@@ -16,6 +16,7 @@ import {exampleIdeas,scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from '.
 import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
 import {isClothing,mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
 import {oneByOne} from './rival-log.js'
+import {keepWanted} from './rival-wanted.js'
 import {isClothesRobot} from '../src/lib/collector.js'
 import {lookAt,readReviews,reviewNext,reviewVerdict,sampleAds} from './rival-review.js'
 import {notifyCollector} from './collector-wake.js'
@@ -494,7 +495,8 @@ export function periodDays(period,now=Date.now()){
 async function readLogs(db,config,state,days){
   // Un compte suivi avant ce repère des jours de vente n'en a pas encore : tous ses jours sont lus, comme avant.
   const keys=config.accounts.flatMap(a=>days.filter(d=>state.accounts[a.id]?.days?.includes(d)??true).map(d=>logKey(a.id,d)))
-  return keys.length?(await readParts(keys,async part=>check(await db.from('scalency_settings').select('id,value').in('id',part)))).flat().map(r=>r.value):[]
+  // Sans ce que le robot ne relève plus (chaussures, sacs de marque ou peu aimés, bijoux de marque : rival-wanted.js).
+  return keys.length?keepWanted(db,(await readParts(keys,async part=>check(await db.from('scalency_settings').select('id,value').in('id',part)))).flat().map(r=>r.value)):[]
 }
 // Recherche Temu : le robot demande quel article vendu chercher. Les ventes d'hier et d'aujourd'hui alimentent la file.
 // tools : l'IA et le téléchargement des photos, remplacés dans les tests.
