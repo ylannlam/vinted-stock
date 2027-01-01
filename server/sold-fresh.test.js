@@ -3,20 +3,22 @@ import assert from 'node:assert/strict'
 import {phoneJob,phonePace,phoneResult,phoneView} from './rival-phone.js'
 import {addDropLinks} from './sold-drops.js'
 import {temuSkuOrders} from './temu-orders.js'
+import {arrivalInfo,toBuy,withTemuArrivals} from '../src/lib/packing.js'
 import {cheaper,freshKey,freshPace,goodsIn} from './sold-fresh.js'
 
 // Données inventées. Une base en mémoire : réglages, ventes et annonces.
 const at=(row,key)=>key.split(/->>?/).reduce((v,k)=>v?.[k],row)
 function base({orders=[],drafts=[]}={}){
-  const rows=new Map(),broken=new Set()
+  const rows=new Map(),broken=new Set(),reads=[]
   const tables={scalency_records:()=>orders,listing_drafts:()=>drafts,scalency_settings:()=>[...rows].map(([id,value])=>({id,value}))}
-  return {rows,orders,drafts,broken,db:{from(name){
-    let list=tables[name](),one=false
-    const q={select:()=>q,order:()=>q,limit:()=>q,range:()=>q,not:()=>q,maybeSingle(){one=true;return q},
+  return {rows,orders,drafts,broken,reads,db:{from(name){
+    let list=tables[name](),one=false,pick=r=>r;reads.push(name)
+    // Comme la vraie base : seules les colonnes demandées reviennent, sous leur nom court.
+    const q={select(cols){if(cols?.includes(':payload'))pick=r=>Object.fromEntries(cols.split(',').map(c=>c.split(':')).map(([k,path])=>[k,at(r,path)??null]));return q},order:()=>q,limit:()=>q,range:()=>q,not:()=>q,maybeSingle(){one=true;return q},
       eq(k,v){if(broken.has(v))broken.add('!'+v);list=list.filter(r=>String(at(r,k))===String(v));return q},in(k,v){list=list.filter(r=>v.map(String).includes(String(at(r,k))));return q},
       gte(k,v){list=list.filter(r=>at(r,k)>=v);return q},
       upsert:async r=>{for(const x of [].concat(r))rows.set(x.id,structuredClone(x.value));return {error:null}},
-      then:(ok,ko)=>Promise.resolve(broken.has(name)||[...broken].some(b=>b[0]==='!'&&broken.delete(b))?{data:null,error:Object.assign(Error('base'),{code:'57014'})}:{data:structuredClone(one?list[0]??null:list),error:null}).then(ok,ko)}
+      then:(ok,ko)=>Promise.resolve(broken.has(name)||[...broken].some(b=>b[0]==='!'&&broken.delete(b))?{data:null,error:Object.assign(Error('base'),{code:'57014'})}:{data:structuredClone(one?list[0]??null:list.map(pick)),error:null}).then(ok,ko)}
     return q
   }}}
 }
@@ -68,6 +70,15 @@ test('un article vendu passe avant les ventes des concurrents ; l’ancien lien 
   assert.equal(b.drafts[0].fields.drop.temu,oldLink,'l’annonce garde l’ancien lien')
   assert.equal([...b.rows.keys()].some(k=>k.startsWith('rival-temu-log:')),false)
 })
+test('les ventes sont lues toutes les deux minutes au plus ; entre-temps la file ne bouge pas, puis une nouvelle vente y entre',async()=>{
+  const b=base({orders:[order(1)],drafts:[draft(1),draft(2)]}),read=()=>b.reads.filter(n=>n==='scalency_records').length
+  assert.equal((await next(b)).job.id,'vente:t1|l1');assert.equal(read(),1)
+  b.orders.push(order(2,{at:t0-2*h}))
+  assert.equal((await next(b,t0+80000)).job.id,'vente:t1|l1','toujours en tête');assert.equal(read(),1,'une seule lecture')
+  assert.equal((await next(b,t0+freshPace.every)).job.id,'vente:t2|l2','la plus ancienne vente d’abord');assert.equal(read(),2)
+  // L'autre file a sa propre lecture.
+  await next(b,t0+freshPace.every,{clothes:true});assert.equal(read(),3)
+})
 test('le remplissage de la file garde l’article vendu en tête, et l’écran des concurrents ne le compte pas',async()=>{
   const b=base({orders:[order(1)],drafts:[draft(1)]});await next(b)
   assert.equal((await next(b,t0+phonePace.fill+m)).job.id,'vente:t1|l1')
@@ -110,7 +121,7 @@ test('une panne n’est jamais un « pas trouvé » : reprise plus tard, deux fo
   for(let turn=0;turn<=freshPace.again;turn++){
     for(let k=0;k<2;k++){const {job}=await next(b,now);assert.equal(job.id,'vente:t1|l1');await report(b,job,{problem:'no_photo'},ai,now);if(saved(b)['t1|l1']?.at===iso(now))break;now+=m}
     assert.deepEqual([saved(b)['t1|l1'].state,saved(b)['t1|l1'].why,saved(b)['t1|l1'].again],['failed','photo',turn]);assert.equal(await urls(b),oldLink)
-    assert.equal((await next(b,now+m)).job.id,'r1','le délai n’est pas passé');now+=freshPace.retry+m
+    assert.equal((await next(b,now+freshPace.every+m)).job.id,'r1','le délai n’est pas passé');now+=freshPace.retry+m
   }
   assert.equal((await next(b,now)).job.id,'r1')
   const c=base({orders:[order(1)],drafts:[draft(1)]}),{job}=await next(c);await report(c,job,{problem:'phone_off'},ai)
@@ -135,24 +146,45 @@ test('annulée, déjà expédiée, trop vieille, déjà commandée ou sans ancie
   await next(d,t0,{orders});assert.equal(saved(d)['t1|l1']?.state,'ordered')
   // Annulée après son entrée dans la file : elle en sort.
   const c=base({orders:[order(1)],drafts:[draft(1)]});await next(c);c.orders[0].payload.normalized_status='cancelled';c.orders[0].payload.state='cancelled'
-  assert.equal((await next(c,t0+m)).job.id,'r1')
+  assert.equal((await next(c,t0+freshPace.every)).job.id,'r1')
 })
 test('le même article vendu deux fois le même jour : une recherche, deux liens ; un autre jour, il est recherché',async()=>{
   const twin=draft(2,{sale:'91',cost:7}),b=base({orders:[order(1,{at:t0-2*h}),order(2),order(3,{at:t0-30*h})],drafts:[draft(1),twin,draft(3,{sale:'91'})]}),ai=tools([yes,yes])
   assert.equal((await search(b,[card('Lampe champignon',7.5)],ai)).job.id,'vente:t3|l3')
   assert.equal((await search(b,[card('Lampe champignon',7.5)],ai,{now:t0+m})).job.id,'vente:t1|l1')
-  assert.equal((await next(b,t0+2*m)).job.id,'r1');assert.equal(ai.picked.length,2)
+  assert.equal((await next(b,t0+3*m)).job.id,'r1');assert.equal(ai.picked.length,2)
   assert.deepEqual([saved(b)['t2|l2'].state,saved(b)['t2|l2'].copy],['kept',true],'l’ancien prix de celui-ci est déjà plus bas')
-  const c=base({orders:[order(1,{at:t0-2*h}),order(2)],drafts:[draft(1),draft(2,{sale:'91',cost:12})]});await search(c,[card('Lampe champignon',7.5)],tools([yes]));await next(c,t0+m)
+  // Vendu hier et déjà cherché : vendu de nouveau aujourd'hui, il l'est encore.
+  const d=base({orders:[order(3,{at:t0-30*h})],drafts:[draft(1),draft(3,{sale:'91'})]});await search(d,[card('Lampe champignon',7.5)],tools([yes]))
+  d.orders.push(order(1));assert.equal((await next(d,t0+freshPace.every)).job.id,'vente:t1|l1')
+  const c=base({orders:[order(1,{at:t0-2*h}),order(2)],drafts:[draft(1),draft(2,{sale:'91',cost:12})]});await search(c,[card('Lampe champignon',7.5)],tools([yes]))
+  assert.equal((await next(c,t0+80000)).job.id,'r1','le second n’est pas cherché, même avant la prochaine lecture des ventes');await next(c,t0+freshPace.every)
   assert.deepEqual([saved(c)['t2|l2'].saved,await urls(c,2)],[4.5,newLink])
 })
-test('commandé avec le lien frais : la commande Temu est reconnue, comme avec l’ancien lien',async()=>{
-  for(const goods of ['601000000000002','601000000000001','601000000000009']){
-    const b=base({orders:[order(1)],drafts:[draft(1)]});await search(b,[card('Lampe champignon',7.5)],tools([yes]))
-    b.rows.set('temu-orders-goods',{d1:{goods:'601000000000001',at:iso(t0)}});b.rows.set('temu-orders',{on:true,days:['2027-01-10']})
-    b.rows.set('temu-orders:2027-01-10',{orders:{'PO-1':{sn:'PO-1',at:iso(t0),state:'processing',items:[{goods,qty:1}],parcels:[]}}})
-    const by=await temuSkuOrders(b.db,{id:'moi'},t0+m,{resolve:null});assert.deepEqual((by[sku(1)]||[]).map(o=>o.sn),goods.endsWith('9')?[]:['PO-1'],goods)
+// Ce que dit l'écran Ventes de chaque vente, une fois les commandes Temu reliées : vrai = encore « à commander ».
+async function stillToBuy(b,goods,ids,lines=goods.map(g=>({goods:g,qty:1}))){
+  b.rows.set('temu-orders-goods',{d1:{goods:'601000000000001',at:iso(t0)},d2:{goods:'601000000000001',at:iso(t0)}});b.rows.set('temu-orders',{on:true,days:['2027-01-10']})
+  b.rows.set('temu-orders:2027-01-10',{orders:{'PO-1':{sn:'PO-1',at:iso(t0),state:'processing',items:lines,parcels:[]}}})
+  const sales=ids.map(([id,n],k)=>({id:'v'+id,date:iso(t0-h+k*m),status:'label_sent',state:'to_order',hasLabel:true,lines:[{id:'l'+id,sku:sku(n),size:'U'}]}))
+  const arrivals=withTemuArrivals(new Map(),sales,await temuSkuOrders(b.db,{id:'moi'},t0+m,{resolve:null}))
+  return sales.map(s=>{const buy=toBuy(s,arrivals);assert.equal(/à commander/.test(arrivalInfo(s,arrivals).label),buy);return buy})
+}
+test('commandé avec l’ancien lien ou avec le lien frais : la vente ne dit plus « à commander »',async()=>{
+  const sold=async()=>{const b=base({orders:[order(1)],drafts:[draft(1)]});await search(b,[card('Lampe champignon',7.5)],tools([yes]));return b}
+  for(const [goods,buy] of [['601000000000001',false],['601000000000002',false],['601000000000009',true]])assert.deepEqual(await stillToBuy(await sold(),[goods],[[1,1]]),[buy],goods)
+})
+test('deux numéros pour une annonce : une commande ne sert jamais deux ventes',async()=>{
+  const b=base({orders:[order(1),order(2)],drafts:[draft(1),draft(2,{sale:'91'})]});await search(b,[card('Lampe champignon',7.5)],tools([yes]));await next(b,t0+freshPace.every)
+  assert.equal(await urls(b,2),newLink)
+  const old='601000000000001',fresh='601000000000002',same=[[1,1],[4,1]],two=[[1,1],[2,2]]
+  for(const ids of [same,two]){
+    for(const goods of [old,fresh])assert.deepEqual(await stillToBuy(b,[goods],ids),[false,true],goods)
+    assert.deepEqual(await stillToBuy(b,[old,fresh],ids),[false,false],'deux articles achetés, deux ventes servies')
+    assert.deepEqual(await stillToBuy(b,[fresh],ids,[{goods:fresh,qty:2}]),[false,false])
   }
+  // Le lien frais mène au même produit qu'avant : compté une seule fois.
+  const c=base({orders:[order(1)],drafts:[draft(1)]});await search(c,[card('Lampe champignon',7.5)],tools([yes],true,old));assert.deepEqual(await stillToBuy(c,[old],same),[false,true])
+  assert.equal((await temuSkuOrders(c.db,{id:'moi'},t0+m,{resolve:null}))[sku(1)].length,1)
 })
 test('une lecture en panne ne bloque ni les concurrents ni l’écran Ventes',async()=>{
   const said=[],warn=console.warn;console.warn=(...a)=>said.push(a[0])

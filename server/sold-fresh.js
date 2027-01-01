@@ -15,8 +15,8 @@ import {saleBucket} from '../src/lib/shopView.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data},day=86400000
 export const freshKey='drop-fresh'
-// days : ventes regardées. again, retry : reprises après une panne, et leur délai. keep : durée de garde d'un résultat.
-export const freshPace={days:7,again:2,retry:30*60000,keep:60}
+// every : écart entre deux lectures des ventes, pour chaque file. days : ventes regardées. again, retry : reprises après une panne, et leur délai. keep : durée de garde d'un résultat.
+export const freshPace={every:2*60000,days:7,again:2,retry:30*60000,keep:60}
 const skuOf=value=>String(value||'').trim().toUpperCase()
 const readFresh=async db=>{const v=await read(db,freshKey);return v?.items&&typeof v.items==='object'?v.items:{}}
 const change=(db,now,work)=>oneByOne(async()=>{
@@ -35,10 +35,12 @@ export const beats=(own,card)=>cheaper({title:own.title,price:own.old.price},car
 // Le numéro du produit, lu dans une adresse complète. Un lien de partage ne le dit pas.
 export const goodsIn=url=>String(url||'').match(/[?&]goods_id=(\d{5,20})\b|-g-(\d{6,20})\.html|-p-(\d{5,20})(?:-cat-\d+)?\.html/)?.slice(1).find(Boolean)||''
 
+// Seulement ce qui sert à dire si une vente est annulée, expédiée ou emballée, et ses articles : ni l'acheteur, ni le reste.
+const columns=['id','vinted_transaction_id','normalized_status','status','state','status_fr','label','status_updated_at','updated','order_date','packed_at'].map(k=>k+':payload->>'+k).join(',')+',items:payload->items'
 // Les lignes vendues ces derniers jours qui viennent des Concurrents, avec leur annonce. Annulée, retournée : absente.
 async function soldLines(db,now){
-  const rows=await readAll(()=>db.from('scalency_records').select('payload').eq('kind','orders').gte('sort_at',iso(now-freshPace.days*day)).order('remote_id').order('account')),latest=new Map()
-  for(const {payload:order} of rows){
+  const rows=await readAll(()=>db.from('scalency_records').select(columns).eq('kind','orders').gte('sort_at',iso(now-freshPace.days*day)).order('remote_id').order('account')),latest=new Map()
+  for(const order of rows){
     const key=String(order.vinted_transaction_id||order.id)
     if(preferOrder(order,latest.get(key)))latest.set(key,order)
   }
@@ -66,7 +68,7 @@ async function bought(db,lines,now,orders){
 }
 
 // Ce que le téléphone doit chercher maintenant, la vente la plus ancienne d'abord. Le même article vendu deux fois le même jour n'est
-// cherché qu'une fois : le second passe après, et reçoit alors le même résultat.
+// cherché qu'une fois : le second attend, puis reçoit le même résultat.
 export async function soldToSearch(db,now,{orders=ordersOf}={}){
   const lines=await soldLines(db,now)
   if(!lines.length)return []
@@ -87,6 +89,7 @@ export async function soldToSearch(db,now,{orders=ordersOf}={}){
       const better=twin.fresh&&twin.fresh.price<price
       notes[l.key]={...base,state:better?'found':twin.state==='none'?'none':'kept',copy:true,...(better&&{fresh:twin.fresh,saved:gain(price,twin.fresh.price)})};continue
     }
+    if(rows.some(r=>r.own.sold===sold&&r.own.product===base.product))continue
     const worn=drop.kind==='clothes',{at:_,...kept}=base
     rows.push({id:'vente:'+l.key,title:text(drop.sold||l.draft.fields.title,200),image:photos[0],...(photos[1]&&{image2:photos[1]}),n:1,order:worn?['shein','temu']:['temu','shein'],done:[],
       own:{...kept,key:l.key,title:text(drop.sold||l.draft.fields.title,200),worn,draft:l.draft.id,again:items[l.key]?(items[l.key].again||0)+1:0}})

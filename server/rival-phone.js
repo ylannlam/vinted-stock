@@ -22,7 +22,7 @@ import {shadow} from './photo-trial.js'
 import {museSecond,museView} from './photo-muse.js'
 import {dropLink,sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
 import {titleWords} from '../src/lib/rivalGroups.js'
-import {beats,goodsIn,saveFresh,soldToSearch} from './sold-fresh.js'
+import {beats,freshPace,goodsIn,saveFresh,soldToSearch} from './sold-fresh.js'
 import {ago,cheapest,copyKey,iso,keyOf,list,locked,phoneKey,piecesOf,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 
 const minute=60000,hour=60*minute
@@ -48,7 +48,7 @@ export const shopOrder=sale=>isClothing(sale)?['shein','temu']:['temu','shein']
 const laneKey=clothes=>clothes?phoneKey+'-clothes':phoneKey
 async function readState(db,key){
   const v=await read(db,key)
-  return {queue:list(v?.queue),current:v?.current&&typeof v.current==='object'?v.current:null,filled_at:v?.filled_at||null,seen_at:v?.seen_at||null,
+  return {queue:list(v?.queue),current:v?.current&&typeof v.current==='object'?v.current:null,filled_at:v?.filled_at||null,own_at:v?.own_at||null,seen_at:v?.seen_at||null,
     shops:v?.shops&&typeof v.shops==='object'?v.shops:{},ai_until:v?.ai_until||null,free_until:v?.free_until||null,today:v?.today&&typeof v.today==='object'?v.today:{},bad:v?.bad||0,off:v?.off===true}
 }
 export const phoneActive=(v,now)=>!!v?.seen_at&&v.off!==true&&ago(now,v.seen_at)<phonePace.active
@@ -141,13 +141,15 @@ const ready=q=>q.relink===true&&q.want?.sure===true
 const lateAt=now=>{const yesterday=parisDay(now-24*hour);return q=>!ready(q)&&(q.pass===2||q.relink===true||q.day<yesterday&&!(q.n>=phonePace.winner))}
 const nextShop=(s,item,now)=>item.order.find(shop=>!item.done.includes(shop)&&!closed(s,shop,now))
 
-// Les articles de l'utilisateur vendus, relus à chaque demande : vente annulée ou commande passée entre-temps, l'article sort de la file.
+// Les articles de l'utilisateur vendus, relus toutes les deux minutes au plus (freshPace.every) ; entre deux lectures, ceux de la file y
+// restent. Vente annulée ou commande passée entre-temps, l'article sort de la file.
 // Un article déjà commencé garde où il en est. Lecture en panne : rien ne change dans la file, et les concurrents continuent.
 async function ownFirst(db,s,now,worn,orders){
+  if(ago(now,s.own_at)<freshPace.every)return
   try{
     const other=!worn&&phoneActive(await read(db,laneKey(true)),now),old=new Map(s.queue.filter(q=>q.own).map(q=>[q.id,q]))
     const mine=(await soldToSearch(db,now,{orders})).filter(q=>worn?q.own.worn:!q.own.worn||!other)
-    s.queue=[...mine.map(q=>old.get(q.id)||q),...s.queue.filter(q=>!q.own)]
+    s.queue=[...mine.map(q=>old.get(q.id)||q),...s.queue.filter(q=>!q.own)];s.own_at=iso(now)
   }catch(error){console.warn('sold_fresh_failed',{code:error?.code||'unknown'})}
 }
 
@@ -166,7 +168,7 @@ export async function phoneJob(db,{now,on,sales,clothes:worn=false,orders}){
   // Le quota gratuit de l'IA est compté : un article commencé d'abord, puis les ventes d'aujourd'hui et d'hier jamais
   // cherchées, et seulement ensuite le rattrapage, tant que son compte du jour n'est pas atteint.
   const late=lateAt(now),spare=(s.today.day===parisDay(now)?s.today.extra||0:0)<phonePace.extra,open=q=>nextShop(s,q,now)&&(spare||!late(q))
-  const item=s.queue.find(q=>open(q)&&(q.done.length>0||!late(q)))||s.queue.find(open)
+  const item=s.queue.find(q=>q.own&&open(q))||s.queue.find(q=>open(q)&&(q.done.length>0||!late(q)))||s.queue.find(open)
   if(!item)return rest(phonePace.idle)
   if(late(item))tick(s,now,'extra')
   const shop=nextShop(s,item,now)
