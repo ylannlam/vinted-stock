@@ -20,7 +20,7 @@ import {shadow} from './photo-trial.js'
 import {museSecond,museView} from './photo-muse.js'
 import {sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
 import {titleWords} from '../src/lib/rivalGroups.js'
-import {ago,copyKey,iso,keyOf,list,locked,phoneKey,piecesOf,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
+import {ago,cheapest,copyKey,iso,keyOf,list,locked,phoneKey,piecesOf,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 
 const minute=60000,hour=60*minute
 // deep : produits lus à la seconde passe. queue : articles gardés en file à la fois (les suivants entrent au remplissage d'après).
@@ -251,7 +251,10 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSec
     if(cur.pick){
       // Lien non copié après le bon produit trouvé : un nouvel essai, puis il est gardé avec la page de recherche de son titre, et
       // son lien est repris plus tard. Le produit est retenu (want) : inutile de comparer les photos une deuxième fois.
+      // Un autre exemplaire au même prix est essayé à sa place, s'il y en a un.
       item.links=(item.links||0)+1;item.want={...cur.pick,shop}
+      const other=item.links<2&&!item.relink&&list(cur.equal).find(t=>t!==cur.pick.title)
+      if(other)item.want={...item.want,title:other}
       if(item.links>=2||item.relink)await settle(db,s,item,shop,{...cur.pick,shop,url:searchPage[shop](cur.pick.title),image:''},now,{step:text(body.step,20)})
       else s.queue=[...s.queue.filter(q=>q.id!==item.id),item]
     }else{
@@ -270,14 +273,18 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSec
     return done()
   }
   s.bad=0
-  const cards=list(body.cards).slice(0,cur.deep?phonePace.deep:phonePace.cards).map(c=>({title:text(c?.title,200),price:amount(c?.price),from:c?.from===true,image:picture(c?.image)})).filter(c=>c.title&&c.image)
+  // raw : le titre comme le robot l'a lu. Coupé à 200 lettres, il finit parfois par un espace : rendu sans lui, le robot ne
+  // retrouvait plus ce produit dans sa liste, et l'article restait sans lien.
+  const cards=list(body.cards).slice(0,cur.deep?phonePace.deep:phonePace.cards).map(c=>({title:text(c?.title,200),price:amount(c?.price),from:c?.from===true,image:picture(c?.image),raw:String(c?.title||'').slice(0,200)})).filter(c=>c.title&&c.image)
   if(!cards.length){await settle(db,s,item,shop,null,now);return done()}
+  // Le produit à ouvrir. Deux boutiques écrivent parfois le même titre : le prix dit alors laquelle.
+  const opened=card=>done({open:card.raw,...(card.price!==null&&cards.some(c=>c!==card&&c.title===card.title)&&{price:card.price})})
   // Un produit déjà reconnu, à qui il manquait son lien : le même titre dans la même appli, c'est lui.
-  const same=item.want?.shop===shop&&cards.find(c=>c.title===item.want.title)
+  const same=item.want?.shop===shop&&(cards.find(c=>c.title===item.want.title&&c.price===item.want.price)||cards.find(c=>c.title===item.want.title))
   if(same){
     const {shop:at,...pick}=item.want
     s.current={...cur,pick:{...pick,...(same.price!==null&&{price:same.price,from:same.from})}}
-    return done({open:same.title})
+    return opened(same)
   }
   let verdict=null,sold=null,by='free',why=''
   const candidates=cards.map((c,k)=>({n:k+1,title:c.title,image:c.image}))
@@ -297,12 +304,14 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSec
   s.ai_until=null
   // Essai : Claude Haiku et Muse répondent aussi quand l'IA gratuite a répondu. C'est noté à part et ne change rien ici, panne comprise.
   if(verdict&&by==='free')await Promise.resolve().then(()=>trial(db,{id:item.id,shop,deep:cur.deep===true,sold,title:item.title,candidates,free:verdict},now)).catch(()=>{})
-  const card=verdict&&cards[verdict.match-1]
-  if(!card){await settle(db,s,item,shop,null,now,{why});return done()}
+  const near=verdict&&cards[verdict.match-1]
+  if(!near){await settle(db,s,item,shop,null,now,{why});return done()}
   // Les deux titres annoncent un nombre de pièces différent (lot de 5, lot de 2) : ressemblant, mais jamais « sûr ».
-  const [asked,given]=[item.title,card.title].map(piecesOf),sure=verdict.sure===true&&!(asked.length&&given.length&&!asked.some(n=>given.includes(n)))
-  s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure,...(by==='muse'&&{ai:'muse'})}}
-  return done({open:card.title})
+  const [asked,given]=[item.title,near.title].map(piecesOf),sure=verdict.sure===true&&!(asked.length&&given.length&&!asked.some(n=>given.includes(n)))
+  // Le bon produit est reconnu : le moins cher de ses exemplaires est gardé. Un produit pas sûr reste celui qui ressemble le plus.
+  const {card,equal}=cheapest(cards,sure?verdict:{match:verdict.match})
+  s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure,...(by==='muse'&&{ai:'muse'})},...(equal.length&&{equal:equal.map(c=>c.title)})}
+  return opened(card)
 }
 
 // Pour l'onglet « Concurrents » : les deux téléphones ensemble.

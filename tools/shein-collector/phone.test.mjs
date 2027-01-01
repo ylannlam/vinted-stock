@@ -334,3 +334,24 @@ test('internet coupé pendant la photo : l’article sera repris, et le téléph
   answer=()=>new Response('',{status:503});assert.deepEqual(await f.phone.search(job),{problem:'page_unavailable'})
   answer=()=>new Response('',{status:404});assert.deepEqual(await f.phone.search(job),{problem:'no_photo'})
 })
+
+test('deux boutiques, le même titre à deux prix : les deux sont rendues, et celle demandée par le site est ouverte',async()=>{
+  const pages=[page(...temuCard(0,657,'Tapis &amp; tigres','15,00€'),...temuCard(547,657,'Tapis &amp; tigres','11,00€'))]
+  const f=await fake({pages}),{cards}=await f.phone.search(job)
+  assert.deepEqual(cards.map(c=>[c.title,c.price]),[['Tapis & tigres',15],['Tapis & tigres',11]])
+  assert.deepEqual(await f.phone.link({shop:'temu',title:'Tapis & tigres',price:11}),{link:'https://share.temu.com/abcdEF12'})
+  assert.ok(Number(taps(f.did)[3].split(' ')[0])>547,'le doigt se pose sur la boutique la moins chère')
+  const g=await fake({pages});await g.phone.search(job)
+  assert.deepEqual(await g.phone.link({shop:'temu',title:'Tapis & tigres',price:9}),{problem:'page_unavailable',step:'produit'},'jamais une autre boutique à sa place')
+})
+test('titre coupé à 200 lettres sur un espace : le produit est retrouvé dans la liste',async()=>{
+  const long='Tapis tigres '+'a'.repeat(186)+' et la suite du titre',f=await fake({pages:[page(...temuCard(0,657,long,'12,51€'))],written:long}),{cards}=await f.phone.search(job)
+  assert.equal(cards[0].title.length,199)
+  for(const title of [cards[0].title,cards[0].title+' '])assert.deepEqual(await (async()=>{await f.phone.search(job);return f.phone.link({shop:'temu',title})})(),{link:'https://share.temu.com/abcdEF12'})
+})
+test('la boucle transmet le prix quand le site le donne',async()=>{
+  const asked=[],plans=[{job:{id:'1',shop:'temu',image:'i'}}]
+  const phone={ready:async()=>true,rest:async()=>{},close:async()=>{},search:async()=>({cards:[{title:'A'}]}),link:async q=>(asked.push(q),{link:'L'})}
+  await createPhoneSearch({phone,log:()=>{},now:()=>1e6,wait:async()=>{},api:async b=>b.action==='phone_next'?plans.shift():b.cards?{saved:true,open:'A',price:11}:{saved:true}}).turn()
+  assert.deepEqual(asked,[{shop:'temu',title:'A',price:11}])
+})

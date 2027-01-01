@@ -32,6 +32,24 @@ export function piecesOf(title){
   const t=plain(title),lots=[...t.matchAll(/\b(?:lot|set|ensemble|pack|kit) (?:de |d')?(\d{1,4})\b(?! ?(?:cm|mm|m|ml|l|w|v)\b)/g)],parts=[...t.matchAll(/\b((?:\d{1,4} ?[/,-] ?)*\d{1,4}) ?(?:pieces?|pcs?)\b/g)]
   return [...new Set([...lots,...parts].flatMap(m=>m[1].match(/\d+/g).map(Number)))]
 }
+// Les mesures écrites dans un titre (« 40 x 60 cm », « 37 cm »), en nombres. Vide : le titre n'en dit rien.
+export function measuresOf(title){
+  const t=plain(title).replace(/,(?=\d)/g,'.')
+  return [...new Set([...t.matchAll(/\d+(?:\.\d+)?(?: ?(?:cm|mm)?) ?[x*×] ?\d+(?:\.\d+)?(?: ?(?:cm|mm)?(?: ?[x*×] ?\d+(?:\.\d+)?)?)|\d+(?:\.\d+)? ?(?:cm|mm|pouces?)\b/g)].flatMap(m=>m[0].match(/\d+(?:\.\d+)?/g).map(Number)))]
+}
+// Le même produit est souvent vendu par plusieurs boutiques, à des prix différents : same dit lesquels (numéros à partir de 1,
+// donnés par l'IA avec le meilleur, match). Rend le moins cher. Un exemplaire qui annonce un autre nombre de pièces ou d'autres
+// mesures, un simple prix de départ (« dès »), ou un prix deux fois plus bas n'est pas comparable : c'est souvent une version plus
+// petite. equal : les autres au même prix, pour en essayer un si le lien du premier ne se copie pas.
+export function cheapest(cards,{match,same}={}){
+  const first=cards[match-1]
+  if(!first)return null
+  const apart=(a,b)=>a.length>0&&b.length>0&&!a.some(n=>b.includes(n)),count=c=>{const n=piecesOf(c.title);return n.length?n:[1]}
+  const alike=[...new Set(list(same))].filter(n=>Number.isInteger(n)&&n!==match&&cards[n-1]).map(n=>cards[n-1])
+    .filter(c=>c.price>0&&(!c.from||first.from)&&!(c.price<first.price*.5)&&!apart(count(c),count(first))&&!apart(measuresOf(c.title),measuresOf(first.title)))
+  const card=[first,...alike].reduce((best,c)=>!(best.price>0)||c.price<best.price?c:best)
+  return {card,equal:[first,...alike].filter(c=>c!==card&&c.price===card.price)}
+}
 export function tick(s,now,field){
   const today=parisDay(now)
   if(s.today.day!==today)s.today={day:today}
