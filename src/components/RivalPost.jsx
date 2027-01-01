@@ -51,7 +51,7 @@ export function PostPanel({item,login,photos,kind='articles',accounts=[],article
   const open=accounts.filter(a=>a.kind===kind&&a.free>0&&!has(a.id)).sort((a,b)=>b.free-a.free||a.login.localeCompare(b.login,'fr'))
   const [to,setTo]=useState(open.length&&item.temu?.state==='found'&&item.temu.sure===true?'auto':'later'),[at,setAt]=useState('')
   const target=to==='later'?null:to==='auto'?open[0]||null:open.find(a=>a.id===to)||null
-  const slot=useMemo(()=>target?soonSlot(articles,target.id):null,[articles,target?.id])
+  const slot=useMemo(()=>target?soonSlot(articles,target.id,undefined,target.taken):null,[articles,target])
   const shoot=usePhotoEngine(photos)
   const id=useRef(crypto.randomUUID()),written=useRef(null),gate=useRef(false),panel=useRef(null)
   useEffect(()=>{panel.current?.focus?.()},[])

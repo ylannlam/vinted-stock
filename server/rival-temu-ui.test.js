@@ -65,6 +65,11 @@ test('onglet Concurrents : sous chaque vente, le produit Temu, son prix et la ma
    assert.match(third.textContent,/Temu 9,45 € ↗Marge 20,55 €.*Même produit \? Pas sûr/)
    assert.match(fourth.textContent,/Recherche sur Temu en attente/);assert.match(fifth.textContent,/Pas encore cherché sur Temu/)
    assert.equal(status(),'Recherche Temu : le robot cherche sur Temu chaque article vendu, une page toutes les 35 secondes au plus. Aujourd’hui : 2 articles trouvés sur 3 cherchés, 1 en attente.')
+   // Une panne n'est pas un « pas trouvé » : la raison est dite. Produit sûr sans son lien : c'est dit aussi.
+   data.accounts[0].sold[1].temu={state:'none',why:'photo'};data.accounts[0].sold[0].temu={...temu[1],nolink:true};await click(button('Actualiser'))
+   assert.match(cards()[1].textContent,/La photo de l’annonce ne s’ouvre pas/);assert.doesNotMatch(cards()[1].textContent,/Pas trouvé/);assert.match(cards()[0].textContent,/Lien direct pas encore copié/)
+   data.accounts[0].sold[1].temu={state:'none'};data.accounts[0].sold[0].temu=temu[1];await click(button('Actualiser'))
+   assert.doesNotMatch(cards()[0].textContent,/Lien direct/)
    // Tri par marge : la plus grosse d'abord, les articles sans prix Temu à la fin, avec une phrase qui le dit.
    const tri=label=>[...document.querySelectorAll('[data-part="sales"] button[aria-pressed]')].find(b=>b.textContent===label)
    await click(tri('Marge'));await click(tri('Vendus récemment'))

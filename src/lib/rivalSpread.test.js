@@ -49,6 +49,12 @@ test('articles à répartir : sûrs seulement, jamais un vêtement, jamais à pe
   assert.equal(unsure,2)
   assert.deepEqual(postable([]).ready,[]);assert.deepEqual(postable(undefined),{ready:[],unsure:0,thin:0})
 })
+test('articles à répartir : un produit sûr sans son lien direct attend ; une autre vente du même article, avec le lien, sert de modèle',()=>{
+  const bare={state:'found',sure:true,price:8,image:temu(1),nolink:true}
+  assert.deepEqual([postable([account('a',[sale('Lampe champignon chromée',{temu:bare})])]).ready.length,postable([account('a',[sale('Lampe champignon chromée',{temu:bare})])]).unsure],[0,1])
+  const {ready,unsure}=postable([account('a',[sale('Lampe champignon chromée',{at:'2026-12-29T13:00:00Z',temu:bare})]),account('b',[sale('Lampe champignon chromée rétro',{at:'2026-12-29T09:00:00Z'})])])
+  assert.deepEqual([ready.map(g=>g.item.title),unsure],[['Lampe champignon chromée rétro'],0])
+})
 test('marge minimum : un article sous la marge, ou dont le prix d’achat n’est pas lu, attend ; il est compté à part',()=>{
   const sold=[account('a',[sale('Lampe champignon chromée'),sale('Vase céramique blanc',{price:12}),sale('Tapis berbère rond',{temu:{state:'found',sure:true,price:null,image:temu(5)}}),
     sale('Miroir soleil doré',{price:11,at:'2026-12-29T12:00:00Z'}),sale('Miroir soleil doré rond',{price:20,at:'2026-12-29T09:00:00Z'})])]
@@ -308,6 +314,8 @@ test('« Poster » : première heure libre du compte, 45 minutes après ses autr
   assert.equal(when(soonSlot([plan('a1',iso(15,0)),queued('a1',iso(15,50))],'a1',now)),'30 16:35')
   // Un autre compte, un départ annulé ou une annonce déjà en ligne ne prennent pas de place.
   assert.equal(when(soonSlot([plan('a2',iso(15,0)),plan('a1',iso(15,0),{stopped:'annulé'}),{state:'published',fields:{account_id:'a1'},scheduled_at:iso(15,0)}],'a1',now)),'30 14:50')
+  // Les heures connues du serveur (file de Scalency) comptent aussi.
+  assert.equal(when(soonSlot([],'a1',now,[iso(15,0)])),'30 15:45')
   // Toute la journée est prise : demain à 9 h.
   const full=Array.from({length:12},(_,i)=>plan('a1',new Date(new Date(2026,11,30,14,50).getTime()+i*40*60000).toISOString()))
   assert.equal(when(soonSlot(full,'a1',now)),'31 09:00')

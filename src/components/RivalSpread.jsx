@@ -113,7 +113,7 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
       {held>0&&!running&&!done&&<p>{plural(held,w.one+' déjà en attente n’est plus proposé',w.many+' déjà en attente ne sont plus proposés')} : annonce préparée ou programmée.</p>}
       {rows.length>0&&!done&&<p>Dès que ses photos sont prêtes, l’annonce part seule sur son compte à l’heure indiquée. Garde le site ouvert sur ce PC pendant la création des photos.</p>}
       {inputs.thin>0&&!running&&!done&&<p>{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : {goal?'prix d’achat pas encore lu':'moins de '+shownRatio(ratio)+' le prix d’achat, ou prix d’achat pas encore lu'}.</p>}
-      {inputs.unsure>0&&!running&&!done&&<p>{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
+      {inputs.unsure>0&&!running&&!done&&<p>{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit, ou n’a pas encore son lien. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
 </details>}
     {shoot.problem&&<p className="sc-error" role="alert">{shoot.problem}</p>}
     {tooMany&&!running&&!done&&<p className="sc-error" role="alert">Muse peut faire {plural(shoot.room,'annonce','annonces')} de plus aujourd’hui, pas {left.length}. Baisse « Nombre d’annonces », ou passe à ChatGPT.</p>}

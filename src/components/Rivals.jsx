@@ -3,7 +3,7 @@ import {catalogRequest} from '../lib/api'
 import {rankSort,toggleSort} from '../lib/shopView'
 import {groupSales} from '../lib/rivalGroups'
 import {groupType,rivalType,savedTypes,typeCounts} from '../lib/rivalCategory'
-import {temuLine,temuMargin,temuNote} from '../lib/rivalTemu'
+import {temuLine,temuMargin,temuNote,whyNoLink} from '../lib/rivalTemu'
 import {ratioOf,ratioSteps,shownRatio} from '../lib/rivalSpread'
 import {act,query} from '../lib/scalency'
 import {watchRivalPhotos} from '../lib/rivalPhotos'
@@ -125,8 +125,8 @@ function SaleCard({item,group,made,onPost}){
       <div className="shop-card-price"><strong>{group&&group.max?group.min===group.max?euros(group.max):euros(group.min)+' à '+euros(group.max):item.price?euros(item.price):'Prix non lu'}</strong>
         {known&&<a href={note.href} target="_blank" rel="noreferrer" title={note.title}>{t.shop==='shein'?'SHEIN':'Temu'} {t.price?(t.from?'dès ':'')+euros(t.price):'prix non lu'} ↗</a>}</div>
       <p className={'rc-margin'+(low?' low':'')}>{margin!==null?<><b>{margin<0?'Perte ':'Marge '}{euros(Math.abs(margin))}</b> <i>{shownRatio(ratio)}</i></>
-        :known?'Marge inconnue':t?.state==='waiting'?'Recherche sur Temu en attente':t?.state==='none'?'Pas trouvé sur Temu ni SHEIN':'Pas encore cherché sur Temu'}</p>
-      <p className="rc-when" title={soldBetween(item)}>{made?<b className="ok">Annonce déjà préparée</b>:known&&!sure?<b className="warn">Même produit ? Pas sûr</b>
+        :known?'Marge inconnue':t?.state==='waiting'?'Recherche sur Temu en attente':t?.state==='none'?whyNoLink(item):'Pas encore cherché sur Temu'}</p>
+      <p className="rc-when" title={soldBetween(item)}>{made?<b className="ok">Annonce déjà préparée</b>:known&&!sure?<b className="warn">Même produit ? Pas sûr</b>:t?.nolink&&sure?<b className="warn">Lien direct pas encore copié</b>
         :[item.clothes&&item.size,when(item.at),hours&&(count>1?'au plus vite ':'vendu ')+'en '+soldIn(hours).replace(/^Vendu en | environ$/g,'')].filter(Boolean).join(' · ')}</p>
       <button type="button" className={'rp-post '+(!made&&sure&&!low?'shop-primary':'shop-button'+(!made&&known&&!sure?' rc-amber':''))} aria-label={label+' : '+title} onClick={()=>onPost(item)}>{label}</button>
     </div>

@@ -33,10 +33,10 @@ const sale=(id,more={})=>({id:String(id),title:'Lampe champignon chromée',brand
 const prepared=(n,more={})=>({id:uuid(n),version:1,state:'draft',fields:{title:'Annonce '+n,price:'32.99',drop:{sale:'9',kind:'articles',source:{temu,sold:shots(2)}}},photo:null,count:0,missing:['Photos'],category:'Luminaires',ready:false,login:'',message:null,published_at:null,scheduled_at:null,...more})
 const ready={count:3,photo:'https://stock.example/p.jpg',missing:[],ready:true}
 
-async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},storage={},sort=null,fail={}}={}){
+async function page({sold=[sale(1)],articles=[],extension='1.7.4',extra={},storage={},sort=null,fail={},taken=null}={}){
   const {window}=parseHTML('<html><body><main id="root"></main></body></html>')
   globalThis.window=window;globalThis.document=window.document;globalThis.IS_REACT_ACT_ENVIRONMENT=true
-  const p={muse:{ready:true,price:0.01,balance:14,spent:0.2,cap:3},calls:[],articles:structuredClone(articles),accounts:[{id:'a1',login:'clea',kind:'articles',free:3},{id:'a2',login:'fleur',kind:'articles',free:2},{id:'a3',login:'robes',kind:'clothes',free:5}],photos:{extension,usable:!!extension,jobs:{},states:{}},fail:{...fail},confirm:true,confirms:[]}
+  const p={muse:{ready:true,price:0.01,balance:14,spent:0.2,cap:3},calls:[],articles:structuredClone(articles),accounts:[{id:'a1',login:'clea',kind:'articles',free:3,...(taken&&{taken})},{id:'a2',login:'fleur',kind:'articles',free:2},{id:'a3',login:'robes',kind:'clothes',free:5}],photos:{extension,usable:!!extension,jobs:{},states:{}},fail:{...fail},confirm:true,confirms:[]}
   window.confirm=text=>{p.confirms.push(text);return p.confirm}
   // Réglages gardés dans le navigateur (marge, nombre d'annonces, répartition du matin).
   p.storage=new Map(Object.entries(storage));p.sort=sort;p.sorts=[]
@@ -320,6 +320,15 @@ const sure=(id,title,more={})=>sale(id,{title,temu:{state:'found',sure:true,titl
 // La liste est rangée par compte : le compte d'une ligne est celui de son groupe.
 const loginOf=li=>li.closest('.rs-account').querySelector('.rs-login').textContent
 const spread=p=>p.region('Répartir les articles'),planRows=p=>[...spread(p).querySelectorAll('.rs-rows>li')]
+test('« Poster » : l’heure affichée évite celles déjà prises dans la file de Scalency',async()=>{
+  const free=new Date();free.setDate(free.getDate()+2);free.setHours(0,0,0,0)
+  const taken=[];for(let t=Date.now()-3600000;t<free.getTime();t+=30*60000)taken.push(new Date(t).toISOString())
+  const p=await page({sold:[sure(1,'Lampe champignon chromée')],taken})
+  try{
+    await p.click(p.post())
+    assert.ok(p.panel().textContent.includes('sur clea le '+free.toLocaleDateString('fr-FR',{day:'numeric',month:'long'})+' vers 09:00'),p.panel().textContent)
+  }finally{await p.close()}
+})
 test('« Poster » : produit sûr — le compte et l’heure se choisissent dans le panneau, et l’annonce part seule',async()=>{
   const p=await page({sold:[sure(1,'Lampe champignon chromée')],articles:[prepared(3,{...ready,state:'scheduled',login:'clea',scheduled_at:'2020-01-01T10:00:00Z',fields:{title:'Annonce 3',price:'20',account_id:'a1',drop:{sale:'77',kind:'articles'}}})]})
   try{

@@ -78,9 +78,9 @@ export function slotTimes(n,{start,end},random=Math.random,taken=[]){
 
 export const soldPhotos=item=>dropSource({sold:item?.photos?.length?item.photos:[item?.image]}).sold
 export const sourceOf=item=>({temu:item?.temu?.image||'',sold:soldPhotos(item)})
-// Une vente qu'on peut reprendre sans y regarder : le robot est sûr du produit, son prix est lu, on ne vend pas à perte, et
+// Une vente qu'on peut reprendre sans y regarder : le robot est sûr du produit et a son lien direct, son prix est lu, on ne vend pas à perte, et
 // les photos nécessaires sont là.
-const sure=item=>item?.temu?.state==='found'&&item.temu.sure===true
+const sure=item=>item?.temu?.state==='found'&&item.temu.sure===true&&!item.temu.nolink
 // Un vêtement part avec la taille de l'annonce vendue : sans elle, l'annonce resterait « à compléter ».
 // Une vente dont le robot n'a pas lu la fiche (rubrique absente) n'est pas proposée : rien à reprendre, ni rubrique, ni mesures.
 const sound=(item,clothes)=>item?.price>0&&!!item.category_id&&!(item.temu?.price>0&&item.price<=item.temu.price)&&!rivalFilesIssue(sourceOf(item))&&String(item.title||'').trim().length>=3&&(!clothes||!!String(item.size||'').trim())
@@ -100,7 +100,7 @@ export function askPrice(item,{ratio=0,aim=0}={}){
 }
 // Les articles à répartir, les plus vendus d'abord. kind : « articles » (tout sauf les vêtements) ou « clothes ».
 // ratio, aim : marge minimum et prix trop bas montés (voir askPrice). price : le prix proposé pour l'article.
-// unsure : ceux où le robot hésite, laissés au bouton « Poster ». thin : ceux écartés pour leur marge.
+// unsure : ceux où le robot hésite ou n'a pas encore le lien direct, laissés au bouton « Poster ». thin : ceux écartés pour leur marge.
 export function postable(accounts,{kind='articles',ratio=0,aim=0}={}){
   const clothes=kind==='clothes',goal=aimOf({ratio,aim})
   const sales=(accounts||[]).flatMap(a=>(a.sold||[]).filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login})))
