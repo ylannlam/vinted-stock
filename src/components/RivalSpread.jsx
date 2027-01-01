@@ -76,10 +76,12 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   async function launch(){
     if(gate.current||!left.length||wrong||losing||!able)return
     gate.current=true;stop.current=false;setRunning(true);setStopping(false);say('')
-    const {made,failed,halted}=await launchRows(left,{kind,idOf,stopped:()=>stop.current,spare:spareFor(inputs,offered.current),swap:(old,row)=>{offered.current=[...offered.current,row];setRows(list=>list.map(x=>x.key===old.key?row:x))},
+    const {made,failed,halted,busy}=await launchRows(left,{kind,idOf,stopped:()=>stop.current,spare:spareFor(inputs,offered.current),swap:(old,row)=>{offered.current=[...offered.current,row];setRows(list=>list.map(x=>x.key===old.key?row:x))},
       note:(row,text,state)=>setProgress(p=>({...p,[row.key]:{text,state}}))})
     await reload().catch(()=>{})
-    gate.current=false;setRunning(false);setDone(true)
+    gate.current=false;setRunning(false)
+    if(busy){say('Une répartition est déjà en cours dans un autre onglet. Attends qu’elle finisse, puis relance.');close();return}
+    setDone(true)
     const sent=plural(made,'annonce créée','annonces créées')
     if(made&&!failed&&!halted&&!stop.current){say(sent+'. '+shoot.name+' crée leurs photos : chaque annonce part seule sur son compte dès que ses photos sont prêtes.');close();onLaunched?.()}
     else if(made)say(sent+'. Regarde la liste : certaines lignes n’ont pas abouti.')

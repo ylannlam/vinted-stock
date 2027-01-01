@@ -39,10 +39,17 @@ export const planRows=(inputs,limit)=>spreadPlan({groups:inputs.ready,accounts:i
 // note(row,texte,état) : où en est chaque ligne. stopped() : vrai quand il faut s'arrêter après l'annonce en cours.
 // idOf(clé) : le même numéro d'annonce si la même ligne est relancée (jamais deux annonces pour une ligne).
 // spare(row) : l'article suivant pour une place que son article ne peut pas remplir (spareFor) ; swap(row,suivant) : la ligne change.
-const lasting=[400,404,409,422],spares=5
+// 409 n'en fait pas partie : l'article est déjà prévu sur ce compte (autre onglet), sa place est donc prise.
+const lasting=[400,404,422],spares=5
 // Connexion coupée : la même demande une fois de plus. L'annonce garde son numéro, elle n'est jamais créée deux fois.
 const again=async send=>{try{return await send()}catch(e){if(!e.transient)throw e;return send()}}
-export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>false,idOf=()=>crypto.randomUUID(),spare=()=>null,swap=()=>{}}={}){
+// Une seule création à la fois, tous onglets confondus : sinon les places du jour sont dépassées et des photos payées en trop.
+// busy : une autre est en cours, rien n'a été fait ici.
+export async function launchRows(rows,options){
+  const locks=globalThis.navigator?.locks
+  return locks?locks.request('stock-vinted-rival-launch',{ifAvailable:true},lock=>lock?createRows(rows,options):{made:0,failed:0,halted:true,busy:true}):createRows(rows,options)
+}
+async function createRows(rows,{kind='articles',note=()=>{},stopped=()=>false,idOf=()=>crypto.randomUUID(),spare=()=>null,swap=()=>{}}={}){
   let made=0,failed=0,halted=false,series=false
   // Le même article sur deux comptes : deux titres différents, comme pour deux vendeurs.
   const titles=new Map()
@@ -103,8 +110,11 @@ export async function runAuto(kind,{now=new Date(),usable=false}={}){
   if(!room)return stamp({made:0,failed:0,why:'Muse n’a plus de crédit, ou son plafond du jour est atteint.'})
   const issue=spreadIssue(inputs),rows=issue?[]:planRows(inputs,savedSize(kind)).slice(0,room)
   if(!rows.length)return stamp({made:0,failed:0,why:issue||'Rien à répartir : tout est déjà préparé.'})
+  const before=read(key('auto-last',kind))
   // Noté avant de lancer : la liste du jour ne part qu'une fois, même si la page est fermée en cours de route.
   stamp({running:true,planned:rows.length})
-  const {made,failed}=await launchRows(rows,{kind,spare:spareFor(inputs,rows)})
+  const {made,failed,busy}=await launchRows(rows,{kind,spare:spareFor(inputs,rows)})
+  // Une répartition lancée à la main est en cours dans un autre onglet : nouvel essai au prochain passage.
+  if(busy){write(key('auto-last',kind),before);return null}
   return stamp({made,failed})
 }

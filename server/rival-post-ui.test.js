@@ -418,6 +418,30 @@ test('répartir les articles : un article sans titre possible laisse sa place au
     assert.match(p.notice(),/^2 annonces créées\./)
   }finally{await p.close()}
 })
+test('répartir les articles : la même liste lancée dans un autre onglet ne dépasse pas les places et ne paie rien deux fois',async()=>{
+  const sold=[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié'),sure(3,'Horloge murale dorée')]
+  let p=await page({sold})
+  try{
+    // L'autre onglet a fini : sa place est prise par le même article, aucun autre ne vient s'y ajouter.
+    p.accounts.splice(0,3,{id:'a1',login:'clea',kind:'articles',free:2})
+    p.fail['drop-create']=Object.assign(Error('Cet article est déjà prévu sur ce compte.'),{status:409})
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'));assert.equal(planRows(p).length,2)
+    await p.click(p.within(spread(p),'Lancer la répartition'));await p.settle(30)
+    assert.deepEqual(p.names(),['rival-text','drop-create','rival-text','drop-create']);assert.match(spread(p).textContent,/déjà prévu sur ce compte/)
+  }finally{await p.close()}
+  p=await page({sold})
+  let free
+  try{
+    // L'autre onglet est en train de créer les annonces : rien ne part d'ici.
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    await new Promise(ready=>navigator.locks.request('stock-vinted-rival-launch',()=>new Promise(r=>{free=r;ready()})))
+    await p.click(p.within(spread(p),'Lancer la répartition'));await p.settle(24)
+    assert.deepEqual(p.names(),[]);assert.match(p.notice(),/déjà en cours dans un autre onglet/);assert.equal(planRows(p).length,0,'la liste se referme')
+    const {runAuto,autoLast,setAuto}=await bundle('src/lib/rivalLaunch.js')
+    setAuto('articles',true);assert.equal(await runAuto('articles',{now:new Date(2026,11,30,10,5),usable:true}),null)
+    assert.equal(autoLast('articles'),null,'la liste du matin réessaie plus tard');assert.deepEqual(p.names(),[])
+  }finally{free?.();await p.close()}
+})
 test('répartir les articles : photos impossibles à lancer, la suite s’arrête ; sans extension ou sans compte Articles, rien ne se lance',async()=>{
   const sold=[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié')]
   let p=await page({sold})
