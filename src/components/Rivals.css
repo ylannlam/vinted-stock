@@ -15,6 +15,13 @@
 .rc-tools,.rc-bar>.rb-strip{margin-left:auto}
 .rc-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .rc-tools .rv-seller{margin:0}
+/* Filtre par type : une ligne de boutons ; sur téléphone elle défile. */
+.rc-types{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+.rc-types button{flex:none;display:flex;align-items:center;gap:6px;min-height:38px;padding:6px 12px;border:1px solid var(--line);border-radius:20px;background:#fff;color:var(--ink);font-size:14px;font-weight:600;white-space:nowrap}
+.rc-types b{font-weight:600;color:var(--soft);font-variant-numeric:tabular-nums}
+.rc-types button[aria-pressed=true]{background:var(--on);border-color:var(--act);color:var(--act2)}.rc-types button[aria-pressed=true] b{color:inherit}
+.rc-types button:focus-visible{outline:2px solid var(--act);outline-offset:2px}
+.rc-types+.rc-bar{margin-top:4px}
 /* Cartes : grande photo, un seul bouton, toujours au même endroit. */
 .rc-grid.shop-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,225px),1fr));gap:16px}
 .rc-card{display:flex;flex-direction:column}
@@ -117,6 +124,7 @@
   .rc-main{margin-left:0;width:100%}.rc-main>.shop-primary{flex:1}
   .rc-grid.shop-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .rc-card .shop-card-body{padding:10px}.rc-card .shop-card-price strong{font-size:1.08rem}.rc-inset{width:52px;height:52px;right:6px;bottom:6px}.rc-who{left:6px;bottom:6px;max-width:calc(100% - 70px);font-size:12px;padding:3px 7px}.rc-tag{top:6px;left:6px;font-size:12px}.rc-likes{top:6px;right:6px;font-size:12px}
+  .rc-types{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:3px;margin:-3px -3px 11px}.rc-types::-webkit-scrollbar{display:none}.rc-types button{min-height:42px}
   .rc-tools,.rc-bar>.rb-strip{margin-left:0;max-width:100%}.rc-tools .shop-view-switch button{padding:4px 9px}
   .rc-table th:nth-child(3),.rc-table td:nth-child(3),.rc-table th:nth-child(4),.rc-table td:nth-child(4){display:none}.rc-table .shop-rank tbody th{min-width:0;overflow-wrap:anywhere}.rc-table .shop-rank thead th{white-space:normal}
   .rc-row .shop-hidden-intro{padding-right:0}.rc-box,.rc-own{padding-inline:14px}
