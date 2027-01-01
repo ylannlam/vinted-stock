@@ -388,12 +388,21 @@ export async function scalencyHandler(req,res,{db,user,role}){
       let syncDelayed=false
       const params={p_owner:user.id,p_day:q.day,p_filter:q.filter,p_account:q.account?remoteId(q.account):null,
         p_page:Math.min(100000,Math.max(0,parseInt(q.page,10)||0))}
-      if(q.quick==='1')return res.json({...checked(await db.rpc('scalency_publication_planning',params)),syncDelayed:false,quick:true})
-      const [result,counts]=await Promise.all([
-        syncPage(db,'jobs').catch(()=>{syncDelayed=true}).then(()=>db.rpc('scalency_publication_planning',params)),
+      // all : toutes les lignes du jour, pour compter par compte. La base les donne par pages de 40.
+      const page=async n=>checked(await db.rpc('scalency_publication_planning',{...params,p_page:n}))
+      const read=async()=>{
+        if(q.all!=='1')return page(params.p_page)
+        const first=await page(0),more=Math.min(25,Math.ceil(first.total/first.pageSize))-1
+        const rest=more>0?await Promise.all(Array.from({length:more},(_,n)=>page(n+1))):[]
+        // Une annonce arrivée entre deux pages peut y figurer deux fois : elle n'est comptée qu'une fois.
+        const rows=[...new Map([first,...rest].flatMap(p=>p.rows).map(r=>[r.account+'/'+r.id,r])).values()]
+        return {...first,rows}
+      }
+      if(q.quick==='1')return res.json({...await read(),syncDelayed:false,quick:true})
+      const [report,counts]=await Promise.all([
+        syncPage(db,'jobs').catch(()=>{syncDelayed=true}).then(read),
         activePublicationCounts()
       ])
-      const report=checked(result)
       const accounts=report.accounts.map(row=>({...row,queued:counts?(counts.get(row.account)??0):null}))
       return res.json({...report,accounts,syncDelayed:syncDelayed||!counts})
     }

@@ -16,7 +16,7 @@ import {useCachedState} from '../lib/useCachedState'
 import MoreMenu from './MoreMenu'
 import './PublicationTracker.css'
 
-const tabs=[['planning','Planning'],['queue','À publier'],['drafts','Brouillons'],['live','Mises en ligne'],['history','Historique'],['lots','Par lot']]
+const tabs=[['planning','Par compte'],['queue','À publier'],['drafts','Brouillons'],['live','Mises en ligne'],['history','Historique'],['lots','Par lot']]
 const operations={
   move:{label:'Déplacer le créneau'},
   launch:{label:'Mettre en file',description:'Scalency publiera ces annonces au rythme du compte.'},
@@ -86,14 +86,14 @@ export default function PublicationTracker({params}){
   const tab=params.lot?'lots':tabs.some(([key])=>key===params.tab&&key!=='planning')?params.tab:params.job||params.draft||params.stage?'queue':'planning'
   const account=params.account||'',job=params.job||'',draft=params.draft||''
   const stage=tab==='queue'&&!job&&!draft&&['local','scalency','site'].includes(params.stage)?params.stage:''
-  const planningView=useRef({day:params.jour,filter:params.vue})
   const showAccountFilter=!job&&!draft&&!params.lot
   const directory=useAccountHealth(showAccountFilter)
   const directoryReady=!!directory.report&&!directory.error
   const linkedAccounts=directoryReady?directory.report.accounts.filter(isPublicationProfile).sort((a,b)=>a.login.localeCompare(b.login,'fr')):[]
   const accountAvailable=linkedAccounts.some(a=>a.id===account)
   useEffect(()=>{
-    if(showAccountFilter&&directoryReady&&!directory.report.partial&&account&&!accountAvailable)window.location.replace(pageLink(tab,'',stage))
+    // « Par compte » ouvre aussi un compte Articles, neuf ou bloqué : rien à corriger dans l'adresse.
+    if(tab!=='planning'&&showAccountFilter&&directoryReady&&!directory.report.partial&&account&&!accountAvailable)window.location.replace(pageLink(tab,'',stage))
   },[showAccountFilter,directoryReady,account,accountAvailable,tab,stage])
   const [error,setError]=useState(''),[loading,setLoading]=useState(false)
   const [input,setInput]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(0),[cursors,setCursors]=useState([''])
@@ -174,31 +174,23 @@ export default function PublicationTracker({params}){
   const bulk=[...new Set(picked.flatMap(r=>r.actions.map(a=>a==='stop-local'?'cancel':a)))]
   const groupFor=a=>picked.filter(r=>r.actions.includes(a)||(a==='cancel'&&r.actions.includes('stop-local')))
   const pageCount=Math.ceil((data?.draftTotal||0)/(data?.pageSize||20))
-  const postAll=tab==='planning'&&!account
+  // Le compte ouvert dans « Par compte » ne suit dans les autres onglets que s'il peut y être choisi.
+  const planning=tab==='planning',kept=planning&&!accountAvailable?'':account,postAll=planning&&!account
   return <main className="sc-work pt-work pub-console cl-wide">
     <header className="pub-header"><div><h1>Publication</h1><p>{dayTitle(parisDay())}, heure de Paris</p></div>
-      <div className="pub-header-actions"><a className={postAll?'pub-secondary':'pub-primary'} href={'#annonces?nouvelle=1'+(account?'&account='+encodeURIComponent(account):'')}>Nouvelle annonce</a>
+      <div className="pub-header-actions"><a className={postAll?'pub-secondary':'pub-primary'} href={'#annonces?nouvelle=1'+(kept?'&account='+encodeURIComponent(kept):'')}>Nouvelle annonce</a>
         {/* Reste monté pendant un envoi : une lecture des comptes en échec ne doit pas fermer le bilan en cours. */}
         {postAll&&<PostAll profiles={linkedAccounts} health={directory} disabled={!directoryReady} onDone={()=>setRevision(n=>n+1)}/>}</div></header>
-    <nav className="pub-tabs" aria-label="Étapes de publication">{tabs.map(([value,label])=><a key={value} aria-current={!job&&tab===value?'page':undefined} href={pageLink(value,account)}>{label}</a>)}</nav>
+    <nav className="pub-tabs" aria-label="Étapes de publication">{tabs.map(([value,label])=><a key={value} aria-current={!job&&tab===value?'page':undefined} href={pageLink(value,value==='planning'?'':kept)}>{label}</a>)}</nav>
     {tab!=='planning'&&<DailyPublicationCount/>}
-    <div className="pub-filters">{!job&&!draft&&tab!=='lots'&&tab!=='planning'&&<label>Rechercher<input type="search" placeholder="Titre ou SKU" maxLength={120} value={input} onChange={e=>{setInput(e.target.value);setSelection({})}}/></label>}
-      {showAccountFilter&&<label>Compte<select value={accountAvailable?account:''} disabled={!directoryReady} onChange={e=>{
-        let url=pageLink(tab,e.target.value,stage)
-        if(tab==='planning'){
-          const {day,filter}=planningView.current
-          if(day)url+='&jour='+encodeURIComponent(day)
-          if(filter==='added')url+='&vue=added'
-        }
-        window.location.hash=url
-      }}><option value="">{directoryReady?'Tous les comptes':directory.error?'Comptes indisponibles':'Chargement des comptes…'}</option>{linkedAccounts.map(a=><option key={a.id} value={a.id}>{a.login}</option>)}</select></label>}
-      <button disabled={loading||busy} onClick={()=>{setRevision(n=>n+1);if(showAccountFilter)directory.refresh()}}>{loading?'Actualisation…':'Actualiser'}</button></div>
+    {(!planning||directory.error)&&<div className="pub-filters">{!job&&!draft&&tab!=='lots'&&!planning&&<label>Rechercher<input type="search" placeholder="Titre ou SKU" maxLength={120} value={input} onChange={e=>{setInput(e.target.value);setSelection({})}}/></label>}
+      {showAccountFilter&&!planning&&<label>Compte<select value={accountAvailable?account:''} disabled={!directoryReady} onChange={e=>{window.location.hash=pageLink(tab,e.target.value,stage)}}><option value="">{directoryReady?'Tous les comptes':directory.error?'Comptes indisponibles':'Chargement des comptes…'}</option>{linkedAccounts.map(a=><option key={a.id} value={a.id}>{a.login}</option>)}</select></label>}
+      <button disabled={loading||busy} onClick={()=>{setRevision(n=>n+1);if(showAccountFilter)directory.refresh()}}>{loading?'Actualisation…':'Actualiser'}</button></div>}
     {tab==='queue'&&!job&&!draft&&<nav className="pub-stages" aria-label="Étape d’envoi">{[['','Toutes'],['local','À transmettre'],['site','Envoyées par Stock Vinted'],['scalency','Toute la file Scalency']].map(([key,label])=><a key={key} aria-current={key===stage?'page':undefined} href={pageLink(tab,account,key)}>{label}</a>)}</nav>}
     {showAccountFilter&&directory.error&&<p className="sc-error" role="alert">La liste des comptes reliés à Scalency est indisponible. Clique sur Actualiser pour réessayer.</p>}
     {error&&<p className="sc-error" role="alert">{error}</p>}
     {receipt&&<div className="pub-receipt" role="status"><strong>Résultat de la sélection</strong><button onClick={()=>setReceipt(null)} aria-label="Fermer le résultat">×</button>{receipt.map((r,i)=><p key={i} className={r.ok?'':'sc-error'}>{r.text} {r.href&&<a href={r.href}>Suivre le lot</a>}</p>)}</div>}
-    {tab==='planning'?<PublicationPlanning account={account} health={directory} revision={revision} initialDay={params.jour} initialFilter={params.vue}
-      onViewChange={(day,filter)=>{planningView.current={day,filter}}}/>:tab==='lots'&&!job?<PublicationLots key={account+(params.lot||'')+revision} account={account} lotId={params.lot||''}/>:<section className="pub-panel" aria-busy={loading}>
+    {planning?<PublicationPlanning account={account} health={directory} revision={revision} initialDay={params.jour}/>:tab==='lots'&&!job?<PublicationLots key={account+(params.lot||'')+revision} account={account} lotId={params.lot||''}/>:<section className="pub-panel" aria-busy={loading}>
       <div className="pub-panel-head"><h2>{job||draft?'Annonce sélectionnée':({queue:'En attente et en cours',drafts:'Brouillons du site',live:'Annonces mises en ligne',history:'Arrêts et incidents'})[tab]}</h2>
         {(job||draft)&&<a href={pageLink(tab,account)}>Retour à la liste</a>}</div>
       {eligible.length>0&&<div className="pub-select"><label><input type="checkbox" aria-label="Sélectionner toutes les annonces disponibles sur cette page" checked={allSelected} disabled={busy} onChange={()=>setSelection(allSelected?{}:Object.fromEntries(eligible.map(r=>[keyOf(r),true])))}/> {picked.length?picked.length+' sélectionnée(s)':'Sélectionner la page'}</label>

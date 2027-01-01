@@ -4,37 +4,79 @@ import {createRequire,Module} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {build} from 'esbuild'
 import {parseHTML} from 'linkedom'
-import {dayTitle} from '../src/lib/publicationPlan.js'
+import {addDays,dayTitle} from '../src/lib/publicationPlan.js'
+import {parisDay} from '../src/lib/publications.js'
+import {publicationDay} from '../src/lib/publicationDay.js'
 
 test('titre du jour en toutes lettres',()=>assert.equal(dayTitle('2026-12-21'),'Lundi 21 décembre'))
 
-test('planning : une ligne par compte, un compte bloqué ne compte pas ses places libres',async()=>{
+const at=Date.parse('2027-01-01T15:00:00Z'),row=(account,id,job_status,due='2027-01-01T18:00:00Z')=>({account,id,job_status,due,event_time:due,job_id:id,item_id:job_status==='done'?'9':null,title:'Annonce '+id})
+const account=(id,login,posted,reserved,more={})=>({account:id,login,posted,ready:0,capacity:{day_limit:10,reserved},...more})
+test('jour par compte : postées, à venir, échecs, comptes bloqués à part',()=>{
+  const day=publicationDay({now:at,accounts:[account('a','Alice',2,2),account('b','Béa',0,0),account('c','Chloé',1,0),account('d','Dora',0,3),account('e','Éva',5,1),account('z','Zoé',4,0)],
+    rows:[row('a','1','done'),row('a','2','done'),row('a','3','queued','2027-01-01T20:00:00Z'),row('a','4','waiting','2027-01-01T18:30:00Z'),row('a','5','cancelled'),row('a','6','failed'),row('c','7','done'),row('e','8','queued','2027-01-01T14:00:00Z')],
+    blocks:new Map([['a',{kind:'articles'}],['b',null],['c',{kind:'banned',label:'Compte banni'}],['d',{kind:'banned',label:'Compte banni'}],['e',{kind:'starter'}]])})
+  // Zoé n'est plus reliée : elle n'est ni montrée ni comptée.
+  assert.deepEqual([day.posted,day.coming],[8,3])
+  assert.deepEqual(day.cards.map(c=>[c.login,c.posted,c.coming,c.failed]),[['Éva',5,1,0],['Alice',2,2,1],['Béa',0,0,0]])
+  assert.equal(day.cards[1].next,Date.parse('2027-01-01T18:30:00Z'))
+  assert.equal(day.cards[0].next,null,'un départ dont l’heure est passée n’est pas annoncé comme le prochain')
+  // Dora n'a qu'une place réservée par une vieille annonce, sans ligne : un compte banni ne l'enverra pas.
+  assert.deepEqual(day.blocked.map(c=>c.login),['Chloé']);assert.equal(day.asleep,1)
+})
+test('jour par compte : une annonce sans heure compte quand même, et rien n’est à venir un jour passé',()=>{
+  const input={now:at,accounts:[account('a','Alice',2,2)],rows:[row('a','1','done'),row('a','2','queued')],blocks:new Map([['a',null]])}
+  assert.deepEqual(publicationDay(input).cards.map(c=>[c.coming,c.untimed]),[[2,2]])
+  const past=publicationDay({...input,past:true});assert.deepEqual([past.coming,past.cards[0].next],[0,null])
+})
+
+async function screen(t,api){
   const cwd=fileURLToPath(new URL('..',import.meta.url))
   const bundle=await build({entryPoints:[cwd+'/src/components/PublicationPlanning.jsx'],bundle:true,platform:'node',packages:'external',write:false,jsx:'automatic',loader:{'.css':'empty'},
     plugins:[{name:'api',setup(b){b.onResolve({filter:/lib\/scalency$/},()=>({path:'api',namespace:'fixture'}))
       b.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export const query=(...a)=>globalThis.readPlanning(...a);export const act=()=>{}'}))}}]})
   const {window}=parseHTML('<html><body><div id="root"></div></body></html>')
-  Object.assign(globalThis,{window,document:window.document,IS_REACT_ACT_ENVIRONMENT:true})
-  globalThis.readPlanning=async()=>({rows:[],total:0,pageSize:20,accounts:[
-    {account:'a',login:'Alice',ready:3,queued:2,posted:6,capacity:{remaining:4,day_limit:10}},
-    {account:'b',login:'Béa',ready:1,queued:null,posted:10,capacity:{remaining:0,day_limit:10}},
-    {account:'c',login:'Chloé',ready:5,queued:0,posted:1,capacity:{remaining:9,day_limit:10}}]})
-  const health={error:'',report:{accounts:[{id:'a',login:'Alice',linked:true},{id:'b',login:'Béa',linked:true},{id:'c',login:'Chloé',linked:true,block:{kind:'restricted',label:'Compte limité'}}]}}
+  Object.assign(globalThis,{window,document:window.document,IS_REACT_ACT_ENVIRONMENT:true,readPlanning:api})
   const require=createRequire(import.meta.url),React=require('react'),{createRoot}=require('react-dom/client')
   const mod=new Module(fileURLToPath(import.meta.url));mod.paths=Module._nodeModulePaths(cwd);mod._compile(bundle.outputFiles[0].text,mod.id)
   const root=createRoot(document.getElementById('root'))
-  try{
-    await React.act(async()=>root.render(React.createElement(mod.exports.default,{account:'',health,revision:0})))
-    const rows=[...document.querySelectorAll('.plan-table tbody tr')]
-    assert.deepEqual(rows.map(r=>r.querySelector('th').textContent),['Alice','Béa','ChloéCompte limité'])
-    assert.match(document.querySelector('.plan-heading').textContent,/Sur 3 comptes : 17 publiées, 4 places libres, 9 fiches prêtes/)
-    assert.match(rows[0].textContent,/6 \/ 10/)
-    assert.match(rows[0].querySelector('a').getAttribute('href'),/^#annonces\?account=a&programmer=1&jour=/)
-    assert.equal(rows[0].querySelector('a').textContent,'Programmer les 3 prêtes')
-    assert.match(rows[1].textContent,/Complet/);assert.match(rows[1].textContent,/Indisponible/)
-    assert.equal(rows[2].querySelector('a'),null);assert.match(rows[2].textContent,/Programmation suspendue/)
-  }finally{
-    await React.act(async()=>root.unmount())
-    for(const k of ['window','document','IS_REACT_ACT_ENVIRONMENT','readPlanning'])delete globalThis[k]
-  }
+  t.after(async()=>{await React.act(async()=>root.unmount());for(const k of ['window','document','IS_REACT_ACT_ENVIRONMENT','readPlanning'])delete globalThis[k]})
+  return {show:props=>React.act(async()=>root.render(React.createElement(mod.exports.default,{account:'',revision:0,...props}))),
+    click:async el=>{await React.act(async()=>{el.dispatchEvent(new window.Event('click',{bubbles:true,cancelable:true}))})}}
+}
+test('page : une case par compte, le compte banni à part, puis les annonces du compte ouvert',async t=>{
+  const today=parisDay(),asked=[],late=new Date(Date.now()+3600000).toISOString(),early=new Date(Date.now()-3600000).toISOString()
+  const page=await screen(t,async(view,q)=>{
+    asked.push([view,q.day,q.all]);const future=q.day>today
+    return {total:4,pageSize:40,accounts:[account('a','alice',future?0:2,1,{ready:3}),account('b','bea',0,0,{ready:2}),account('c','chloe',future?0:1,0,{ready:5}),account('d','dora',0,0)],
+      rows:future?[row('a','9','queued',late)]:[row('a','1','done',early),row('a','2','done',early),row('a','3','queued',late),row('c','4','done',early)]}
+  })
+  const health={error:'',report:{accounts:[{id:'a',login:'alice',linked:true,block:{kind:'articles',label:'Compte Articles'}},{id:'b',login:'bea',linked:true},{id:'c',login:'chloe',linked:true,block:{kind:'banned',label:'Compte banni'}},{id:'d',login:'dora',linked:true,block:{kind:'banned',label:'Compte banni'}}]}}
+  await page.show({health})
+  assert.ok(asked.every(([view,day,all])=>view==='publication-planning'&&day===today&&all==='1'))
+  assert.equal(document.querySelector('.pd-total').textContent.replace(/\s+/g,' ').trim(),'3 annonces postées1 encore à venir')
+  const cards=()=>[...document.querySelectorAll('.pd-grid>a')]
+  assert.deepEqual(cards().map(c=>c.querySelector('strong').textContent+' '+c.querySelector('.pd-n').textContent),['alice 2sur 10','bea 0sur 10'])
+  assert.match(cards()[0].querySelector('.pd-line').textContent,/^1 à venir, prochaine \d\d:\d\d$/)
+  // Des fiches prêtes ne se programment que sur un compte qui peut les recevoir.
+  assert.equal(cards()[1].querySelector('.pd-line').textContent,'2 annonces prêtes à programmer')
+  assert.match(document.querySelector('.pd-bad').textContent,/chloe : compte banni, 1 annonce postée/);assert.doesNotMatch(document.querySelector('.pd-bad').textContent,/dora/)
+  assert.match(document.querySelector('.pd-foot').textContent,/1 autre compte bloqué ou suspendu/)
+  assert.doesNotMatch(document.body.textContent,/retard/)
+
+  assert.equal(cards()[0].getAttribute('href'),'#publication?account=a')
+  await page.show({health,account:'a'})
+  assert.deepEqual([...document.querySelectorAll('.pd-event')].map(e=>e.querySelector('strong').textContent+' '+e.querySelector('.pt-badge').textContent),['Annonce 1 Postée','Annonce 2 Postée','Annonce 3 À venir'])
+  assert.equal(document.querySelector('.pd-plan'),null);assert.equal(document.querySelector('.pd-back').getAttribute('href'),'#publication')
+  await page.show({health,account:'b'})
+  assert.match(document.querySelector('.pd-plan').getAttribute('href'),/^#annonces\?account=b&programmer=1&jour=/);assert.equal(document.querySelector('.pd-plan').textContent,'Programmer les 2 prêtes')
+  await page.show({health,account:'c'})
+  assert.equal(document.querySelector('.pd-block').textContent,'Compte banni');assert.equal(document.querySelector('.pd-plan'),null)
+
+  await page.show({health})
+  await page.click([...document.querySelectorAll('.pd-days button')].find(b=>b.textContent==='Demain'))
+  assert.equal(asked.at(-1)[1],addDays(today,1))
+  assert.match(document.querySelector('.pd-total').textContent,/^1 annonce prévue$/)
+  assert.match(cards()[0].querySelector('.pd-line').textContent,/^première \d\d:\d\d$/)
+  assert.equal(cards()[0].getAttribute('href'),'#publication?account=a&jour='+addDays(today,1))
 })

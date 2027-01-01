@@ -25,6 +25,7 @@ test('le filtre Publications suit les liaisons Scalency, y compris après actual
       if(!directory)throw Error('hors ligne')
       return {accounts:directory}
     }
+    if(view==='publication-planning')return {accounts:[{account:'art',login:'Déco',posted:2,ready:0,capacity:{day_limit:5,reserved:0}}],rows:[],total:0,pageSize:40}
     assert.equal(view,'publication-tracking')
     return {accounts:[{id:'old',login:'Archive'}],jobs:[],drafts:q.stage==='local'?publications:[]}
   }
@@ -41,13 +42,18 @@ test('le filtre Publications suit les liaisons Scalency, y compris après actual
     await refresh()
     assert.deepEqual(options(),['Comptes indisponibles'])
     assert.deepEqual(redirects,[])
-    directory=[{id:'n',login:'Nouveau',linked:true}]
+    directory=[{id:'n',login:'Nouveau',linked:true},{id:'art',login:'Déco',linked:true,block:{kind:'articles'}}]
     await refresh()
     assert.deepEqual(options(),['Tous les comptes','Nouveau'])
     assert.deepEqual(redirects,['#publication?tab=queue'])
     await render({tab:'history',account:'old',job:'ancien'})
     assert.deepEqual(options(),[])
     assert.equal(redirects.length,1)
+    // « Par compte » ouvre un compte Articles sans le remplacer, et ne l'emporte pas dans les onglets où il n'existe pas.
+    await render({account:'art'})
+    assert.equal(document.querySelector('.pd-top h2').textContent,'Déco')
+    assert.equal(redirects.length,1);assert.deepEqual(options(),[])
+    assert.ok([...document.querySelectorAll('.pub-tabs a')].every(a=>!a.getAttribute('href').includes('account=')))
     const at=new Date(Date.now()+86400000).toISOString()
     publications=[{id:'first',version:2,title:'Robe du lot',kind:'draft',state:'preparing',account:'n',scheduled_for:at,actions:['move','stop-local']}]
     const writes=[]

@@ -68,6 +68,14 @@ test('la première réponse du rythme et du planning n’attend pas Scalency',as
   }
 })
 
+test('planning : toutes les lignes du jour sont lues, sans doublon, seulement quand la page les demande',async()=>{
+  const lines=Array.from({length:95},(_,n)=>({account:'a',id:String(n)})),asked=[]
+  const db={rpc:async(name,p)=>{asked.push(p.p_page);return {data:{accounts:[],total:95,pageSize:40,rows:p.p_page===1?[lines[39],...lines.slice(41,80)]:lines.slice(p.p_page*40,p.p_page*40+40)},error:null}},from(){throw Error('aucune synchronisation')}}
+  const read=async more=>{const res=answer();await scalencyHandler({method:'GET',query:{view:'publication-planning',quick:'1',day:'2026-12-20',filter:'planned',...more}},res,{db,user:{id:uid},role:'admin'});return res.body.rows}
+  const all=await read({all:'1'})
+  assert.deepEqual(asked.splice(0).sort(),[0,1,2]);assert.equal(all.length,94);assert.equal(new Set(all.map(r=>r.id)).size,94)
+  assert.equal((await read({page:'2'})).length,15);assert.deepEqual(asked,[2])
+})
 test('la liste provisoire des comptes vient de la base, garde les bannissements et n’écrit rien',async t=>{
   const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original});globalThis.fetch=async()=>{throw Error('Scalency ne doit pas être appelé')}
   const agent={paused:false,paused_until:null},checked_at='2026-12-20T10:00:00Z'
