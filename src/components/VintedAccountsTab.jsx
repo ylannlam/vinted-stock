@@ -125,8 +125,16 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
     const ok=await mutate(()=>updateAccount(account.id,{is_shadowbanned:true,is_ready:false}),'Compte rangé dans Abandonnés.')
     if(ok){setView('shadowban');setSearch('')}
   }
-  async function startReminder(account){await mutate(()=>updateAccount(account.id,{[accountGroup(account)==='blocked'?'blocked_at':'ready_at']:new Date().toISOString()}),'Compte à rebours démarré.')}
-  const stillBlocked=account=>mutate(()=>updateAccount(account.id,{creation_stage:'blocked',creation_next_at:new Date(Date.now()+5*86400000).toISOString()}),account.pseudo+' : prochain contrôle dans 5 jours.')
+  // Le geste part de l'état affiché : un compte remis en service ou banni depuis un autre appareil n'est pas écrasé.
+  async function updateFrom(account,fields){
+    const same=(q,key)=>account[key]==null?q.is(key,null):q.eq(key,account[key])
+    const {data,error}=await same(same(client.from('vinted_accounts').update(fields).eq('id',account.id),'creation_stage'),'statut').select(columns).maybeSingle()
+    if(error)throw error
+    if(!data)throw Error('Ce compte a changé. Actualisez la liste avant de recommencer.')
+    replaceAccount(data)
+  }
+  async function startReminder(account){await mutate(()=>updateFrom(account,{[accountGroup(account)==='blocked'?'blocked_at':'ready_at']:new Date().toISOString()}),'Compte à rebours démarré.')}
+  const stillBlocked=account=>mutate(()=>updateFrom(account,{creation_stage:'blocked',creation_next_at:new Date(Date.now()+5*86400000).toISOString()}),account.pseudo+' : prochain contrôle dans 5 jours.')
   async function readPassword(id){const {data,error}=await client.from('vinted_accounts').select('password').eq('id',id).maybeSingle();if(error)throw error;return data?.password||''}
   async function passwordChanged(account){await mutate(()=>updateAccount(account.id,{password_changed_at:new Date().toISOString()}),'Changement de mot de passe confirmé.')}
   // Beaucoup de rappels en retard : ils se règlent ensemble, sans ouvrir chaque ligne.

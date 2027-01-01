@@ -58,3 +58,24 @@ test('Corbeille : restaurer le dernier élément de la page 2 ramène à la page
   assert.equal(page.all('article').length,50)
   assert.ok(!page.text().includes('La corbeille est vide'))
 })
+
+test('Comptes : « Toujours bloqué » sur une page ancienne ne rebloque pas un compte remis en service ailleurs',async t=>{
+  const old=new Date(Date.now()-10*86400000).toISOString()
+  const shown={id:'c1',pseudo:'compte1',statut:'actif',creation_stage:'blocked',creation_next_at:old,blocked_at:old,is_ready:false,is_shadowbanned:false,created_at:old}
+  let row={...shown}
+  const client={from:()=>{
+    let patch=null;const is=[]
+    const hit=()=>is.every(([k,v])=>(row[k]??null)===v)
+    const q={select:()=>q,order:()=>q,is:(k,v)=>{is.push([k,v]);return q},eq:(k,v)=>{is.push([k,v]);return q},update:v=>{patch=v;return q},
+      range:async()=>({data:[{...row}],count:1,error:null}),
+      maybeSingle:async()=>{if(!hit())return {data:null,error:null};Object.assign(row,patch);return {data:{...row},error:null}},
+      single:async()=>{const r=await q.maybeSingle();return r.data?r:{data:null,error:{message:'no rows'}}}}
+    return q
+  }}
+  const page=await open(t,'VintedAccountsTab.jsx',{client,initialView:'blocked',readSteps:async()=>({accounts:[]}),readFacts:async()=>null})
+  // Pendant ce temps, le compte repasse en service depuis un autre appareil.
+  row={...row,creation_stage:'ready',is_ready:true,creation_next_at:null}
+  await page.click('Toujours bloqué')
+  assert.equal(row.creation_stage,'ready')
+  assert.match(page.text(),/Ce compte a changé/)
+})
