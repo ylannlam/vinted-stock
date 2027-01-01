@@ -38,7 +38,8 @@ const hour=3600000,day=24*hour
 // Le robot du portable a deux fenêtres : la seconde ne fait que les vêtements et le dit à chaque demande (« lane »). Elle est
 // alors le robot des vêtements. Un seul à la fois : l'autre attend tant que le premier a travaillé depuis « alone ».
 // tired, rest : refusé plusieurs fois de suite, le robot des vêtements se repose longtemps au lieu d'arrêter l'autre sans fin.
-export const pace={fails:3,helper:hour,alone:900000,tired:3,rest:6*hour,every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
+// sheets : essais pour lire la fiche d'une annonce vendue. blind : essais quand sa page ne se lit pas.
+export const pace={sheets:4,blind:24,fails:3,helper:hour,alone:900000,tired:3,rest:6*hour,every:hour,accounts:5000,pause:600000,sync:6*hour,checks:12,ads:1000,closed:800,idle:14*day,quiet:30*day}
 const forClothes=(device,body)=>isClothesRobot(device)||body?.lane==='clothes'
 const iso=time=>new Date(time).toISOString(),seconds=ms=>Math.max(60,Math.ceil(ms/1000))
 const text=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):''
@@ -230,6 +231,9 @@ async function nextWork(db,device,body,now){
 // « à vérifier », et sa propre page dira si elle est vendue. « Disparue » ne se dit que si le dressing a été lu en entier, à
 // quelques annonces près : Vinted en compte parfois une de plus que la liste, et une annonce crue disparue à tort coûte une
 // page ouverte, jamais une fausse vente.
+// Une liste qui s'arrête toujours avant la fin (dressing de plus de mille annonces, liste qui cale) n'est jamais « complète ».
+// Elle va des annonces récentes aux anciennes : une annonce connue, plus récente que le bas de ce qui a été lu et absente, a
+// quitté le dressing. Seulement s'il y en a peu : beaucoup d'absentes veut dire que la liste a changé d'ordre ou a mal chargé.
 export function compareCloset(before,reading,now){
   const at=iso(now),old=before||{},ads={...old.ads},missing={...old.missing},closed=new Map((old.closed||[]).map(c=>[c[0],c]))
   const seen=new Set(),sold=[],back=[]
@@ -237,12 +241,16 @@ export function compareCloset(before,reading,now){
   // complète ; un numéro plus petit que ceux déjà vus est une vieille annonce qui revient (démasquée).
   const top=Math.max(0,...[...Object.keys(ads),...Object.keys(missing),...closed.keys()].map(Number))
   const posted=old.complete?[old.read_at,at]:null
+  // Liste longue jamais lue jusqu'au bout : son début, les annonces récentes, l'a été. Le numéro suffit à dire « nouvelle ».
+  const fresh=top&&(old.complete||Object.keys(old.ads||{}).length>=20)
   for(const {sold:gone,...item} of reading.items){
     seen.add(item.id)
     const known=ads[item.id]||missing[item.id]
     if(gone){
-      // Déjà vendue à la première lecture : elle ne compte pas. Vendue depuis : elle compte.
+      // Déjà vendue à la première lecture : elle ne compte pas. Vendue depuis : elle compte. Jamais vue, et plus récente que tout
+      // ce qui était connu : mise en ligne et vendue entre deux lectures, les ventes les plus rapides.
       if(known){const {since,tries,...kept}=known;sold.push({...kept,...item,image:item.image||kept.image,since:since||old.read_at});delete ads[item.id];delete missing[item.id]}
+      else if(fresh&&Number(item.id)>top&&!closed.has(item.id))sold.push({...item,...(posted&&{posted}),since:old.read_at})
       if(!closed.has(item.id))closed.set(item.id,[item.id,parisDay(now)])
       continue
     }
@@ -252,8 +260,14 @@ export function compareCloset(before,reading,now){
     ads[item.id]={...item,image:item.image||known?.image||'',...(born&&{posted:born})}
   }
   const online=reading.items.filter(i=>!i.sold).length,complete=reading.count!==null&&reading.items.length>=Math.floor(reading.count*.95)
-  if(complete)for(const id of Object.keys(ads))if(!seen.has(id)){missing[id]={...ads[id],since:old.read_at||at,tries:0};delete ads[id]}
-  return {sold,back,row:{login:reading.login||old.login||'',read_at:at,online,count:reading.count,complete,ads,missing,closed:[...closed.values()].slice(-pace.closed)}}
+  const gone=Object.keys(ads).filter(id=>!seen.has(id)),order=[...seen].map(Number).sort((a,b)=>a-b),floor=order[Math.floor(order.length*.05)]
+  const inside=complete?gone:seen.size>=20?gone.filter(id=>Number(id)>floor):[]
+  if(complete||inside.length<=Math.max(5,seen.size*.05))for(const id of inside){missing[id]={...ads[id],since:old.read_at||at,tries:0};delete ads[id]}
+  // Les fiches encore à lire : celles des ventes vues dans la liste, et celles dont la page ne s'est pas ouverte la dernière fois.
+  const sheets={...old.sheets}
+  for(const i of sold)sheets[i.id]=0
+  for(const [id] of back)delete sheets[id]
+  return {sold,back,row:{sheets,login:reading.login||old.login||'',read_at:at,online,count:reading.count,complete,ads,missing,closed:[...closed.values()].slice(-pace.closed)}}
 }
 
 async function readLog(db,id,day){
@@ -328,7 +342,9 @@ async function closetRead(db,device,body,now){
   void rivalReview(db,now).catch(e=>console.warn('rival_review_failed',e.message))
   const list=Object.values(row.missing).sort((a,b)=>a.tries-b.tries||(a.since<b.since?-1:a.since>b.since?1:0)).slice(0,pace.checks)
   // Vendue directement dans la liste : sa page est ouverte quand même, pour garder la fiche de l'annonce.
-  return {saved:true,check:[...sold.slice(0,pace.checks),...list].map(i=>({id:i.id,url:itemUrl(i.id)}))}
+  // Une fiche déjà manquée ne prend que la place qui reste : les annonces disparues d'abord.
+  const sheets=Object.entries(row.sheets),unread=[...sheets.filter(s=>!s[1]).slice(0,pace.checks),...sheets.filter(s=>s[1]).slice(0,Math.max(0,pace.checks-list.length))].map(([id])=>({id}))
+  return {saved:true,check:[...unread,...list].map(i=>({id:i.id,url:itemUrl(i.id)}))}
 }
 
 // Un compte pas encore regardé : quelques photos de son dressing passent devant l'IA (rival-review.js).
@@ -434,26 +450,28 @@ export const rivalChecked=(db,device,body,now=Date.now())=>oneByOne(()=>pagesRea
 async function pagesRead(db,device,body,now){
   const id=isAd(body?.id)?body.id:'',row=id?await readSetting(db,rowKey(id)):null
   if(!row)return {saved:false}
-  const sold=[],sheets=new Map(),missing={...row.missing},closed=[...(row.closed||[])]
+  const sold=[],sheets=new Map(),missing={...row.missing},closed=[...(row.closed||[])],unread={...row.sheets}
   for(const r of Array.isArray(body.results)?body.results.slice(0,50):[]){
     const item=isAd(r?.id)?missing[r.id]:null
     if(!item){
       // Pas une annonce disparue : c'est la fiche d'une vente déjà comptée, ou rien.
       const sheet=isAd(r?.id)&&r.state==='sold'?adSheet(r.details):{}
-      if(Object.keys(sheet).length)sheets.set(r.id,sheet)
+      if(Object.keys(sheet).length){sheets.set(r.id,sheet);delete unread[r.id]}
+      // Page à moitié chargée : sans sa fiche, la vente n'a ni rubrique ni mesures et ne peut pas être reprise. Nouvel essai.
+      else if(r?.id in unread&&(r.state==='gone'||++unread[r.id]>=pace.sheets))delete unread[r.id]
       continue
     }
     const {tries,...kept}=item,again=(tries||0)+1
-    if(r.state==='sold'){sold.push({...kept,...adSheet(r.details)});closed.push([r.id,parisDay(now)])}
-    // Réservée : l'achat est souvent en cours, on lui laisse une journée.
-    if(r.state==='sold'||r.state==='gone'||again>=(r.state==='reserved'?24:6))delete missing[r.id]
+    if(r.state==='sold'){const sheet=adSheet(r.details);sold.push({...kept,...sheet});if(!Object.keys(sheet).length)unread[r.id]=1;closed.push([r.id,parisDay(now)])}
+    // Réservée : l'achat est souvent en cours, on lui laisse une journée. Page qui ne s'ouvre pas : elle n'a rien dit, pareil.
+    if(r.state==='sold'||r.state==='gone'||again>=(r.state==='reserved'?24:r.state==='online'?6:pace.blind))delete missing[r.id]
     else missing[r.id]={...item,tries:again}
   }
   const state=await readState(db,[id])
   if(sold.length&&state.accounts[id]){state.accounts[id]=mark(state.accounts[id],true,now);await saveState(db,state,now)}
   await addSales(db,id,now,sold)
   await addSheets(db,id,now,sheets)
-  await saveSetting(db,rowKey(id),{...row,missing,closed:closed.slice(-pace.closed)})
+  await saveSetting(db,rowKey(id),{...row,sheets:unread,missing,closed:closed.slice(-pace.closed)})
   if(state.accounts[id])state.accounts[id]={...state.accounts[id],waiting:Object.keys(missing).length}
   if(blocked(body.problem))return stop(db,state,body.problem,now,forClothes(device,body))
   await saveState(db,state,now)
@@ -482,7 +500,7 @@ async function readLogs(db,config,state,days){
 // tools : l'IA et le téléchargement des photos, remplacés dans les tests.
 const salesOf=(db,days)=>async()=>{
   const [config,state]=await Promise.all([readConfig(db),readState(db)])
-  return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at,category:i.category||[],size:size(i.size),
+  return (await readLogs(db,config,state,days)).flatMap(l=>(Array.isArray(l?.sold)?l.sold:[]).map(i=>({id:i.id,day:l.day,title:i.title,price:i.price,image:image(i.image),at:i.at,category:i.category||[],size:size(i.size),likes:i.likes||0,
     photos:(Array.isArray(i.photos)?i.photos:[]).map(image).filter(Boolean).slice(0,4)})))
 }
 const recentSales=(db,now)=>salesOf(db,[...periodDays('today',now),...periodDays('yesterday',now)])
