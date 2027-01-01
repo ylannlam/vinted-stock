@@ -6,6 +6,7 @@ import {isClothing,phonePace,readShare,shopOrder} from './rival-phone.js'
 import {temuPace} from './rival-temu.js'
 import {copyKey,keyOf,piecesOf} from './rival-log.js'
 import {musePace,museSecond} from './photo-muse.js'
+import {pickTemuMatch} from './listing-gemini-free.js'
 import {matchOf,temuLine,temuNote,whyNoLink} from '../src/lib/rivalTemu.js'
 import {dropSource,sheinPhoto} from '../src/lib/realArticles.js'
 
@@ -697,5 +698,14 @@ test('lien du moins cher pas copié : un autre exemplaire au même prix est essa
     const {db,rows}=base(),ai=tools([{match:1,sure:true,same:[1,2]}]),cards=[card('Sac A',12),card('Sac B',price)];await sales(db,[1])
     assert.equal((await search(db,ai,t0+h,cards,false)).open,'Sac A');assert.equal((await search(db,ai,t0+h+m,cards)).open,next)
     assert.deepEqual([rows.get(log).items['1'].title,rows.get(log).items['1'].url,ai.asked.length],[next,links.temu,1])
+  }
+})
+
+test('de la réponse de l’IA au lien : le moins cher des mêmes produits est gardé ; un sac d’une autre forme n’est plus « sûr »',async()=>{
+  const answer=reply=>async q=>pickTemuMatch({...q,key:'k',wait:async()=>{},fetcher:async()=>new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify(reply)}}]}),{headers:{'content-type':'application/json'}})})
+  for(const [reply,title,price,sure] of [[{match:1,diff:'couleur',sure:true,same:[1,2],words:''},'Sac B',12,true],[{match:1,diff:'forme',sure:true,same:[1,2],words:''},'Sac A',20,false],[{match:1,sure:true,words:''},'Sac A',20,true]]){
+    const {db,rows}=base(),ai={...tools([]),pick:answer(reply)};await many(db,[[11,'Sac bandouliere noir multipoches tendance']])
+    for(let k=0;k<4;k++)await search(db,ai,t0+h+k*m,[card('Sac A',20),card('Sac B',12)])
+    const item=rows.get(log).items['11'];assert.deepEqual([item.title,item.price,item.sure],[title,price,sure])
   }
 })

@@ -27,7 +27,7 @@ export async function museSecond(db,question,now,{ask=museMatch,key=process.env.
     await save(db,museKey,{...d,usd:round(d.usd+(Number(answer?.usd)||0)),n:d.n+(good?1:0),rest_until:failure?iso(now+(refused?musePace.closed:musePace.rest)):null})
   })
   if(failure){console.warn('photo_muse_failed',{status:failure?.status||0});throw failure}
-  return good?{match:answer.match,sure:answer.sure===true}:null
+  return good?{match:answer.match,sure:answer.sure===true,...(Array.isArray(answer.same)&&{same:answer.same})}:null
 }
 // Pour l'onglet « Concurrents » : ce que Muse a comparé et coûté ce mois-ci.
 export const museView=async(db,now)=>{const d=await readDoc(db,now);return {usd:d.usd,n:d.n,cap:musePace.cap,...(d.usd>=musePace.cap&&{full:true})}}

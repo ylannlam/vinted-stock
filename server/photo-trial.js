@@ -5,7 +5,7 @@
 // trialPace.goal comparaisons. Haiku : crédits de l'abonnement (ANTHROPIC_API_KEY). Muse : solde Vercel (AI_GATEWAY_API_KEY).
 //   rival-photo-trial          le compte, les coûts et les réponses, sans image
 //   rival-photo-trial:<n>      les vignettes d'un désaccord, pour juger à l'œil qui avait raison
-import {matchPrompt,matchSchema} from './listing-gemini-free.js'
+import {matchPrompt,matchSchema,readMatch} from './listing-gemini-free.js'
 import {noteClaude} from './claude-cost.js'
 import {iso,list,queue,read,save,text} from './rival-log.js'
 
@@ -37,7 +37,7 @@ export async function claudeMatch({sold,title,candidates,shop='Temu',rule='stric
   let out=null
   try{out=JSON.parse(list(reply.content).filter(b=>b?.type==='text').at(-1)?.text||'null')}catch{}
   if(!Number.isInteger(out?.match))return {usd}
-  return {match:cards.some(c=>c.n===out.match)?out.match:0,sure:out.sure===true,usd}
+  return {...readMatch(out,cards),usd}
 }
 
 // La même question, posée à Muse Ember par Vercel AI Gateway (format OpenAI, comme l'IA gratuite). null : pas de clé, ou une image illisible.
@@ -55,7 +55,7 @@ export async function museMatch({sold,title,candidates,shop='Temu',rule='strict'
   let out=null
   try{out=JSON.parse(choice.message?.content||'null')}catch{}
   if(!Number.isInteger(out?.match))return {usd}
-  return {match:cards.some(c=>c.n===out.match)?out.match:0,sure:out.sure===true,usd}
+  return {...readMatch(out,cards),usd}
 }
 
 const readTrial=async db=>{const v=await read(db,trialKey);return {n:Number(v?.n)||0,usd:Number(v?.usd)||0,muse_usd:Number(v?.muse_usd)||0,shots:Number(v?.shots)||0,rows:list(v?.rows),...(v?.off===true&&{off:true})}}

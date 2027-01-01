@@ -63,3 +63,8 @@ test('Muse en panne : l’erreur remonte et Muse se repose (dix minutes ; une he
   }
   assert.equal(rows.get(museKey).n,1,'une panne ne compte pas comme une comparaison')
 })
+
+test('Muse en secours : la liste des mêmes produits est transmise quand elle est là',async()=>{
+  const {db}=base()
+  assert.deepEqual(await museSecond(db,question,t0,{ask:async()=>({match:1,sure:true,same:[1],usd:.0002}),key:'k'}),{match:1,sure:true,same:[1]})
+})
