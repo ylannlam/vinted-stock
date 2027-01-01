@@ -36,7 +36,7 @@ import PageSteps from './components/PageSteps'
 import './components/Stock.css'
 import useSalesCount from './lib/useSalesCount'
 const Gallery = lazy(() => import('./components/Gallery'))
-import FilterBar from './components/FilterBar'
+import StockHead,{StockTitle} from './components/StockHead'
 const AddItemModal = lazy(() => import('./components/AddItemModal'))
 const EditItemModal = lazy(() => import('./components/EditItemModal'))
 const SoldModal = lazy(() => import('./components/SoldModal'))
@@ -75,7 +75,7 @@ export default function App() {
   const [showAddCommandeModal, setShowAddCommandeModal] = useState(false)
   const [receptionCommande, setReceptionCommande] = useState(null)
   const [showEmplacements, setShowEmplacements] = useState(false)
-  const [lotSelected, setLotSelected] = useState(new Set())
+  const [lotSelected, setLotSelected] = useState(new Set()), [pickingLot, setPickingLot] = useState(false)
   const [showLotPdfModal, setShowLotPdfModal] = useState(false)
   const [showAddModal, setShowAddModal] = useState(false)
   const [editItem, setEditItem] = useState(null)
@@ -465,7 +465,7 @@ export default function App() {
         return vendus.filter(i => !lotBordereaux.has(i.bordereau_url)).sort((a, b) => new Date(b.sold_at ?? b.created_at) - new Date(a.sold_at ?? a.created_at))
       return vendus.filter(i => i.bordereau_url && lotBordereaux.has(i.bordereau_url)).sort((a, b) => new Date(b.sold_at ?? b.created_at) - new Date(a.sold_at ?? a.created_at))
     }
-    if (activeTab === TAB_ENVOYES)       return items.filter(i => i.status === 'envoye')
+    if (activeTab === TAB_ENVOYES)       return items.filter(i => i.status === 'envoye').sort((a, b) => new Date(b.sent_at ?? b.created_at) - new Date(a.sent_at ?? a.created_at))
     const base = items.filter(i => i.status === 'en_stock')
     const searched = base
       .filter(i => filterSizes.length === 0 || filterSizes.includes(i.size))
@@ -502,7 +502,6 @@ export default function App() {
       <div className="app-page">
       {isAdmin&&<ServerAlert/>}
       <PublishSteps active={activeTab} onChange={openTab} userRole={userRole}/>
-      <StockSteps active={activeTab} onChange={openTab} items={items} commandes={commandes}/>
 
       {(stockError||commandeError)&&<div className="max-w-screen-2xl mx-auto p-4 space-y-3"><ErrorNotice error={stockError} retry={fetchItems} busy={itemsLoading}/><ErrorNotice error={commandeError} retry={fetchCommandes}/></div>}
       {stockNotice&&<div role="status" className="max-w-screen-2xl mx-auto p-3 bg-teal-50 text-sm text-teal-800 flex justify-between gap-3">{stockNotice}<button onClick={()=>setStockNotice('')}>Fermer</button></div>}
@@ -510,10 +509,10 @@ export default function App() {
       {activeTab===TAB_PARCELS && <ParcelLogistics canSync={isAdmin} stock={items}/>}
       {activeTab===TAB_ALICIA && (isAdmin||userRole==='stock') && <SheinPreparations key={user.id} owner={user.id} initialAccount={navigationFilters.account||''} initialOrder={navigationFilters.lot||''}/>}
       {activeTab===TAB_COMPTES_VINTED && isAdmin && <>
-        <PageSteps label="Gestion des comptes">
+        {!['registre','creation'].includes(accountSection)&&<PageSteps label="Gestion des comptes">
           {[['registre','Comptes'],['articles','Articles réels'],['fonds','Fonds et prompts'],['scalency','Scalency']].map(([id,label])=>
             <a key={id} href={'#comptes/'+id} aria-current={accountSection===id||id==='articles'&&accountSection==='ajout'||id==='registre'&&accountSection==='creation'?'page':undefined}>{label}</a>)}
-        </PageSteps>
+        </PageSteps>}
         {accountSection==='ajout' ? <RealQuickAdd/> : accountSection==='articles' ? <RealArticles article={navigationFilters.article||''}/> : accountSection==='fonds' ? <AccountPhotos account={navigationFilters.account||''}/> : accountSection==='scalency'
           ? <ScalencyWorkspace key={JSON.stringify(navigationFilters)} kind="accounts" admin={isAdmin} params={navigationFilters}/>
           : <VintedAccountsTab key={accountSection} initialView={accountSection==='creation'?'isolation':'ready'}/>}
@@ -530,10 +529,7 @@ export default function App() {
 
       {stockTab&&<Suspense fallback={<p role="status" className="p-6">Chargement du stock…</p>}><PageBoundary key={activeTab}>
       {activeTab===TAB_TOUT&&navigationFilters.piece&&<section className="sc-work"><a href="#stock">← Tout le stock</a><ScalencyRelations entity="stock" id={navigationFilters.piece}/></section>}
-      {!navigationFilters.piece&&<header className="st-head"><h1>Stock</h1>{activeTab===TAB_TOUT&&<button type="button" onClick={()=>setShowAddModal(true)}>Ajouter un article</button>}
-        {activeTab===TAB_A_RECEVOIR&&!commandes.some(c=>c.id===selectedCommandeId)&&<button type="button" onClick={()=>setShowAddCommandeModal(true)}>Nouvelle commande</button>}</header>}
-      {activeTab === TAB_TOUT && !navigationFilters.piece && (
-        <FilterBar
+      {!navigationFilters.piece&&(activeTab===TAB_TOUT?<StockHead
           items={items.filter(i=>i.status==='en_stock')}
           sizes={filterSizes}
           onSizesChange={setFilterSizes}
@@ -544,9 +540,18 @@ export default function App() {
           sortByEmplacement={sortByEmplacement}
           onSortToggle={() => setSortByEmplacement(v => !v)}
           onShowEmplacements={() => setShowEmplacements(true)}
-          total={filteredItems.length}
-        />
-      )}
+          onAdd={() => setShowAddModal(true)}
+          picking={pickingLot||lotSelected.size>0}
+          onPick={() => {const stop=pickingLot||lotSelected.size>0;setPickingLot(!stop);if(stop)setLotSelected(new Set())}}
+        />:<header className="st-head"><h1>Stock</h1>
+        {activeTab===TAB_A_RECEVOIR&&!commandes.some(c=>c.id===selectedCommandeId)&&<>
+          {commandes.length>3&&<input className="st-find" type="search" value={commandeSearch} onChange={e=>setCommandeSearch(e.target.value)} placeholder="N° de suivi" aria-label="Chercher un numéro de suivi"/>}
+          <div className="st-acts"><button type="button" className="st-add" onClick={()=>setShowAddCommandeModal(true)}>+ Nouvelle commande</button></div></>}</header>)}
+      {!navigationFilters.piece&&<div className="st-tiles-wrap"><StockSteps active={activeTab} onChange={openTab} items={items} commandes={commandes}/></div>}
+      {!navigationFilters.piece&&activeTab===TAB_TOUT&&(()=>{const all=items.filter(i=>i.status==='en_stock').length,filtered=filterSizes.length>0||filterSearch||filterShein
+        return <StockTitle label="Disponibles" shown={filteredItems.length} total={all} note={sortByEmplacement?'Rangées par rayon.':'Les plus récentes en haut.'} onReset={filtered?()=>{setFilterSizes([]);setFilterSearch('');setFilterShein('')}:undefined}/>})()}
+      {activeTab===TAB_A_ENVOYER&&<StockTitle label="À envoyer" shown={filteredItems.length} note="Les dernières ventes en haut."/>}
+      {activeTab===TAB_ENVOYES&&<StockTitle label="Envoyés" shown={filteredItems.length} note="Les derniers partis en haut."/>}
 
       {activeTab === TAB_A_RECEVOIR && (() => {
         const selectedCommande = selectedCommandeId ? commandes.find(c => c.id === selectedCommandeId) : null
@@ -572,12 +577,12 @@ export default function App() {
           ? commandes.filter(c => c.tracking_number.toLowerCase().includes(commandeSearch.toLowerCase()))
           : commandes
         return (
+          <><StockTitle label="À recevoir" shown={filteredCommandes.length} total={commandes.length} note="Les dernières commandes en haut." onReset={commandeSearch?()=>setCommandeSearch(''):undefined}/>
           <div className="st-wrap">
-            {commandes.length>3&&<div className="st-filters !p-0 mb-4"><label className="st-search"><span>Rechercher</span><input type="search" value={commandeSearch} onChange={e=>setCommandeSearch(e.target.value)} placeholder="N° de suivi"/></label></div>}
             {filteredCommandes.length === 0 ? (
               <p className="st-empty">{commandeSearch?'Aucune commande trouvée.':'Aucune commande en attente.'}</p>
             ) : (
-              <div className="space-y-3">
+              <div className="st-orders">
                 {filteredCommandes.map(cmd => (
                   <CommandeCard
                     key={cmd.id}
@@ -590,7 +595,7 @@ export default function App() {
                 ))}
               </div>
             )}
-          </div>
+          </div></>
         )
       })()}
 
@@ -598,6 +603,7 @@ export default function App() {
         <Gallery
           items={filteredItems}
           loading={itemsLoading}
+          picking={pickingLot||lotSelected.size>0}
           lotSelected={activeTab === TAB_TOUT ? lotSelected : null}
           onToggleLot={id => setLotSelected(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })}
           onMarkSold={setSoldItem}
@@ -620,22 +626,22 @@ export default function App() {
       )}
 
       {/* Barre flottante sélection lot */}
-      {activeTab === TAB_TOUT && lotSelected.size > 0 && (
+      {activeTab === TAB_TOUT && (pickingLot || lotSelected.size > 0) && (
         <div className="st-lotbar">
           <div className="bg-teal-600 rounded-2xl px-4 py-3 flex items-center justify-between shadow-xl">
             <span className="text-white text-sm font-semibold">
-              {lotSelected.size} article{lotSelected.size > 1 ? 's' : ''} sélectionné{lotSelected.size > 1 ? 's' : ''}
+              {lotSelected.size ? `${lotSelected.size} article${lotSelected.size > 1 ? 's' : ''} dans le lot` : 'Coche les articles du lot'}
             </span>
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setLotSelected(new Set())}
+                onClick={() => {setLotSelected(new Set());setPickingLot(false)}}
                 className="text-white/70 text-sm hover:text-white transition-colors px-2 py-1"
               >
                 Annuler
               </button>
               <button
-                onClick={() => setShowLotPdfModal(true)}
-                className="bg-white text-teal-700 text-sm font-semibold px-3 py-1.5 rounded-xl hover:bg-teal-50 transition-colors"
+                onClick={() => setShowLotPdfModal(true)} disabled={!lotSelected.size}
+                className="disabled:opacity-50 bg-white text-teal-700 text-sm font-semibold px-3 py-1.5 rounded-xl hover:bg-teal-50 transition-colors"
               >
                 Créer le lot →
               </button>
@@ -659,7 +665,7 @@ export default function App() {
           onConfirm={async file => {
             // Échec : la sélection et la fenêtre restent, pour réessayer sans tout recocher.
             if (!await handleCreateLot([...lotSelected], file)) return
-            setLotSelected(new Set())
+            setLotSelected(new Set());setPickingLot(false)
             setShowLotPdfModal(false)
           }}
         />

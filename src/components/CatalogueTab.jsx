@@ -11,7 +11,7 @@ import TrackingPeriod from './TrackingPeriod'
 import CoefficientSimulator from './CoefficientSimulator'
 import ScalencyRelations from './ScalencyRelations'
 import {BestSellerList,ProductDetails} from './CatalogueLibrary'
-import {AddReferencesPanel,CategoryChips,LibraryCard,PostedCard,PricingPanel} from './LibraryParts'
+import {AddReferencesPanel,CategoryFilter,LibraryCard,PostedCard,PricingPanel,ProductSettings,needsCheck} from './LibraryParts'
 import {collectorBridge as wakeBridge} from '../lib/collectorBridge'
 import {groupPosted,productCategory,bestSellers} from '../lib/library'
 import {visibleCatalog} from '../lib/catalogRemoval'
@@ -24,6 +24,7 @@ const defaultCollectorRequest = (...args) => import('../lib/api').then(m => m.co
 const input = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-teal-600 bg-white'
 const button = 'border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white hover:bg-gray-50 disabled:opacity-40'
 const primary = 'rounded-lg px-4 py-2 text-sm font-medium bg-teal-700 text-white hover:bg-teal-800 disabled:opacity-40'
+const perPage = 48
 const money = value => value == null ? 'Non relevé' : new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(Number(value))
 const date = value => value ? new Date(value).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}) : 'Aucun relevé'
 
@@ -130,7 +131,7 @@ export default function CatalogueTab({initialProduct,openGoals=false,pickFor,isA
   },[goalsOpen,data.products,data.links])
   const [editing,setEditing]=useState(null),[linking,setLinking]=useState(null),[history,setHistory]=useState(null)
   const [historyFilter,setHistoryFilter]=useState('all')
-  const [details,setDetails]=useState(null),[toolsOpen,setToolsOpen]=useState(false)
+  const [details,setDetails]=useState(null),[toolsOpen,setToolsOpen]=useState(false),[addOpen,setAddOpen]=useState(false),[coefOpen,setCoefOpen]=useState(false)
   const openedProduct=useRef(null)
   useEffect(()=>{
     if(!initialProduct){openedProduct.current=null;return}
@@ -275,39 +276,54 @@ export default function CatalogueTab({initialProduct,openGoals=false,pickFor,isA
     setLinking(null);setNotice('Fiche Shein associée à ce SKU. Tu pourras ajouter les relevés de prix ensuite.');await load()
   }
   const term=search.trim().toLowerCase()
-  const productView=['sold','added','fluctuations'].includes(tab)
-  // Best-sellers du moment : au moins 2 ventes sur 30 jours.
-  const hot=new Set(bestSellers(data,{days:30}).filter(r=>r.count>=2&&r.product).map(r=>r.product.id))
+  const productView=['sold','added','fluctuations','review'].includes(tab)
   const postedGroups=groupPosted(data.posted,{...data,includeSold:true})
   const productSkus=p=>[p.supplier_sku,...data.links.filter(l=>l.product_id===p.id).map(l=>l.sku)].filter(Boolean).map(s=>s.toLowerCase())
   // Sans la migration de la bibliothèque, tous les produits sont des produits vendus.
   const isSold=p=>!data.library_ready||p.sold
   const sectionProducts=data.products.filter(p=>tab!=='sold'||isSold(p))
-  // Same view and filter as the list, before the category: each chip announces what it will show.
-  const matchesFilter=p=>filter==='all'||filter==='review'&&(isStale(p)||missingProductFields(p).length>0||['blocked','failed'].includes(p.collection_status)||(p.price_scope!=='product'&&p.availability==='unknown'))||filter==='up'&&observationChange(p)?.amount>0||filter==='down'&&observationChange(p)?.amount<0||filter==='best'&&hot.has(p.id)
-  const inView=p=>(tab!=='fluctuations'||!!observationChange(p)?.amount)&&matchesFilter(p)
+  // « À vérifier » : fiche SHEIN illisible ou sans prix. Les relevés de plus d'un jour ou incomplets ont leur propre choix, pour ne pas noyer les vrais problèmes.
+  const old=p=>isStale(p)||missingProductFields(p).length>0||(p.price_scope!=='product'&&p.availability==='unknown')
+  const moved=p=>observationChange(p)?.amount||0
+  const inView=p=>tab==='review'?(filter==='old'?old(p)&&!needsCheck(p):needsCheck(p)):tab==='fluctuations'?(filter==='up'?moved(p)>0:filter==='down'?moved(p)<0:!!moved(p)):true
+  const count=test=>data.products.reduce((n,p)=>n+(test(p)?1:0),0)
+  const up=count(p=>moved(p)>0),down=count(p=>moved(p)<0),toCheck=count(needsCheck),monthly=bestSellers(data,{days:30}).reduce((n,r)=>n+r.count,0)
   const matchesTerm=p=>!term||`${p.title} ${p.supplier_sku||''} ${p.supplier_id} ${data.links.filter(l=>l.product_id===p.id).map(l=>l.sku).join(' ')}`.toLowerCase().includes(term)
   const categoryCounts=(tab==='posted'?postedGroups.filter(g=>!term||`${g.title} ${g.sku} ${g.accounts.join(' ')}`.toLowerCase().includes(term)).map(g=>g.product||{title:g.title})
     :sectionProducts.filter(p=>matchesTerm(p)&&inView(p))).reduce((a,p)=>{const c=productCategory(p);a[c]=(a[c]||0)+1;return a},{})
   const inCategory=p=>category==='all'||productCategory(p)===category
   const visiblePosted=postedGroups.filter(g=>inCategory(g.product||{title:g.title})&&`${g.title} ${g.sku} ${g.accounts.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase()))
-  const visibleProducts=sectionProducts.filter(p=>inCategory(p)&&matchesTerm(p)&&inView(p)&&!(hideRefused&&refused[p.id]))
+  // Les derniers ajoutés en haut.
+  const visibleProducts=sectionProducts.filter(p=>inCategory(p)&&matchesTerm(p)&&inView(p)&&!(hideRefused&&refused[p.id])).sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0))
   const visibleGroups=groups.filter(g=>`${g.sku} ${g.items.map(i=>i.title).join(' ')}`.toLowerCase().includes(term))
   const visible=productView?visibleProducts:tab==='posted'?visiblePosted:visibleGroups
-  const pages=Math.max(1,Math.ceil(visible.length/20)),currentPage=Math.min(page,pages-1)
+  const pages=Math.max(1,Math.ceil(visible.length/perPage)),currentPage=Math.min(page,pages-1)
   const withoutSku=data.items.filter(i=>!i.sku).length
   const historyRows=history?.observations.filter(o=>historyFilter==='all'||JSON.stringify([o.size,o.color])===historyFilter)||[]
+  const go=key=>{setTab(key);setFilter('all');setCategory('all');setPage(0)}
+  const addShown=addOpen||(isAdmin&&data.library_ready&&!busy&&!data.products.length)
+  const titles={added:['Tous les modèles','Les derniers ajoutés en haut.'],sold:['Modèles déjà vendus','Les derniers ajoutés en haut.'],posted:['Modèles en ligne sur Vinted','Une carte par SKU.'],
+    fluctuations:['Prix qui bougent','Le prix d’achat a changé chez SHEIN.'],review:filter==='old'?['Relevés à refaire','Prix de plus d’un jour ou fiche incomplète.']:['À vérifier','La fiche SHEIN de ces modèles pose problème.'],sku:['SKU vendus','Chaque SKU est recherché tout seul sur SHEIN.']}
+  const pills=['added','sold','posted'].includes(tab)?[['added','Tous',data.products.length],['sold','Vendus',count(isSold)],['posted','En ligne',postedGroups.length]].map(([k,label,n])=>[k,label,n,tab===k,()=>go(k)])
+    :tab==='fluctuations'?[['all','Tous',up+down],['up','En hausse',up],['down','En baisse',down]].map(([k,label,n])=>[k,label,n,filter===k,()=>setFilter(k)])
+    :tab==='review'?[['all','À contrôler',toCheck],['old','Relevés à refaire',count(p=>old(p)&&!needsCheck(p))]].map(([k,label,n])=>[k,label,n,filter===k,()=>setFilter(k)]):[]
+  const tiles=[['added',data.products.length,'Tous les modèles',postedGroups.length+' en ligne sur Vinted'],['bestsellers',monthly,'Meilleures ventes','ventes sur 30 jours'],
+    ['fluctuations',up+down,'Prix qui bougent',up||down?[up&&up+' en hausse',down&&down+' en baisse'].filter(Boolean).join(' · '):'rien n’a changé'],['review',toCheck,'À vérifier',toCheck?'fiche SHEIN à contrôler':'tout est en ordre']]
   const tool=['collector','sku'].includes(tab)?tab:isAdmin?'robot':''
   return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5 text-slate-800">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="text-2xl font-bold">{goalsOpen?'Répartition du jour':picking?'Choisir les robes d’un compte':'Catalogue'}</h1><p className="mt-1 text-sm text-slate-600">{goalsOpen?'Le site choisit les robes de chaque compte, puis tu les prépares.':picking?'Tu choisis les robes, le site les prépare pour ce compte.':'Les modèles SHEIN que tu peux revendre'}</p></div>
-      <div className="flex flex-wrap items-center gap-2">
+    <header className="lb-head">
+      <div className="lb-name"><h1>{goalsOpen?'Répartition du jour':picking?'Choisir les robes d’un compte':'Catalogue'}</h1>{(goalsOpen||picking)&&<p>{goalsOpen?'Le site choisit les robes de chaque compte, puis tu les prépares.':'Tu choisis les robes, le site les prépare pour ce compte.'}</p>}</div>
+      {!goalsOpen&&<input className="lb-find" type="search" aria-label="Rechercher un produit Shein" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Modèle ou SKU"/>}
+      <div className="lb-acts">
         {/* Refonte épurée : un bouton principal, le reste dans « ⋯ ». */}
         {goalsOpen?<>{isAdmin&&<button type="button" className={button} aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}>Filtres de répartition</button>}
           <a className={button} href="#alicia/preparations">Aller à la préparation</a><a className={button} href="#catalogue">Retour au catalogue</a></>:<>
-        {isAdmin&&!picking?<a className={primary} href="#catalogue?repartition=1">Répartir les robes du jour</a>
+        {isAdmin&&!picking?<a className="lb-main" href="#catalogue?repartition=1">Répartir les robes du jour</a>
           :<button type="button" className={button} disabled={busy} onClick={()=>run(load)}>Actualiser</button>}
         <MoreMenu label="Autres actions du catalogue">
+          {isAdmin&&!picking&&<button type="button" aria-expanded={addShown} onClick={()=>{setAddOpen(!addOpen);window.scrollTo?.(0,0)}}>Ajouter des modèles</button>}
+          {!picking&&<button type="button" aria-expanded={coefOpen} onClick={()=>{setCoefOpen(!coefOpen);window.scrollTo?.(0,0)}}>Calculer un coefficient</button>}
+          {!picking&&<hr/>}
           {isAdmin&&!picking&&<button type="button" disabled={busy} onClick={()=>run(load)}>Actualiser</button>}
           {isAdmin&&!picking&&<a href={pickLink('')}>Choisir pour un compte</a>}
           {isAdmin&&<button type="button" aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}>Filtres de répartition</button>}
@@ -325,8 +341,9 @@ export default function CatalogueTab({initialProduct,openGoals=false,pickFor,isA
     {goalsOpen&&notice&&<p role="status" className="text-sm text-teal-800">{notice}</p>}
     <div hidden={goalsOpen} className={goalsOpen?undefined:'flex flex-col gap-5'}>
     {picking&&<AccountPick account={pickFor} selection={selection} products={data.products} onSelect={select} onClear={clearPicked} onChoices={setChoices} hide={hideRefused} onHide={setHideRefused}/>}
-    <div className="catalog-add" hidden={picking}>{isAdmin&&<AddReferencesPanel busy={adding} onAdd={addReferences}/>}
-    <details><summary>Calculer un coefficient de revente (×) avant d’acheter</summary><div className="p-2 sm:p-3"><CoefficientSimulator/></div></details></div>
+    {/* Reste monté : une liste de liens en cours d'écriture n'est pas perdue en fermant le panneau. */}
+    <div className="catalog-add" hidden={picking||!addShown}>{isAdmin&&<AddReferencesPanel busy={adding} onAdd={addReferences}/>}</div>
+    {coefOpen&&!picking&&<section className="catalog-add p-4 space-y-3"><div className="flex items-center justify-between gap-3"><h2 className="font-semibold">Coefficient de revente (×) avant d’acheter</h2><button type="button" className={button} onClick={()=>setCoefOpen(false)}>Fermer</button></div><CoefficientSimulator/></section>}
     {isAdmin&&!data.library_ready&&!busy&&data.products.length>0&&<p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Bibliothèque à activer : applique la migration <code>20261106130000_library.sql</code> dans Supabase pour voir les articles postés et à poster, les catégories et la grille tarifaire.</p>}
     {isAdmin&&selection.length>0&&!goalsOpen&&!picking&&<div role="status" className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900 shadow">
       <strong>{selection.length} article{selection.length>1?'s':''} sélectionné{selection.length>1?'s':''}</strong>
@@ -345,23 +362,23 @@ export default function CatalogueTab({initialProduct,openGoals=false,pickFor,isA
       {tab==='collector'&&<CollectionManager isAdmin={isAdmin} full request={collectorRequest} bridge={collectorBridge} onCollected={()=>run(load)}/>}
       <TrackingPeriod period={data.tracking}/>
     </section>}
-    <nav aria-label="Vues des produits" className="workspace-view-tabs">{[['added','Mon catalogue · '+data.products.length],['sold','Vendus · '+data.products.filter(isSold).length],['posted','Postés · '+postedGroups.length],['fluctuations','Fluctuations'],['bestsellers','Meilleures ventes']].map(([key,label])=><button key={key} onClick={()=>{setTab(key);setFilter('all');setCategory('all');setPage(0)}} aria-pressed={tab===key} className={'whitespace-nowrap px-3 py-3 text-sm border-b-2 '+(tab===key?'border-teal-700 text-teal-800 font-semibold':'border-transparent text-slate-500')}>{label}</button>)}</nav>
-    {tab!=='collector'&&<>
-      <div className="workspace-search-row"><input aria-label="Rechercher un produit Shein" value={search} onChange={e=>setSearch(e.target.value)} className={`${input} flex-1 min-w-48`} placeholder="Rechercher un produit ou un SKU…"/>{(productView||tab==='posted')&&<CategoryChips value={category} onChange={setCategory} counts={categoryCounts}/>}{productView&&<select aria-label="Filtrer les produits" value={filter} onChange={e=>setFilter(e.target.value)} className={`${input} sm:!w-auto`}><option value="all">Tous les produits</option><option value="review">À vérifier</option><option value="up">Prix en hausse</option><option value="down">Prix en baisse</option><option value="best">Best-sellers du moment ({hot.size})</option></select>}</div>
-      {tab==='fluctuations'&&<p className="text-sm text-gray-500">Variation entre deux prix de même portée et de même couleur. Les prix de fiche et ceux d’une taille précise restent comparés séparément.</p>}
-      {tab==='sku'&&<p className="text-sm text-gray-500">Chaque SKU vendu est recherché automatiquement sur Shein. {withoutSku>0&&`${withoutSku} ventes n’ont pas encore de SKU. Renseigne-le dans Mes ventes : la recherche démarrera dès l’enregistrement.`}</p>}
+    <nav aria-label="Vues des produits" className="cl-tiles lb-tiles">{tiles.map(([key,n,label,small])=><button key={key} type="button" aria-pressed={tab===key||key==='added'&&['sold','posted'].includes(tab)} onClick={()=>go(key)}><b>{n}</b><span>{label}</span><small>{small}</small></button>)}</nav>
+    {tab!=='collector'&&<div>
+      {titles[tab]&&<div className="lb-title"><h2>{titles[tab][0]} · {visible.length}</h2><p>{titles[tab][1]}</p>
+        <div className="lb-tools">{pills.length>0&&<div className="lb-pills" role="group" aria-label="Choix de la liste">{pills.map(([k,label,n,on,act])=><button key={k} type="button" aria-pressed={on} onClick={act}>{label} <span>{n}</span></button>)}</div>}
+          {(productView||tab==='posted')&&<CategoryFilter value={category} onChange={setCategory} counts={categoryCounts}/>}</div></div>}
+      {tab==='sku'&&withoutSku>0&&<p className="mb-3 text-sm text-gray-500">{withoutSku} ventes n’ont pas encore de SKU. Renseigne-le dans Mes ventes : la recherche démarrera dès l’enregistrement.</p>}
       {productView?<>
-        <div className="article-grid catalog-grid">{visibleProducts.slice(currentPage*20,(currentPage+1)*20).map(p=>{const skus=productSkus(p);return <LibraryCard key={p.id} product={p} skus={data.links.filter(l=>l.product_id===p.id).map(l=>l.sku)} sales={(data.sales||[]).filter(s=>skus.includes(String(s.sku).toLowerCase())).reduce((n,s)=>n+Number(s.quantity),0)} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onMeta={saveMeta} onCreateListing={isAdmin?onCreateListing:undefined} selected={selection.includes(p.id)} onSelect={isAdmin&&(!picking||pickFor)?select:undefined} pickLabel={picking?notes[p.id]?'Choisir · '+notes[p.id]:'Choisir':undefined} refused={refused[p.id]}/>})}</div>
-        {!visibleProducts.length&&<div className="workspace-empty" role="status"><span className="workspace-empty-symbol" aria-hidden="true">◇</span><h2>{busy?'Chargement des produits…':term||filter!=='all'||category!=='all'?'Aucun produit trouvé':tab==='fluctuations'?'Aucune variation pour le moment':tab==='added'?'Ton catalogue est vide':'Tes produits, en images'}</h2><p>{term||filter!=='all'||category!=='all'?'Essaie un autre mot-clé, une autre catégorie ou un autre filtre.':tab==='fluctuations'?'Les variations apparaîtront après deux relevés de prix comparables.':tab==='added'?'Ajoute des SKU ou des liens Shein : ils apparaîtront ici avec leurs photos, mesures et prix.':'Les photos, les tailles et le prix Shein apparaîtront ici après la récupération des produits vendus.'}</p></div>}
+        <div className="lb-grid">{visibleProducts.slice(currentPage*perPage,(currentPage+1)*perPage).map(p=>{const skus=productSkus(p);return <LibraryCard key={p.id} product={p} skus={data.links.filter(l=>l.product_id===p.id).map(l=>l.sku)} sales={(data.sales||[]).filter(s=>skus.includes(String(s.sku).toLowerCase())).reduce((n,s)=>n+Number(s.quantity),0)} pricing={data.pricing} onDetails={setDetails} onCreateListing={isAdmin?onCreateListing:undefined} selected={selection.includes(p.id)} onSelect={isAdmin&&(!picking||pickFor)?select:undefined} picking={picking} note={picking?notes[p.id]:undefined} refused={refused[p.id]}/>})}</div>
+        {!visibleProducts.length&&<div className="workspace-empty" role="status"><span className="workspace-empty-symbol" aria-hidden="true">◇</span><h2>{busy?'Chargement des produits…':term||category!=='all'?'Aucun produit trouvé':tab==='fluctuations'?'Aucune variation pour le moment':tab==='review'?'Rien à vérifier':tab==='added'?'Ton catalogue est vide':'Tes produits, en images'}</h2><p>{term||category!=='all'?'Essaie un autre mot-clé, une autre catégorie ou un autre filtre.':tab==='review'?'Toutes les fiches SHEIN ont été lues avec leur prix.':tab==='fluctuations'?'Les variations apparaîtront après deux relevés de prix comparables.':tab==='added'?'Ajoute des SKU ou des liens Shein : ils apparaîtront ici avec leurs photos, mesures et prix.':'Les photos, les tailles et le prix Shein apparaîtront ici après la récupération des produits vendus.'}</p></div>}
       </>:tab==='posted'?<>
-        <div className="article-grid catalog-grid">{visiblePosted.slice(currentPage*20,(currentPage+1)*20).map(g=><PostedCard key={g.key} group={g} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onMeta={saveMeta} onCollect={g=>addReferences(g.sku,true).catch(()=>{})} onCreateListing={isAdmin?onCreateListing:undefined}/>)}</div>
+        <div className="lb-grid">{visiblePosted.slice(currentPage*perPage,(currentPage+1)*perPage).map(g=><PostedCard key={g.key} group={g} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onDetails={setDetails} onCollect={g=>addReferences(g.sku,true).catch(()=>{})} onCreateListing={isAdmin?onCreateListing:undefined}/>)}</div>
         {!visiblePosted.length&&<div className="workspace-empty" role="status"><span className="workspace-empty-symbol" aria-hidden="true">◇</span><h2>{busy?'Chargement…':'Aucune annonce en ligne pour cette sélection'}</h2><p>Essaie une autre recherche ou une autre catégorie.</p></div>}
-      </>:tab==='bestsellers'?<BestSellerList data={data} search={search} onDetails={setDetails} onCreateListing={picking?undefined:onCreateListing} selection={selection} onSelect={picking&&pickFor?select:undefined} refused={refused}/>:<div className="rounded-xl border bg-white overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-gray-50 text-gray-500 text-xs"><tr>{['Article vendu / SKU','Ventes','Fiche Shein associée','Actions'].map(t=><th key={t} className="p-4 font-medium">{t}</th>)}</tr></thead><tbody>{visibleGroups.slice(currentPage*20,(currentPage+1)*20).map(g=><SkuRow key={g.sku} group={g} data={data} isAdmin={isAdmin} busy={busy} onLink={openLink} onHistory={p=>run(()=>showHistory(p))}/>)}{!visibleGroups.length&&<tr><td colSpan="4" className="p-10 text-center text-gray-500">Aucun SKU vendu pour cette recherche. Les prochaines ventes alimenteront cette liste automatiquement.</td></tr>}</tbody></table></div>}
-      {tab!=='bestsellers'&&pages>1&&<div className="flex justify-between items-center text-xs text-gray-500"><span>{visible.length} {productView||tab==='posted'?'articles':'SKU'} · Page {currentPage+1}/{pages}</span><div className="flex gap-2"><button className={button} disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>Précédente</button><button className={button} disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>Suivante</button></div></div>}
-
-    </>}
+      </>:tab==='bestsellers'?<BestSellerList data={data} search={search} onDetails={setDetails} onCreateListing={picking||!isAdmin?undefined:onCreateListing} selection={selection} onSelect={isAdmin&&(!picking||pickFor)?select:undefined} picking={picking} refused={refused}/>:<div className="rounded-xl border bg-white overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-gray-50 text-gray-500 text-xs"><tr>{['Article vendu / SKU','Ventes','Fiche Shein associée','Actions'].map(t=><th key={t} className="p-4 font-medium">{t}</th>)}</tr></thead><tbody>{visibleGroups.slice(currentPage*perPage,(currentPage+1)*perPage).map(g=><SkuRow key={g.sku} group={g} data={data} isAdmin={isAdmin} busy={busy} onLink={openLink} onHistory={p=>run(()=>showHistory(p))}/>)}{!visibleGroups.length&&<tr><td colSpan="4" className="p-10 text-center text-gray-500">Aucun SKU vendu pour cette recherche. Les prochaines ventes alimenteront cette liste automatiquement.</td></tr>}</tbody></table></div>}
+      {tab!=='bestsellers'&&pages>1&&<div className="lb-pages"><span>{visible.length} {productView||tab==='posted'?'articles':'SKU'} · Page {currentPage+1}/{pages}</span><div className="flex gap-2"><button className={button} disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>Précédente</button><button className={button} disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>Suivante</button></div></div>}
+    </div>}
     </div>
-    {details&&<Dialog key="product" title={details.title} close={()=>setDetails(null)} busy={busy}><ScalencyRelations entity="product" id={details.id}/><ProductDetails onRefresh={isAdmin?()=>run(()=>rereadProduct(details)):undefined} refreshing={busy} progress={following?.reference===details.supplier_url?progress:''} onPreparePhoto={isAdmin&&onPreparePhoto?()=>{setDetails(null);onPreparePhoto({type:'catalog',id:details.id,title:details.title,photo_url:details.photo_url,sku:details.supplier_sku})}:undefined} product={data.products.find(p=>p.id===details.id)||details} items={data.items.filter(i=>data.links.some(l=>l.sku===i.sku&&l.product_id===details.id))}/><div className="flex flex-wrap gap-2 border-t pt-4"><button disabled={busy} className={button} onClick={()=>{const product=details;setDetails(null);run(()=>showHistory(product))}}>Historique des prix</button></div></Dialog>}
+    {details&&<Dialog key="product" title={details.title} close={()=>setDetails(null)} busy={busy}><ScalencyRelations entity="product" id={details.id}/><ProductDetails settings={<ProductSettings product={data.products.find(p=>p.id===details.id)||details} pricing={data.pricing} isAdmin={isAdmin} busy={busy} onMeta={saveMeta}/>} onRefresh={isAdmin?()=>run(()=>rereadProduct(details)):undefined} refreshing={busy} progress={following?.reference===details.supplier_url?progress:''} onPreparePhoto={isAdmin&&onPreparePhoto?()=>{setDetails(null);onPreparePhoto({type:'catalog',id:details.id,title:details.title,photo_url:details.photo_url,sku:details.supplier_sku})}:undefined} product={data.products.find(p=>p.id===details.id)||details} items={data.items.filter(i=>data.links.some(l=>l.sku===i.sku&&l.product_id===details.id))}/><div className="flex flex-wrap gap-2 border-t pt-4"><button disabled={busy} className={button} onClick={()=>{const product=details;setDetails(null);run(()=>showHistory(product))}}>Historique des prix</button></div></Dialog>}
     {editing&&<Dialog title="Vérifier le relevé Shein" close={closeDraft} busy={busy}><form onSubmit={e=>{e.preventDefault();run(saveObservation)}} className="space-y-4">
       <p className="text-sm text-gray-500">Vérifie la fiche ouverte sur Shein. Un prix illisible reste vide ; il ne devient jamais zéro.</p>
       <div className="grid sm:grid-cols-2 gap-3">{[['supplier_url','Lien complet de la fiche Shein',2000],['title','Nom du produit',500],['supplier_sku','SKU affiché sur Shein',200],['price','Prix affiché (€)',30],['size','Taille observée',80],['color','Couleur observée',100]].map(([key,label,max])=><label key={key} className="text-xs text-gray-600">{label}<input className={`${input} mt-1`} required={['title','supplier_url'].includes(key)} inputMode={key==='price'?'decimal':undefined} maxLength={max} value={editing[key]} onChange={e=>setEditing({...editing,[key]:e.target.value,confirmed:false})}/></label>)}

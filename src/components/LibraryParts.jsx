@@ -4,28 +4,31 @@ import ArticlePhotos from './ArticlePhotos'
 import {CATEGORIES,categoryLabel,postedStatus,productCategory,salePriceOf,validatePricing} from '../lib/library'
 import {observationChange} from '../lib/catalog'
 import {safeUrl,money} from '../lib/fulfillment'
+import MoreMenu from './MoreMenu'
+import './Catalogue.css'
 
 const button='rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-40'
 const primary='rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40'
 const field='rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm'
 const euros=v=>`${Number(v).toLocaleString('fr-FR',{maximumFractionDigits:2})} €`
 
-export function CategoryChips({value,onChange,counts}) {
+export function CategoryFilter({value,onChange,counts}) {
   // Une catégorie choisie reste visible (avec « Toutes ») même si la recherche ne trouve rien dedans :
   // sinon le filtre continue d'agir sans qu'on puisse l'enlever.
   const used=CATEGORIES.filter(([k])=>counts[k]||k===value)
   if(used.length<2&&value==='all')return null
-  return <div className="library-chips" role="group" aria-label="Catégories">
-    <button aria-pressed={value==='all'} onClick={()=>onChange('all')}>Toutes <span>{Object.values(counts).reduce((a,b)=>a+b,0)}</span></button>
-    {used.map(([k,label])=><button key={k} aria-pressed={value===k} onClick={()=>onChange(k)}>{label} <span>{counts[k]||0}</span></button>)}
-  </div>
+  return <select className="lb-select" aria-label="Catégorie" value={value} onChange={e=>onChange(e.target.value)}>
+    <option value="all">Toutes les catégories</option>{used.map(([k,label])=><option key={k} value={k}>{label} ({counts[k]||0})</option>)}
+  </select>
 }
 
-function CopyLine({label,value}) {
-  const [done,setDone]=useState(false)
-  if(!value)return null
-  return <div className="library-copy"><span className="card-eyebrow">{label}</span><span className="library-copy-value">{value}</span>
-    <button type="button" onClick={()=>navigator.clipboard?.writeText(value).then(()=>{setDone(true);setTimeout(()=>setDone(false),1200)})}>{done?'Copié':'Copier'}</button></div>
+// La fiche SHEIN n'a pas pu être lue, ou son prix manque : le modèle est à contrôler avant de le proposer.
+export const reading=p=>['queued','running'].includes(p?.collection_status)
+export const needsCheck=p=>!reading(p)&&(['blocked','failed'].includes(p?.collection_status)||p?.price==null)
+// Copie le SKU depuis « ⋯ » ; la carte le confirme un instant sur sa ligne d'état.
+function useCopy(){
+  const [copied,setCopied]=useState(false)
+  return [copied,value=>navigator.clipboard?.writeText(value).then(()=>{setCopied(true);setTimeout(()=>setCopied(false),1500)},()=>{})]
 }
 
 function SalePrice({product,pricing,isAdmin,busy,onMeta}) {
@@ -53,55 +56,61 @@ export function CategorySelect({product,isAdmin,busy,onMeta}) {
   </select>
 }
 
-// Carte d'un produit Shein (vendu ou ajouté).
-export function LibraryCard({product,sales=0,skus=[],pricing,isAdmin,busy,onDetails,onMeta,onCreateListing,selected,onSelect,pickLabel='Répartir',refused=''}) {
-  const delta=observationChange(product),photos=Array.isArray(product.photos)?product.photos:[]
-  const sku=product.supplier_sku||skus[0]||''
-  const pending=['queued','running'].includes(product.collection_status)
+// Prix de vente et catégorie d'un modèle : réglés dans sa fiche, plus sur chaque carte.
+export function ProductSettings({product,pricing,isAdmin,busy,onMeta}) {
   const sale=salePriceOf(product,pricing),gain=sale&&product.price!=null?Math.round((sale.price-product.price)*100)/100:0
-  return <article className={'catalog-card'+(selected?' is-picked':'')}>
-    <ArticlePhotos photos={[product.photo_url,...photos]} title={product.title} onOpen={()=>onDetails(product)} badge={pending?'Récupération…':['blocked','failed'].includes(product.collection_status)?'À vérifier':undefined}/>
-    {onSelect&&(refused&&!selected?<span className="catalog-pick is-refused">{refused}</span>:<label className="catalog-pick"><input type="checkbox" aria-label={pickLabel==='Répartir'?'Sélectionner '+(product.title||'cet article')+' pour la répartition':pickLabel+' '+(product.title||'cet article')} checked={!!selected} onChange={e=>onSelect(product.id,e.target.checked)}/> {refused||pickLabel}</label>)}
-    <div className="catalog-card-body">
-      <button className="article-title-button" onClick={()=>onDetails(product)}><h2 className="article-title">{product.title||'Article Shein'}</h2></button>
-      <div className="catalog-sizes" aria-label="Tailles proposées">{(product.sizes||[]).slice(0,8).map(s=><span key={s.size} className={s.availability==='unavailable'?'is-unavailable':s.availability==='unknown'?'is-unknown':''}>{s.size}</span>)}{!product.sizes?.length&&<span className="sizes-pending">{pending?'Récupération en cours…':'Tailles à récupérer'}</span>}</div>
-      <div className="catalog-price-row library-prices">
-        <SalePrice product={product} pricing={pricing} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/>
-        <div><span className="card-eyebrow">Achat</span><strong className="library-shein">{product.price==null?'—':money(product.price)}</strong>{delta&&delta.amount!==0&&<span className={'price-change '+(delta.amount>0?'is-up':'is-down')}>{delta.amount>0?'en hausse, ':'en baisse, '}avant {money(product.previous_price)}</span>}{gain>0&&<span className="library-gain">gain {money(gain)}</span>}</div>
-      </div>
-      <div className="catalog-card-meta"><CategorySelect product={product} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/><span className={sales?'is-sold':undefined}>{sales?`${sales} vente${sales>1?'s':''}`:product.sold?'Vendu':'Jamais vendu'}</span></div>
-      <p className="text-xs text-gray-600">{product.last_checked_at?'Vérifié le '+new Date(product.last_checked_at).toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'}):'En attente du premier relevé'}{['failed','blocked'].includes(product.collection_status)&&' · Prix à revérifier'}</p>
-      <CopyLine label="SKU" value={sku}/>
-      <div className="catalog-card-footer">
-        {onCreateListing&&sku?<button className="article-open-button" onClick={()=>onCreateListing(sku)}>Créer une annonce</button>:<button className="article-open-button" onClick={()=>onDetails(product)}>Ouvrir la fiche</button>}
-        {safeUrl(product.supplier_url)&&<a className="article-details-link" href={product.supplier_url} target="_blank" rel="noreferrer">Shein ↗</a>}
-      </div>
+  return <section className="lb-settings" aria-label="Prix de vente et catégorie"><SalePrice product={product} pricing={pricing} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/>
+    <div><span className="card-eyebrow">Achat</span><span className="library-sale">{product.price==null?'—':money(product.price)}</span>{gain>0&&<span className="library-gain">gain {money(gain)}</span>}</div>
+    <div><span className="card-eyebrow">Catégorie</span><CategorySelect product={product} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/></div></section>
+}
+
+// Carte d'un modèle SHEIN : une grande photo, son prix d'achat, une ligne d'état, un seul bouton. La deuxième photo apparaît au survol.
+export function LibraryCard({product,sales=0,skus=[],pricing,onDetails,onCreateListing,selected,onSelect,picking,note='',refused='',rank}) {
+  const delta=observationChange(product),photos=Array.isArray(product.photos)?product.photos:[],title=product.title||'cet article'
+  const sku=product.supplier_sku||skus[0]||'',sale=salePriceOf(product,pricing),check=needsCheck(product)
+  const [copied,copy]=useCopy(),open=()=>onDetails(product),toggle=()=>onSelect(product.id,!selected)
+  const [tone,state]=copied?['ok','SKU copié']:refused?['warn',refused]:reading(product)?['','Lecture de la fiche en cours…']:check?['warn',product.price==null?'Prix à relever':'Lien à vérifier']
+    :delta?.amount>0?['up',`+${money(delta.amount)} · avant ${money(product.previous_price)}`]:delta?.amount<0?['ok',`−${money(-delta.amount)} · avant ${money(product.previous_price)}`]
+    :note?['',note]:sales?['',`${sales} vente${sales>1?'s':''}`]:['',product.sold?'Déjà vendue':'Pas encore vendue']
+  const verify=check&&!picking&&!selected
+  return <article className={'lb-card'+(selected?' is-picked':'')} title={product.title||undefined}>
+    <ArticlePhotos photos={[product.photo_url,...photos]} title={product.title} onOpen={open} badge={rank?'n° '+rank:undefined}/>
+    <div className="lb-body">
+      <div className="lb-price"><strong>{product.price==null?'—':money(product.price)}</strong>{sale&&<span>revente {euros(sale.price)}</span>}
+        <MoreMenu label={'Autres actions : '+title}>
+          <button type="button" onClick={open}>Fiche, prix et catégorie</button>
+          {onSelect&&verify&&<button type="button" onClick={toggle}>Choisir pour la répartition</button>}
+          {onCreateListing&&sku&&<button type="button" onClick={()=>onCreateListing(sku)}>Créer une annonce</button>}
+          {sku&&<button type="button" onClick={()=>copy(sku)}>Copier le SKU</button>}
+          {safeUrl(product.supplier_url)&&<a href={product.supplier_url} target="_blank" rel="noreferrer">Voir sur SHEIN ↗</a>}
+        </MoreMenu></div>
+      <p className={'lb-state '+tone} role={copied?'status':undefined}>{state}</p>
+      {verify?<button type="button" className="lb-button amber" onClick={open}>Vérifier</button>
+        :onSelect?<button type="button" className="lb-button" aria-pressed={!!selected} aria-label={(selected?'Choisie : ':'Choisir ')+title} disabled={!!refused&&!selected} onClick={toggle}>{selected?'✓ Choisie':'Choisir'}</button>
+        :<button type="button" className="lb-button" onClick={open}>Voir la fiche</button>}
     </div>
   </article>
 }
 
-// Carte d'un SKU posté sur Dotb mais pas encore vendu.
-export function PostedCard({group,pricing,isAdmin,busy,onDetails,onMeta,onCollect,onCreateListing}) {
-  const p=group.product,statuses=[...new Set(group.items.map(i=>postedStatus(i.status)))]
+// Carte d'un SKU en ligne sur Vinted.
+export function PostedCard({group,pricing,isAdmin,busy,onDetails,onCollect,onCreateListing}) {
+  const p=group.product,statuses=[...new Set(group.items.map(i=>postedStatus(i.status)))],count=group.items.length,[copied,copy]=useCopy()
   const vinted=group.prices.length?group.prices.length>1?`${euros(group.prices[0])} – ${euros(group.prices.at(-1))}`:euros(group.prices[0]):'—'
-  const pending=['queued','running'].includes(p?.collection_status)
-  return <article className="catalog-card">
-    <ArticlePhotos photos={[group.photo_url,p?.photo_url]} title={group.title} onOpen={()=>p&&onDetails(p)} badge={`${group.items.length} annonce${group.items.length>1?'s':''}`}/>
-    <div className="catalog-card-body">
-      <div className="catalog-card-meta">{p?<CategorySelect product={p} isAdmin={isAdmin} busy={busy} onMeta={onMeta}/>:<span className="library-category">{categoryLabel(productCategory({title:group.title}))}</span>}<span>{statuses.join(' · ')}</span></div>
-      <h2 className="article-title">{group.title}</h2>
-      <div className="catalog-price-row library-prices">
-        <div><span className="card-eyebrow">Shein</span><strong className="library-shein">{p?.price==null?'—':money(p.price)}</strong></div>
-        <div><span className="card-eyebrow">Sur Vinted</span><span className="library-sale">{vinted}</span>{p&&salePriceOf(p,pricing)&&<span className="library-sale-note">conseillé {euros(salePriceOf(p,pricing).price)}</span>}</div>
-      </div>
-      {!!group.accounts.length&&<p className="text-xs text-slate-500">Comptes : {group.accounts.slice(0,4).join(', ')}{group.accounts.length>4?` +${group.accounts.length-4}`:''}</p>}
-      {group.sku?<CopyLine label="SKU" value={group.sku}/>:<p className="text-xs text-slate-500">SKU à renseigner</p>}
-      <div className="flex flex-wrap gap-2">{group.items.filter(i=>i.id&&i.account_id).map(i=><a key={i.account_id+"/"+i.id} className="article-details-link" href={"#dressing?"+new URLSearchParams({id:i.id,account:i.account_id})}>Annonce · {i.account_login||i.account_id}</a>)}</div>
-      <div className="catalog-card-footer">
-        {p?<button className="article-open-button" onClick={()=>onDetails(p)}>Fiche Shein</button>
-          :isAdmin&&group.sku?<button className="article-open-button" disabled={busy} onClick={()=>onCollect(group)}>{pending?'Récupération…':'Récupérer sur Shein'}</button>:<span className="text-xs text-slate-400">Fiche Shein à récupérer</span>}
-        {onCreateListing&&group.sku&&<button className="article-details-link" onClick={()=>onCreateListing(group.sku)}>Reposter</button>}
-      </div>
+  const advised=p&&salePriceOf(p,pricing),ads=group.items.filter(i=>i.id&&i.account_id)
+  return <article className="lb-card" title={group.title}>
+    <ArticlePhotos photos={[group.photo_url,p?.photo_url]} title={group.title} onOpen={()=>p&&onDetails(p)}/>
+    <div className="lb-body">
+      <div className="lb-price"><strong>{vinted}</strong>{advised&&<span>conseillé {euros(advised.price)}</span>}
+        <MoreMenu label={'Autres actions : '+group.title}>
+          {p&&<button type="button" onClick={()=>onDetails(p)}>Fiche, prix et catégorie</button>}
+          {onCreateListing&&group.sku&&<button type="button" onClick={()=>onCreateListing(group.sku)}>Reposter</button>}
+          {group.sku&&<button type="button" onClick={()=>copy(group.sku)}>Copier le SKU</button>}
+          {!!ads.length&&<><hr/><p>Ses annonces</p></>}
+          {ads.slice(0,8).map(i=><a key={i.account_id+'/'+i.id} href={'#dressing?'+new URLSearchParams({id:i.id,account:i.account_id})}>{i.account_login||i.account_id}</a>)}
+        </MoreMenu></div>
+      <p className={'lb-state'+(group.sku?'':' warn')} role={copied?'status':undefined}>{copied?'SKU copié':group.sku?`${count} annonce${count>1?'s':''} · ${statuses.join(', ')}`:'SKU à renseigner'}</p>
+      {p?<button type="button" className="lb-button" onClick={()=>onDetails(p)}>Voir la fiche</button>
+        :isAdmin&&group.sku?<button type="button" className="lb-button" disabled={busy} onClick={()=>onCollect(group)}>Récupérer sur SHEIN</button>:<button type="button" className="lb-button" disabled>Fiche à récupérer</button>}
     </div>
   </article>
 }

@@ -1,24 +1,29 @@
 import {useCachedState} from '../lib/useCachedState'
 import {readAllRows} from '../lib/workspace'
 import {Pagination} from './WorkspaceUI'
-import AccountPreparation from './AccountPreparation'
-import AccountReminder from './AccountReminder'
+import AccountRow from './AccountRow'
+import MoreMenu from './MoreMenu'
+import {accountFacts} from '../lib/accountFacts'
+import {useAccountFacts} from '../lib/useAccountFacts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import {hasTemporaryPhone, accountDeadline, nextCreationStep, readyWithoutTracking } from '../lib/accountTracking'
+import {nextCreationStep, readyWithoutTracking } from '../lib/accountTracking'
 import { ACCOUNT_VIEWS, accountGroup, isAccountDue, selectAccounts } from '../lib/accountOverview'
 import AccountFormModal from './AccountFormModal'
-import AccountDetails, { CopyValue } from './AccountDetails'
+import AccountDetails from './AccountDetails'
 import {act,query} from '../lib/scalency'
 import {creationSteps} from '../lib/accountTracking'
 import '../clean.css'
+import './Accounts.css'
 
-const secondary = 'rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-50'
-const selectClass = 'border border-gray-200 bg-white rounded-lg px-3 py-2 text-sm text-gray-600 focus:outline-none focus:border-teal-400'
+const sorts=[['priority','Le plus urgent'],['adspower','N° Scalency'],['name','Pseudo A → Z'],['newest','Plus récents']]
+const captions={ready:'Ceux qui demandent un geste en haut.',isolation:'Un compte neuf ne reçoit que tes vrais articles, jamais le catalogue.',
+  blocked:'5 jours après le blocage, on vérifie la réponse de Vinted.',shadowban:'Rangés. Ils ne reçoivent plus rien.'}
+const plural=(n,one,many=one+'s')=>n+' '+(n>1?many:one)
 
 // Le mot de passe n'est jamais chargé avec la liste : seulement à la demande, dans la fiche.
 const columns='id,pseudo,email,telephone,telephone_type,telephone_email,methode_connexion,statut,deban_at,notes,creation_stage,creation_next_at,browser,ads_power_num,created_at,is_ready,is_shadowbanned,deleted_at,blocked_at,ready_at,password_changed_at'
-export default function VintedAccountsTab({client=supabase,initialView='ready',readSteps=()=>query('',{},{action:'account-steps'}),finish=account=>act('account-start',{account,mode:'normal'})}) {
+export default function VintedAccountsTab({client=supabase,initialView='ready',readSteps=()=>query('',{},{action:'account-steps'}),finish=account=>act('account-start',{account,mode:'normal'}),readFacts}) {
   const [saved,setAccounts]=useCachedState(client,'accounts',[])
   const [steps,setSteps]=useState(null),stepsAt=useRef(0)
   // Comptes reliés à Scalency : leurs étapes suivent les annonces en ligne, et une annonce programmée n'est plus « à poster ».
@@ -27,11 +32,11 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
     return saved.map(a=>{const s=byFiche.get(a.id);return s&&creationSteps.includes(a.creation_stage)?{...a,followed:s.account,online:s.online,target:s.target,planned_at:a.creation_stage==='wait'?null:s.planned_at}:a})
   },[saved,steps])
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
-  const [view,setView]=useState(initialView),[search,setSearch]=useState(''),[sort,setSort]=useState('priority'),[dueOnly,setDueOnly]=useState(false)
+  const [view,setView]=useState(initialView),[search,setSearch]=useState(''),[sort,setSort]=useState('priority'),found=useAccountFacts(readFacts)
   const [selectedId,setSelectedId]=useState(null),[editAccount,setEditAccount]=useState(undefined)
   const [now,setNow]=useState(Date.now())
   const [page,setPage]=useState(0)
-  useEffect(()=>setPage(0),[view,search,sort,dueOnly])
+  useEffect(()=>setPage(0),[view,search,sort])
   useEffect(()=>{
     fetchAll();const timer=setInterval(()=>setNow(Date.now()),30000)
     // De retour de Scalency : on regarde si l'annonce est en ligne, une fois par minute au plus.
@@ -79,7 +84,7 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
       if(id){if(Object.keys(fields).length)await updateAccount(id,fields)}
       else {const {data,error}=await client.from('vinted_accounts').insert(fields).select(columns).single();if(error)throw error;setAccounts(prev=>[data,...prev])}
     },'Compte enregistré.')
-    if(ok){setEditAccount(undefined);setView(accountGroup(form));setSearch('');setDueOnly(false)}
+    if(ok){setEditAccount(undefined);setView(accountGroup(form));setSearch('')}
   }
   async function advance(account){
     const patch=nextCreationStep(account)
@@ -116,8 +121,8 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
     if(ok){setSelectedId(null)}
   }
   async function archive(account){
-    const ok=await mutate(()=>updateAccount(account.id,{is_shadowbanned:true,is_ready:false}),'Compte rangé dans Shadowban.')
-    if(ok){setView('shadowban');setSearch('');setDueOnly(false)}
+    const ok=await mutate(()=>updateAccount(account.id,{is_shadowbanned:true,is_ready:false}),'Compte rangé dans Abandonnés.')
+    if(ok){setView('shadowban');setSearch('')}
   }
   async function startReminder(account){await mutate(()=>updateAccount(account.id,{[accountGroup(account)==='blocked'?'blocked_at':'ready_at']:new Date().toISOString()}),'Compte à rebours démarré.')}
   const stillBlocked=account=>mutate(()=>updateAccount(account.id,{creation_stage:'blocked',creation_next_at:new Date(Date.now()+5*86400000).toISOString()}),account.pseudo+' : prochain contrôle dans 5 jours.')
@@ -134,50 +139,44 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
     },'Changements de mot de passe confirmés.')
   }
   const counts=Object.fromEntries(ACCOUNT_VIEWS.map(v=>[v.key,accounts.filter(a=>accountGroup(a)===v.key).length]))
-  const dueCount=accounts.filter(a=>accountGroup(a)===view&&isAccountDue(a,now)).length
-  const displayed=selectAccounts(accounts,{view,search,sort,dueOnly,now})
+  const facts=useMemo(()=>accountFacts(found,now),[found,now])
+  // Un geste à faire d'abord, puis les comptes en pause chez Vinted, puis les autres.
+  const paused=a=>accountGroup(a)==='ready'&&!!facts.get(a.pseudo).block,weight=a=>isAccountDue(a,now)?0:paused(a)?1:2
+  const displayed=selectAccounts(accounts,{view,search,sort,now})
+  if(sort==='priority')displayed.sort((a,b)=>weight(a)-weight(b))
   const selected=accounts.find(a=>a.id===selectedId)
-  const filtered=search||dueOnly
-  function reset(){setSearch('');setDueOnly(false)}
+  const pausedCount=accounts.filter(paused).length,toCheck=accounts.filter(a=>accountGroup(a)==='blocked'&&isAccountDue(a,now)).length
+  const starting=accounts.filter(a=>accountGroup(a)==='isolation'),toPlan=starting.reduce((n,a)=>n+(a.target&&a.creation_stage!=='wait'?Math.max(0,a.target-(a.online||0)-(a.planned_at?1:0)):0),0),startDue=starting.filter(a=>isAccountDue(a,now)).length
+  const notes={ready:[lateWords.length&&plural(lateWords.length,'mot de passe à changer','mots de passe à changer'),pausedCount&&pausedCount+' en pause'].filter(Boolean).join(' · ')||'rien à faire',
+    isolation:toPlan?plural(toPlan,'annonce')+' à programmer':startDue?plural(startDue,'geste')+' à faire':starting.length?'rien à faire maintenant':'aucun compte neuf',
+    blocked:toCheck?plural(toCheck,'réponse')+' de Vinted à vérifier':'rien à vérifier',shadowban:'rangés, à ne plus utiliser'}
+  const actions={open:a=>{setSelectedId(a.id);setError('')},edit:openEdit,advance,markReady,startReminder,passwordChanged,stillBlocked,
+    copyEmail:a=>navigator.clipboard?.writeText(a.email).then(()=>setNotice('E-mail de '+a.pseudo+' copié.'),()=>setError('La copie n’a pas marché.')),
+    abandon:a=>{if(window.confirm('Ranger '+a.pseudo+' dans Abandonnés ? Il ne recevra plus rien.'))archive(a)}}
   function openEdit(account){setSelectedId(null);setError('');setEditAccount(account)}
 
-  return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 space-y-4">
-    <header className="flex flex-wrap justify-between items-center gap-3">
-      <div><div className="flex items-center gap-2"><h1 className="text-xl font-bold text-gray-900">Comptes</h1><span className="text-sm text-gray-500 bg-gray-100 rounded-full px-2 py-0.5">{accounts.length}</span></div><p className="text-sm text-gray-500 mt-1">Les comptes en isolement et les comptes abandonnés restent séparés des comptes prêts.</p></div>
-      <div className="flex flex-wrap gap-2"><button disabled={loading||busy} onClick={fetchAll} className={secondary}>Actualiser</button><button disabled={busy} onClick={()=>openEdit(null)} className="px-4 py-2 bg-teal-500 text-white rounded-lg text-sm font-semibold disabled:opacity-50">+ Ajouter un compte</button></div>
+  return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5">
+    <header className="ac-head"><h1>Comptes</h1>
+      <input className="ac-find" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Chercher un compte" aria-label="Chercher un compte : pseudo, e-mail, téléphone, numéro ou navigateur"/>
+      <div className="ac-acts"><button type="button" className="ac-main" disabled={busy} onClick={()=>openEdit(null)}>+ Ajouter un compte</button>
+        <MoreMenu label="Autres actions des comptes">
+          <a href="#comptes/articles">Articles réels</a><a href="#comptes/fonds">Fonds et prompts</a><a href="#comptes/scalency">Comptes Scalency</a><hr/>
+          <p>Ranger par</p>{sorts.map(([k,label])=><button key={k} type="button" aria-pressed={sort===k} onClick={()=>setSort(k)}>{label}</button>)}<hr/>
+          <button type="button" disabled={loading||busy} onClick={fetchAll}>Actualiser</button>
+        </MoreMenu></div>
     </header>
+    <nav aria-label="État des comptes" className="cl-tiles ac-tiles">{ACCOUNT_VIEWS.map(v=><button key={v.key} type="button" aria-pressed={view===v.key} onClick={()=>setView(v.key)}><b>{counts[v.key]}</b><span>{v.label}</span><small>{notes[v.key]}</small></button>)}</nav>
     {error&&<p role="alert" className="border border-red-200 bg-red-50 text-red-700 p-3 rounded-lg text-sm">{error}</p>}
     {notice&&<p role="status" className="text-sm text-teal-700">{notice}</p>}
-    <section className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-      <div className="flex flex-wrap justify-between items-center gap-2 border-b border-gray-100 px-3 py-2.5">
-        <nav aria-label="État des comptes" className="flex flex-wrap gap-1">{ACCOUNT_VIEWS.map(v=><button key={v.key} aria-pressed={view===v.key} onClick={()=>{setView(v.key);setDueOnly(false)}} className={`px-3 py-2 rounded-lg text-sm font-semibold transition-colors ${view===v.key?'bg-teal-50 text-teal-700':'text-gray-500 hover:bg-gray-50'}`}>{v.label}<span className={`ml-2 text-sm px-1.5 py-0.5 rounded ${view===v.key?'bg-teal-100':'bg-gray-100 text-gray-400'}`}>{counts[v.key]}</span></button>)}</nav>
-        {(dueCount>0||dueOnly)&&<button aria-pressed={dueOnly} onClick={()=>setDueOnly(!dueOnly)} className={`px-3 py-1.5 rounded-lg text-sm ${dueOnly?'bg-orange-100 text-orange-800 font-semibold':'text-orange-600 hover:bg-orange-50'}`}>{dueCount} échéance{dueCount>1?'s':''} à traiter{dueOnly?' ×':''}</button>}
-      </div>
-      <div className="p-3 flex flex-wrap gap-2 items-center bg-gray-50/50">
-        <label className="relative flex-1 min-w-52"><span className="sr-only">Rechercher un compte</span><svg className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" strokeWidth="1.6"/><path d="m15 15 5 5" strokeWidth="1.6"/></svg><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pseudo, email, téléphone, n° Scalency ou navigateur…" className="w-full border border-gray-200 rounded-lg py-2 pl-9 pr-3 text-sm bg-white focus:outline-none focus:border-teal-400"/></label>
-        <select aria-label="Trier les comptes" value={sort} onChange={e=>setSort(e.target.value)} className={selectClass}><option value="priority">Le plus urgent</option><option value="adspower">N° Scalency</option><option value="name">Pseudo A → Z</option><option value="newest">Plus récents</option></select>
-        {filtered&&<button onClick={reset} className="text-sm text-gray-500 px-2 py-2 hover:text-teal-600">Effacer les filtres</button>}
-      </div>
-      {view==='isolation'&&<div className="px-4 py-3 bg-amber-50 text-amber-900 text-sm leading-relaxed"><strong>Isolement</strong> · Jour 1 : création, puis 1re annonce après environ 2 h → Jour 2 : 2e annonce → Jour 3 : prêt à passer sur proxy. Compte relié à Scalency : les étapes se cochent toutes seules quand l’annonce est en ligne. Compte sur téléphone : confirme toi-même.{steps?.late&&<p role="status" className="mt-1 font-semibold">Scalency ne répond pas : les étapes peuvent être en retard. Clique sur Actualiser pour revérifier.</p>}</div>}
-      {view==='blocked'&&<p className="px-4 py-3 bg-amber-50 text-amber-900 text-sm">5 jours après le blocage, vérifie la réponse de Vinted. « Toujours bloqué » repousse de 5 jours, « Abandonner » range le compte dans Shadowban.</p>}
-      {view==='ready'&&<p className="px-4 py-3 bg-teal-50 text-teal-900 text-sm">À chaque passage dans Prêts : un rappel de 2 jours pour changer le mot de passe. Confirme ensuite « Mot de passe changé ».{lateWords.length>2&&<> <button type="button" disabled={busy} className="font-semibold underline" onClick={allPasswordsChanged}>Tout confirmer ({lateWords.length})</button></>}</p>}
-      {view==='shadowban'&&<p className="px-4 py-3 bg-gray-100 text-gray-600 text-sm">Comptes abandonnés : exclus des comptes prêts et du suivi de création.</p>}
-      <div className="accounts-list overflow-x-auto"><table className="w-full text-left min-w-[820px]"><thead className="text-sm text-gray-400 border-y border-gray-100"><tr>{['Compte',view==='isolation'?'Préparation':'Statut',...(view==='isolation'?['Rappel conseillé']:view==='blocked'?['Réponse au déban']:view==='ready'?['Mot de passe']:[]),'Environnement','Action'].map(h=><th className="font-semibold px-4 py-3" key={h}>{h}</th>)}</tr></thead>
-        <tbody>{loading&&!accounts.length?<tr><td colSpan={view==='shadowban'?4:5} className="py-16 text-center text-sm text-gray-400">Chargement des comptes…</td></tr>:displayed.slice(page*50,(page+1)*50).map(a=>{
-          const group=accountGroup(a),due=isAccountDue(a,now),deadline=accountDeadline(a,now)
-          return <tr key={a.id} className={`border-b border-gray-100 last:border-0 hover:bg-gray-50/70 ${due?'bg-orange-50/30':''}`}>
-            <td className="px-4 py-3"><div className="flex items-center gap-3"><span className={`w-9 h-9 rounded-lg flex items-center justify-center font-semibold text-xs shrink-0 ${group==='blocked'?'bg-gray-100 text-gray-400':'bg-teal-50 text-teal-700'}`}>{a.ads_power_num?`#${a.ads_power_num}`:a.pseudo?.slice(0,2).toUpperCase()}</span><div className="min-w-0"><button onClick={()=>{setSelectedId(a.id);setError('')}} className="font-semibold text-sm text-gray-900 hover:text-teal-600 text-left" aria-label={`Ouvrir ${a.pseudo}`}>{a.pseudo}</button>{hasTemporaryPhone(a)&&<span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-xs text-amber-900">Numéro temporaire</span>}<div className="text-sm text-gray-400 mt-0.5 flex gap-1.5 items-center"><span className="max-w-52 truncate" title={a.email||''}>{a.email||'Email non renseigné'}</span><CopyValue value={a.email} label={`Copier l’email de ${a.pseudo}`}/></div></div></div></td>
-            <td className="px-4 py-3"><AccountPreparation account={a} busy={busy} onAdvance={advance} onMarkReady={markReady} onEdit={openEdit}/></td>
-            {view==='isolation'&&<td className="px-4 py-3"><p className={`text-sm ${due?'text-orange-700 font-semibold':'text-gray-600'}`}>{group!=='isolation'?'—':deadline||'À planifier'}</p>{deadline&&<p className="text-sm text-gray-400 mt-1">{new Date(a.planned_at||a.creation_next_at).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</p>}</td>}
-            {['ready','blocked'].includes(view)&&<td className="px-4 py-3"><AccountReminder account={a} now={now} busy={busy} onStart={startReminder} onPasswordChanged={passwordChanged} onStillBlocked={stillBlocked} onAbandon={archive}/></td>}
-            <td className="px-4 py-3"><p className="text-sm text-gray-700">{a.browser||'Navigateur non renseigné'}</p><p className="text-sm text-gray-400 mt-1">{group==='isolation'?a.followed?'Suivi par Scalency':'Téléphone · isolement':group==='shadowban'?'Ne plus utiliser':''}</p></td>
-            <td className="px-4 py-3"><button onClick={()=>{setSelectedId(a.id);setError('')}} aria-label={'Ouvrir la fiche de '+a.pseudo} className={secondary}>Ouvrir la fiche</button></td>
-          </tr>
-        })}{!loading&&!displayed.length&&<tr><td colSpan={view==='shadowban'?4:5} className="py-16 text-center"><p className="text-sm text-gray-500">{accounts.length?'Aucun compte ne correspond à ces filtres.':'Aucun compte dans ce groupe.'}</p>{filtered&&<button onClick={reset} className="mt-3 text-sm text-teal-600 font-semibold">Effacer les filtres</button>}</td></tr>}</tbody>
-      </table></div>
-      <footer className="px-4 py-3 border-t border-gray-100 flex flex-wrap justify-between gap-2 text-sm text-gray-400"><span>{displayed.length} compte{displayed.length>1?'s':''} affiché{displayed.length>1?'s':''} sur {accounts.length}</span>{view==='isolation'&&<span>Les horaires sont des rappels, rien n’est bloqué.</span>}</footer>
+    {view==='isolation'&&steps?.late&&<p role="status" className="ac-alert">Scalency ne répond pas : les étapes peuvent être en retard. « Actualiser » pour revérifier.</p>}
+    <section>
+      <div className="ac-title"><h2>{ACCOUNT_VIEWS.find(v=>v.key===view).label} · {displayed.length}</h2><p>{search?<>sur {counts[view]} · <button type="button" onClick={()=>setSearch('')}>Effacer la recherche</button></>:captions[view]}</p>
+        {view==='ready'&&lateWords.length>2&&<button type="button" className="ac-side" disabled={busy} onClick={allPasswordsChanged}>Tout confirmer ({lateWords.length})</button>}
+        {view==='isolation'&&<a className="ac-side" href="#comptes/articles">Réserve d’articles réels ›</a>}</div>
+      {displayed.length?<div className="ac-box">{displayed.slice(page*50,(page+1)*50).map(a=><AccountRow key={a.id} account={a} facts={facts.get(a.pseudo)} now={now} busy={busy} actions={actions}/>)}</div>
+        :<p className="ac-empty" role="status">{loading&&!accounts.length?'Chargement des comptes…':search?'Aucun compte ne correspond à cette recherche.':'Aucun compte ici.'}</p>}
     </section>
-    <Pagination page={page} count={displayed.length} onChange={setPage} busy={busy||loading}/>
+    {displayed.length>50&&<Pagination page={page} count={displayed.length} onChange={setPage} busy={busy||loading}/>}
     {selected&&<AccountDetails key={selected.id} account={selected} busy={busy} error={error} now={now} onClose={()=>setSelectedId(null)} onEdit={openEdit} onAdvance={advance} onMarkReady={markReady} onDelete={remove}
       onStartReminder={startReminder} onPasswordChanged={passwordChanged} onStillBlocked={stillBlocked} readPassword={readPassword} onShadowban={()=>archive(selected)} />}
     {editAccount!==undefined&&<AccountFormModal account={editAccount} onClose={()=>setEditAccount(undefined)} onSave={handleSave} error={error}/>}

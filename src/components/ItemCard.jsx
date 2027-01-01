@@ -1,7 +1,10 @@
 import {useRef,useState} from 'react'
 import StockPhoto from './StockPhoto'
+import MoreMenu from './MoreMenu'
 
-const states={a_recevoir:'À recevoir',vendu:'À envoyer',envoye:'Envoyée'}
+const dayOf=new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short'}),on=(word,at)=>at&&!Number.isNaN(Date.parse(at))?word+' le '+dayOf.format(new Date(at)):word
+// L'étape de l'article, écrite sous sa taille ; rien pour un article disponible.
+const state=item=>item.status==='a_recevoir'?'À recevoir':item.status==='vendu'?on('Vendue',item.sold_at):item.status==='envoye'?on('Envoyée',item.sent_at):''
 // Une question à la fois, posée sur la carte, avant chaque geste qui change l'étape de l'article.
 const questions={
   receive:['L’article est bien arrivé ?','Oui, reçu'],
@@ -11,8 +14,9 @@ const questions={
   trash:['Mettre à la corbeille ? Tu pourras le restaurer dans l’Historique.','Corbeille'],
 }
 
-export default function ItemCard({item,supplierPhoto,isLotSelected,onToggleLot,onMarkSold,onMarkSent,onMarkUnsent,onRemettreEnVente,onRemettreEnStock,onDelete,onUpdateEmplacement,onBordereauDrop,onPhotoDrop,onEdit,onPreparePhoto,onMarkReceived}){
-  const [ask,setAsk]=useState(null),[placing,setPlacing]=useState(false),[drag,setDrag]=useState(null)
+// Une carte = une grande photo, une ligne, un seul bouton. Tout le reste est dans « ⋯ ».
+export default function ItemCard({item,supplierPhoto,isLotSelected,picking,onToggleLot,onMarkSold,onMarkSent,onMarkUnsent,onRemettreEnVente,onRemettreEnStock,onDelete,onUpdateEmplacement,onBordereauDrop,onPhotoDrop,onEdit,onPreparePhoto,onMarkReceived}){
+  const [ask,setAsk]=useState(null),[placing,setPlacing]=useState(false),[drag,setDrag]=useState(null),[bare,setBare]=useState(!item.photo_url&&!supplierPhoto)
   const [uploading,setUploading]=useState(false),[printing,setPrinting]=useState(false),[error,setError]=useState('')
   const pdf=useRef(null)
   const ordered=item.status==='a_recevoir',stock=item.status==='en_stock',sold=item.status==='vendu',sent=item.status==='envoye'
@@ -46,31 +50,35 @@ export default function ItemCard({item,supplierPhoto,isLotSelected,onToggleLot,o
     onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setDrag(null)}} onDrop={drop}>
     <div className="st-photo">
-      <StockPhoto key={JSON.stringify([item.id,item.photo_url,item.shein_url])} item={item} supplierPhoto={supplierPhoto} faded={sent} onEdit={onEdit}/>
-      {stock&&onToggleLot&&<label className="st-pick"><input type="checkbox" checked={isLotSelected} onChange={()=>onToggleLot(item.id)} aria-label={'Ajouter au lot : '+name}/></label>}
-      {states[item.status]&&<span className={'st-state '+item.status}>{states[item.status]}</span>}
+      <StockPhoto key={JSON.stringify([item.id,item.photo_url,item.shein_url])} item={item} supplierPhoto={supplierPhoto} onMissing={setBare}/>
+      {stock&&onToggleLot&&(picking||isLotSelected)&&<label className="st-pick"><input type="checkbox" checked={!!isLotSelected} onChange={()=>onToggleLot(item.id)} aria-label={'Ajouter au lot : '+name}/></label>}
     </div>
     <div className="st-body">
-      <p className="st-line"><strong>{item.size}</strong>
+      <div className="st-line"><strong>{item.size}</strong>
         {placing?<input autoFocus type="text" defaultValue={item.emplacement??''} maxLength={20} placeholder="A1" aria-label="Rayon" onBlur={e=>place(e.target.value.trim())}
             onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape')setPlacing(false)}}/>
-          :stock?<button type="button" className="st-place" onClick={()=>setPlacing(true)}>{item.emplacement?'Rayon '+item.emplacement:'Choisir un rayon'}</button>
-          :<span>{item.emplacement?'Rayon '+item.emplacement:'Sans rayon'}</span>}</p>
+          :stock?<button type="button" className={'st-place'+(item.emplacement?'':' none')} title={item.emplacement?'Changer de rayon':'Choisir un rayon'} onClick={()=>setPlacing(true)}>· {item.emplacement||'sans rayon'}</button>
+          :item.emplacement?<span>· {item.emplacement}</span>:null}
+        <MoreMenu label={'Autres actions : '+name}>
+          {stock&&bare&&<button type="button" onClick={()=>onMarkSold(item)}>Marquer vendu</button>}
+          <button type="button" onClick={()=>onEdit(item)}>Modifier</button>
+          {stock&&<button type="button" onClick={()=>setPlacing(true)}>{item.emplacement?'Changer de rayon':'Choisir un rayon'}</button>}
+          {labels&&item.bordereau_url&&<button type="button" disabled={printing} onClick={print}>{printing?'Ouverture…':'Imprimer le bordereau'}</button>}
+          {labels&&<button type="button" onClick={()=>pdf.current?.click()}>{item.bordereau_url?'Changer le bordereau':'Ajouter le bordereau'}</button>}
+          {(stock||ordered)&&onPreparePhoto&&<button type="button" onClick={()=>onPreparePhoto({...item,type:'stock',title:`Article ${item.size} · ${item.emplacement||'sans emplacement'}`})}>Préparer ses photos</button>}
+          {stock&&onToggleLot&&<button type="button" onClick={()=>onToggleLot(item.id)}>{isLotSelected?'Retirer du lot':'Ajouter à un lot'}</button>}
+          {item.shein_url&&<a href={item.shein_url} target="_blank" rel="noopener noreferrer">Voir sur SHEIN ↗</a>}
+          <a href={'#stock?piece='+encodeURIComponent(item.id)}>Fiches liées</a>
+          {sold&&<button type="button" onClick={()=>setAsk('stock')}>Remettre en stock</button>}
+          {sent&&<button type="button" onClick={()=>onMarkUnsent(item)}>Remettre à envoyer</button>}
+          {sent&&<button type="button" onClick={()=>setAsk('refused')}>Colis refusé</button>}
+          <hr/><button type="button" className="danger" onClick={()=>setAsk('trash')}>Supprimer</button>
+        </MoreMenu></div>
+      {state(item)&&<p className="st-when">{state(item)}{labels&&!sent&&!item.bordereau_url&&' · sans bordereau'}</p>}
       {ordered&&<button type="button" className="st-main" onClick={()=>setAsk('receive')}>Marquer reçu</button>}
-      {stock&&<button type="button" className="st-main" onClick={()=>onMarkSold(item)}>Marquer vendu</button>}
+      {stock&&(bare?<button type="button" className="st-soft" onClick={()=>onEdit(item)}>Ajouter une photo</button>:<button type="button" className="st-main" onClick={()=>onMarkSold(item)}>Marquer vendu</button>)}
       {sold&&<button type="button" className="st-main" onClick={()=>setAsk('sent')}>Marquer envoyé</button>}
-      {labels&&<div className="st-pair">{item.bordereau_url&&<button type="button" disabled={printing} onClick={print}>{printing?'Ouverture…':'Imprimer'}</button>}
-        <button type="button" onClick={()=>pdf.current?.click()}>{item.bordereau_url?'Changer le bordereau':'Ajouter le bordereau'}</button>
-        <input ref={pdf} type="file" accept="application/pdf" onChange={pick} hidden/></div>}
-      <div className="st-links">
-        <button type="button" onClick={()=>onEdit(item)}>Modifier</button>
-        {item.shein_url&&<a href={item.shein_url} target="_blank" rel="noopener noreferrer">SHEIN ↗</a>}
-        {(stock||ordered)&&onPreparePhoto&&<button type="button" onClick={()=>onPreparePhoto({...item,type:'stock',title:`Article ${item.size} · ${item.emplacement||'sans emplacement'}`})}>Photos</button>}
-        <a href={'#stock?piece='+encodeURIComponent(item.id)}>Fiches liées</a>
-        {sold&&<button type="button" onClick={()=>setAsk('stock')}>Remettre en stock</button>}
-        {sent&&<><button type="button" onClick={()=>onMarkUnsent(item)}>Remettre à envoyer</button><button type="button" onClick={()=>setAsk('refused')}>Colis refusé</button></>}
-        <button type="button" onClick={()=>setAsk('trash')}>Supprimer</button>
-      </div>
+      {labels&&<input ref={pdf} type="file" accept="application/pdf" onChange={pick} hidden/>}
       {error&&<p role="alert" className="st-error">{error} <button type="button" onClick={()=>setError('')}>Fermer</button></p>}
     </div>
     {ask&&<div className="st-ask" role="alertdialog" aria-label={questions[ask][0]} onKeyDown={e=>{if(e.key==='Escape')setAsk(null)}}><p>{questions[ask][0]}</p>

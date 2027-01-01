@@ -332,7 +332,7 @@ test('the central navigation exposes each permitted section directly',async()=>{
   const require=createRequire(import.meta.url),React=require('react'),{act}=React,{createRoot}=require('react-dom/client')
   const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/components/CategoryTabs.jsx',import.meta.url))],bundle:true,write:false,platform:'node',format:'cjs',jsx:'automatic',packages:'external'})
   const mod=new Module(fileURLToPath(import.meta.url));mod.paths=Module._nodeModulePaths(fileURLToPath(new URL('..',import.meta.url)));mod._compile(compiled.outputFiles[0].text,fileURLToPath(import.meta.url))
-  const {TAB_COMPTES_VINTED,TAB_BUDGET,TAB_PARCELS,TAB_A_ENVOYER_LOT}=await import('../src/constants.js')
+  const {TAB_COMPTES_VINTED,TAB_BUDGET,TAB_PARCELS,TAB_A_ENVOYER_LOT,TAB_A_RECEVOIR,TAB_TOUT}=await import('../src/constants.js')
   const CategoryTabs=mod.exports.default,root=createRoot(document.getElementById('app'))
   const changes=[]
   const render=(active,userRole='admin')=>act(async()=>root.render(React.createElement(CategoryTabs,{active,userRole,onChange:id=>changes.push(id)})))
@@ -356,11 +356,18 @@ test('the central navigation exposes each permitted section directly',async()=>{
     assert.match(sheet,/Colis et retours/);assert.doesNotMatch(sheet,/Budget|Comptes|Messages/)
     // Les étapes du stock restent à portée, avec la bonne étape marquée.
     const steps=[]
-    await act(async()=>root.render(React.createElement(mod.exports.StockSteps,{active:TAB_A_ENVOYER_LOT,onChange:id=>steps.push(id),items:[{status:'en_stock'},{status:'en_stock'}],commandes:[]})))
+    await act(async()=>root.render(React.createElement(mod.exports.StockSteps,{active:TAB_A_ENVOYER_LOT,onChange:id=>steps.push(id),now:new Date('2026-12-31T12:00:00'),commandes:[],
+      items:[{status:'en_stock',emplacement:'A1'},{status:'en_stock'},{status:'vendu'},{status:'envoye',sent_at:'2026-12-02T12:00:00'},{status:'envoye',sent_at:'2026-11-02T12:00:00'}]})))
     const step=()=>[...document.querySelectorAll('nav[aria-label="Étapes du stock physique"] button')]
-    assert.deepEqual(step().map(b=>b.textContent.replace(/\d+$/,'')),['Disponibles','À recevoir','À envoyer','Lots','Envoyés'])
-    assert.match(step()[0].textContent,/2$/)
-    assert.match(step().find(b=>b.getAttribute('aria-current')==='page').textContent,/^Lots/)
+    const part=tag=>step().map(b=>b.querySelector(tag).textContent)
+    assert.deepEqual(part('span'),['Disponibles','À recevoir','À envoyer','Lots','Envoyés'])
+    assert.deepEqual(part('b'),['2','0','1','0','2'])
+    assert.equal(part('small')[0],'1 sans rayon');assert.equal(part('small')[4],'1 ce mois-ci')
+    assert.equal(step().find(b=>b.getAttribute('aria-current')==='page').querySelector('span').textContent,'Lots')
+    // Rien à envoyer et pas de lot : ces deux cases disparaissent.
+    await act(async()=>root.render(React.createElement(mod.exports.StockSteps,{active:TAB_TOUT,onChange:id=>steps.push(id),items:[{status:'en_stock'}],commandes:[{}]})))
+    assert.deepEqual(part('span'),['Disponibles','À recevoir','Envoyés'])
+    await act(async()=>step()[1].click());assert.deepEqual(steps,[TAB_A_RECEVOIR])
     await render(TAB_PARCELS,'employe')
     assert.equal(buttons().length,0)
   }finally{await act(async()=>root.unmount())}

@@ -70,20 +70,22 @@ export default function CategoryTabs({active,onChange,userRole,counts={},onSearc
   </>
 }
 
-// Étapes du stock physique, en haut de l'écran Stock.
-export function StockSteps({active,onChange,items=[],commandes=[]}){
+// Vue d'ensemble du stock physique : une case par étape. « À envoyer » et « Lots » n'apparaissent que s'il y a quelque chose dedans.
+export function StockSteps({active,onChange,items=[],commandes=[],now=new Date()}){
   if(!stockTabs.includes(active))return null
-  const sold=items.filter(item=>item.status==='vendu')
+  const sold=items.filter(item=>item.status==='vendu'),ready=items.filter(item=>item.status==='en_stock'),sent=items.filter(item=>item.status==='envoye')
   const lots=sold.reduce((totals,item)=>{if(item.bordereau_url)totals[item.bordereau_url]=(totals[item.bordereau_url]||0)+1;return totals},{})
+  const loose=ready.filter(item=>!item.emplacement).length,coming=items.filter(item=>item.status==='a_recevoir').length
+  const month=sent.filter(item=>{const at=new Date(item.sent_at||NaN);return at.getMonth()===now.getMonth()&&at.getFullYear()===now.getFullYear()}).length
   const steps=[
-    [TAB_TOUT,'Disponibles',items.filter(item=>item.status==='en_stock').length],
-    [TAB_A_RECEVOIR,'À recevoir',commandes.length],
-    [TAB_A_ENVOYER,'À envoyer',sold.filter(item=>!item.bordereau_url||lots[item.bordereau_url]<2).length],
-    [TAB_A_ENVOYER_LOT,'Lots',Object.values(lots).filter(count=>count>1).length],
-    [TAB_ENVOYES,'Envoyés',items.filter(item=>item.status==='envoye').length],
-  ]
-  return <PageSteps label="Étapes du stock physique">{steps.map(([id,label,count])=>
-    <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}>{label}<span>{count}</span></button>)}</PageSteps>
+    [TAB_TOUT,'Disponibles',ready.length,loose?loose+' sans rayon':'toutes rangées'],
+    [TAB_A_RECEVOIR,'À recevoir',commandes.length,coming+' article'+(coming>1?'s':'')+' en route'],
+    [TAB_A_ENVOYER,'À envoyer',sold.filter(item=>!item.bordereau_url||lots[item.bordereau_url]<2).length,'vendus, pas encore partis',true],
+    [TAB_A_ENVOYER_LOT,'Lots',Object.values(lots).filter(count=>count>1).length,'plusieurs articles, un seul colis',true],
+    [TAB_ENVOYES,'Envoyés',sent.length,month+' ce mois-ci'],
+  ].filter(([id,,count,,quiet])=>!quiet||count||id===active)
+  return <nav aria-label="Étapes du stock physique" className="cl-tiles st-tiles">{steps.map(([id,label,count,note])=>
+    <button key={id} type="button" aria-current={active===id?'page':undefined} onClick={()=>onChange(id)}><b>{count}</b><span>{label}</span><small>{note}</small></button>)}</nav>
 }
 // Sur téléphone, « Publier » ouvre la Préparation : les deux étapes suivantes restent à portée.
 export function PublishSteps({active,onChange,userRole}){
