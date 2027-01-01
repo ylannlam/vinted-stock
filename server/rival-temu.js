@@ -8,7 +8,7 @@ import {parisDay} from './allocation-performance.js'
 import {plain} from './drop-score.js'
 import {pickTemuMatch} from './listing-gemini-free.js'
 import {ago,iso,keyOf,list,locked,logKey,phoneKey,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
-import {phoneActive,phoneView,resumePhone} from './rival-phone.js'
+import {noLink,phoneActive,phoneView,resumePhone} from './rival-phone.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const stateKey='rival-temu'
@@ -192,9 +192,9 @@ export async function temuView(db,days,now){
   const words=temuPace.words,s=words?state:{...state,queue:[],paused_until:null,reason:null,waiting:null,ai_until:null},photo=!words||phone?.active
   const results=new Map()
   for(const row of logs)for(const [id,e] of Object.entries(row.value?.items||{})){
-    if(e?.state==='found'||e?.state==='maybe')results.set(id,{state:e.state,sure:e.sure===true,title:e.title||'',price:e.price??null,image:e.image||'',...(e.shop&&{shop:e.shop}),...(e.from&&{from:true}),
+    if(e?.state==='found'||e?.state==='maybe')results.set(id,{state:e.state,sure:e.sure===true,title:e.title||'',price:e.price??null,image:e.image||'',...(e.shop&&{shop:e.shop}),...(e.from&&{from:true}),...(noLink(e)&&{nolink:true}),
       url:e.url?e.url:e.path?'https://www.temu.com'+e.path:'https://www.temu.com/fr/search_result.html?search_key='+encodeURIComponent(e.text||e.title||'')})
-    else if(e?.state==='none')results.set(id,{state:'none'})
+    else if(e?.state==='none')results.set(id,{state:'none',...(e.why&&{why:e.why})})
   }
   // Pas trouvé en photo, mais la recherche par mots doit encore passer : l'article attend toujours.
   for(const id of [...s.queue.map(q=>q.id),...(photo&&phone?phone.ids:[])])if(!results.has(id)||results.get(id).state==='none')results.set(id,{state:'waiting'})

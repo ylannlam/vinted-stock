@@ -31,6 +31,8 @@ const put=(rows,id,v)=>rows.set(part(id),{accounts:{...rows.get(part(id))?.accou
 const ad=(id,more={})=>({id:String(id),title:'Robe '+id,brand:'Lyva',size:'M',price:40,image:'https://images1.vinted.net/t/'+id+'.jpeg?s=1',likes:2,sold:false,...more})
 const closet=(ids,more={})=>({id:'77',login:'vendeuse',count:ids.length,items:ids.map(i=>typeof i==='object'?i:ad(i)),...more})
 const follow=async db=>saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},t0)
+// La fiche lue sur la page d'une annonce vendue, comme le robot la rend d'habitude.
+const sheet={details:{category:['Maison'],category_id:'1960'}}
 const sold=async(db,now,period='today')=>(await listRivals(db,period,now)).accounts[0].sold.map(i=>i.id)
 
 test('liens de profil : un ou plusieurs, tout autre lien est refusé avec son texte',()=>{
@@ -48,7 +50,7 @@ test('seules les ventes comptent : la première lecture sert de repère, une ann
   const r=await rivalReport(db,pc,closet([4,6]),t0+h)
   assert.deepEqual(r.check.map(c=>c.url).sort(),[1,2,3].map(i=>'https://www.vinted.fr/items/'+i))
   assert.deepEqual(await sold(db,t0+h),[])
-  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold'},{id:'2',state:'gone'},{id:'3',state:'online'},{id:'999',state:'sold'}]},t0+h)
+  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold',...sheet},{id:'2',state:'gone'},{id:'3',state:'online'},{id:'999',state:'sold'}]},t0+h)
   assert.deepEqual(await sold(db,t0+h),['1'],'introuvable ou inconnue : pas une vente')
   const [item]=(await listRivals(db,'today',t0+h)).accounts[0].sold
   assert.deepEqual([item.title,item.price,item.size,item.url,item.since,item.at],['Robe 1',40,'M','https://www.vinted.fr/items/1','2026-12-28T08:00:00.000Z','2026-12-28T09:00:00.000Z'])
@@ -136,7 +138,7 @@ test('Vinted compte une annonce de plus que la liste : les ventes sont vues quan
   const ids=Array.from({length:40},(_,i)=>i+1)
   await rivalReport(db,pc,closet(ids,{count:41}),t0)
   assert.deepEqual((await rivalReport(db,pc,closet(ids.slice(1),{count:40}),t0+h)).check.map(c=>c.id),['1'])
-  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold'}]},t0+h)
+  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold',...sheet}]},t0+h)
   assert.deepEqual(await sold(db,t0+h),['1'])
   assert.equal((await listRivals(db,'today',t0+h)).accounts[0].complete,true)
   assert.deepEqual((await rivalReport(db,pc,closet(ids.slice(5),{count:40}),t0+2*h)).check,[],'trop d’annonces non lues')
@@ -160,7 +162,7 @@ test('douze pages d’annonces au plus par passage, le reste au suivant',async()
   await rivalReport(db,pc,closet(Array.from({length:21},(_,i)=>i+1)),t0)
   const first=(await rivalReport(db,pc,closet([21]),t0+h)).check
   assert.equal(first.length,pace.checks)
-  await rivalChecked(db,pc,{id:'77',results:first.map(c=>({id:c.id,state:'sold'}))},t0+h)
+  await rivalChecked(db,pc,{id:'77',results:first.map(c=>({id:c.id,state:'sold',...sheet}))},t0+h)
   assert.equal((await rivalReport(db,pc,closet([21]),t0+2*h)).check.length,20-pace.checks)
 })
 
@@ -441,4 +443,64 @@ test('reprise ou allumage : le robot est prévenu tout de suite ; un autre régl
   assert.equal(woken,4)
   await saveRivals(db,{action:'rival-config',on:true},t0,wake)
   assert.equal((await saveRivals(db,{action:'rival-config',resume:true},t0,async()=>{throw Error('injoignable')})).on,true)
+})
+
+test('mise en ligne et vendue entre deux lectures : la vente compte ; une vieille vente jamais vue, ou la première lecture, non',async()=>{
+  const {db}=base();await follow(db)
+  await rivalReport(db,pc,closet([10,11,12,ad(13,{sold:true})]),t0)
+  // 20 et 21 sont nées après la première lecture et portent déjà « Vendu ». 5 est une vieille vente qui réapparaît.
+  const r=await rivalReport(db,pc,closet([10,11,12,ad(13,{sold:true}),ad(20,{sold:true}),ad(21,{sold:true}),ad(5,{sold:true})]),t0+h)
+  assert.deepEqual((await sold(db,t0+h)).sort(),['20','21'])
+  assert.deepEqual(r.check.map(c=>c.id).sort(),['20','21'],'leur fiche est lue')
+  assert.equal((await listRivals(db,'today',t0+h)).accounts[0].sold[0].hours,1,'vendue en une heure environ')
+  await rivalReport(db,pc,closet([10,11,12,ad(20,{sold:true}),ad(21,{sold:true})]),t0+2*h)
+  assert.equal((await sold(db,t0+2*h)).length,2,'jamais deux fois')
+  // Lecture d'avant incomplète : impossible de savoir si l'annonce est nouvelle, rien n'est inventé.
+  const other=base();await follow(other.db)
+  await rivalReport(other.db,pc,closet([10,11],{count:30}),t0);await rivalReport(other.db,pc,closet([10,11,ad(20,{sold:true})]),t0+h)
+  assert.deepEqual(await sold(other.db,t0+h),[])
+})
+
+test('dressing dont la liste ne va jamais au bout : une annonce récente qui disparaît est vérifiée, le bas non lu est laissé tranquille',async()=>{
+  const {db}=base();await follow(db)
+  const ids=(from,to)=>Array.from({length:to-from+1},(_,k)=>from+k)
+  await rivalReport(db,pc,closet(ids(101,300),{count:500}),t0)
+  // 250 a disparu du milieu ; les dix plus anciennes ont été poussées hors de la liste par dix nouvelles.
+  const r=await rivalReport(db,pc,closet([...ids(111,310)].filter(i=>i!==250),{count:500}),t0+h)
+  assert.deepEqual(r.check.map(c=>c.id),['250'])
+  await rivalChecked(db,pc,{id:'77',results:[{id:'250',state:'sold',...sheet}]},t0+h)
+  assert.deepEqual(await sold(db,t0+h),['250'])
+  // Mise en ligne et vendue entre deux lectures : comptée, sans durée inventée.
+  await rivalReport(db,pc,closet([ad(400,{sold:true}),...ids(111,310).filter(i=>i!==250)],{count:500}),t0+h)
+  assert.deepEqual((await sold(db,t0+h)).sort(),['250','400'])
+  // La liste a mal chargé (beaucoup d'absentes) : rien n'est ouvert, à part la fiche de la vente.
+  assert.deepEqual((await rivalReport(db,pc,closet(ids(111,310).filter(i=>i%3),{count:500}),t0+2*h)).check.map(c=>c.id),['400'])
+})
+
+test('fiche d’une vente pas lue : sa page est rouverte aux passages suivants, quatre fois au plus',async()=>{
+  const {db}=base();await follow(db)
+  await rivalReport(db,pc,closet([1,2,3]),t0)
+  const looks=[]
+  await rivalReport(db,pc,closet([ad(1,{sold:true}),2,3]),t0+h)
+  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'unknown'}]},t0+h)
+  const again=await rivalReport(db,pc,closet([ad(1,{sold:true}),2,3]),t0+2*h)
+  assert.deepEqual(again.check.map(c=>c.id),['1'])
+  await rivalChecked(db,pc,{id:'77',results:[{id:'1',state:'sold',...sheet}]},t0+2*h)
+  assert.equal((await listRivals(db,'today',t0+2*h)).accounts[0].sold[0].category_id,'1960')
+  assert.deepEqual((await rivalReport(db,pc,closet([ad(1,{sold:true}),2,3]),t0+3*h)).check,[])
+  for(let k=4;k<12;k++){
+    const {check}=await rivalReport(db,pc,closet([ad(1,{sold:true}),ad(2,{sold:true}),3]),t0+k*h);looks.push(...check.map(c=>c.id))
+    await rivalChecked(db,pc,{id:'77',results:check.map(c=>({id:c.id,state:'unknown'}))},t0+k*h)
+  }
+  assert.deepEqual(looks,['2','2','2','2'])
+})
+
+test('page d’une annonce disparue qui ne s’ouvre pas : elle n’est pas oubliée après six essais, sa vente est encore vue',async()=>{
+  const {db}=base();await follow(db)
+  await rivalReport(db,pc,closet([1,2,3]),t0)
+  for(let k=1;k<=10;k++){
+    const {check}=await rivalReport(db,pc,closet([2,3]),t0+k*h)
+    await rivalChecked(db,pc,{id:'77',results:check.map(c=>({id:c.id,state:k<10?'unknown':'sold',...(k===10&&sheet)}))},t0+k*h)
+  }
+  assert.deepEqual(await sold(db,t0+10*h),['1'])
 })

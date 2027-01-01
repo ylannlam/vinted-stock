@@ -4,7 +4,7 @@ import {inflateSync} from 'node:zlib'
 import {mkdtemp,readFile,rm,utimes,writeFile} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import {createPhone,createPhoneSearch,cutScreen,fitCards,readCards,readDemand,readLink,readNodes,refused} from './phone.mjs'
+import {createPhone,createPhoneSearch,cutScreen,fitCards,readCards,readDemand,readLink,readNodes,refused,titleStart} from './phone.mjs'
 import {phoneReader} from './phone-reader.mjs'
 import {phoneScript,preparePhone} from './phone-setup.mjs'
 
@@ -56,7 +56,7 @@ const sheet=page(node('TextView','temu','Copier le lien','',[0,2046,257,2089]))
 const product=page(node('FrameLayout','temu','','share',[959,76,1048,165]),node('TextView','','Tapis &amp; tigres','',[32,1553,1048,1649]),node('Button','','Ajouter au panier','',[40,2060,1040,2180]))
 async function fake(change={}){
   const did=[],logs=[],starts=[],s={at:'off',boot:true,left:false,reads:0,lost:0,...change}
-  const top={home:'com.einnovation.temu/.Home',menu:'com.einnovation.temu/.Menu',album:'com.google/.photopicker.PhotoPickerActivity',results:'com.einnovation.temu/.R',product:'com.einnovation.temu/.R',sheet:'com.einnovation.temu/.S',copied:'com.einnovation.temu/.R',login:'com.einnovation.temu/.LoginActivity'}
+  const top={home:'com.einnovation.temu/.Home',menu:'com.einnovation.temu/.Menu',album:'com.google/.photopicker.PhotoPickerActivity',results:'com.einnovation.temu/.R',ad:'com.einnovation.temu/.Pub',product:'com.einnovation.temu/.R',sheet:'com.einnovation.temu/.S',copied:'com.einnovation.temu/.R',login:'com.einnovation.temu/.LoginActivity'}
   const run=async args=>{
     const command=args.slice(2).join(' ');did.push(command)
     if(s.break?.(command,s))throw Error('adb 255')
@@ -72,6 +72,9 @@ async function fake(change={}){
     if(command.includes('monkey'))s.at=s.left?'album':s.login?'login':'home'
     if(command.includes('topResumed'))return Buffer.from('    topResumedActivity=ActivityRecord{1 u0 '+top[s.at]+' t24}')
     if(command==='exec-out screencap')return s.cut&&s.cut-->0?raw.subarray(0,9000):raw
+    // « Retour » : le menu se ferme, puis la fiche (ou la publicité), et la liste revient.
+    if(command==='shell input keyevent 4; true')s.at={sheet:'product',copied:'product',product:'results',ad:'results'}[s.at]||s.at
+    const moved=command.match(/input swipe 540 (1700|1000) 540 (1000|1700) 700/);if(moved&&s.at==='product')s.down=(s.down||0)+(moved[1]==='1700'?1:-1)
     // Le doigt descend (700 → 1900) : la liste remonte d'un écran ; il monte : elle descend d'un écran.
     const swipe=command.match(/input swipe \d+ (\d+) \d+ (\d+)/)
     if(swipe&&s.at==='results'){s.scrolled=Math.max(0,(s.scrolled||0)+(+swipe[1]<+swipe[2]?-1:1));s.swipes=(s.swipes||0)+1}
@@ -81,9 +84,9 @@ async function fake(change={}){
       if(s.at==='home'&&x===873)s.at='menu'
       else if(s.at==='menu')s.at='album'
       else if(s.at==='album'){if(s.deaf)s.deaf--;else s.at='results'}
-      else if(s.at==='results')s.at='product'
+      else if(s.at==='results'){if(s.numb)s.numb--;else if(s.ads){s.ads--;s.at='ad'}else{s.at='product';s.down=0}}
       else if(s.at==='product')s.at='sheet'
-      else if(s.at==='sheet')s.at='copied'
+      else if(s.at==='sheet'){if(s.open)s.open--;else s.at='copied'}
     }
     if(command.includes('Lecteur')){
       s.reads++
@@ -91,8 +94,11 @@ async function fake(change={}){
       if(s.at==='copied'){
         const bubble=command.includes('windows')&&!(s.late&&s.late-->0)
         if(!command.includes('windows'))s.at='product'
+        if(command.includes('windows')&&s.blur&&s.blur-->0)return Buffer.alloc(0)
         return Buffer.from(bubble?page(node('TextView','text_preview','Tapis https://share.temu.com/abcdEF12','',[60,1950,270,2160])):product)
       }
+      if(s.at==='product'&&s.tall&&!(s.down>=s.tall))return Buffer.from(product.replace('Tapis &amp; tigres',''))
+      if(s.at==='product'&&s.written)return Buffer.from(product.replace('Tapis &amp; tigres',s.written))
       return Buffer.from({home:homePage,menu,results:typeof s.pages==='object'?s.pages[Math.min(s.scrolled||0,s.pages.length-1)]:temuPage,product:s.trap?product.replace('</hierarchy>','')+node('ImageView','','','Panier',[1010,90,1078,150])+'</node></hierarchy>':product,sheet,login:page()}[s.at]||page())
     }
     return Buffer.alloc(0)
@@ -100,7 +106,7 @@ async function fake(change={}){
   let clock=1e6,launched=0
   const folder=await mkdtemp(path.join(os.tmpdir(),'android-'))
   const phone=createPhone({folder,dataDir:await mkdtemp(path.join(os.tmpdir(),'phone-')),log:l=>logs.push(l),now:()=>clock,wait:async ms=>{clock+=ms},run,launch:()=>{launched++;const shut=s.shuts>0&&s.shuts--;s.boot=!s.dead&&!shut;return Object.assign(async()=>{s.forced=(s.forced||0)+1},{gone:()=>!!shut})},installed:async()=>true,onStart:ok=>starts.push(ok),
-    get:async()=>new Response(Buffer.from('jpg'),{headers:{'content-type':'image/jpeg'}})})
+    get:change.get||(async()=>new Response(Buffer.from('jpg'),{headers:{'content-type':'image/jpeg'}}))})
   return {phone,did,logs,s,starts,folder,launched:()=>launched,later:ms=>{clock+=ms}}
 }
 const job={shop:'temu',image:'https://images1.vinted.net/t/1/a.jpeg'},taps=did=>did.filter(d=>d.includes('input tap')).map(d=>d.match(/tap (\d+ \d+)/)[1])
@@ -156,7 +162,7 @@ test('un bouton de panier recouvre l’icône visée : aucun appui',async()=>{
 })
 test('la bulle montre encore le lien d’un autre produit : il n’est pas rendu',async()=>{
   const f=await fake();await f.phone.search(job);assert.ok((await f.phone.link({shop:'temu',title:'Tapis & tigres'})).link)
-  await f.phone.search(job);assert.deepEqual(await f.phone.link({shop:'temu',title:'Tapis de cheminée'}),{problem:'page_unavailable'})
+  await f.phone.search(job);assert.deepEqual(await f.phone.link({shop:'temu',title:'Tapis de cheminée'}),{problem:'page_unavailable',step:'fiche'})
 })
 test('le robot allume le téléphone, le redémarre après deux échecs, l’éteint quand il ne sert plus ; jamais celui de l’utilisateur',async()=>{
   const f=await fake({boot:false});await f.phone.search(job);assert.equal(f.launched(),1)
@@ -184,7 +190,7 @@ test('refermé aussitôt après un plantage : relancé, trois fois au plus',asyn
 test('produit choisi introuvable, ou demandé sans recherche : aucun appui',async()=>{
   const f=await fake();assert.deepEqual(await f.phone.link({shop:'temu',title:'Tapis & tigres'}),{problem:'page_unavailable'})
   await f.phone.search(job);const before=taps(f.did).length
-  assert.deepEqual(await f.phone.link({shop:'temu',title:'Autre'}),{problem:'page_unavailable'});assert.equal(taps(f.did).length,before)
+  assert.deepEqual(await f.phone.link({shop:'temu',title:'Autre'}),{problem:'page_unavailable',step:'produit'});assert.equal(taps(f.did).length,before)
 })
 
 test('la boucle : cherche, rend les produits, puis le lien demandé par le site ; sans téléphone, elle ne demande rien',async()=>{
@@ -301,4 +307,30 @@ test('envoi trop lourd pour le site : les derniers produits lus sont laissés, j
   assert.deepEqual([kept.length,kept[0].title,kept.at(-1).title],[8,'Produit 0','Produit 7'])
   assert.ok(JSON.stringify(kept).length<4.5*1024*1024-200000)
   assert.deepEqual(fitCards([]),[])
+})
+
+// Ce qui peut empêcher de copier le lien du bon produit. « link » : combien de fois l'icône de partage est touchée.
+const hurdles={'grande photo, titre plus bas que l’écran':{tall:1},'titre encore plus bas':{tall:3},'titre écrit autrement sur la fiche':{written:'TAPIS - Tigres'},'appui sans effet sur le produit':{numb:1},
+  'publicité à la place de la fiche':{ads:1},'menu de partage resté ouvert':{open:1},'bulle illisible un instant':{blur:4}}
+test('lien du bon produit : les obstacles de passage sont franchis sans refaire la recherche',async()=>{
+  for(const [name,change] of Object.entries(hurdles)){
+    const f=await fake(change);await f.phone.search(job)
+    assert.deepEqual(await f.phone.link({shop:'temu',title:'Tapis & tigres'}),{link:'https://share.temu.com/abcdEF12'},name)
+    assert.ok(!taps(f.did).some(t=>{const [x,y]=t.split(' ').map(Number);return f.s.at==='product'&&y>=2035&&y<=2200&&x!==129}),name+' : jamais près du panier')
+  }
+})
+test('même produit choisi deux fois de suite : son lien identique est accepté ; un raté dit à quelle étape',async()=>{
+  const f=await fake()
+  for(let k=0;k<2;k++){await f.phone.search(job);assert.deepEqual(await f.phone.link({shop:'temu',title:'Tapis & tigres'}),{link:'https://share.temu.com/abcdEF12'})}
+  const never=await fake({late:99});await never.phone.search(job)
+  assert.deepEqual(await never.phone.link({shop:'temu',title:'Tapis & tigres'}),{problem:'page_unavailable',step:'bulle'})
+  assert.equal(titleStart('Top sélection Étagère d’angle — bois'),titleStart('etagere d angle bois'))
+})
+test('internet coupé pendant la photo : l’article sera repris, et le téléphone n’est pas redémarré pour ça ; photo retirée : dit comme tel',async()=>{
+  let answer=()=>{throw Error('réseau')}
+  const f=await fake({get:async()=>answer()})
+  for(let k=0;k<4;k++)assert.deepEqual(await f.phone.search(job),{problem:'page_unavailable'})
+  assert.ok(!f.did.includes('emu kill'))
+  answer=()=>new Response('',{status:503});assert.deepEqual(await f.phone.search(job),{problem:'page_unavailable'})
+  answer=()=>new Response('',{status:404});assert.deepEqual(await f.phone.search(job),{problem:'no_photo'})
 })
