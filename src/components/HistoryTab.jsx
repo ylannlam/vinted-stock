@@ -9,7 +9,9 @@ const verbs={created:'Ajout',updated:'Modification',trashed:'Mise à la corbeill
 export default function HistoryTab({isAdmin,onRestored,request=defaultRequest}){
  const [view,setView]=useState('activity'),[who,setWho]=useState('people'),[kind,setKind]=useState('items'),[page,setPage]=useState(0),[data,setData]=useCachedState(request,JSON.stringify(['history',view,view==='activity'?who:kind,page]),nothing),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
  const sequence=useRef(0)
- async function load(){const seq=++sequence.current;setBusy(true);try{const next=await request(view,{kind,page,...(view==='activity'?{who}:{})});if(seq===sequence.current){setData(next);setError('')}}catch(e){if(seq===sequence.current)setError(e.message)}finally{if(seq===sequence.current)setBusy(false)}}
+ async function load(){const seq=++sequence.current;setBusy(true);try{const next=await request(view,{kind,page,...(view==='activity'?{who}:{})});if(seq===sequence.current){setError('');
+  // Le dernier élément de la page vient d'être restauré : on revient à la page précédente.
+  if(page&&!next.rows.length&&next.count)setPage(Math.min(page-1,Math.ceil(next.count/50)-1));else setData(next)}}catch(e){if(seq===sequence.current)setError(e.message)}finally{if(seq===sequence.current)setBusy(false)}}
  useEffect(()=>{load();return()=>{sequence.current++}},[view,kind,page,who])
  async function restore(row){setBusy(true);try{const result=await request('trash',{}, {action:'restore',kind,id:row.id});setNotice(result.locations_released?'Élément restauré. Un emplacement occupé a été libéré sur sa fiche : attribue-lui un nouvel emplacement.':'Élément restauré.');onRestored?.();await load()}catch(e){setError(e.message);setBusy(false)}}
  return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5"><header className="flex flex-wrap justify-between items-start gap-3"><div><h1>Historique</h1><p className="text-sm text-slate-500 mt-2">Qui a changé quoi, et la corbeille pour récupérer un élément supprimé.</p></div><button disabled={busy} className={buttonClass} onClick={load}>Actualiser</button></header>

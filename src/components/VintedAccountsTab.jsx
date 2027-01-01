@@ -144,6 +144,8 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
   const paused=a=>accountGroup(a)==='ready'&&!!facts.get(a.pseudo).block,weight=a=>isAccountDue(a,now)?0:paused(a)?1:2
   const displayed=selectAccounts(accounts,{view,search,sort,now})
   if(sort==='priority')displayed.sort((a,b)=>weight(a)-weight(b))
+  // Un geste peut vider la dernière page : on revient à la précédente.
+  const here=Math.min(page,Math.max(0,Math.ceil(displayed.length/50)-1))
   const selected=accounts.find(a=>a.id===selectedId)
   const pausedCount=accounts.filter(paused).length,toCheck=accounts.filter(a=>accountGroup(a)==='blocked'&&isAccountDue(a,now)).length
   const starting=accounts.filter(a=>accountGroup(a)==='isolation'),toPlan=starting.reduce((n,a)=>n+(a.target&&a.creation_stage!=='wait'?Math.max(0,a.target-(a.online||0)-(a.planned_at?1:0)):0),0),startDue=starting.filter(a=>isAccountDue(a,now)).length
@@ -173,10 +175,10 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
       <div className="ac-title"><h2>{ACCOUNT_VIEWS.find(v=>v.key===view).label} · {displayed.length}</h2><p>{search?<>sur {counts[view]} · <button type="button" onClick={()=>setSearch('')}>Effacer la recherche</button></>:captions[view]}</p>
         {view==='ready'&&lateWords.length>2&&<button type="button" className="ac-side" disabled={busy} onClick={allPasswordsChanged}>Tout confirmer ({lateWords.length})</button>}
         {view==='isolation'&&<a className="ac-side" href="#comptes/articles">Réserve d’articles réels ›</a>}</div>
-      {displayed.length?<div className="ac-box">{displayed.slice(page*50,(page+1)*50).map(a=><AccountRow key={a.id} account={a} facts={facts.get(a.pseudo)} now={now} busy={busy} actions={actions}/>)}</div>
+      {displayed.length?<div className="ac-box">{displayed.slice(here*50,(here+1)*50).map(a=><AccountRow key={a.id} account={a} facts={facts.get(a.pseudo)} now={now} busy={busy} actions={actions}/>)}</div>
         :<p className="ac-empty" role="status">{loading&&!accounts.length?'Chargement des comptes…':search?'Aucun compte ne correspond à cette recherche.':'Aucun compte ici.'}</p>}
     </section>
-    {displayed.length>50&&<Pagination page={page} count={displayed.length} onChange={setPage} busy={busy||loading}/>}
+    {displayed.length>50&&<Pagination page={here} count={displayed.length} onChange={setPage} busy={busy||loading}/>}
     {selected&&<AccountDetails key={selected.id} account={selected} busy={busy} error={error} now={now} onClose={()=>setSelectedId(null)} onEdit={openEdit} onAdvance={advance} onMarkReady={markReady} onDelete={remove}
       onStartReminder={startReminder} onPasswordChanged={passwordChanged} onStillBlocked={stillBlocked} readPassword={readPassword} onShadowban={()=>archive(selected)} />}
     {editAccount!==undefined&&<AccountFormModal account={editAccount} onClose={()=>setEditAccount(undefined)} onSave={handleSave} error={error}/>}
