@@ -11,6 +11,7 @@ import {saleBucket,sortSales,textMatch} from '../lib/shopView'
 import {purchaseDay,shiftPurchaseDay} from '../lib/dailyPurchases'
 import {nextParcel,arrivalInfo,arrivalMap,withTemuArrivals,deadlineInfo,markPacked,packFailure,packGroups,packStage,packStages,parcelLines,rackOf,sortByRack,toBuy} from '../lib/packing'
 import {logisticsRequest} from '../lib/logisticsRequest'
+import {arrivalsFresh} from '../lib/viewCache'
 import {cartAlert} from '../lib/sheinCart'
 import {act} from '../lib/scalency'
 import {salesPeriodLabel} from '../lib/shopPeriod'
@@ -33,8 +34,9 @@ function useArrivals(checkedAt,on=true){
   useEffect(()=>{
     let live=true
     if(!on)return
-    if(arrivalsKept&&Date.now()-arrivalsAt<300000){setState(before=>before.map===arrivalsKept&&before.cart===cartKept?before:{map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false});return}
-    logisticsRequest({view:'arrivals'}).then(r=>{arrivalsKept=arrivalMap(r.rows);cartKept=r.cart||null;temuKept=r.temu||null;arrivalsAt=Date.now();if(live)setState({map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false})})
+    if(arrivalsKept&&arrivalsFresh(arrivalsAt)){setState(before=>before.map===arrivalsKept&&before.cart===cartKept?before:{map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false});return}
+    const asked=Date.now()
+    logisticsRequest({view:'arrivals'}).then(r=>{arrivalsKept=arrivalMap(r.rows);cartKept=r.cart||null;temuKept=r.temu||null;arrivalsAt=asked;if(live)setState({map:arrivalsKept,cart:cartKept,temu:temuKept,failed:false})})
       .catch(()=>{if(live)setState(before=>({...before,failed:true}))})
     return ()=>{live=false}
   },[checkedAt,on])

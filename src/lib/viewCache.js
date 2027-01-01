@@ -11,6 +11,10 @@ export function viewCacheEpoch(){return epoch}
 let writeAt=0
 export function noteWrite(now=Date.now()){writeAt=now}
 export function lastWriteAt(){return writeAt}
+// Robes arrivées, relues au plus toutes les 5 minutes dans Ventes, sauf si une pièce vient d'être reçue, affectée ou renvoyée ici.
+let parcelAt=0
+export function noteParcel(now=Date.now()){parcelAt=now}
+export const arrivalsFresh=(readAt,now=Date.now())=>now-readAt<300000&&readAt>parcelAt
 export function clearViewCache(){owners=new WeakMap();epoch++}
 // Copie gardée d'une visite à l'autre (rechargement, réouverture sur le téléphone) : l'écran s'affiche tout de suite avec
 // ses derniers chiffres pendant que les nouveaux sont lus. Petites réponses seulement ; ignorée après 12 h ou pour un
