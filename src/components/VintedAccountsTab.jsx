@@ -1,5 +1,6 @@
 import {useCachedState} from '../lib/useCachedState'
 import {readAllRows} from '../lib/workspace'
+import {addRows} from '../lib/stockMoves'
 import {Pagination} from './WorkspaceUI'
 import AccountRow from './AccountRow'
 import MoreMenu from './MoreMenu'
@@ -35,7 +36,7 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
   const [view,setView]=useState(initialView),[search,setSearch]=useState(''),[sort,setSort]=useState('priority'),found=useAccountFacts(readFacts)
   const [selectedId,setSelectedId]=useState(null),[editAccount,setEditAccount]=useState(undefined)
   const [now,setNow]=useState(Date.now())
-  const [page,setPage]=useState(0)
+  const [page,setPage]=useState(0),newIds=useRef([])
   useEffect(()=>setPage(0),[view,search,sort])
   useEffect(()=>{
     fetchAll();const timer=setInterval(()=>setNow(Date.now()),30000)
@@ -82,7 +83,7 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
         .filter(([key,value])=>key!=='password' && (!id || value!==editAccount[key]))
         .map(([key,value])=>[key,value===''?null:value]))
       if(id){if(Object.keys(fields).length)await updateAccount(id,fields)}
-      else {const {data,error}=await client.from('vinted_accounts').insert(fields).select(columns).single();if(error)throw error;setAccounts(prev=>[data,...prev])}
+      else {const [made]=await addRows(client,'vinted_accounts',[fields],newIds.current,columns);setAccounts(prev=>[made,...prev])}
     },'Compte enregistré.')
     if(ok){setEditAccount(undefined);setView(accountGroup(form));setSearch('')}
   }
@@ -155,7 +156,7 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
   const actions={open:a=>{setSelectedId(a.id);setError('')},edit:openEdit,advance,markReady,startReminder,passwordChanged,stillBlocked,
     copyEmail:a=>navigator.clipboard?.writeText(a.email).then(()=>setNotice('E-mail de '+a.pseudo+' copié.'),()=>setError('La copie n’a pas marché.')),
     abandon:a=>{if(window.confirm('Ranger '+a.pseudo+' dans Abandonnés ? Il ne recevra plus rien.'))archive(a)}}
-  function openEdit(account){setSelectedId(null);setError('');setEditAccount(account)}
+  function openEdit(account){newIds.current=[];setSelectedId(null);setError('');setEditAccount(account)}
 
   return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5">
     <header className="ac-head"><h1>Comptes</h1>

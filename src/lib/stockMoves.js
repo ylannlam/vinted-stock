@@ -22,3 +22,20 @@ export async function labelPiece(db,id,path){
   return {rows,moved:!rows.length}
 }
 export const movedText='Une pièce a changé entre-temps (vendue, envoyée ou remise en stock ailleurs). La liste vient d’être relue : vérifie, puis recommence.'
+// Ajout de pièces, d'une commande ou d'un compte. `ids` appartient à la fenêtre ouverte et garde les mêmes numéros d'un essai
+// à l'autre : si la connexion coupe après l'enregistrement, réessayer retrouve les lignes déjà créées au lieu de les doubler.
+export async function addRows(db,table,rows,ids,columns='*'){
+  const list=rows.map((row,i)=>({...row,id:ids[i]??=crypto.randomUUID()})),mine=list.map(r=>r.id)
+  const failed=()=>new Error('Ajout non enregistré. Vérifie ta connexion puis réessaie : rien ne sera créé en double.')
+  let made=await db.from(table).insert(list).select(columns)
+  if(made.error?.code==='23505'){
+    const known=await db.from(table).select(columns).in('id',mine)
+    if(known.error)throw failed()
+    const missing=list.filter(r=>!known.data.some(k=>k.id===r.id))
+    if(missing.length===list.length)throw failed()
+    made=missing.length?await db.from(table).insert(missing).select(columns):{data:[],error:null}
+    if(!made.error)made={data:[...known.data,...made.data],error:null}
+  }
+  if(made.error)throw failed()
+  return mine.map(id=>made.data.find(r=>r.id===id)).filter(Boolean)
+}

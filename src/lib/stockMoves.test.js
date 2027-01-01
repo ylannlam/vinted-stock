@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {labelPiece,sellPieces,sendPieces} from './stockMoves.js'
+import {addRows,labelPiece,sellPieces,sendPieces} from './stockMoves.js'
 
 // Fausse base : applique vraiment les filtres, comme la table des pièces.
 function base(rows){
@@ -41,4 +41,39 @@ test('l’écran du stock passe par ces gestes protégés, sans écriture direct
   const app=readFileSync(new URL('../App.jsx',import.meta.url),'utf8'),modal=readFileSync(new URL('../components/SoldModal.jsx',import.meta.url),'utf8')
   for(const code of [app,modal])assert.doesNotMatch(code,/update\(\{\s*status:\s*'(?:vendu|envoye)'/)
   assert.match(app,/sellPieces\(/);assert.match(app,/sendPieces\(/);assert.match(app,/labelPiece\(/);assert.match(modal,/sellPieces\(/)
+})
+
+// Fausse base qui enregistre, puis perd la réponse : ce que voit un téléphone quand la connexion coupe.
+function cutBase(cuts){
+  const rows=[]
+  return {rows,from:()=>{
+    let added=null,ids=null
+    const q={insert:list=>{added=list;return q},select:()=>q,in:(c,list)=>{ids=list;return q},
+      then:(ok,ko)=>{
+        let result
+        if(added&&added.some(a=>rows.some(r=>r.id===a.id)))result={data:null,error:{code:'23505',message:'duplicate key'}}
+        else if(added){rows.push(...structuredClone(added));result=cuts-->0?{data:null,error:{code:'',message:'TypeError: Failed to fetch'}}:{data:structuredClone(added),error:null}}
+        else result={data:structuredClone(rows.filter(r=>ids.includes(r.id))),error:null}
+        return Promise.resolve(result).then(ok,ko)
+      }}
+    return q
+  }}
+}
+test('ajout au stock : connexion coupée après l’enregistrement, réessayer ne crée pas les pièces en double',async()=>{
+  const db=cutBase(1),ids=[],pieces=()=>[{size:'M'},{size:'L'}]
+  await assert.rejects(addRows(db,'items',pieces(),ids),error=>/Vérifie ta connexion/.test(error.message)&&!/fetch/i.test(error.message))
+  const added=await addRows(db,'items',pieces(),ids)
+  assert.deepEqual(added.map(r=>r.size),['M','L']);assert.equal(db.rows.length,2)
+})
+test('ajout réessayé avec une pièce de plus : seule la pièce manquante est créée',async()=>{
+  const db=cutBase(1),ids=[]
+  await assert.rejects(addRows(db,'items',[{size:'M'}],ids))
+  assert.equal((await addRows(db,'items',[{size:'M'},{size:'S'}],ids)).length,2)
+  assert.deepEqual(db.rows.map(r=>r.size),['M','S'])
+})
+test('les fenêtres d’ajout (pièces, commandes, comptes) passent toutes par cet ajout protégé',()=>{
+  for(const file of ['AddItemModal','EditItemModal','AddCommandeModal','CommandeDetailView','VintedAccountsTab']){
+    const code=readFileSync(new URL('../components/'+file+'.jsx',import.meta.url),'utf8')
+    assert.doesNotMatch(code,/\.insert\(/,file);assert.match(code,/addRows\(/,file)
+  }
 })
