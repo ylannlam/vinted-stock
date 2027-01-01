@@ -8,6 +8,7 @@
 //   temu-orders-goods    {<id de l'annonce préparée>:{goods, at}} : le produit Temu de chaque annonce, retrouvé une fois
 import {parisDay} from './muse-photos.js'
 import {iso,list,queue,read,save,text} from './rival-log.js'
+import {freshGoods} from './sold-fresh.js'
 
 const minute=60*1000,hour=60*minute,day=24*hour
 // every : écart entre deux lectures. pages : dizaines de commandes lues d'habitude ; first : à la première lecture et une fois
@@ -142,6 +143,8 @@ const goodsOf=link=>{
 async function dropGoods(db,owner,now){
   const drafts=check(await db.from('listing_drafts').select('id,state,fields,vinted_id').eq('owner_id',owner).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(600))
   const kept=await read(db,goodsKey)||{},byGoods=new Map(),pending=[]
+  // L'article a pu être racheté moins cher au moment de sa vente, chez une autre boutique (sold-fresh.js) : ce produit-là compte aussi.
+  const fresh=await freshGoods(db).catch(()=>new Map())
   for(const d of drafts){
     const link=String(d.fields?.drop?.temu||'');let goods=goodsOf(link)
     if(!goods&&/^https:\/\/share\.temu\.com\/[A-Za-z0-9_-]{4,40}$/.test(link)){
@@ -149,9 +152,7 @@ async function dropGoods(db,owner,now){
       if(memo&&(memo.goods||ago(now,memo.at)<day))goods=digits(memo.goods)
       else pending.push({id:d.id,link})
     }
-    if(!goods)continue
-    if(!byGoods.has(goods))byGoods.set(goods,[])
-    byGoods.get(goods).push({id:d.id,sku:text(d.fields?.sku,40),title:text(d.fields?.title,120),state:d.state,...(d.vinted_id&&{online:true})})
+    for(const one of new Set([goods,...(fresh.get(text(d.fields?.sku,40).toUpperCase())||[])].filter(Boolean)))(byGoods.get(one)||byGoods.set(one,[]).get(one)).push({id:d.id,sku:text(d.fields?.sku,40),title:text(d.fields?.title,120),state:d.state,...(d.vinted_id&&{online:true})})
   }
   return {byGoods,pending,ids:new Set(drafts.map(d=>d.id))}
 }

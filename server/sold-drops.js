@@ -1,6 +1,7 @@
 import {readAll,readParts} from './paged-read.js'
 import {closedLine,orderClosure,preferOrder} from '../src/lib/scalencyOrderStatus.js'
 import {dropLink,isDropSku} from '../src/lib/realArticles.js'
+import {freshLinkKey,freshLinks} from './sold-fresh.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
 // Les annonces vendues d'après les ventes elles-mêmes. La fiche d'une annonce peut manquer ici, ou rester « en ligne » chez
@@ -19,13 +20,15 @@ export async function soldInOrders(db,ids){
   return sold
 }
 // Où commander chaque article vendu repris d'un concurrent : le lien Temu ou SHEIN gardé avec son annonce, retrouvé par son SKU.
-// Un plus : sa lecture en panne ne doit jamais cacher les ventes.
+// Un plus : sa lecture en panne ne doit jamais cacher les ventes. Le lien moins cher trouvé au moment de la vente (sold-fresh.js) passe
+// devant ; sans lui, ou s'il ne se lit pas, l'ancien reste.
 export async function addDropLinks(db,sales){
   const lines=sales.flatMap(s=>[...s.lines||[],...(s.article?[s.article]:[])]).filter(line=>isDropSku(line.sku)),keyOf=line=>String(line.sku).trim().toUpperCase()
   if(!lines.length)return
   try{
     const rows=(await readParts([...new Set(lines.map(keyOf))],part=>db.from('listing_drafts').select('fields').in('fields->>sku',part).then(checked))).flat()
     const links=new Map(rows.map(r=>[r.fields?.sku,dropLink(r.fields?.drop?.temu)?.url]))
-    for(const line of lines)if(links.get(keyOf(line)))line.dropUrl=links.get(keyOf(line))
+    const fresh=links.size?await freshLinks(db).catch(error=>{console.warn('fresh_links_failed',{code:error?.code||'unknown'});return new Map()}):new Map()
+    for(const line of lines)if(links.get(keyOf(line)))line.dropUrl=line.id&&fresh.get(freshLinkKey(line.sku,line.id))||links.get(keyOf(line))
   }catch(error){console.warn('drop_links_failed',{code:error?.code||'unknown'})}
 }
