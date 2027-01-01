@@ -19,6 +19,8 @@ import {claimPhotos,keepPhotos,photoUsed,photosClaimed,releasePhotos,distinctPho
 import {managePublication} from './scalency-publication-actions.js'
 import {canMoveJob} from './scalency-reschedule.js'
 import {soldInOrders} from './sold-drops.js'
+import {clearHour,takenTimes} from './scalency-slots.js'
+import {readAll,readParts} from './paged-read.js'
 import {realConditions,realParcel,smallParcel,realIssues,realSku,realText,sentStates,startProgress,lostAccount,isOneSize,oneSize,dropSku,dropParcel,dropSource,soonAt} from '../src/lib/realArticles.js'
 
 const checked=r=>{if(r.error)throw r.error;return r.data}
@@ -100,15 +102,18 @@ async function ownReal(db,user,id){
   return row
 }
 
+// Toutes les fiches, sans limite : les annonces des Concurrents (environ 80 par jour) cachaient sinon les articles réels au
+// bout de quelques jours. Elles sont lues à part, et seulement celles d'un compte neuf : elles comptent dans son objectif.
+const realRows=(db,user)=>readAll(()=>db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>real','is',null).is('fields->>drop',null).order('updated_at',{ascending:false}).order('id'))
+const dropsOn=(db,user,accounts)=>accounts.length?readAll(()=>db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>drop','is',null).in('fields->>account_id',accounts).order('updated_at',{ascending:false}).order('id')):[]
 export async function realArticles(db,user){
-  const [health,found,cadence]=await Promise.all([readAccountHealth(db),
-    db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>real','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
+  const [health,found,cadence]=await Promise.all([readAccountHealth(db),realRows(db,user),
     cadenceReport(db,user.id).catch(()=>[])])
   const drafts=await settleSizes(db,user,found).catch(()=>found)
   const covers=await listingCovers(db,user.id,drafts.map(d=>d.photos?.[0]?.path)).catch(()=>new Map())
   const cover=d=>{const c=covers.get(d.photos?.[0]?.path);return c?.preview||c?.original||null}
-  const of=id=>drafts.filter(d=>d.fields.account_id===id)
   const linked=health.accounts.filter(a=>a.linked),starters=linked.filter(a=>a.start)
+  const counted=[...drafts,...await dropsOn(db,user,starters.map(a=>a.id))],of=id=>counted.filter(d=>d.fields.account_id===id)
   // Jamais publié par le site et aucune annonce connue : sans doute un compte tout juste créé, proposé en premier.
   const silent=new Set(cadence.filter(c=>c.starter_day==null).map(c=>c.account)),others=linked.filter(a=>!a.start&&!a.block)
   const fresh=new Set((await Promise.all(others.filter(a=>silent.has(a.id)).slice(0,60).map(async a=>
@@ -134,13 +139,12 @@ export async function realArticles(db,user){
 export async function starterSummary(db,user,at=Date.now(),read=readStoredHealth){
   const starters=(await read(db)).accounts.filter(a=>a.linked&&a.start&&(!a.block||a.block.kind==='starter'))
   if(!starters.length)return {accounts:[],ready:0,missing:0}
-  const [drafts,posts]=await Promise.all([db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>real','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
-    readPosts(db,starters.map(a=>a.id))])
+  const [drafts,drops,posts]=await Promise.all([realRows(db,user),dropsOn(db,user,starters.map(a=>a.id)),readPosts(db,starters.map(a=>a.id))])
   const accounts=starters.map(a=>{
-    const own=drafts.filter(d=>d.fields.account_id===a.id),{sent,online,ready,next}=startProgress([...own,...otherPosts(posts.filter(p=>p.account===a.id),own)],a.start.target,at)
+    const own=[...drafts,...drops].filter(d=>d.fields.account_id===a.id),{sent,online,ready,next}=startProgress([...own,...otherPosts(posts.filter(p=>p.account===a.id),own)],a.start.target,at)
     return {id:a.id,login:a.login||a.id,target:a.start.target,sent,online,ready,next}
   })
-  const stock=drafts.filter(d=>!d.fields.drop).map(d=>view(d)).filter(d=>d.ready).length,left=accounts.reduce((n,a)=>n+Math.max(0,a.target-a.sent),0)
+  const stock=drafts.map(d=>view(d)).filter(d=>d.ready).length,left=accounts.reduce((n,a)=>n+Math.max(0,a.target-a.sent),0)
   return {accounts,ready:stock,missing:Math.max(0,left-stock)}
 }
 export async function realArticle(db,user,id,photosFor){
@@ -251,7 +255,7 @@ function plannedOn(value){
 async function soldOnes(db,drafts){
   const ids=[...new Set(drafts.filter(d=>d.state==='published'&&d.vinted_id).map(d=>String(d.vinted_id)))]
   if(!ids.length)return new Set()
-  const rows=checked(await db.from('scalency_records').select('remote_id,payload').eq('kind','items').in('remote_id',ids))
+  const rows=(await readParts(ids,part=>db.from('scalency_records').select('remote_id,payload').eq('kind','items').in('remote_id',part).then(checked))).flat()
   return new Set([...rows.filter(r=>r.payload?.sold===true).map(r=>String(r.remote_id)),...await soldInOrders(db,ids)])
 }
 export async function createDrop(db,user,b){
@@ -329,22 +333,34 @@ export async function saveDropSource(db,user,b){
   if(!saved)fail('Cette annonce a changé. Actualise la page.',409)
   return view(saved,null)
 }
+// Toutes les annonces des Concurrents. En oublier une ferait repartir le même article sur un compte où il est déjà.
+// En ligne depuis longtemps : seulement ce qui sert à les compter et à les reconnaître, sinon la page deviendrait trop lourde.
+const shownOnline=300,light='id,version,state,published_at,updated_at,vinted_id,account:fields->>account_id,title:fields->>title,price:fields->>price,sale:fields->drop->>sale,kind:fields->drop->>kind,cost:fields->drop->>cost,cover:photos->0->>path'
+async function dropRows(db,user){
+  const mine=what=>db.from('listing_drafts').select(what).eq('owner_id',user.id).not('fields->>drop','is',null),recent=q=>q.order('updated_at',{ascending:false}).order('id')
+  const [open,online]=await Promise.all([readAll(()=>recent(mine(columns).in('state',['draft','preparing','scheduled','attention']))),recent(mine(columns).eq('state','published')).limit(shownOnline).then(checked)])
+  const known=new Set([...open,...online].map(d=>d.id)),older=online.length<shownOnline?[]:await readAll(()=>recent(mine(light).eq('state','published').lte('updated_at',online.at(-1).updated_at)))
+  return [...open,...online,...older.filter(d=>!known.has(d.id)).map(({account,title,price,sale,kind,cost,cover,...d})=>({...d,older:true,photos:cover?[{path:cover}]:[],payload:null,
+    fields:{account_id:account||'',title,price,drop:{sale,...(kind?{kind}:{}),...(Number(cost)>0?{cost:Number(cost)}:{})}}}))]
+}
 // Onglet Concurrents : les annonces préparées avec « Poster », et les comptes normaux qui peuvent les recevoir.
 // La copie locale des comptes suffit : l'envoi refait le contrôle complet.
 // Chaque compte dit son genre (Articles ou Vêtements) et ses places libres du jour demandé, moins les annonces déjà réparties
 // qui attendent encore leurs photos. cap : son nombre d'annonces par jour, et de quoi le changer (« cadence-save »).
 export async function dropArticles(db,user,read=readStoredHealth,{day,capacities=cadenceReport}={}){
   const wanted=validDay(day)?day:parisDay()
-  const [health,found,places]=await Promise.all([read(db),
-    db.from('listing_drafts').select(columns).eq('owner_id',user.id).not('fields->>drop','is',null).order('updated_at',{ascending:false}).limit(300).then(checked),
-    capacities(db,user.id,wanted).catch(()=>null)])
+  const [health,found,places,taken]=await Promise.all([read(db),
+    dropRows(db,user),
+    capacities(db,user.id,wanted).catch(()=>null),
+    // Heures déjà prises : la répartition les évite. Illisibles, la liste s'affiche quand même et l'envoi refait le contrôle.
+    takenTimes(db).catch(()=>new Map())])
   const drafts=await settleColors(db,user,found).catch(()=>found)
   // Vendue : la place de l'article se libère, et la page le compte dans tes résultats.
   const sold=await soldOnes(db,drafts).catch(()=>new Set())
   const room=new Map((places||[]).map(c=>[c.account,c]))
   // Une annonce répartie pour un jour plus tard n'occupe pas encore de place ; en retard, elle partira ce jour-là.
   const waiting=id=>drafts.filter(d=>d.state==='draft'&&d.fields?.drop?.plan?.account===id&&!d.fields.drop.plan.stopped&&parisDay(d.fields.drop.plan.at)<=wanted).length
-  const covers=await listingCovers(db,user.id,drafts.flatMap(d=>d.state==='published'?[d.photos?.[0]?.path]:(d.photos||[]).map(p=>p.path))).catch(()=>new Map())
+  const covers=await listingCovers(db,user.id,drafts.flatMap(d=>d.older&&!sold.has(String(d.vinted_id||''))?[]:d.state==='published'?[d.photos?.[0]?.path]:(d.photos||[]).map(p=>p.path))).catch(()=>new Map())
   const shot=path=>{const c=covers.get(path);return c?.preview||c?.original||null},cover=d=>shot(d.photos?.[0]?.path)
   const byId=new Map(health.accounts.map(a=>[a.id,a]))
   const claude=await claudeMonth(db).catch(()=>null)
@@ -354,7 +370,7 @@ export async function dropArticles(db,user,read=readStoredHealth,{day,capacities
       // Sans le relevé complet (rythme et ses deux nombres), rien à régler : un enregistrement écraserait l'autre nombre.
       const whole=v=>Number.isSafeInteger(v)&&v>=0
       const cap=c&&['normal','starter'].includes(c.mode)&&[c.day_limit,c.starter_limit,c.normal_limit].every(whole)?{limit:c.day_limit,mode:c.mode,starter:c.starter_limit,normal:c.normal_limit}:null
-      return {id:a.id,login:a.login||a.id,kind:a.kind==='articles'?'articles':'clothes',free:c&&Number.isFinite(left)?Math.max(0,left-waiting(a.id)):null,...(cap?{cap}:{})}
+      return {id:a.id,login:a.login||a.id,kind:a.kind==='articles'?'articles':'clothes',free:c&&Number.isFinite(left)?Math.max(0,left-waiting(a.id)):null,...(cap?{cap}:{}),...(taken.has(a.id)?{taken:taken.get(a.id).map(t=>new Date(t).toISOString())}:{})}
     }).sort((a,b)=>a.login.localeCompare(b.login,'fr')),
     articles:drafts.filter(d=>d.fields?.drop).map(d=>({...view(d,cover(d)),login:byId.get(d.fields.account_id)?.login||d.fields.account_id||'',
       // Avant la mise en ligne, toutes les photos se voient d'un coup d'œil : c'est là qu'on les contrôle.
@@ -406,14 +422,22 @@ export async function sendReal(db,user,b,{photosFor,queueListing}){
 // arrête la répartition de cette annonce, qui reste à programmer à la main ; une panne passagère laisse tout en l'état.
 // Le site ouvert sur deux écrans demande le même départ deux fois : une seule exécution à la fois par annonce.
 const going=new Map()
-// Un article réparti sur deux comptes : photos en retard ou non, ses deux annonces gardent 45 minutes d'écart.
-const twinGap=45*60000
-async function clearOfTwin(db,user,row,at){
-  const others=checked(await db.from('listing_drafts').select('id,state,scheduled_at,published_at').eq('owner_id',user.id).eq('fields->drop->>sale',String(row.fields.drop.sale)))
-    .filter(d=>d.id!==row.id&&d.state!=='draft').map(d=>Date.parse(d.scheduled_at||d.published_at||'')).filter(Number.isFinite).sort((a,b)=>a-b)
-  let time=at.getTime()
-  for(const other of others)if(Math.abs(time-other)<twinGap)time=other+twinGap
-  return new Date(time)
+// Photos en retard ou non, l'annonce garde 45 minutes d'écart avec tout ce qui est déjà prévu sur son compte, et avec l'autre
+// annonce du même article, sur un autre compte.
+async function freeHour(db,user,row,account,at){
+  const [taken,twins]=await Promise.all([takenTimes(db,{account,except:row.id}),twinTimes(db,user,row)])
+  return new Date(clearHour(at.getTime(),[...(taken.get(account)||[]),...twins]))
+}
+async function twinTimes(db,user,row){
+  return checked(await db.from('listing_drafts').select('id,state,scheduled_at,published_at').eq('owner_id',user.id).eq('fields->drop->>sale',String(row.fields.drop.sale)))
+    .filter(d=>d.id!==row.id&&d.state!=='draft').map(d=>Date.parse(d.scheduled_at||d.published_at||'')).filter(Number.isFinite)
+}
+// Deux annonces du même compte prêtes au même instant : l'une après l'autre, sinon elles choisiraient la même heure.
+const lanes=new Map()
+function inLane(account,run){
+  const turn=(lanes.get(account)||Promise.resolve()).then(run,run),tail=turn.catch(()=>{}).finally(()=>{if(lanes.get(account)===tail)lanes.delete(account)})
+  lanes.set(account,tail)
+  return turn
 }
 export function sendPlanned(db,user,b,tools,clock=Date.now()){
   const key=user.id+':'+b?.id
@@ -424,7 +448,10 @@ async function goPlanned(db,user,b,tools,clock){
   const row=await ownReal(db,user,b.id),plan=row.fields.drop?.plan
   if(!plan||plan.stopped||row.state!=='draft')return {sent:false}
   if(row.payload?.missing?.length!==0)return {sent:false,waiting:true}
-  const due=Date.parse(plan.at),at=await clearOfTwin(db,user,row,due-clock>=120000?new Date(due):soonAt(new Date(clock)))
+  return inLane(plan.account,()=>goNow(db,user,row,plan,tools,clock))
+}
+async function goNow(db,user,row,plan,tools,clock){
+  const due=Date.parse(plan.at),at=await freeHour(db,user,row,plan.account,due-clock>=120000?new Date(due):soonAt(new Date(clock)))
   try{
     await sendReal(db,user,{id:row.id,version:row.version,account:plan.account,schedule:at.toISOString()},tools)
     return {sent:true,account:plan.account,at:at.toISOString()}

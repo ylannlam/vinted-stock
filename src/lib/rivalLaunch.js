@@ -4,7 +4,7 @@ import {catalogRequest} from './api'
 import {act,query} from './scalency'
 import {startRivalPhotos} from './rivalPhotos'
 import {museRoom,rivalEngine,rivalEngines} from './rivalPost'
-import {aimDefault,aimSteps,postable,ratioDefault,ratioSteps,shownPrice,sourceOf,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
+import {aimDefault,aimSteps,postable,ratioDefault,ratioSteps,shownPrice,sourceOf,spareFor,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
 
 // Réglages gardés dans ce navigateur, un jeu par côté (articles, vêtements).
 const read=name=>{try{return localStorage.getItem(name)}catch{return null}}
@@ -38,13 +38,17 @@ export const planRows=(inputs,limit)=>spreadPlan({groups:inputs.ready,accounts:i
 // Crée chaque annonce de la liste : texte, annonce avec son compte et son heure, puis photos dans ChatGPT ou avec Muse.
 // note(row,texte,état) : où en est chaque ligne. stopped() : vrai quand il faut s'arrêter après l'annonce en cours.
 // idOf(clé) : le même numéro d'annonce si la même ligne est relancée (jamais deux annonces pour une ligne).
-export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>false,idOf=()=>crypto.randomUUID()}={}){
+// spare(row) : l'article suivant pour une place que son article ne peut pas remplir (spareFor) ; swap(row,suivant) : la ligne change.
+const lasting=[400,404,409,422],spares=5
+// Connexion coupée : la même demande une fois de plus. L'annonce garde son numéro, elle n'est jamais créée deux fois.
+const again=async send=>{try{return await send()}catch(e){if(!e.transient)throw e;return send()}}
+export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>false,idOf=()=>crypto.randomUUID(),spare=()=>null,swap=()=>{}}={}){
   let made=0,failed=0,halted=false,series=false
   // Le même article sur deux comptes : deux titres différents, comme pour deux vendeurs.
   const titles=new Map()
   const engine=rivalEngine(),name=rivalEngines[engine]
-  for(const row of rows){
-    if(halted||stopped())break
+  // 'next' : l'article lui-même est refusé, sa place est libre.
+  const create=async row=>{
     const item=row.item,say=(text,state='run')=>note(row,text,state)
     try{
       say('Écriture du titre et de la description…')
@@ -52,14 +56,22 @@ export async function launchRows(rows,{kind='articles',note=()=>{},stopped=()=>f
         .catch(e=>{if(e.status===503)halted=true;throw e})
       titles.set(String(item.id),[...(titles.get(String(item.id))||[]),text.title])
       say('Création de l’annonce…')
-      const article=await act('drop-create',{id:idOf(row.key),sale:String(item.id),sold:String(item.title||'').slice(0,200),title:text.title,description:text.description,price:String(row.price).trim().replace(',','.'),condition:text.condition,
+      const id=idOf(row.key),article=await again(()=>act('drop-create',{id,sale:String(item.id),sold:String(item.title||'').slice(0,200),title:text.title,description:text.description,price:String(row.price).trim().replace(',','.'),condition:text.condition,
         catalog_id:item.category_id||'',color:item.color||'',temu:item.temu?.url||'',cost:item.temu?.price>0?item.temu.price:0,source:sourceOf(item),plan:{account:row.account,at:new Date(row.at).toISOString()},
-        ...(item.size?{size:String(item.size).trim()}:{}),...(kind==='clothes'?{clothes:true}:{})})
+        ...(item.size?{size:String(item.size).trim()}:{}),...(kind==='clothes'?{clothes:true}:{})}))
       say('Envoi à '+name+'…')
       try{await startRivalPhotos(article,{series});series=true;say('Photos en cours '+(engine==='muse'?'avec Muse':'dans ChatGPT'),'ok');made++}
       // L'extension ne répond plus, ou Muse n'a plus de crédit : inutile de créer les annonces suivantes sans leurs photos.
       catch(e){say('Annonce créée, mais ses photos n’ont pas pu être lancées : '+e.message,'bad');failed++;halted=true}
-    }catch(e){say(e.message||'Échec.','bad');failed++}
+    }catch(e){say(e.message||'Échec.','bad');if(!halted&&lasting.includes(e.status))return 'next';failed++}
+  }
+  for(let row of rows){
+    if(halted||stopped())break
+    for(let turn=0;await create(row)==='next';turn++){
+      const other=turn<spares&&!stopped()?spare(row):null
+      if(!other){failed++;break}
+      swap(row,other);row=other
+    }
   }
   return {made,failed,halted}
 }
@@ -93,6 +105,6 @@ export async function runAuto(kind,{now=new Date(),usable=false}={}){
   if(!rows.length)return stamp({made:0,failed:0,why:issue||'Rien à répartir : tout est déjà préparé.'})
   // Noté avant de lancer : la liste du jour ne part qu'une fois, même si la page est fermée en cours de route.
   stamp({running:true,planned:rows.length})
-  const {made,failed}=await launchRows(rows,{kind})
+  const {made,failed}=await launchRows(rows,{kind,spare:spareFor(inputs,rows)})
   return stamp({made,failed})
 }

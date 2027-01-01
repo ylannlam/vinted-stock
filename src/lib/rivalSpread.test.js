@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,soonSlot,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,askPrice,aimDefault,aimOf,aimSteps,ratioSteps,shownRatio,waitingCount,winnerSales} from './rivalSpread.js'
+import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,soonSlot,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,askPrice,aimDefault,aimOf,aimSteps,ratioSteps,shownRatio,spareFor,waitingCount,winnerSales} from './rivalSpread.js'
 import {goAll,goPlanned,plannedReady} from './rivalGo.js'
 
 const temu=n=>'https://img.kwcdn.com/product/fancy/abc-'+n+'.jpg',shot=n=>'https://images1.vinted.net/t/0'+n+'/a.webp?s=1'
@@ -234,6 +234,39 @@ test('toutes les places : sans nombre voulu, chaque compte reçoit son nombre d�
   assert.equal(few.length,3);assert.equal(new Set(few.map(r=>r.group.key)).size,3)
   // L'autre côté, ou aucun compte : rien à remplir.
   assert.deepEqual([spreadRoom({accounts,kind:'clothes',window:morning}).places,spreadRoom({accounts:undefined,window:morning}).places],[9,0])
+})
+test('seconde répartition du jour : 45 minutes au moins de toutes les heures déjà prises sur le compte',()=>{
+  const names=['Lampe','Vase','Tapis','Horloge','Plaid','Miroir','Coussin','Bougie','Panier','Cadre','Statue','Plateau','Rideau','Guirlande']
+  const {ready}=postable([account('a',names.map((n,i)=>sale(n+' modèle '+'abcdefghijklmn'[i].repeat(4))))]),far=45*60000
+  const day=spreadDay(new Date(2026,11,30,14,10)),at=(h,m)=>new Date(2026,11,30,h,m).toISOString()
+  const taken=[at(15,0),at(17,10),at(17,10),at(19,30),'illisible',new Date(2026,11,31,16,0).toISOString()],busy={...articles('x',9),taken},free=articles('y',3)
+  // 14 h 50 à 21 h 30 : 9 départs sans rien de prévu ; 5 autour de 15 h, 17 h 10 et 19 h 30 (15 h 45, 17 h 55, 18 h 40, 20 h 15, 21 h).
+  assert.deepEqual([slotRoom(day),slotRoom(day,taken)],[9,5])
+  for(const random of [()=>0,()=>.5,()=>.999])for(const n of [1,2,3,5,6,20]){
+    const all=[...slotTimes(n,day,random,taken).map(Number)]
+    assert.equal(all.length,Math.min(n,5));assert.ok(all.every(t=>t>=+day.start&&t<=+day.end))
+    for(const t of all){assert.ok([at(15,0),at(17,10),at(19,30)].every(x=>Math.abs(Date.parse(x)-t)>=far),hm(new Date(t)));assert.ok(all.every(x=>x===t||Math.abs(x-t)>=far))}
+  }
+  assert.deepEqual(spreadRoom({accounts:[busy,free],window:day}),{room:9,places:8})
+  const plan=spreadPlan({groups:ready,accounts:[busy,free],prepared:[],window:day,random:()=>.7})
+  assert.equal(plan.filter(r=>r.account==='x').length,5)
+  for(const r of plan.filter(r=>r.account==='x'))assert.ok(taken.slice(0,4).every(t=>Math.abs(Date.parse(t)-r.at)>=far),hm(r.at))
+  // Un winner sur deux comptes chargés : l'écart entre ses deux annonces ne fait jamais prendre une heure occupée.
+  const win=postable([account('a',Array.from({length:3},()=>sale('Lampe champignon chromée')))]).ready,late=spreadDay(new Date(2026,11,30,18,0))
+  const pair=spreadPlan({groups:win,accounts:[{...articles('x',1),taken:[at(19,30),at(20,20)]},{...articles('y',1),taken:[at(19,40)]}],prepared:[],window:late,random:()=>0})
+  for(const r of pair)for(const t of r.account==='x'?[at(19,30),at(20,20)]:[at(19,40)])assert.ok(Math.abs(Date.parse(t)-r.at)>=far,r.account+' '+hm(r.at))
+  // Toutes les heures sont prises : la raison est dite.
+  const full=Array.from({length:10},(_,i)=>new Date(+day.start+i*far).toISOString())
+  assert.equal(slotRoom(day,full),0);assert.match(spreadIssue({ready,accounts:[{...articles('x',4),taken:full}],window:day}),/plus d’heure libre/)
+  assert.equal(spreadIssue({ready,accounts:[{...articles('x',4),taken:full},free],window:day}),'')
+})
+test('place impossible à remplir : le premier article pas encore proposé, jamais un article déjà sur ce compte ni un que tu as retiré',()=>{
+  const {ready}=postable([account('a',['Lampe ronde','Vase strié','Tapis berbère','Horloge murale'].map(t=>sale(t)))]),on=id=>({...articles(id,1)})
+  const day=spreadDay(new Date(2026,11,30,10,0)),rows=spreadPlan({groups:ready,accounts:[on('x')],prepared:[],limit:1,window:day,random:()=>0})
+  const prepared=[{state:'published',published_at:new Date().toISOString(),fields:{account_id:'x',drop:{sale:ready[1].item.id}}}]
+  const spare=spareFor({ready,articles:prepared},rows),first=spare(rows[0])
+  assert.equal(first.group.key,ready[2].key);assert.deepEqual([first.account,first.at,first.key,first.price],['x',rows[0].at,ready[2].key+'@x','30'])
+  assert.equal(spare(first).group.key,ready[3].key);assert.equal(spare(first),null)
 })
 test('rien à répartir : la raison est dite en une phrase',()=>{
   const ready=[{}]

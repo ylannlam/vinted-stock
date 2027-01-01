@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {act,formatMoney} from '../lib/scalency'
 import {rivalEngine,rivalPhotoCount,watchRivalEngine} from '../lib/rivalPost'
-import {aimOf,aimSteps,marginOf,ratioSteps,shownRatio,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
+import {aimOf,aimSteps,marginOf,ratioSteps,shownRatio,slotRoom,spareFor,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
 import {autoLast,autoOn,launchRows,planRows,readSpread,savePricing,saveSize,savedSize,setAuto,withPricing} from '../lib/rivalLaunch'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
 import SpreadList,{atLoss,hourOf as hour} from './SpreadList'
@@ -67,16 +67,17 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   const kind=inputs.kind,w=words[kind],{ratio,aim}=inputs.pricing,goal=aimOf(inputs.pricing),price=change=>setPricing({...inputs.pricing,...change})
   const [size,setSize]=useState(()=>savedSize(kind))
   const [rows,setRows]=useState(()=>planRows(inputs,size)),[progress,setProgress]=useState({}),[running,setRunning]=useState(false),[done,setDone]=useState(false)
-  const gate=useRef(false),stop=useRef(false),ids=useRef(new Map()),[stopping,setStopping]=useState(false)
+  const gate=useRef(false),stop=useRef(false),ids=useRef(new Map()),offered=useRef(rows),[stopping,setStopping]=useState(false)
   const idOf=key=>{if(!ids.current.has(key))ids.current.set(key,crypto.randomUUID());return ids.current.get(key)}
   const issue=spreadIssue(inputs),states=Object.values(progress),made=states.filter(p=>p.state==='ok').length,failed=states.filter(p=>p.state==='bad').length
   const shoot=usePhotoEngine(photos,String(running)),tooMany=shoot.muse&&shoot.able&&remaining(rows,progress)>shoot.room,able=shoot.able&&!tooMany
   const wrong=rows.some(r=>!validPrice(r.price)),losing=!wrong&&rows.some(atLoss),left=rows.filter(r=>progress[r.key]?.state!=='ok')
-  const resize=n=>{setSize(n);saveSize(kind,n);setRows(planRows(inputs,n))}
+  const resize=n=>{const next=planRows(inputs,n);setSize(n);saveSize(kind,n);offered.current=next;setRows(next)}
   async function launch(){
     if(gate.current||!left.length||wrong||losing||!able)return
     gate.current=true;stop.current=false;setRunning(true);setStopping(false);say('')
-    const {made,failed,halted}=await launchRows(left,{kind,idOf,stopped:()=>stop.current,note:(row,text,state)=>setProgress(p=>({...p,[row.key]:{text,state}}))})
+    const {made,failed,halted}=await launchRows(left,{kind,idOf,stopped:()=>stop.current,spare:spareFor(inputs,offered.current),swap:(old,row)=>{offered.current=[...offered.current,row];setRows(list=>list.map(x=>x.key===old.key?row:x))},
+      note:(row,text,state)=>setProgress(p=>({...p,[row.key]:{text,state}}))})
     await reload().catch(()=>{})
     gate.current=false;setRunning(false);setDone(true)
     const sent=plural(made,'annonce créée','annonces créées')
@@ -87,9 +88,9 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   const day=inputs.window.today?'aujourd’hui':'demain'
   const held=waitingCount(inputs.ready,inputs.articles)
   // Toutes les places demandées : ce qui empêche de les remplir est dit.
-  const all=size===0&&!issue&&!running&&!done,fit=spreadRoom(inputs),short=all&&rows.length>0&&rows.length<fit.places
+  const all=size===0&&!issue&&!running&&!done,fit=spreadRoom(inputs),roomOf=a=>slotRoom(inputs.window,a.taken),short=all&&rows.length>0&&rows.length<fit.places
   // Un compte rempli jusqu'à la dernière heure de départ alors qu'il lui reste des places.
-  const cut=all&&inputs.accounts.some(a=>a.kind===kind&&a.free>fit.room&&rows.filter(r=>r.account===a.id).length>=fit.room)
+  const cut=all&&inputs.accounts.some(a=>a.kind===kind&&a.free>roomOf(a)&&rows.filter(r=>r.account===a.id).length>=roomOf(a))
   const hints=cut||short||rows.length>0&&!done||!running&&!done&&(held>0||inputs.thin>0||inputs.unsure>0)
   return <div className="rs-box">
     <div className="rs-head"><h3>Répartition pour {day} · {plural(rows.length,'annonce','annonces')}</h3>

@@ -402,6 +402,22 @@ test('répartir les articles : quota de l’IA atteint, rien n’est créé avec
     assert.deepEqual(p.names(),['rival-text']);assert.match(spread(p).textContent,/Quota gratuit de l’IA atteint\./)
   }finally{await p.close()}
 })
+test('répartir les articles : un article sans titre possible laisse sa place au suivant, sans échec ; panne du réseau, l’annonce n’est demandée qu’une fois de plus',async()=>{
+  const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié'),sure(3,'Horloge murale dorée')]})
+  try{
+    p.accounts.splice(0,3,{id:'a1',login:'clea',kind:'articles',free:2})
+    const refuse=Object.assign(Error('Aucun titre assez différent de celui du concurrent.'),{status:422}),catalog=globalThis.fx.catalog,act=globalThis.fx.act
+    globalThis.fx.catalog=async(method,body,query)=>{if(body?.action==='rival-text'&&body.sale===p.first)throw p.calls.push(['rival-text',body])&&refuse;return catalog(method,body,query)}
+    let cut=0;globalThis.fx.act=async(action,fields)=>{if(action==='drop-create'&&!cut++){p.calls.push(['drop-create',fields]);throw Object.assign(Error('Connexion interrompue.'),{transient:true})}return act(action,fields)}
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'));assert.equal(planRows(p).length,2)
+    p.first=String([1,2,3].find(n=>planRows(p)[0].textContent.includes(({1:'Lampe',2:'Vase',3:'Horloge'})[n])))
+    await p.click(p.within(spread(p),'Lancer la répartition'));await p.settle(30)
+    assert.deepEqual(p.names(),['rival-text','rival-text','drop-create','drop-create','photos','rival-text','drop-create','photos'])
+    const made=p.calls.filter(c=>c[0]==='drop-create').map(c=>c[1]);assert.equal(made[0].id,made[1].id,'la même annonce, jamais deux')
+    assert.ok(!made.some(m=>m.sale===p.first));assert.equal(new Set(made.map(m=>m.sale)).size,2);assert.equal(new Set(made.map(m=>m.plan.at)).size,2)
+    assert.match(p.notice(),/^2 annonces créées\./)
+  }finally{await p.close()}
+})
 test('répartir les articles : photos impossibles à lancer, la suite s’arrête ; sans extension ou sans compte Articles, rien ne se lance',async()=>{
   const sold=[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié')]
   let p=await page({sold})
