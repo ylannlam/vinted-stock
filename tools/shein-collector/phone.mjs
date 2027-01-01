@@ -108,6 +108,10 @@ const shareLabel=/^(?:partager|share)$/i,copyLabel=/^(?:copier le lien|copy link
 // -crash-report-mode : sans lui, un plantage affiche une fenêtre « envoyer un rapport ? » qui bloque aussi le démarrage suivant.
 const start=['-avd','robot-temu','-no-audio','-no-boot-anim','-no-metrics','-gpu','host','-port','5580','-no-snapshot','-qt-hide-window','-crash-report-mode','disabled']
 const stop=(name,problem)=>Object.assign(Error(name),{problem})
+// Le début d'un titre, sans pastille (« Top sélection »), majuscule, accent ni ponctuation : la fiche ne l'écrit pas toujours comme la liste.
+const plainTitle=v=>String(v||'').normalize('NFD').toLowerCase().replace(/[^a-z0-9]+/g,'')
+const badge=/^(?:(?:top sélection|sélection|entrepôt local|meilleure vente|pub|offre éclair|nouveau)\s+)+/i
+export const titleStart=title=>plainTitle(String(title||'').replace(badge,'')).slice(0,20)
 
 // run : lance adb et rend sa sortie. launch : démarre le téléphone. Remplacés dans les tests.
 // onStart(true | false) : le téléphone vient de démarrer, ou n'a pas réussi à démarrer.
@@ -136,7 +140,7 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
   installed||=()=>Promise.all([adb,path.join(folder,'sdk','emulator','emulator.exe'),path.join(folder,'avd','robot-temu.ini')].map(f=>access(f))).then(()=>true,()=>false)
   // Le téléphone est ouvert par l'icône du bureau (telephone.ps1), pour s'y connecter à la main : le robot n'y touche pas. Oublié plus de 3 heures, le signal ne compte plus.
   const busy=()=>stat(path.join(folder,'occupe')).then(s=>Date.now()-s.mtimeMs<10800000,()=>false)
-  let offUntil=0,mine=false,lastUse=0,lastLink='',shown=null,ended=false,failed=0,force=null,bootedAt=-1e9,offs=0,setFor=null,scrolls=0,restarting=null
+  let offUntil=0,mine=false,lastUse=0,lastLink='',lastTitle='',shown=null,ended=false,failed=0,force=null,bootedAt=-1e9,offs=0,setFor=null,scrolls=0,restarting=null
   // La liaison avec le téléphone saute parfois une seconde : la commande est refaite.
   // Un appui (touch) n'est refait que si le téléphone était introuvable, donc sûrement pas appuyé : deux appuis de suite
   // pourraient tomber sur un bouton de la page suivante.
@@ -224,8 +228,11 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
   }
   async function send(photo){
     if(!vintedImage(photo))throw stop('photo refusée','no_photo')
-    const answer=await get(photo,{redirect:'error',signal:AbortSignal.timeout(20000)}).catch(()=>null),type=(answer?.headers.get('content-type')||'').split(';')[0].toLowerCase()
-    if(!answer?.ok||!/^image\/(?:jpeg|png|webp)$/.test(type))throw stop('photo de l’annonce indisponible','no_photo')
+    const answer=await get(photo,{redirect:'error',signal:AbortSignal.timeout(20000)}).catch(()=>null)
+    // Internet coupé, ou Vinted en panne un instant : la photo n'y est pour rien, l'article sera repris.
+    if(!answer||answer.status>=500||answer.status===429)throw Object.assign(Error('photo de l’annonce non téléchargée'),{calm:true})
+    const type=(answer?.headers.get('content-type')||'').split(';')[0].toLowerCase()
+    if(!answer.ok||!/^image\/(?:jpeg|png|webp)$/.test(type))throw stop('photo de l’annonce indisponible','no_photo')
     const data=Buffer.from(await answer.arrayBuffer())
     if(!data.length||data.length>8*1024*1024)throw stop('photo de l’annonce indisponible','no_photo')
     const name='stockvinted-'+now()+'.'+(type==='image/jpeg'?'jpg':type.slice(6)),dir=path.join(dataDir,'telephone'),file=path.join(dir,'article')
@@ -257,8 +264,8 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
       if(rest)offUntil=now()+rest
       if(!ended)log('Recherche par photo : '+error.message+(rest>900000?', nouvel essai dans '+(rest<3600000?Math.round(rest/60000)+' min':Math.round(rest/3600000)+' h'):'')+'.')
       // Deux échecs de suite sans rien de demandé : le téléphone est peut-être bloqué, il est éteint et rallumé au prochain.
-      if(!error.problem&&++failed>=2&&mine&&!ended&&!await busy()){failed=0;log('Téléphone Android : redémarrage.');await off()}
-      return {problem:error.problem||'page_unavailable'}
+      if(!error.problem&&!error.calm&&++failed>=2&&mine&&!ended&&!await busy()){failed=0;log('Téléphone Android : redémarrage.');await off()}
+      return {problem:error.problem||'page_unavailable',...(error.step&&{step:error.step})}
     }finally{lastUse=now()}
   }
   // Cherche la photo dans une appli. Rend les premiers produits : {title, price, from, image}.
@@ -322,11 +329,12 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
     shown=shop
     return {cards:fitCards([...cards.values()].map(({tall,...card})=>card))}
   })
-  // Ouvre le produit choisi par le site et copie son lien. À appeler juste après « search ».
-  const link=({shop,title})=>guarded(async()=>{
-    if(shown!==shop)throw Error('résultats fermés')
-    // Le produit choisi peut être plus haut que l'écran : la liste est remontée d'autant de fois qu'elle a été descendue
-    // (et un peu plus), puis redescendue.
+  const at=(step,message)=>Object.assign(Error(message),{step})
+  // Attend comme « until », et dit à quelle étape le lien a manqué : produit, fiche, partage ou bulle.
+  const during=(step,work)=>work.catch(error=>{if(!error.problem&&!error.step)error.step=step;throw error})
+  // Le produit choisi peut être plus haut que l'écran : la liste est remontée d'autant de fois qu'elle a été descendue
+  // (et un peu plus), puis redescendue.
+  async function open(shop,title){
     let spot=null
     const up=Math.max(4,scrolls+2)
     for(let k=0;k<2*up+1&&!spot;k++){
@@ -338,26 +346,68 @@ export function createPhone({folder=phoneFolder,dataDir,log=console.log,now=()=>
       }
       if(!spot){await swipe(k<up);await wait(1500)}
     }
-    if(!spot)throw Error('produit introuvable')
+    if(!spot)throw at('produit','produit introuvable')
     await press(spot.x,spot.y,spot.nodes)
-    const start=title.slice(0,24)
-    const page=nodes=>!results(shop,nodes)&&nodes.some(n=>n.desc.includes(start)||n.text.includes(start))&&nodes.find(n=>shareLabel.test(n.desc)&&n.box[3]<260)
-    for(let k=0;k<3;k++){
-      const sheet=await until(page,15000,'fiche')
-      await press(...middle(sheet.value.box),sheet.nodes)
-      const copy=await until(nodes=>nodes.filter(n=>copyLabel.test(n.text)||copyLabel.test(n.desc)).sort((a,b)=>a.box[1]-b.box[1])[0],9000,'partage')
-      const [x,y]=middle(copy.value.box)
+  }
+  // La fiche ouverte est bien celle du produit choisi : son titre s'y lit. Sous une grande photo, il est plus bas que l'écran : la
+  // page est descendue un peu, le temps de le lire, puis remontée. Rend l'icône de partage.
+  async function sheetOf(shop,title){
+    const start=titleStart(title),share=nodes=>!results(shop,nodes)&&nodes.find(n=>shareLabel.test(n.desc)&&n.box[3]<260)
+    const named=nodes=>!!start&&nodes.some(n=>plainTitle(n.desc).includes(start)||plainTitle(n.text).includes(start))
+    let blank=0
+    const seen=await until(nodes=>{const icon=share(nodes);return icon&&(named(nodes)||++blank>=5)&&{icon,known:named(nodes)}},15000,'fiche')
+    if(seen.value.known)return {value:seen.value.icon,nodes:seen.nodes}
+    let down=0,known=false
+    while(down<3&&!known){await shell('input swipe 540 1700 540 1000 700');down++;await wait(1200);known=named(await screen())}
+    if(!known)throw Error('titre du produit introuvable sur sa fiche')
+    for(;down>0;down--){await shell('input swipe 540 1000 540 1700 700');await wait(600)}
+    return until(share,6000,'fiche')
+  }
+  async function copy(shop,title){
+    await open(shop,title)
+    const label=nodes=>nodes.filter(n=>copyLabel.test(n.text)||copyLabel.test(n.desc)).sort((a,b)=>a.box[1]-b.box[1])[0]
+    const first=await during('fiche',sheetOf(shop,title)),icon=nodes=>!results(shop,nodes)&&nodes.find(n=>shareLabel.test(n.desc)&&n.box[3]<260)
+    for(let k=0,sheet=first;k<3;k++){
+      // Après une copie sans effet, le menu de partage est parfois resté ouvert : il n'est pas rouvert par-dessus.
+      if(k)sheet=await during('fiche',until(nodes=>label(nodes)||icon(nodes),15000,'fiche'))
+      let choice=sheet
+      if(!label([sheet.value])){
+        await press(...middle(sheet.value.box),sheet.nodes)
+        choice=await during('partage',until(label,9000,'partage'))
+      }
+      const [x,y]=middle(choice.value.box)
       // Un simple texte : l'icône est juste au-dessus.
-      await press(x,copy.value.kind==='TextView'?copy.value.box[1]-40:y,copy.nodes)
+      await press(x,choice.value.kind==='TextView'?choice.value.box[1]-40:y,choice.nodes)
       // La bulle met une seconde à s'afficher, plus si le PC est chargé, et reste quelques secondes : elle est lue plusieurs fois.
+      // Une lecture ratée n'arrête rien. Le même lien que la fois d'avant ne vaut que pour le même produit.
       for(let t=0;t<5;t++){
         await wait(700)
-        const found=readLink(shop,await screen(true))
-        if(found&&found!==lastLink){lastLink=found;return {link:found}}
+        const found=readLink(shop,await screen(true).catch(()=>''))
+        if(found&&(found!==lastLink||title===lastTitle)){lastLink=found;lastTitle=title;return found}
       }
       await wait(2000)
     }
-    throw Error('lien non copié')
+    throw at('bulle','lien non copié')
+  }
+  // Retour à la liste des résultats, par la touche « retour » : au plus quatre fois, et jamais hors de l'appli.
+  async function backToList(shop){
+    for(let k=0;k<5&&!ended;k++){
+      const listed=await until((nodes,top)=>!top.startsWith(apps[shop]+'/')?'dehors':results(shop,nodes)&&'liste',1000,'liste').catch(error=>{if(error.problem)throw error;return null})
+      if(listed)return listed.value==='liste'
+      if(k<4){await shell('input keyevent 4');await wait(1500)}
+    }
+    return false
+  }
+  // Ouvre le produit choisi par le site et copie son lien. À appeler juste après « search ». Un raté en route (appui sans effet,
+  // publicité, menu qui ne s'ouvre pas) : retour à la liste et un second essai, sans refaire la recherche.
+  const link=({shop,title})=>guarded(async()=>{
+    if(shown!==shop)throw Error('résultats fermés')
+    try{return {link:await copy(shop,title)}}
+    catch(error){
+      if(error.problem||ended||error.step==='produit'||!await backToList(shop))throw error
+      log('Recherche par photo : '+error.message+', second essai.')
+      return {link:await copy(shop,title)}
+    }
   })
   return {
     search,link,installed,
