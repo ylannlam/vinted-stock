@@ -4,9 +4,9 @@ import {createClient} from '@supabase/supabase-js'
 import {listRivals,phoneNext,phoneReport,rivalReport,saveRivals,temuNext,temuReport} from './rivals.js'
 import {isClothing,phonePace,readShare,shopOrder} from './rival-phone.js'
 import {temuPace} from './rival-temu.js'
-import {keyOf} from './rival-log.js'
+import {copyKey,keyOf,piecesOf} from './rival-log.js'
 import {musePace,museSecond} from './photo-muse.js'
-import {temuLine,temuNote} from '../src/lib/rivalTemu.js'
+import {matchOf,temuLine,temuNote,whyNoLink} from '../src/lib/rivalTemu.js'
 import {dropSource,sheinPhoto} from '../src/lib/realArticles.js'
 
 function base(){
@@ -304,9 +304,13 @@ test('photo de l’annonce introuvable à la seconde passe : l’article est cla
   await phoneNext(db,pc,{},t0+h);await phoneReport(db,pc,{id:'1',shop:'temu',cards:[card('A')]},t0+h+m,ai)
   await phoneNext(db,pc,{},t0+h+2*m);await phoneReport(db,pc,{id:'1',shop:'shein',cards:[card('B')]},t0+h+3*m,ai)
   assert.equal((await phoneNext(db,pc,{},t0+h+4*m)).job.cards,16)
+  // L'autre photo ne s'ouvre plus : la première la remplace, toujours 16 produits. Elle non plus : l'article est classé.
   await phoneReport(db,pc,{id:'1',shop:'temu',problem:'no_photo'},t0+h+5*m,ai)
+  assert.deepEqual((await phoneNext(db,pc,{},t0+h+phonePace.fill+5*m)).job,{id:'1',shop:'temu',image:ad(1).image,cards:16})
+  await phoneReport(db,pc,{id:'1',shop:'temu',problem:'no_photo'},t0+h+phonePace.fill+5*m,ai)
+  assert.equal(rows.get(log).items['1'].why,'photo')
   assert.deepEqual([rows.get(log).items['1'].state,rows.get(log).items['1'].deep],['none',true])
-  assert.deepEqual(await phoneNext(db,pc,{},t0+h+6*m),{wait:300})
+  assert.deepEqual(await phoneNext(db,pc,{},t0+h+phonePace.fill+6*m),{wait:300})
 })
 
 test('article resté introuvable avant la seconde passe : il y a droit une fois ; classé par les mots ou déjà revu : jamais',async()=>{
@@ -526,4 +530,123 @@ test('IA gratuite en panne (pas le quota) : Muse répond aussi ; l’IA gratuite
   const next=(await phoneNext(db,pc,{},t0+h+phonePace.aiShort)).job
   assert.equal((await phoneReport(db,pc,{id:next.id,shop:next.shop,cards:[card('A'),card('B')]},t0+h+phonePace.aiShort,all)).open,'B')
   assert.deepEqual([ai.asked.length,muse.asked.length],[2,1])
+})
+
+// 01/01/2027, « qu'il améliore sa recherche » : ce qui faisait perdre un produit ou en donnait un mauvais.
+// Plusieurs ventes d'un coup : [numéro, titre, champs en plus].
+async function many(db,list,now=t0){
+  await saveRivals(db,{action:'rival-add',links:'https://www.vinted.fr/member/77-vendeuse'},now).catch(()=>{})
+  const items=sold=>list.map(([id,title,more])=>({...ad(1,sold),id:String(id),title,image:'https://images1.vinted.net/t/'+id+'/310x430/a.jpeg?s=1',...more}))
+  await rivalReport(db,pc,{id:'77',login:'v',count:list.length,items:items(false)},now)
+  await rivalReport(db,pc,{id:'77',login:'v',count:list.length,items:items(true)},now+h)
+}
+// Une recherche entière : produits lus, puis le lien s'il est demandé (link : false, le lien ne se copie pas).
+async function search(db,ai,now,cards,link=true){
+  const {job}=await phoneNext(db,pc,{},now)
+  if(!job)return null
+  const r=await phoneReport(db,pc,{id:job.id,shop:job.shop,cards:cards||[card('A'),card('Le bon produit')]},now+1000,ai)
+  if(r.open)await phoneReport(db,pc,{id:job.id,shop:job.shop,...(link?{link:links[job.shop]}:{problem:'page_unavailable',step:'bulle'})},now+2000,ai)
+  return {...job,open:r.open}
+}
+
+test('lien pas copié : le produit est gardé, puis son lien repris six heures après, sans redemander à l’IA ; deux reprises au plus',async()=>{
+  const {db,rows}=base(),ai=tools([yes])
+  await sales(db,[1])
+  await search(db,ai,t0+h,null,false)
+  assert.deepEqual((await search(db,ai,t0+h+m,null,false)).open,'Le bon produit')
+  assert.equal(ai.asked.length,1,'le second essai reconnaît le produit à son titre')
+  const first=(await seen(db,t0+h+2*m))['1']
+  assert.deepEqual([first.state,first.sure,first.nolink,rows.get(log).items['1'].step],['found',true,true,'bulle'])
+  assert.match(temuNote({price:30,temu:first}).title,/lien direct pas encore copié/);assert.equal(whyNoLink({temu:first}),'Produit trouvé, lien direct pas encore copié')
+  assert.deepEqual(await phoneNext(db,pc,{},t0+2*h),{wait:300},'pas avant six heures')
+  // Une autre vente attend : le lien manquant d'un produit sûr passe devant.
+  await rivalReport(db,pc,{id:'77',login:'v',count:2,items:[ad(2,false),ad(3,true)]},t0+6*h)
+  const next=await search(db,ai,t0+7*h+5*m)
+  assert.deepEqual([next.id,next.shop,next.open],['1','temu','Le bon produit'])
+  const end=(await seen(db,t0+7*h+6*m))['1']
+  assert.deepEqual([end.url,end.image,end.sure,end.nolink],[links.temu,official.temu,true,undefined]);assert.equal(ai.asked.length,1)
+  assert.equal((await seen(db,t0+7*h+6*m)).status.found,1,'compté une seule fois')
+  // Un lien qui ne se copie jamais : deux reprises, puis l'article garde son produit et n'est plus cherché.
+  const stuck=base(),ai2=tools([yes]);await sales(stuck.db,[1]);let n=0
+  for(let k=0;k<40;k++)if(await search(stuck.db,ai2,t0+h+k*2*h,null,false))n++
+  assert.deepEqual([n,ai2.asked.length,(await listRivals(stuck.db,'week',t0+90*h)).accounts[0].sold[0].temu.state],[4,1,'found'])
+})
+
+test('article trouvé sans lien par une ancienne version : il est repris aussi, et son jumeau reçoit le lien',async()=>{
+  const {db,rows}=base(),ai=tools([])
+  await many(db,[[1,titles[1]],[4,titles[1]]])
+  const old={state:'found',phone:true,sure:true,shop:'temu',title:'Le bon produit',price:9,url:'https://www.temu.com/fr/search_result.html?search_key=x',image:'',at:'2026-12-28T09:10:00.000Z',key:keyOf(titles[1])}
+  rows.set(log,{items:{1:old,4:{...old,copy:true}}})
+  assert.ok((await search(db,ai,t0+2*h)).open);await phoneNext(db,pc,{},t0+2*h+phonePace.fill+m)
+  const v=await seen(db,t0+3*h);assert.deepEqual([v['1'].url,v['4'].url,ai.asked.length],[links.temu,links.temu,0])
+})
+
+test('titres courts, autre couleur, autre nombre de pièces : chaque article est cherché pour lui-même, jamais recopié du voisin',async()=>{
+  assert.equal(copyKey('Lampe de table'),'');assert.equal(copyKey('Robe longue satin noire',true),'')
+  assert.notEqual(copyKey('Lot de 2 étagères murales bois'),copyKey('Lot de 5 étagères murales bois'));assert.notEqual(copyKey('Tapis rond tressé noir'),copyKey('Tapis rond tressé blanc'))
+  assert.equal(copyKey('Tapis de couloir, tigres verts'),copyKey('tapis couloir TIGRE vert'))
+  const {db}=base(),ai=tools([]),list=[[11,'Lampe de table'],[12,'Lampe de table'],[13,'Tapis rond tressé noir'],[14,'Tapis rond tressé blanc'],[15,'Lot de 2 étagères murales bois'],[16,'Lot de 5 étagères murales bois']]
+  await many(db,list);ai.pick=async()=>yes
+  const done=[];for(let k=0;k<8;k++){const r=await search(db,ai,t0+h+k*m,[card('A'),card('Produit '+k)]);if(r)done.push(r.id)}
+  assert.deepEqual(done.sort(),['11','12','13','14','15','16'])
+})
+
+test('résultat recopié à tort par une ancienne version : montré « pas sûr », puis cherché pour lui-même',async()=>{
+  const {db,rows}=base(),ai=tools([yes])
+  await many(db,[[11,'Lampe de table'],[12,'Lampe de table']])
+  const e={state:'found',phone:true,sure:true,shop:'temu',title:'Lampe du voisin',price:9,url:links.temu,image:official.temu,at:'2026-12-28T09:10:00.000Z',key:'lampe table'}
+  rows.set(log,{items:{11:e,12:{...e,copy:true}}})
+  const {job}=await phoneNext(db,pc,{},t0+2*h)
+  assert.equal(job.id,'12');const v=await seen(db,t0+2*h);assert.deepEqual([v['11'].sure,v['12'].sure],[true,false])
+  await search(db,ai,t0+2*h+m);assert.equal((await seen(db,t0+2*h+2*m))['12'].title,'Le bon produit')
+})
+
+test('nombre de pièces différent dans les deux titres : jamais « sûr »',async()=>{
+  assert.deepEqual(['Lot de 5 étagères','Étagère 2 pièces','Cadre photo 30x40 cm','Set de 4 mugs, 4 pcs','Organiseur 1/2/3 pièces'].map(piecesOf),[[5],[2],[],[4],[1,2,3]])
+  for(const [title,product,sure] of [['Lot de 5 étagères murales noires','Étagères murales 2 pièces',false],['Lot de 2 étagères murales noires','Étagères murales 1/2/3 pièces',true],['Étagères murales noires design','Étagères murales 2 pièces',true]]){
+    const {db,rows}=base(),ai=tools([]);ai.pick=async()=>({match:1,sure:true,words:''})
+    await many(db,[[11,title]]);for(let k=0;k<4;k++)await search(db,ai,t0+h+k*m,[card(product)])
+    assert.equal(rows.get(log).items['11'].sure,sure,title)
+  }
+})
+
+test('panne de l’appli, de la photo ou de l’IA : jamais « pas trouvé » ; la raison est dite et l’article repris plus tard',async()=>{
+  for(const [why,words] of [['unread',/appli n’a pas répondu/],['photo',/photo de l’annonce/],['ai',/pas encore comparées/]]){
+    const {db,rows}=base(),ai=tools([]),bad=phonePace.fill
+    await sales(db,[1])
+    ai.pick=async()=>{throw Object.assign(Error('panne'),{status:500})}
+    let now=t0+h
+    for(let k=0;k<40&&!rows.get(log)?.items?.['1'];k++,now+=bad+m){
+      const {job}=await phoneNext(db,pc,{},now);if(!job)continue
+      await phoneReport(db,pc,{id:job.id,shop:job.shop,...(why==='unread'?{problem:'page_unavailable'}:why==='photo'?{problem:'no_photo'}:{cards:[card('A')]})},now,ai)
+    }
+    const e=rows.get(log).items['1'],shown=(await seen(db,now))['1'];assert.deepEqual([e.state,e.why],['none',why])
+    assert.match(temuNote({temu:{state:'none',why}}).text,words)
+    // Six heures après, tout remarche : le produit est trouvé.
+    const ok=tools([]);ok.pick=async()=>yes;let found=null
+    for(let k=0;k<3&&!found?.open;k++)found=await search(db,ok,now+7*h+k*m)
+    const sold=(await listRivals(db,'week',now+8*h)).accounts[0].sold.find(i=>i.id==='1')
+    assert.deepEqual([shown.state==='none'||shown.state==='waiting',sold.temu.state,sold.temu.sure],[true,'found',true],why)
+  }
+  assert.equal(whyNoLink({temu:{state:'none'}}),'Pas trouvé sur Temu ni SHEIN');assert.equal(whyNoLink({}),'Pas encore cherché');assert.equal(whyNoLink({temu:{state:'found'}}),'')
+  assert.equal(matchOf({temu:{state:'none',why:'ai'}}),'none')
+})
+
+test('ordre : les plus vendus d’abord même écrits autrement par chaque vendeur, puis les plus aimés ; un article très vendu n’attend pas le rattrapage',async()=>{
+  const {db,rows}=base()
+  await many(db,[[11,'Vase strié terracotta',{likes:1}],[12,'Miroir soleil doré mural rotin',{likes:3}],[13,'Plateau martelé rond',{likes:40}],[14,'Grand miroir mural soleil en rotin',{likes:0}],[15,'Miroir en rotin forme soleil mural bohème',{likes:0}]])
+  await phoneNext(db,pc,{},t0+h)
+  assert.deepEqual(rows.get('rival-phone').queue.map(q=>q.id),['12','14','15','13','11'])
+  // Quatre jours plus tard, compte de rattrapage atteint : seul l'article vendu trois fois est encore cherché.
+  const late=base(),now=t0+h+4*24*h
+  await many(late.db,[[11,'Vase strié terracotta'],[12,'Miroir soleil doré mural rotin'],[14,'Grand miroir mural soleil en rotin'],[15,'Miroir en rotin forme soleil mural bohème']])
+  late.rows.set('rival-phone',{queue:[],today:{day:'2027-01-01',extra:phonePace.extra}})
+  assert.ok(['12','14','15'].includes((await phoneNext(late.db,pc,{},now)).job.id))
+})
+
+test('une seule photo dans l’annonce : la seconde passe la reprend en grand, pas la petite déjà essayée',async()=>{
+  const {db,rows}=base(),ai=tools([no,no]),big='https://images1.vinted.net/t/1/f800/a.jpeg?s=9'
+  await sales(db,[1]);for(const [k,v] of rows)if(Array.isArray(v?.sold))rows.set(k,{...v,sold:v.sold.map(i=>({...i,photos:[big]}))})
+  await search(db,ai,t0+h,[card('A')]);await search(db,ai,t0+h+m,[card('B')])
+  assert.equal((await phoneNext(db,pc,{},t0+h+2*m)).job.image,big)
 })

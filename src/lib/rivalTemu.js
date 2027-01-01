@@ -11,15 +11,24 @@ export function matchOf(...items){
   const states=items.map(i=>i?.temu?.state)
   return states.includes('found')?'found':states.includes('maybe')?'maybe':states.every(s=>s==='none')?'none':'pending'
 }
+// Pourquoi un article n'a pas (encore) son lien, en quelques mots. Vide : il l'a.
+const reasons={photo:'La photo de l’annonce ne s’ouvre pas',unread:'L’appli n’a pas répondu',ai:'Photos pas encore comparées'}
+export function whyNoLink(item){
+  const t=item?.temu
+  if(!t)return 'Pas encore cherché'
+  if(t.state==='waiting')return 'Recherche en attente'
+  if(t.state==='none')return reasons[t.why]||'Pas trouvé sur Temu ni SHEIN'
+  return t.nolink?'Produit trouvé, lien direct pas encore copié':''
+}
 // « sûr » : l'IA a reconnu le même produit. « probable » : elle hésite. « à vérifier » : aucune comparaison n'a pu être faite.
 export function temuNote(item){
   const t=item?.temu
   if(!t)return null
   if(t.state==='waiting')return {text:'Recherche du produit en attente'}
-  if(t.state==='none')return {text:'Pas trouvé sur Temu ni SHEIN'}
+  if(t.state==='none')return {text:whyNoLink(item)}
   if(t.state!=='found'&&t.state!=='maybe')return null
   const margin=temuMargin(item),shop=shopName(t),label=shop+(t.state==='maybe'?', à vérifier : ':t.sure?' : ':', probable : ')+(t.from&&t.price?'dès ':'')
-  return {href:t.url,link:label+(t.price?euros(t.price):'prix non lu'),text:margin===null?'':(margin<0?'perte ':'marge ')+euros(Math.abs(margin)),title:t.title||''}
+  return {href:t.url,link:label+(t.price?euros(t.price):'prix non lu'),text:margin===null?'':(margin<0?'perte ':'marge ')+euros(Math.abs(margin)),title:t.nolink?whyNoLink(item)+' : ce lien ouvre la recherche '+shop+' de ce produit. '+(t.title||''):t.title||''}
 }
 const stops={login:'demande une connexion : sur le PC du robot, ouvre « Téléphone du robot » (icône du bureau) et connecte-toi',human_check:'demande une vérification, que le robot ne fait pas',app_missing:'n’est pas installée sur le téléphone du robot',unreadable:'ne se lit plus'}
 // La recherche par photo tourne : les deux applis du téléphone du robot.

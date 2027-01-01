@@ -1,6 +1,8 @@
 // Recherche par photo des articles vendus par les concurrents, dans les applis SHEIN et Temu du téléphone Android du robot.
 // Un vêtement : SHEIN d'abord, Temu s'il n'y est pas. Tout le reste : Temu d'abord, puis SHEIN. Aucune limite de nombre.
 // Rien de sûr dans les deux applis : une seconde passe, avec une autre photo de l'annonce et deux fois plus de produits lus.
+// Une panne n'est jamais un « pas trouvé » : photo illisible, appli muette, comparaison impossible ou lien non copié sont notés
+// (why, nolink) et l'article est repris plus tard, deux fois au plus.
 // Les ventes des sept derniers jours sont cherchées, les plus récentes d'abord. Celles d'aujourd'hui et d'hier : sans limite.
 // Le rattrapage (ventes plus anciennes, secondes passes) a un nombre de recherches par jour, pour laisser du quota gratuit
 // de l'IA aux textes des annonces ; ce qui dépasse attend le lendemain, rien n'est abandonné.
@@ -17,12 +19,14 @@ import {pickTemuMatch} from './listing-gemini-free.js'
 import {shadow} from './photo-trial.js'
 import {museSecond,museView} from './photo-muse.js'
 import {sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
-import {ago,iso,keyOf,list,locked,phoneKey,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
+import {titleWords} from '../src/lib/rivalGroups.js'
+import {ago,copyKey,iso,keyOf,list,locked,phoneKey,piecesOf,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 
 const minute=60000,hour=60*minute
 // deep : produits lus à la seconde passe. queue : articles gardés en file à la fois (les suivants entrent au remplissage d'après).
-// extra : recherches de rattrapage par jour et par téléphone.
-export const phonePace={fill:10*minute,idle:300,login:3*hour,check:6*hour,missing:hour,unread:hour,ai:hour,aiShort:10*minute,tries:3,cards:8,deep:16,queue:300,extra:80,active:hour}
+// extra : recherches de rattrapage par jour et par téléphone. again, retry : reprises d'un article après une panne, et leur délai.
+// winner : vendu autant de fois dans la semaine, un article passe avec les ventes du jour même si la sienne est plus ancienne.
+export const phonePace={fill:10*minute,idle:300,login:3*hour,check:6*hour,missing:hour,unread:hour,ai:hour,aiShort:10*minute,tries:3,cards:8,deep:16,queue:300,extra:80,active:hour,again:2,retry:6*hour,winner:3}
 const shops=['shein','temu']
 
 // Un vêtement ? La rubrique de l'annonce le dit. Sans elle (annonce déjà masquée), les mots du titre.
@@ -52,38 +56,86 @@ const closed=(s,shop,now)=>Date.parse(s.shops[shop]?.until||'')>now
 // Un article resté introuvable avant la seconde passe (« deep ») y a droit une fois. Classé pour de bon : trouvé, ou
 // introuvable après la seconde passe ou après la recherche par mots.
 const settled=e=>e.state==='found'||e.deep===true||e.web===true
-const rank=e=>e.state==='found'?2:settled(e)?1:0
-const second=sale=>list(sale.photos).find((p,k)=>k>0&&typeof p==='string'&&p&&p!==sale.image)||''
+// Trouvé, mais sans son lien : l'adresse gardée n'est qu'une page de recherche (les articles d'avant la version 1.26 compris).
+export const noLink=e=>e?.state==='found'&&e.phone===true&&/search_result\.html|\/pdsearch\//.test(e.url||'')
+const rank=e=>e.state==='found'?noLink(e)?2:3:settled(e)?1:0
+// À reprendre après une panne : il reste un essai, et son délai est passé.
+const due=(e,now)=>(noLink(e)||!!e.why)&&(e.again||0)<phonePace.again&&!(Date.parse(e.retry_at||'')>now)
+// L'autre photo de l'annonce ; si elle n'en a qu'une, la même en grand (celle de la liste est petite et coupée).
+const second=sale=>{const all=list(sale.photos).filter(p=>typeof p==='string'&&p&&p!==sale.image);return list(sale.photos).find((p,k)=>k>0&&all.includes(p))||all[0]||''}
+// Combien de fois chaque article s'est vendu. Chaque vendeur écrit son titre : deux ventes vont ensemble quand elles partagent au
+// moins trois mots, et les trois quarts du titre le plus court. Un vêtement : seulement le même titre, trop de robes se ressemblent.
+function soldTimes(all){
+  const titled=sale=>{const key=isClothing(sale)?copyKey(sale.title,true):keyOf(sale.title);return key.split(' ').length>=3?key:''}
+  const count=new Map(),exact=new Map(),byWord=new Map(),words=new Map()
+  for(const sale of all){
+    const key=titled(sale)
+    if(key)exact.set(key,(exact.get(key)||0)+1)
+    if(isClothing(sale))continue
+    const w=titleWords(sale.title);words.set(sale.id,w)
+    for(const x of w){if(!byWord.has(x))byWord.set(x,[]);byWord.get(x).push(sale.id)}
+  }
+  for(const sale of all){
+    const mine=words.get(sale.id)||[],shared=new Map()
+    if(mine.length>=3)for(const x of mine)for(const id of byWord.get(x))shared.set(id,(shared.get(id)||0)+1)
+    const alike=[...shared].filter(([id,n])=>n>=3&&n>=Math.min(mine.length,words.get(id).length)*.75).length
+    count.set(sale.id,Math.max(1,alike,exact.get(titled(sale))||0))
+  }
+  return count
+}
 async function fill(db,s,now,sales,mine){
   const all=(await sales()).filter(i=>i?.id&&i.day&&i.title&&i.image&&mine(i)).sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)
   await locked(async()=>{
     const days=[...new Set(all.map(i=>i.day))],logs=new Map(await Promise.all(days.map(async day=>[day,await readLog(db,day)])))
-    const known=new Map(),changed=new Set(),old=new Map(s.queue.map(q=>[q.id,q])),queue=[],keys=new Set(),sold=new Map()
-    // Combien de fois chaque article s'est vendu dans la semaine (même titre) : les plus vendus sont cherchés d'abord.
-    for(const sale of all){const key=keyOf(sale.title);if(key)sold.set(key,(sold.get(key)||0)+1)}
-    // Pour un même titre, le meilleur résultat connu : trouvé, sinon introuvable pour de bon, sinon introuvable à revoir.
-    for(const items of logs.values())for(const e of Object.values(items))if(e?.key&&e.phone&&(!known.has(e.key)||rank(e)>rank(known.get(e.key))))known.set(e.key,e)
+    const known=new Map(),changed=new Set(),old=new Map(s.queue.map(q=>[q.id,q])),queue=[],keys=new Set(),sold=soldTimes(all),likes=new Map(all.map(i=>[i.id,i.likes||0]))
+    // Pour un même titre, le meilleur résultat connu : trouvé, sinon introuvable pour de bon, sinon introuvable à revoir. Un
+    // résultat recopié ne sert de modèle que si le titre le permettait (same).
+    const keyFor=sale=>copyKey(sale.title,isClothing(sale))
+    for(const copies of [false,true])for(const sale of all){
+      const e=logs.get(sale.day)[sale.id],key=keyFor(sale)
+      if(key&&e?.phone&&!!e.copy===copies&&(!copies||e.same)&&(!known.has(key)||!copies&&rank(e)>rank(known.get(key))))known.set(key,e)
+    }
     for(const sale of all){
-      const items=logs.get(sale.day),entry=items[sale.id],key=keyOf(sale.title),best=key?known.get(key):null
-      const again=!!entry?.phone&&!settled(entry)
-      if(entry&&!again&&(entry.phone||entry.state==='found'&&entry.sure))continue
-      if(best&&rank(best)>0){items[sale.id]={...best,copy:true};changed.add(sale.day);continue}
+      const items=logs.get(sale.day),key=keyFor(sale),best=key?known.get(key):null
+      let entry=items[sale.id]
+      // Recopié du même article : il suit son modèle (un lien enfin copié, par exemple).
+      if(entry?.same&&best&&best!==entry){if(best.at!==entry.at){items[sale.id]={...best,copy:true,same:true};changed.add(sale.day)}continue}
+      // Recopié avant la version 1.26 d'un titre trop court ou d'une autre couleur : ce n'est peut-être pas ce produit. Il est
+      // cherché pour lui-même, et montré comme « pas sûr » en attendant.
+      if(entry?.phone&&entry.copy&&!entry.same){
+        if(!best&&entry.sure){items[sale.id]={...entry,sure:false};changed.add(sale.day)}
+        entry=null
+      }
+      const again=!!entry?.phone&&!settled(entry),retry=!!entry?.phone&&!again&&due(entry,now)
+      if(entry&&!again&&!retry&&(entry.phone||entry.state==='found'&&entry.sure))continue
+      if(best&&best!==entry&&rank(best)>(entry?rank(entry):0)){items[sale.id]={...best,copy:true,same:true};changed.add(sale.day);continue}
       if(key&&keys.has(key))continue
-      keys.add(key)
+      if(key)keys.add(key)
       // Déjà cherché une fois sans succès (lui-même, ou le même article vendu une autre fois) : directement la seconde passe.
-      const other=second(sale),kept=old.get(sale.id)
-      queue.push(kept?{...kept,...(!kept.image2&&other&&{image2:other})}:{id:sale.id,day:sale.day,title:text(sale.title,200),image:sale.image,...(other&&{image2:other}),order:shopOrder(sale),done:[],...((again||best)&&{pass:2})})
+      const other=second(sale),kept=old.get(sale.id),n=sold.get(sale.id)||1
+      if(kept){queue.push({...kept,n,...(!kept.image2&&!kept.one&&other&&{image2:other})});continue}
+      const row={id:sale.id,day:sale.day,title:text(sale.title,200),image:sale.image,...(other&&{image2:other}),n,order:shopOrder(sale),done:[]}
+      if(!retry)queue.push({...row,...((again||best)&&{pass:2})})
+      // Il ne manque que le lien : le même produit est recherché dans la même appli, et reconnu à son titre.
+      else if(noLink(entry))queue.push({...row,order:[entry.shop],again:(entry.again||0)+1,...(entry.deep&&{pass:2}),relink:true,
+        want:{shop:entry.shop,title:entry.title,price:entry.price,sure:entry.sure===true,...(entry.from&&{from:true}),...(entry.ai&&{ai:entry.ai})},best:clean(entry)})
+      else queue.push({...row,order:list(entry.missed).length?row.order.filter(o=>entry.missed.includes(o)):row.order,pass:2,again:(entry.again||0)+1})
     }
     // Un article déjà commencé passe devant les nouveaux ; le rattrapage vient après ; plus de sept jours : hors de la file.
-    // Dans chaque groupe, l'article vendu le plus de fois passe devant ; à égalité, le plus récent (le tri garde l'ordre).
-    const late=lateAt(now),begun=q=>q.done.length>0,times=q=>sold.get(keyOf(q.title))||1,winners=rows=>[...rows].sort((a,b)=>times(b)-times(a))
-    s.queue=[...queue.filter(begun),...winners(queue.filter(q=>!begun(q)&&!late(q))),...winners(queue.filter(q=>!begun(q)&&late(q)))].slice(0,phonePace.queue)
+    // Dans chaque groupe, l'article vendu le plus de fois passe devant, puis le plus aimé ; à égalité, le plus récent (le tri
+    // garde l'ordre). Un produit sûr à qui il ne manque que son lien passe avant les nouveaux : une recherche, et il est prêt.
+    const late=lateAt(now),begun=q=>q.done.length>0,winners=rows=>[...rows].sort((a,b)=>b.n-a.n||(likes.get(b.id)||0)-(likes.get(a.id)||0))
+    const rest=queue.filter(q=>!begun(q)&&!ready(q))
+    s.queue=[...queue.filter(begun),...winners(queue.filter(q=>!begun(q)&&ready(q))),...winners(rest.filter(q=>!late(q))),...winners(rest.filter(late))].slice(0,phonePace.queue)
     for(const day of changed)await writeLog(db,day,logs.get(day))
   })
   s.filled_at=iso(now)
 }
-// Rattrapage : une seconde passe, ou une vente d'avant-hier et plus.
-const lateAt=now=>{const yesterday=parisDay(now-24*hour);return q=>q.pass===2||q.day<yesterday}
+// Le résultat d'un article, sans ce qui ne concerne que son dernier essai.
+const clean=({state,phone,key,at,copy,same,deep,why,missed,again,retry_at,nolink,step,...hit})=>hit
+const ready=q=>q.relink===true&&q.want?.sure===true
+// Rattrapage : une seconde passe, ou une vente d'avant-hier et plus (sauf un article qui se vend beaucoup).
+const lateAt=now=>{const yesterday=parisDay(now-24*hour);return q=>!ready(q)&&(q.pass===2||q.relink===true||q.day<yesterday&&!(q.n>=phonePace.winner))}
 const nextShop=(s,item,now)=>item.order.find(shop=>!item.done.includes(shop)&&!closed(s,shop,now))
 
 // Le robot demande quelle photo chercher, et dans quelle appli.
@@ -99,8 +151,8 @@ export async function phoneJob(db,{now,on,sales,clothes:worn=false}){
   }
   // Le quota gratuit de l'IA est compté : un article commencé d'abord, puis les ventes d'aujourd'hui et d'hier jamais
   // cherchées, et seulement ensuite le rattrapage, tant que son compte du jour n'est pas atteint.
-  const late=lateAt(now),spare=(s.today.day===parisDay(now)?s.today.extra||0:0)<phonePace.extra,ready=q=>nextShop(s,q,now)&&(spare||!late(q))
-  const item=s.queue.find(q=>ready(q)&&(q.done.length>0||!late(q)))||s.queue.find(ready)
+  const late=lateAt(now),spare=(s.today.day===parisDay(now)?s.today.extra||0:0)<phonePace.extra,open=q=>nextShop(s,q,now)&&(spare||!late(q))
+  const item=s.queue.find(q=>open(q)&&(q.done.length>0||!late(q)))||s.queue.find(open)
   if(!item)return rest(phonePace.idle)
   if(late(item))tick(s,now,'extra')
   const shop=nextShop(s,item,now)
@@ -128,20 +180,29 @@ export async function readShare(shop,link,request){
 const searchPage={temu:t=>'https://www.temu.com/fr/search_result.html?search_key='+encodeURIComponent(t),shein:t=>'https://fr.shein.com/pdsearch/'+encodeURIComponent(t)+'/'}
 
 // Cette appli a donné sa réponse. Un produit sûr règle l'article ; sinon l'autre appli est essayée, et le meilleur est gardé.
-async function settle(db,s,item,shop,hit,now){
-  item.done=[...new Set([...item.done,shop])];item.tries=0;s.current=null
-  if(hit&&(!item.best||hit.sure&&!item.best.sure))item.best=hit
-  if(!item.best?.sure&&item.order.some(o=>!item.done.includes(o)))return
-  // Rien de sûr dans les deux applis : l'article repart pour une seconde passe, une seule.
-  if(!item.best?.sure&&item.pass!==2){item.pass=2;item.done=[];return}
-  const state=item.best?'found':'none'
+// why : elle n'a pas pu répondre (photo, appli ou comparaison en panne). Ce n'est pas un « pas trouvé ». step : où le lien a manqué.
+async function settle(db,s,item,shop,hit,now,{why='',step=''}={}){
+  item.done=[...new Set([...item.done,shop])];item.tries=0;item.links=0;s.current=null
+  const missed={...item.missed};delete missed[shop];if(why)missed[shop]=why
+  item.missed=missed
+  const linked=h=>!noLink({...h,state:'found',phone:true})
+  if(hit&&(!item.best||hit.sure&&!item.best.sure||hit.sure===item.best.sure&&linked(hit)&&!linked(item.best)))item.best=hit
+  if(!item.relink){
+    if(!item.best?.sure&&item.order.some(o=>!item.done.includes(o)))return
+    // Rien de sûr dans les deux applis : l'article repart pour une seconde passe, une seule.
+    if(!item.best?.sure&&item.pass!==2){item.pass=2;item.done=[];return}
+  }
+  const state=item.best?'found':'none',lost=Object.keys(missed),open=item.best&&!linked(item.best)
+  const later={again:item.again||0,retry_at:iso(now+phonePace.retry)}
   await locked(async()=>{
     const items=await readLog(db,item.day)
-    items[item.id]={...(item.best||{}),state,phone:true,key:keyOf(item.title),at:iso(now),...(item.pass===2&&{deep:true})}
+    items[item.id]={...(item.best||{}),state,phone:true,key:keyOf(item.title),at:iso(now),...(item.pass===2&&{deep:true}),
+      ...(open?{...later,...(step&&{step})}:state==='none'&&lost.length?{...later,why:missed[lost[0]],missed:lost}:{})}
     await writeLog(db,item.day,items)
   })
   s.queue=s.queue.filter(q=>q.id!==item.id)
-  tick(s,now,state)
+  // Un lien repris plus tard : l'article était déjà compté comme trouvé.
+  if(!item.relink)tick(s,now,state)
 }
 const picture=v=>typeof v==='string'&&v.length<900000&&/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(v)?v:null
 const amount=v=>Number.isFinite(v)&&v>0&&v<100000?Math.round(v*100)/100:null
@@ -176,12 +237,28 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSec
   if(problem==='app_missing'){close(problem,phonePace.missing);return done({paused:true})}
   // Téléphone éteint pour de bon : la recherche par mots reprend tout de suite la main.
   if(problem==='phone_off'){s.current=null;s.off=true;return done()}
-  if(problem==='no_photo'){item.done=[...item.order];await settle(db,s,item,shop,null,now);return done()}
+  const used=cur.deep&&item.image2||item.image
+  if(problem==='no_photo'){
+    // Cette photo ne s'ouvre plus : l'article est cherché avec l'autre photo de l'annonce, s'il en a une.
+    const other=[item.image,item.image2].find(p=>p&&p!==used)
+    if(other){item.image=other;delete item.image2;item.one=true;s.current=null;return done()}
+    item.done=[...item.order];item.pass=2
+    await settle(db,s,item,shop,null,now,{why:'photo'})
+    return done()
+  }
   if(problem){
-    // Lien non copié après le bon produit trouvé : il est gardé, avec la page de recherche de son titre à la place du lien.
-    item.tries=(item.tries||0)+1;s.bad+=1;s.current=null
-    if(item.tries>=(cur.pick?2:phonePace.tries))await settle(db,s,item,shop,cur.pick?{...cur.pick,shop,url:searchPage[shop](cur.pick.title),image:''}:null,now)
-    else s.queue=[...s.queue.filter(q=>q.id!==item.id),item]
+    s.bad+=1;s.current=null
+    if(cur.pick){
+      // Lien non copié après le bon produit trouvé : un nouvel essai, puis il est gardé avec la page de recherche de son titre, et
+      // son lien est repris plus tard. Le produit est retenu (want) : inutile de comparer les photos une deuxième fois.
+      item.links=(item.links||0)+1;item.want={...cur.pick,shop}
+      if(item.links>=2||item.relink)await settle(db,s,item,shop,{...cur.pick,shop,url:searchPage[shop](cur.pick.title),image:''},now,{step:text(body.step,20)})
+      else s.queue=[...s.queue.filter(q=>q.id!==item.id),item]
+    }else{
+      item.tries=(item.tries||0)+1
+      if(item.tries>=phonePace.tries)await settle(db,s,item,shop,null,now,{why:'unread'})
+      else s.queue=[...s.queue.filter(q=>q.id!==item.id),item]
+    }
     if(s.bad>=5){s.bad=0;close('unreadable',phonePace.unread)}
     return done()
   }
@@ -195,25 +272,36 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSec
   s.bad=0
   const cards=list(body.cards).slice(0,cur.deep?phonePace.deep:phonePace.cards).map(c=>({title:text(c?.title,200),price:amount(c?.price),from:c?.from===true,image:picture(c?.image)})).filter(c=>c.title&&c.image)
   if(!cards.length){await settle(db,s,item,shop,null,now);return done()}
-  let verdict=null,sold=null,by='free'
+  // Un produit déjà reconnu, à qui il manquait son lien : le même titre dans la même appli, c'est lui.
+  const same=item.want?.shop===shop&&cards.find(c=>c.title===item.want.title)
+  if(same){
+    const {shop:at,...pick}=item.want
+    s.current={...cur,pick:{...pick,...(same.price!==null&&{price:same.price,from:same.from})}}
+    return done({open:same.title})
+  }
+  let verdict=null,sold=null,by='free',why=''
   const candidates=cards.map((c,k)=>({n:k+1,title:c.title,image:c.image}))
   try{
-    sold=await small(cur.deep&&item.image2||item.image,request)
-    if(sold)({verdict,by}=await judge(db,s,{sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates},now,{pick,second}))
+    for(const photo of new Set([used,item.image,item.image2]))if(photo&&!sold)sold=await small(photo,request)
+    if(!sold)why='photo'
+    else ({verdict,by}=await judge(db,s,{sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates},now,{pick,second}))
+    if(sold&&!verdict)why='ai'
     item.ai=0
   }catch(error){
     // L'IA ne répond pas : l'article garde sa place, la photo sera recherchée plus tard. Quota atteint : une heure d'attente.
     item.ai=(item.ai||0)+(error?.status===429?0:1)
     console.warn('phone_match_failed',{status:error?.status||0,tries:item.ai})
     if(item.ai<phonePace.tries){s.current=null;s.ai_until=iso(now+(error?.status===429?phonePace.ai:phonePace.aiShort));return done()}
-    item.ai=0
+    item.ai=0;why='ai'
   }
   s.ai_until=null
   // Essai : Claude Haiku et Muse répondent aussi quand l'IA gratuite a répondu. C'est noté à part et ne change rien ici, panne comprise.
   if(verdict&&by==='free')await Promise.resolve().then(()=>trial(db,{id:item.id,shop,deep:cur.deep===true,sold,title:item.title,candidates,free:verdict},now)).catch(()=>{})
   const card=verdict&&cards[verdict.match-1]
-  if(!card){await settle(db,s,item,shop,null,now);return done()}
-  s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure:verdict.sure===true,...(by==='muse'&&{ai:'muse'})}}
+  if(!card){await settle(db,s,item,shop,null,now,{why});return done()}
+  // Les deux titres annoncent un nombre de pièces différent (lot de 5, lot de 2) : ressemblant, mais jamais « sûr ».
+  const [asked,given]=[item.title,card.title].map(piecesOf),sure=verdict.sure===true&&!(asked.length&&given.length&&!asked.some(n=>given.includes(n)))
+  s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure,...(by==='muse'&&{ai:'muse'})}}
   return done({open:card.title})
 }
 
