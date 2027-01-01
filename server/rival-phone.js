@@ -13,13 +13,16 @@
 //   rival-phone-clothes      la même chose pour le téléphone du robot des vêtements. Tant qu'il cherche, il prend tous les
 //                            vêtements et l'autre téléphone garde le reste ; s'il s'arrête une heure, l'autre reprend tout
 //   rival-temu-log:<jour>    les résultats, les mêmes que ceux de la recherche par mots
+// Un article de l'utilisateur qui vient de se vendre (own, sold-fresh.js) passe avant tous les autres : une passe, dans le même ordre
+// d'applis, pour savoir s'il se trouve moins cher aujourd'hui. Son résultat va avec sa vente, jamais dans ce journal.
 import {parisDay} from './allocation-performance.js'
 import {plain} from './drop-score.js'
 import {pickTemuMatch} from './listing-gemini-free.js'
 import {shadow} from './photo-trial.js'
 import {museSecond,museView} from './photo-muse.js'
-import {sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
+import {dropLink,sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
 import {titleWords} from '../src/lib/rivalGroups.js'
+import {beats,goodsIn,saveFresh,soldToSearch} from './sold-fresh.js'
 import {ago,cheapest,copyKey,iso,keyOf,list,locked,phoneKey,piecesOf,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 
 const minute=60000,hour=60*minute
@@ -126,7 +129,7 @@ async function fill(db,s,now,sales,mine){
     // garde l'ordre). Un produit sûr à qui il ne manque que son lien passe avant les nouveaux : une recherche, et il est prêt.
     const late=lateAt(now),begun=q=>q.done.length>0,winners=rows=>[...rows].sort((a,b)=>b.n-a.n||(likes.get(b.id)||0)-(likes.get(a.id)||0))
     const rest=queue.filter(q=>!begun(q)&&!ready(q))
-    s.queue=[...queue.filter(begun),...winners(queue.filter(q=>!begun(q)&&ready(q))),...winners(rest.filter(q=>!late(q))),...winners(rest.filter(late))].slice(0,phonePace.queue)
+    s.queue=[...s.queue.filter(q=>q.own),...[...queue.filter(begun),...winners(queue.filter(q=>!begun(q)&&ready(q))),...winners(rest.filter(q=>!late(q))),...winners(rest.filter(late))].slice(0,phonePace.queue)]
     for(const day of changed)await writeLog(db,day,logs.get(day))
   })
   s.filled_at=iso(now)
@@ -138,8 +141,18 @@ const ready=q=>q.relink===true&&q.want?.sure===true
 const lateAt=now=>{const yesterday=parisDay(now-24*hour);return q=>!ready(q)&&(q.pass===2||q.relink===true||q.day<yesterday&&!(q.n>=phonePace.winner))}
 const nextShop=(s,item,now)=>item.order.find(shop=>!item.done.includes(shop)&&!closed(s,shop,now))
 
+// Les articles de l'utilisateur vendus, relus à chaque demande : vente annulée ou commande passée entre-temps, l'article sort de la file.
+// Un article déjà commencé garde où il en est. Lecture en panne : rien ne change dans la file, et les concurrents continuent.
+async function ownFirst(db,s,now,worn,orders){
+  try{
+    const other=!worn&&phoneActive(await read(db,laneKey(true)),now),old=new Map(s.queue.filter(q=>q.own).map(q=>[q.id,q]))
+    const mine=(await soldToSearch(db,now,{orders})).filter(q=>worn?q.own.worn:!q.own.worn||!other)
+    s.queue=[...mine.map(q=>old.get(q.id)||q),...s.queue.filter(q=>!q.own)]
+  }catch(error){console.warn('sold_fresh_failed',{code:error?.code||'unknown'})}
+}
+
 // Le robot demande quelle photo chercher, et dans quelle appli.
-export async function phoneJob(db,{now,on,sales,clothes:worn=false}){
+export async function phoneJob(db,{now,on,sales,clothes:worn=false,orders}){
   const key=laneKey(worn),s=await readState(db,key)
   s.seen_at=iso(now);s.off=false
   const rest=async wait=>{s.current=null;await save(db,key,s);return {wait}}
@@ -149,6 +162,7 @@ export async function phoneJob(db,{now,on,sales,clothes:worn=false}){
     const shared=!worn&&phoneActive(await read(db,laneKey(true)),now)
     await fill(db,s,now,sales,sale=>worn?isClothing(sale):!shared||!isClothing(sale))
   }
+  await ownFirst(db,s,now,worn,orders)
   // Le quota gratuit de l'IA est compté : un article commencé d'abord, puis les ventes d'aujourd'hui et d'hier jamais
   // cherchées, et seulement ensuite le rattrapage, tant que son compte du jour n'est pas atteint.
   const late=lateAt(now),spare=(s.today.day===parisDay(now)?s.today.extra||0:0)<phonePace.extra,open=q=>nextShop(s,q,now)&&(spare||!late(q))
@@ -179,6 +193,25 @@ export async function readShare(shop,link,request){
 }
 const searchPage={temu:t=>'https://www.temu.com/fr/search_result.html?search_key='+encodeURIComponent(t),shein:t=>'https://fr.shein.com/pdsearch/'+encodeURIComponent(t)+'/'}
 
+// Un article vendu par l'utilisateur. Une copie sûre règle la question, moins chère ou non ; sinon l'autre appli est essayée, une fois.
+// Le lien ne change que si la copie est moins chère, son lien copié, et le produit confirmé par Muse ou déjà le même qu'avant.
+// Chez Temu, il faut aussi le numéro du produit : sans lui, la commande passée ne serait pas reconnue, et l'article racheté.
+async function settleOwn(db,s,item,hit,now){
+  const sure=hit?.sure===true,refused=item.muse===false
+  if(!sure&&!refused&&item.order.some(o=>!item.done.includes(o)))return
+  const better=sure&&beats(item.own,hit),lost=Object.values(item.missed)[0]
+  const proven=hit?.muse===true||hit?.ai==='muse'||hit?.known===true
+  const [state,why]=refused?['kept','muse']:sure&&!better?['kept','']:better&&(noLink({...hit,state:'found',phone:true})||hit.shop==='temu'&&!hit.goods)?['failed','link']:better&&!proven?['kept','muse']:better?['found','']:lost?['failed',lost]:['none','']
+  s.queue=s.queue.filter(q=>q.id!==item.id)
+  await saveFresh(db,item.own,state,now,{hit,why})
+}
+// Le même produit que celui du lien d'avant ? Son numéro le dit, sans Muse.
+async function sameGoods(old,shop,goods,request){
+  const before=dropLink(old.url),at=before?.name==='SHEIN'?'shein':'temu'
+  if(!goods||!before||at!==shop)return false
+  return (goodsIn(before.url)||(await readShare(at,before.url,request))?.goods||'')===goods
+}
+
 // Cette appli a donné sa réponse. Un produit sûr règle l'article ; sinon l'autre appli est essayée, et le meilleur est gardé.
 // why : elle n'a pas pu répondre (photo, appli ou comparaison en panne). Ce n'est pas un « pas trouvé ». step : où le lien a manqué.
 async function settle(db,s,item,shop,hit,now,{why='',step=''}={}){
@@ -186,6 +219,7 @@ async function settle(db,s,item,shop,hit,now,{why='',step=''}={}){
   const missed={...item.missed};delete missed[shop];if(why)missed[shop]=why
   item.missed=missed
   const linked=h=>!noLink({...h,state:'found',phone:true})
+  if(item.own)return settleOwn(db,s,item,hit,now)
   // Refusé par Muse : l'article est réglé, comme quand il était « sûr ». Aucune recherche de plus sur le téléphone.
   const refused=hit?.muse===false
   if(hit&&(!item.best||refused||hit.sure&&!item.best.sure||hit.sure===item.best.sure&&linked(hit)&&!linked(item.best)))item.best=hit
@@ -290,7 +324,8 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSec
     const share=await readShare(shop,String(body.link||''),request)
     if(!share)return {saved:false}
     s.bad=0
-    await settle(db,s,item,shop,{...cur.pick,shop,...share},now)
+    const known=!!item.own&&cur.pick.muse!==true&&await sameGoods(item.own.old,shop,share.goods,request)
+    await settle(db,s,item,shop,{...cur.pick,shop,...share,...(known&&{known})},now)
     return done()
   }
   s.bad=0
@@ -324,15 +359,22 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSec
   }
   s.ai_until=null
   // Essai : Claude Haiku et Muse répondent aussi quand l'IA gratuite a répondu. C'est noté à part et ne change rien ici, panne comprise.
-  if(verdict&&by==='free')await Promise.resolve().then(()=>trial(db,{id:item.id,shop,deep:cur.deep===true,sold,title:item.title,candidates,free:verdict},now)).catch(()=>{})
+  if(verdict&&by==='free'&&!item.own)await Promise.resolve().then(()=>trial(db,{id:item.id,shop,deep:cur.deep===true,sold,title:item.title,candidates,free:verdict},now)).catch(()=>{})
   const near=verdict&&cards[verdict.match-1]
   if(!near){await settle(db,s,item,shop,null,now,{why});return done()}
   // Les deux titres annoncent un nombre de pièces différent (lot de 5, lot de 2) : ressemblant, mais jamais « sûr ».
   const [asked,given]=[item.title,near.title].map(piecesOf);let sure=verdict.sure===true&&!(asked.length&&given.length&&!asked.some(n=>given.includes(n)))
   // Le bon produit est reconnu : le moins cher de ses exemplaires est gardé. Un produit pas sûr reste celui qui ressemble le plus.
   let chosen=cheapest(cards,sure?verdict:{match:verdict.match})
+  // Un article vendu par l'utilisateur : rien de sûr ou rien de moins cher, inutile de payer Muse ou d'ouvrir le produit.
+  const pays=c=>beats(item.own,c)
+  if(item.own){
+    if(sure&&!pays(chosen.card)&&pays(near))chosen={card:near,equal:[]}
+    if(!sure||!pays(chosen.card)){await settle(db,s,item,shop,{title:chosen.card.title,price:chosen.card.price,shop,sure},now);return done()}
+  }
   if(sure&&by==='free'&&item.muse===undefined&&!item.relink)chosen=await confirm({near,chosen,item,ask:candidates=>second(db,{sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates},now)})
   if(item.muse===false)sure=false
+  if(item.own&&(!sure||!pays(chosen.card))){await settle(db,s,item,shop,{title:chosen.card.title,price:chosen.card.price,shop,sure},now);return done()}
   const {card,equal}=chosen
   s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure,...(by==='muse'&&{ai:'muse'}),...(typeof item.muse==='boolean'&&{muse:item.muse})},...(equal.length&&{equal:equal.map(c=>c.title)})}
   return opened(card)
@@ -344,10 +386,10 @@ export async function phoneView(db,now){
   const known=lanes.filter(Boolean),day=known.map(l=>l.s.today.day||'').sort().at(-1),today=day?{day}:{}
   if(!known.length)return null
   for(const {s} of known)if(s.today.day===day)for(const [k,n] of Object.entries(s.today))if(k!=='day')today[k]=(today[k]||0)+n
-  const running=known.some(l=>l.active)?known.filter(l=>l.active):known,ids=[...new Set(known.flatMap(l=>l.s.queue.map(q=>q.id)))]
+  const running=known.some(l=>l.active)?known.filter(l=>l.active):known,theirs=l=>l?.s.queue.filter(q=>!q.own)||[],ids=[...new Set(known.flatMap(l=>theirs(l).map(q=>q.id)))]
   const paused=shops.flatMap(shop=>running.filter(l=>closed(l.s,shop,now)).slice(0,1).map(l=>({shop,...l.s.shops[shop]})))
   // Ce qu'il reste à chercher de chaque côté : le robot des articles, puis celui des vêtements.
-  return {active:known.some(l=>l.active),paused,ids,queue:ids.length,queues:{articles:lanes[0]?.s.queue.length||0,clothes:lanes[1]?.s.queue.length||0},today,ai_late:running.some(l=>Date.parse(l.s.ai_until||'')>now),paid:await museView(db,now)}
+  return {active:known.some(l=>l.active),paused,ids,queue:ids.length,queues:{articles:theirs(lanes[0]).length,clothes:theirs(lanes[1]).length},today,ai_late:running.some(l=>Date.parse(l.s.ai_until||'')>now),paid:await museView(db,now)}
 }
 export async function resumePhone(db){
   for(const key of [laneKey(false),laneKey(true)])if(await read(db,key))await save(db,key,{...await readState(db,key),shops:{},ai_until:null,free_until:null,bad:0,filled_at:null})
