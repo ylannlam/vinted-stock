@@ -54,7 +54,7 @@ test('écran : bénéfice acquis en tête, ventes en cours à part, robes puis c
     [order('o1','completed'),order('o2','shipped'),order('o3','completed'),order('o4','cancelled'),order('o9','completed',{account:'mia'})])
   const html=view=>renderToStaticMarkup(React.createElement(mod.exports.ProfitLists,{data,view,onView(){},all:false,onAll(){}})).replace(/\u202f|\u00a0/g,' ')
   const dresses=html('skus')
-  for(const text of [/Ce qui rapporte vraiment/,/Bénéfice acquis : <strong[^>]*>56,00 €<\/strong> sur 2 ventes terminées au prix d’achat connu/,/1 vente en cours : 18,00 € attendus, pas encore acquises/,
+  for(const text of [/Ce qui rapporte vraiment/,/Marge acquise : <strong[^>]*>56,00 €<\/strong> sur 2 ventes terminées au prix d’achat connu/,/1 vente en cours : 18,00 € attendus, pas encore acquises/,
     /1 commande annulée sur la période, soit 20 %/,/1\.<\/span> Robe rouge.*38,00 €.*2\.<\/span> Robe noire.*18,00 €/s,/2 ventes terminées · 1 en cours · 1 prix d’achat inconnu/,/soit 18,00 € par vente · coef\. ×2,5 · \+ 18,00 € attendus/])assert.match(dresses,text)
   const accounts=html('accounts')
   assert.match(accounts,/1\.<\/span> mia.*2\.<\/span> lola/s)

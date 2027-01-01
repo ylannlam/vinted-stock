@@ -18,17 +18,16 @@ function Row({row,rank,name,sub}){
   </li>
 }
 export function ProfitLists({data,view,onView,all,onAll}){
-  const rows=view==='skus'?data.skus:data.accounts,shown=all?rows:rows.slice(0,10),t=data.totals
+  const rows=view==='skus'?data.skus:data.accounts,shown=all?rows:rows.slice(0,5),t=data.totals
   return <section className="border rounded-xl p-4 space-y-3"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Ce qui rapporte vraiment</h3>
       <div role="group" aria-label="Classer par" className="flex gap-2">{[['skus','Robes'],['accounts','Comptes']].map(([key,label])=><button key={key} type="button" aria-pressed={view===key} onClick={()=>onView(key)}
-        className={'rounded-full px-3 py-1.5 text-xs font-semibold '+(view===key?'bg-teal-100 text-teal-700':'bg-slate-100 text-slate-600')}>{label}</button>)}</div></div>
-    <p className="text-sm text-slate-600">Bénéfice acquis : <strong className={tone(t.margin)}>{t.known?money(t.margin,'EUR'):'—'}</strong> sur {many(t.known,'vente terminée','ventes terminées')} au prix d’achat connu.
+        className="bu-pick">{label}</button>)}</div></div>
+    <p className="text-sm text-slate-600">Marge acquise : <strong className={tone(t.margin)}>{t.known?money(t.margin,'EUR'):'—'}</strong> sur {many(t.known,'vente terminée','ventes terminées')} au prix d’achat connu.
       {t.open>0&&<> {many(t.open,'vente','ventes')} en cours{t.expectedKnown?' : '+money(t.expected,'EUR')+' attendus,':''} pas encore acquises (elles peuvent être annulées).</>}
       {t.cancelled>0&&<> {many(t.cancelled,'commande annulée','commandes annulées')} sur la période{t.cancelRate!=null?', soit '+t.cancelRate+' %':''}.</>}</p>
     {rows.length?<ol className="divide-y">{shown.map((row,i)=><Row key={row.key} row={row} rank={i+1} name={view==='skus'?row.title||row.sku:row.key||'Compte inconnu'} sub={view==='skus'?row.sku:''}/>)}</ol>
       :<p className="text-sm text-slate-500">Aucune vente sur cette période.</p>}
-    {rows.length>10&&<button type="button" className="text-sm underline" onClick={()=>onAll(!all)}>{all?'Voir les 10 premiers':'Voir les '+rows.length}</button>}
-    <p className="text-xs text-slate-500">Classé par bénéfice acquis, pas par nombre de ventes. Bénéfice = prix de vente − frais − remboursement − prix payé chez SHEIN, sur les ventes terminées. Une vente sans prix d’achat connu n’y entre pas.</p>
+    {rows.length>5&&<button type="button" className="bu-more" onClick={()=>onAll(!all)}>{all?'Voir les 5 premiers':'Voir les '+rows.length}</button>}
   </section>
 }
 export default function ProfitRanking({month,request=defaultRequest}){

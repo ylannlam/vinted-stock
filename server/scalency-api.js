@@ -68,6 +68,8 @@ const fields = {
 export function snapshot(kind,row,seenAt=new Date().toISOString()) {
   const payload = select(row,fields[kind].split(' '))
   if(kind==='orders'){
+    // Montant versé au vendeur. Scalency le laisse souvent vide : il n'est gardé que rempli, le Budget prend sinon `subtotal`.
+    if(row.payout!=null&&row.payout!=='')payload.payout=row.payout
     const closed=orderClosure(row)
     if(closed){payload.normalized_status=closed;payload.status_fr=orderLabel(row)}
   }

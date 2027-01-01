@@ -46,11 +46,11 @@ test('le prix d’achat se pose tout seul, sans jamais toucher une saisie, un co
   assert.deepEqual(['1','2','3','5','6'].map(id=>cost(id).actual_cost),[2,4,13,null,20])
   assert.equal(db.tables.scalency_settings.find(r=>r.id===autoKey).value.values['6|l6'],20)
 })
-test('remboursement SHEIN : revenu du budget, une seule fois même s’il est déjà saisi à la main',()=>{
+test('remboursement SHEIN : il diminue les dépenses du budget, une seule fois même s’il est déjà saisi à la main',()=>{
   const refunds=refundIncome([{id:'R1',ref:'GAAAAAAA1',refunded:t0,amount:14.87},{id:'R2',ref:'GAAAAAAA2',refunded:null,amount:9},{id:'R3',ref:'GAAAAAAA3',refunded:t0-86400000,amount:null}])
   assert.deepEqual(refunds.map(r=>[r.id,r.date,r.type,r.amount]),[['shein-refund-R1','2026-12-24','in',14.87]])
   const paid={id:'shein-GAAAAAAA1',order_ref:'GAAAAAAA1',date:'2026-12-01',type:'out',cat:'Stock Shein',amount:30}
-  assert.deepEqual([budgetTotals(combinedBudgetRows([],[paid],[],refunds).rows)].map(t=>[t.expenses,t.income]),[[30,14.87]])
+  assert.deepEqual([budgetTotals(combinedBudgetRows([],[paid],[],refunds).rows)].map(t=>[t.expenses,t.income]),[[15.13,0]])
   const hand={id:'m',date:'2026-12-24',type:'in',cat:'Retour',label:'remboursement gaaaaaaa1',amount:14.87}
-  assert.equal(budgetTotals(combinedBudgetRows([hand],[paid],[],refunds).rows).income,14.87)
+  assert.deepEqual([budgetTotals(combinedBudgetRows([hand],[paid],[],refunds).rows)].map(t=>[t.expenses,t.income]),[[15.13,0]])
 })
