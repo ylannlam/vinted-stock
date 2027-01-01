@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { nextFreeSlots } from '../lib/emplacements'
+import { addRows } from '../lib/stockMoves'
 
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL']
 const initQty = () => Object.fromEntries(SIZES.map(s => [s, 0]))
@@ -15,6 +16,7 @@ export default function AddItemModal({ defaultStatus = 'en_stock', items = [], o
   const [error, setError] = useState('')
   const [isDragging, setIsDragging] = useState(false)
   const inputRef = useRef(null)
+  const newIds = useRef([])
   const modalRef = useRef(null)
 
   const total = Object.values(quantities).reduce((a, b) => a + b, 0)
@@ -56,7 +58,7 @@ export default function AddItemModal({ defaultStatus = 'en_stock', items = [], o
         const ext = photo.name.split('.').pop().toLowerCase()
         const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
         const { error: uploadErr } = await supabase.storage.from('photos').upload(fileName, photo)
-        if (uploadErr) throw uploadErr
+        if (uploadErr) throw new Error('La photo n’a pas été envoyée. Vérifie ta connexion puis réessaie.')
         const { data: { publicUrl } } = supabase.storage.from('photos').getPublicUrl(fileName)
         photoUrl = publicUrl
       }
@@ -69,9 +71,7 @@ export default function AddItemModal({ defaultStatus = 'en_stock', items = [], o
         const slots = nextFreeSlots(rows.length, items)
         rows.forEach((row, i) => { row.emplacement = slots[i] || null })
       }
-      const { data, error: insertErr } = await supabase.from('items').insert(rows).select()
-      if (insertErr) throw insertErr
-      onAdded(data)
+      onAdded(await addRows(supabase, 'items', rows, newIds.current))
     } catch (err) {
       setError(err.message)
       setUploading(false)

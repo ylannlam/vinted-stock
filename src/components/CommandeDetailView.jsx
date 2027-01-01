@@ -1,6 +1,7 @@
 import { useState, useRef, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { getCapacities, getOccupied, firstFreeSlot } from '../lib/emplacements'
+import { addRows } from '../lib/stockMoves'
 
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL']
 
@@ -61,6 +62,7 @@ function AddArticleModal({ commandeId, onClose, onAdded }) {
   const [error, setError] = useState('')
   const [isDragging, setIsDragging] = useState(false)
   const inputRef = useRef(null)
+  const newIds = useRef([])
   const modalRef = useRef(null)
 
   function applyFile(file) {
@@ -89,17 +91,12 @@ function AddArticleModal({ commandeId, onClose, onAdded }) {
         const ext = photo.name.split('.').pop().toLowerCase()
         const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
         const { error: upErr } = await supabase.storage.from('photos').upload(fileName, photo)
-        if (upErr) throw upErr
+        if (upErr) throw new Error('La photo n’a pas été envoyée. Vérifie ta connexion puis réessaie.')
         const { data: { publicUrl } } = supabase.storage.from('photos').getPublicUrl(fileName)
         photoUrl = publicUrl
       }
-      const { data, error: insertErr } = await supabase
-        .from('items')
-        .insert({ photo_url: photoUrl, size, shein_url: sheinUrl.trim() || null, status: 'a_recevoir', commande_id: commandeId })
-        .select()
-        .single()
-      if (insertErr) throw insertErr
-      onAdded(data)
+      const [added] = await addRows(supabase, 'items', [{ photo_url: photoUrl, size, shein_url: sheinUrl.trim() || null, status: 'a_recevoir', commande_id: commandeId }], newIds.current)
+      onAdded(added)
     } catch (err) {
       setError(err.message)
       setSaving(false)

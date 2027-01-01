@@ -232,6 +232,16 @@ test('onglet Ventes : sous le SKU de chaque annonce, les commandes Temu de son p
   assert.deepEqual([split['TEMU-AAAA111100'][0].state,split['TEMU-CCCC333300'][0].state,split['TEMU-AAAA111100'][0].delivered_at&&true,split['TEMU-CCCC333300'][0].delivered_at],['delivered','shipped',true,null])
 })
 
+test('onglet Ventes : deux modèles du même produit dans une commande Temu servent deux ventes, pas une',async()=>{
+  const draft=(n,sku)=>({id:'d'+n,state:'draft',vinted_id:null,fields:{sku,title:'A'+n,drop:{sale:String(n),temu:'https://www.temu.com/fr/x-g-'+goods(1)+'.html'}}})
+  const {db}=base([draft(1,'TEMU-AAAA111100'),draft(2,'TEMU-BBBB222200')]),item=sent(1).items[0]
+  await ordersResult(db,{orders:[sent(1,{items:[{...item,qty:1,spec:'Noir'},{...item,sn:'211-'+long('2',77),sku:'17000000000002',qty:1,spec:'Blanc'}]})],pages:1},t0)
+  const by=await temuSkuOrders(db,user,t0+m),sale=(id,sku,d)=>({id,date:new Date(t0-d*24*h).toISOString(),hasLabel:true,lines:[{id:'l'+id,sku}]})
+  // Même annonce vendue deux fois, puis deux annonces du même produit : les deux articles sont déjà achetés, un troisième ne l'est pas.
+  assert.deepEqual(temuArrivals([sale('a','TEMU-AAAA111100',3),sale('b','TEMU-AAAA111100',2.5)],by).map(r=>r.sale),['a','b'])
+  assert.deepEqual(temuArrivals([sale('a','TEMU-AAAA111100',3),sale('b','TEMU-BBBB222200',2.5),sale('c','TEMU-AAAA111100',2.2)],by).map(r=>r.sale),['a','b'])
+})
+
 test('onglet Ventes : chaque vente prend la première commande Temu passée après elle, un exemplaire par vente',()=>{
   const day=24*h,at=d=>new Date(t0+d*day).toISOString()
   const sale=(id,sku,d,lines)=>({id,date:at(d),lines:lines||[{id:'l'+id,sku}],hasLabel:true})

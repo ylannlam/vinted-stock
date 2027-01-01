@@ -1,5 +1,6 @@
 import {useCachedState} from '../lib/useCachedState'
 import {readAllRows} from '../lib/workspace'
+import {addRows} from '../lib/stockMoves'
 import {Pagination} from './WorkspaceUI'
 import AccountRow from './AccountRow'
 import MoreMenu from './MoreMenu'
@@ -35,7 +36,7 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
   const [view,setView]=useState(initialView),[search,setSearch]=useState(''),[sort,setSort]=useState('priority'),found=useAccountFacts(readFacts)
   const [selectedId,setSelectedId]=useState(null),[editAccount,setEditAccount]=useState(undefined)
   const [now,setNow]=useState(Date.now())
-  const [page,setPage]=useState(0)
+  const [page,setPage]=useState(0),newIds=useRef([])
   useEffect(()=>setPage(0),[view,search,sort])
   useEffect(()=>{
     fetchAll();const timer=setInterval(()=>setNow(Date.now()),30000)
@@ -82,7 +83,7 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
         .filter(([key,value])=>key!=='password' && (!id || value!==editAccount[key]))
         .map(([key,value])=>[key,value===''?null:value]))
       if(id){if(Object.keys(fields).length)await updateAccount(id,fields)}
-      else {const {data,error}=await client.from('vinted_accounts').insert(fields).select(columns).single();if(error)throw error;setAccounts(prev=>[data,...prev])}
+      else {const [made]=await addRows(client,'vinted_accounts',[fields],newIds.current,columns);setAccounts(prev=>[made,...prev])}
     },'Compte enregistré.')
     if(ok){setEditAccount(undefined);setView(accountGroup(form));setSearch('')}
   }
@@ -124,8 +125,16 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
     const ok=await mutate(()=>updateAccount(account.id,{is_shadowbanned:true,is_ready:false}),'Compte rangé dans Abandonnés.')
     if(ok){setView('shadowban');setSearch('')}
   }
-  async function startReminder(account){await mutate(()=>updateAccount(account.id,{[accountGroup(account)==='blocked'?'blocked_at':'ready_at']:new Date().toISOString()}),'Compte à rebours démarré.')}
-  const stillBlocked=account=>mutate(()=>updateAccount(account.id,{creation_stage:'blocked',creation_next_at:new Date(Date.now()+5*86400000).toISOString()}),account.pseudo+' : prochain contrôle dans 5 jours.')
+  // Le geste part de l'état affiché : un compte remis en service ou banni depuis un autre appareil n'est pas écrasé.
+  async function updateFrom(account,fields){
+    const same=(q,key)=>account[key]==null?q.is(key,null):q.eq(key,account[key])
+    const {data,error}=await same(same(client.from('vinted_accounts').update(fields).eq('id',account.id),'creation_stage'),'statut').select(columns).maybeSingle()
+    if(error)throw error
+    if(!data)throw Error('Ce compte a changé. Actualisez la liste avant de recommencer.')
+    replaceAccount(data)
+  }
+  async function startReminder(account){await mutate(()=>updateFrom(account,{[accountGroup(account)==='blocked'?'blocked_at':'ready_at']:new Date().toISOString()}),'Compte à rebours démarré.')}
+  const stillBlocked=account=>mutate(()=>updateFrom(account,{creation_stage:'blocked',creation_next_at:new Date(Date.now()+5*86400000).toISOString()}),account.pseudo+' : prochain contrôle dans 5 jours.')
   async function readPassword(id){const {data,error}=await client.from('vinted_accounts').select('password').eq('id',id).maybeSingle();if(error)throw error;return data?.password||''}
   async function passwordChanged(account){await mutate(()=>updateAccount(account.id,{password_changed_at:new Date().toISOString()}),'Changement de mot de passe confirmé.')}
   // Beaucoup de rappels en retard : ils se règlent ensemble, sans ouvrir chaque ligne.
@@ -144,6 +153,8 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
   const paused=a=>accountGroup(a)==='ready'&&!!facts.get(a.pseudo).block,weight=a=>isAccountDue(a,now)?0:paused(a)?1:2
   const displayed=selectAccounts(accounts,{view,search,sort,now})
   if(sort==='priority')displayed.sort((a,b)=>weight(a)-weight(b))
+  // Un geste peut vider la dernière page : on revient à la précédente.
+  const here=Math.min(page,Math.max(0,Math.ceil(displayed.length/50)-1))
   const selected=accounts.find(a=>a.id===selectedId)
   const pausedCount=accounts.filter(paused).length,toCheck=accounts.filter(a=>accountGroup(a)==='blocked'&&isAccountDue(a,now)).length
   const starting=accounts.filter(a=>accountGroup(a)==='isolation'),toPlan=starting.reduce((n,a)=>n+(a.target&&a.creation_stage!=='wait'?Math.max(0,a.target-(a.online||0)-(a.planned_at?1:0)):0),0),startDue=starting.filter(a=>isAccountDue(a,now)).length
@@ -153,7 +164,7 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
   const actions={open:a=>{setSelectedId(a.id);setError('')},edit:openEdit,advance,markReady,startReminder,passwordChanged,stillBlocked,
     copyEmail:a=>navigator.clipboard?.writeText(a.email).then(()=>setNotice('E-mail de '+a.pseudo+' copié.'),()=>setError('La copie n’a pas marché.')),
     abandon:a=>{if(window.confirm('Ranger '+a.pseudo+' dans Abandonnés ? Il ne recevra plus rien.'))archive(a)}}
-  function openEdit(account){setSelectedId(null);setError('');setEditAccount(account)}
+  function openEdit(account){newIds.current=[];setSelectedId(null);setError('');setEditAccount(account)}
 
   return <main className="workspace-page cl-wide max-w-screen-2xl mx-auto p-4 sm:p-6 space-y-5">
     <header className="ac-head"><h1>Comptes</h1>
@@ -173,10 +184,10 @@ export default function VintedAccountsTab({client=supabase,initialView='ready',r
       <div className="ac-title"><h2>{ACCOUNT_VIEWS.find(v=>v.key===view).label} · {displayed.length}</h2><p>{search?<>sur {counts[view]} · <button type="button" onClick={()=>setSearch('')}>Effacer la recherche</button></>:captions[view]}</p>
         {view==='ready'&&lateWords.length>2&&<button type="button" className="ac-side" disabled={busy} onClick={allPasswordsChanged}>Tout confirmer ({lateWords.length})</button>}
         {view==='isolation'&&<a className="ac-side" href="#comptes/articles">Réserve d’articles réels ›</a>}</div>
-      {displayed.length?<div className="ac-box">{displayed.slice(page*50,(page+1)*50).map(a=><AccountRow key={a.id} account={a} facts={facts.get(a.pseudo)} now={now} busy={busy} actions={actions}/>)}</div>
+      {displayed.length?<div className="ac-box">{displayed.slice(here*50,(here+1)*50).map(a=><AccountRow key={a.id} account={a} facts={facts.get(a.pseudo)} now={now} busy={busy} actions={actions}/>)}</div>
         :<p className="ac-empty" role="status">{loading&&!accounts.length?'Chargement des comptes…':search?'Aucun compte ne correspond à cette recherche.':'Aucun compte ici.'}</p>}
     </section>
-    {displayed.length>50&&<Pagination page={page} count={displayed.length} onChange={setPage} busy={busy||loading}/>}
+    {displayed.length>50&&<Pagination page={here} count={displayed.length} onChange={setPage} busy={busy||loading}/>}
     {selected&&<AccountDetails key={selected.id} account={selected} busy={busy} error={error} now={now} onClose={()=>setSelectedId(null)} onEdit={openEdit} onAdvance={advance} onMarkReady={markReady} onDelete={remove}
       onStartReminder={startReminder} onPasswordChanged={passwordChanged} onStillBlocked={stillBlocked} readPassword={readPassword} onShadowban={()=>archive(selected)} />}
     {editAccount!==undefined&&<AccountFormModal account={editAccount} onClose={()=>setEditAccount(undefined)} onSave={handleSave} error={error}/>}

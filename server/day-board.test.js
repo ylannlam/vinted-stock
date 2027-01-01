@@ -145,3 +145,19 @@ test('31/12/2026 : accueil épuré — à faire d’un côté, alertes de l’au
   const blocked=todayLines({day:{robots:{shein:{needs:'human_check'}}},groups:{},health:null,admin:false,at:now})
   assert.deepEqual(homeBoard(blocked,[{key:'shein',name:'Robot SHEIN',tone:'wait',text:'x',href:'catalogue'}]).alerts.map(l=>l.key),['robot'])
 })
+test('accueil : un article Temu livré est « à emballer », comme dans Ventes ; sans vente Temu, rien n’est lu en plus',async()=>{
+  const empty={data:[],count:0,error:null},query=()=>new Proxy(function(){},{get:(_,k)=>k==='then'?((ok,no)=>Promise.resolve(empty).then(ok,no)):()=>query()})
+  const db={from:query,rpc:query},line=sku=>[{id:1,title:'Lampe',sku,size:'',state:'to_order'}],date='2026-12-22T10:00:00Z'
+  const sales=[sale('t1',{date,lines:line('TEMU-AAAA111100')}),sale('t2',{date,lines:line('TEMU-BBBB222200'),deadline:'2026-12-25T10:00:00Z'})]
+  const order=state=>[{sn:'PO-'+state,goods:'1',line:0,at:'2026-12-22T12:00:00Z',qty:1,state}]
+  let asked=0;const temu=async()=>{asked++;return {'TEMU-AAAA111100':order('delivered'),'TEMU-BBBB222200':order('shipped')}}
+  const read=(rows,more={})=>readDay(db,{id:'u'},'stock',{now,board:async()=>({sales:rows,salesCheckedAt:null,groups:[]}),temu,...more})
+  const quiet=[console.warn,console.log];console.warn=console.log=()=>{}
+  try{
+    const {sales:r}=await read(sales)
+    assert.deepEqual([r.pack,r.coming,r.buy],[1,1,0]);assert.equal(asked,1)
+    await read([sale('a')]);assert.equal(asked,1,'aucune vente Temu à envoyer : aucune lecture')
+    const broken=await read(sales,{temu:async()=>{throw Error('coupé')}})
+    assert.ok(broken.missing.includes('commandes Temu'));assert.equal(broken.sales.total,2)
+  }finally{[console.warn,console.log]=quiet}
+})

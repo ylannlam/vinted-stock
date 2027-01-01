@@ -25,6 +25,7 @@ const HistoryTab=lazy(()=>import('./components/HistoryTab'))
 const PhotoPreparation=lazy(()=>import('./components/PhotoPreparation'))
 import { supabase } from './lib/supabase'
 import { uploadBordereau, removeBordereauIfUnused } from './lib/bordereaux'
+import { labelPiece, movedText, sellPieces, sendPieces } from './lib/stockMoves'
 import { TAB_TOUT, TAB_A_RECEVOIR, TAB_A_ENVOYER, TAB_A_ENVOYER_LOT, TAB_ENVOYES, TAB_COMPTES_VINTED, TAB_WORKSPACE } from './constants'
 import Login from './Login'
 const ScalencyRelations = lazy(() => import('./components/ScalencyRelations'))
@@ -272,34 +273,36 @@ export default function App() {
     setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_TOUT)
   }
 
+  // L'écran n'était plus à jour : la liste est relue, et le bordereau déposé pour rien est retiré.
+  async function pieceMoved(path) {
+    if (path) await removeBordereauIfUnused(path, { code: 'moved' })
+    await fetchItems()
+    setStockError(movedText)
+  }
+
   // Throws a readable message; the card shows it with a retry button.
   async function handleBordereauDrop(itemId, file) {
     const path = await uploadBordereau(file)
-    const { data, error } = await supabase
-      .from('items')
-      .update({ bordereau_url: path })
-      .eq('id', itemId)
-      .select()
-      .single()
-    if (error || !data) {
+    let done
+    try { done = await labelPiece(supabase, itemId, path) }
+    catch (error) {
       await removeBordereauIfUnused(path, error)
       throw new Error('Le bordereau n’a pas été associé à l’article. Réessaie.')
     }
-    setItems(prev => prev.map(i => i.id === data.id ? data : i))
+    if (done.moved) { await pieceMoved(path); return }
+    setItems(prev => prev.map(i => done.rows.find(d => d.id === i.id) ?? i))
   }
 
   async function handleCreateLot(ids, file) {
     try {
       const path = await uploadBordereau(file)
-      const { data, error } = await supabase
-        .from('items')
-        .update({ status: 'vendu', bordereau_url: path, sold_at: new Date().toISOString() })
-        .in('id', ids).select()
-      if (error) { await removeBordereauIfUnused(path, error); throw new Error('Le lot n’a pas été enregistré. Réessaie.') }
-      if (data) {
-        setItems(prev => prev.map(i => data.find(d => d.id === i.id) ?? i))
-        setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_A_ENVOYER_LOT)
-      }
+      let done
+      try { done = await sellPieces(supabase, ids, path) }
+      catch (error) { await removeBordereauIfUnused(path, error); throw new Error('Le lot n’a pas été enregistré. Réessaie.') }
+      // Le lot n'est pas enregistré : la fenêtre se ferme et le choix est refait sur la liste relue.
+      if (done.moved) { await pieceMoved(path); return true }
+      setItems(prev => prev.map(i => done.rows.find(d => d.id === i.id) ?? i))
+      setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_A_ENVOYER_LOT)
       return true
     } catch (err) {
       alert('Erreur : ' + err.message)
@@ -309,17 +312,12 @@ export default function App() {
 
   async function handleLotMarkSent(ids) {
     try {
-      const { data, error } = await supabase
-        .from('items')
-        .update({ status: 'envoye', sent_at: new Date().toISOString(), emplacement: null })
-        .in('id', ids).select()
-      if (error) throw error
-      if (data) {
-        setItems(prev => prev.map(i => data.find(d => d.id === i.id) ?? i))
-        setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_ENVOYES)
-      }
-    } catch (err) {
-      alert('Erreur : ' + err.message)
+      const { rows, moved } = await sendPieces(supabase, ids)
+      if (moved) { await pieceMoved(); return }
+      setItems(prev => prev.map(i => rows.find(d => d.id === i.id) ?? i))
+      setActiveTab(prev => prev === TAB_TOUT ? prev : TAB_ENVOYES)
+    } catch {
+      setStockError('L’envoi du lot n’a pas été enregistré. Réessaie.')
     }
   }
 
@@ -716,6 +714,7 @@ export default function App() {
           item={soldItem}
           onClose={() => setSoldItem(null)}
           onSold={handleItemSold}
+          onMoved={path => { setSoldItem(null); pieceMoved(path) }}
         />
       )}
       </PageBoundary></Suspense>}

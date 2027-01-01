@@ -69,15 +69,15 @@ const stamp=value=>Number.isFinite(Date.parse(value))?Date.parse(value):0
 // slack : une commande passée un peu avant l'heure notée de la vente compte quand même (horloges, vente lue en retard).
 export function temuArrivals(sales,bySku,slack=2*3600000){
   if(!bySku||!Object.keys(bySku).length)return []
-  const wanted=[],used=new Map(),rows=[]
+  const wanted=[],used=new Map(),rows=[],bought=o=>o.sn+'|'+o.goods+'|'+(o.line??'')
   for(const row of sales||[]){
     for(const line of parcelLines(row))if(isDropSku(line.sku)&&bySku[line.sku]?.length)wanted.push({row,line,at:stamp(row.date)})
   }
   wanted.sort((a,b)=>a.at-b.at)
   for(const {row,line,at} of wanted){
-    const order=[...bySku[line.sku]].sort((a,b)=>stamp(a.at)-stamp(b.at)).find(o=>stamp(o.at)>=at-slack&&(used.get(o.sn+'|'+o.goods)||0)<(o.qty||1))
+    const order=[...bySku[line.sku]].sort((a,b)=>stamp(a.at)-stamp(b.at)).find(o=>stamp(o.at)>=at-slack&&(used.get(bought(o))||0)<(o.qty||1))
     if(!order)continue
-    used.set(order.sn+'|'+order.goods,(used.get(order.sn+'|'+order.goods)||0)+1)
+    used.set(bought(order),(used.get(bought(order))||0)+1)
     rows.push({sale:row.id,sale_line:line.id,shop:'temu',state:order.state==='delivered'?'arrived':order.state==='shipped'?'transit':'ordered',ref:order.sn,at:order.at,eta_from:order.eta_from||null,eta_to:order.eta_to||null,delivered_at:order.delivered_at||null})
   }
   return rows

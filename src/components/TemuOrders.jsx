@@ -14,7 +14,13 @@ export default function TemuOrders(){
     try{const next=await catalogRequest('GET',undefined,'?view=temu-orders');if(mine===asked.current){setData(next);setError('')}}
     catch(e){if(mine===asked.current)setError(e.message||'Lecture des commandes Temu impossible.')}
   }
-  useEffect(()=>{load();const timer=setInterval(load,120000);return ()=>clearInterval(timer)},[])
+  useEffect(()=>{
+    load()
+    // Page visible seulement : un onglet oublié ne relit rien, et la liste est relue au retour.
+    const seen=()=>{if(document.visibilityState==='visible')load()},timer=setInterval(seen,120000)
+    document.addEventListener('visibilitychange',seen)
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',seen)}
+  },[])
   const send=async body=>{
     setBusy(true)
     try{await catalogRequest('POST',{action:'temu-orders-config',...body});await load()}

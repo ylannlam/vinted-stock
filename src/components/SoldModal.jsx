@@ -1,8 +1,9 @@
 import { useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { uploadBordereau, removeBordereauIfUnused } from '../lib/bordereaux'
+import { sellPieces } from '../lib/stockMoves'
 
-export default function SoldModal({ item, onClose, onSold }) {
+export default function SoldModal({ item, onClose, onSold, onMoved }) {
   const [pdf, setPdf] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
@@ -42,18 +43,15 @@ export default function SoldModal({ item, onClose, onSold }) {
     try {
       const path = await uploadBordereau(pdf)
 
-      const { data, error: updateErr } = await supabase
-        .from('items')
-        .update({ status: 'vendu', bordereau_url: path, sold_at: new Date().toISOString() })
-        .eq('id', item.id)
-        .select()
-        .single()
-      if (updateErr) {
+      let done
+      try { done = await sellPieces(supabase, [item.id], path) }
+      catch (updateErr) {
         await removeBordereauIfUnused(path, updateErr)
         throw new Error('La vente n’a pas été enregistrée. Réessaie.')
       }
+      if (done.moved) { onMoved(path); return }
 
-      onSold(data)
+      onSold(done.rows[0])
     } catch (err) {
       setError(err.message)
       setUploading(false)

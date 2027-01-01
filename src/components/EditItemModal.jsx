@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { nextFreeSlots } from '../lib/emplacements'
+import { addRows } from '../lib/stockMoves'
 
 const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL']
 const initQty = () => Object.fromEntries(SIZES.map(s => [s, 0]))
@@ -20,6 +21,9 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
   const [error, setError] = useState('')
   const [isDragging, setIsDragging] = useState(false)
   const inputRef = useRef(null)
+  const newIds = useRef([])
+  // État connu de la pièce : après un premier enregistrement, un nouvel essai repart de là.
+  const known = useRef(item.status)
   const dropZoneRef = useRef(null)
   const modalRef = useRef(null)
 
@@ -68,7 +72,7 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
         const ext = photo.name.split('.').pop().toLowerCase()
         const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`
         const { error: uploadErr } = await supabase.storage.from('photos').upload(fileName, photo)
-        if (uploadErr) throw uploadErr
+        if (uploadErr) throw new Error('La photo n’a pas été envoyée. Vérifie ta connexion puis réessaie.')
         const { data: { publicUrl } } = supabase.storage.from('photos').getPublicUrl(fileName)
         photoUrl = publicUrl
       }
@@ -78,11 +82,13 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
         .from('items')
         .update({ size, status, photo_url: photoUrl, shein_url: sheinUrl.trim() || null, emplacement: emplacement.trim() || null })
         .eq('id', item.id)
-        .eq('status', item.status)
+        .eq('status', known.current)
         .select()
         .maybeSingle()
-      if (updateErr) throw updateErr
+      if (updateErr) throw new Error('La modification n’a pas été enregistrée. Vérifie ta connexion puis réessaie.')
       if (!updatedItem) throw new Error('Cet article a changé entre-temps (vendu, envoyé ou reçu ailleurs). Ferme cette fenêtre et actualise la page.')
+
+      known.current = updatedItem.status
 
       // Insertion des exemplaires supplémentaires
       let newItems = []
@@ -101,9 +107,7 @@ export default function EditItemModal({ item, items = [], takenEmplacements, onC
         ]
         const slots = nextFreeSlots(rows.length, taken)
         rows.forEach((row, i) => { row.emplacement = slots[i] || null })
-        const { data: inserted, error: insertErr } = await supabase.from('items').insert(rows).select()
-        if (insertErr) throw insertErr
-        newItems = inserted
+        newItems = await addRows(supabase, 'items', rows, newIds.current)
       }
 
       onUpdated(updatedItem, newItems)

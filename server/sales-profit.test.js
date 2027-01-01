@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {monthBounds,readProfit} from './sales-profit.js'
+import {monthBounds,readProfit,topSellers} from './sales-profit.js'
 import {orderOutcome,profitRanking} from '../src/lib/salesProfit.js'
 
 const line=(order,more={})=>({id:'l'+order,sku:'SK1',title:'Robe noire',account_login:'lola',account:'lola',currency:'EUR',revenue:30,fees_amount:0,refund_amount:0,actual_cost:12,order,...more})
@@ -67,4 +67,25 @@ test('route : réservée aux administrateurs, mois contrôlé',async()=>{
   const block=text.slice(text.indexOf("if(view==='profit')"),text.indexOf("if(view==='profit')")+420)
   assert.match(block,/role!=='admin'\)throw new AppError\('Action réservée aux administrateurs\.',403\)/)
   assert.match(block,/Période invalide/)
+})
+test('robes les plus vendues : classées par nombre de ventes, même si d’autres ont leurs montants vérifiés',async()=>{
+  const few=Array.from({length:10},(_,n)=>line('c'+n,{sku:'VERIF'+n,title:'Robe vérifiée '+n})),best=Array.from({length:4},(_,n)=>line('b'+n,{sku:n%2?'best':'BEST',title:'Robe star',actual_cost:n?10:null,fees_amount:1}))
+  const pounds=line('p',{sku:'GBP1',currency:'GBP'}),rows=[...few,...best,pounds,line('x',{sku:''})],asked=[]
+  const db={from:table=>{const q={select:()=>q,order:()=>q,gte:(k,v)=>{asked.push([table,k,v]);return q},lt:()=>q,range:async from=>({data:from?[]:rows})};return q}}
+  const top=await topSellers(db,'2026-12')
+  assert.equal(top.length,10)
+  assert.deepEqual(top[0],{sku:'BEST',currency:'EUR',title:'Robe star',quantity:4,coef_count:3,coef_revenue:87,coef_cost:30})
+  assert.ok(top.every(r=>r.sku));assert.deepEqual(asked,[['scalency_finance_lines','sale_date','2026-11-30T23:00:00.000Z']])
+})
+test('route des marges : la liste des plus vendues vient du vrai classement, et sa panne laisse voir les marges',async()=>{
+  const {workspaceHandler}=await import('../api/workspace.js')
+  const call=async broken=>{
+    const q=table=>{const api={select:()=>api,order:()=>api,gte:()=>api,lt:()=>api,eq:()=>api,is:()=>api,not:()=>api,in:()=>api,
+      range:async()=>table==='scalency_finance_lines'&&!broken?{data:[line('a',{sku:'VRAI'})],error:null}:{data:null,error:{code:'x'}},then:(ok,ko)=>Promise.resolve({data:null,error:{code:'x'}}).then(ok,ko)};return api}
+    const db={from:q,rpc:async()=>({data:{totals:[],rows:[],count:0,leaders:[{sku:'ANCIEN',quantity:1}]},error:null})}
+    let sent;const res={setHeader(){},status(){return this},json(v){sent=v;return v}}
+    await workspaceHandler(async()=>({db,role:'admin',user:{id:'u'}}))({method:'GET',query:{view:'finance',month:'2026-12'}},res)
+    return sent.leaders.map(r=>r.sku)
+  }
+  assert.deepEqual([await call(false),await call(true)],[['VRAI'],['ANCIEN']])
 })

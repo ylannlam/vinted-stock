@@ -1,22 +1,21 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { addRows } from '../lib/stockMoves'
 
 export default function AddCommandeModal({ onClose, onCreated }) {
   const [trackingNumber, setTrackingNumber] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const newIds = useRef([])
 
   async function handleSubmit(e) {
     e.preventDefault()
     if (!trackingNumber.trim()) { setError('Numéro de suivi requis'); return }
-    setSaving(true)
-    const { data: commande, error: cmdErr } = await supabase
-      .from('commandes')
-      .insert({ tracking_number: trackingNumber.trim(), status: 'en_attente' })
-      .select()
-      .single()
-    if (cmdErr) { setError(cmdErr.message); setSaving(false); return }
-    onCreated(commande)
+    setSaving(true); setError('')
+    try {
+      const [commande] = await addRows(supabase, 'commandes', [{ tracking_number: trackingNumber.trim(), status: 'en_attente' }], newIds.current)
+      onCreated(commande)
+    } catch (err) { setError(err.message); setSaving(false) }
   }
 
   return (
