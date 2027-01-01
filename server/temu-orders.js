@@ -201,16 +201,17 @@ export async function listTemuOrders(db,user,now=Date.now(),tools={}){
 }
 // Pour l'onglet Ventes : sous le SKU de chaque annonce préparée, les commandes Temu en cours ou livrées de son produit.
 // Une commande annulée, remboursée, retournée ou pas encore payée ne compte pas : l'article n'arrivera pas.
-// Deux annonces du même produit (deux comptes) voient les mêmes commandes : `goods` permet de ne compter chaque article qu'une fois.
+// Deux annonces du même produit (deux comptes) voient les mêmes commandes : `line` (la ligne de la commande) permet de ne compter
+// chaque article qu'une fois, et de compter les deux articles quand une commande a deux modèles du même produit.
 export async function temuSkuOrders(db,user,now=Date.now(),tools={}){
   const {drops,orders}=await loadOrders(db,user,now,tools),out={}
   for(const o of orders){
     if(!['processing','shipped','delivered'].includes(o.state))continue
-    for(const i of o.items)for(const d of drops.get(i.goods)||[]){
+    for(const [line,i] of o.items.entries())for(const d of drops.get(i.goods)||[]){
       if(!d.sku)continue
       const parcel=o.parcels.find(p=>p.goods.includes(i.goods)),lone=!parcel&&o.parcels.length===1?o.parcels[0]:parcel
       const state=parcel?.delivered||o.state==='delivered'?'delivered':parcel?.tracking||o.state==='shipped'?'shipped':'processing'
-      ;(out[d.sku]||=[]).push({sn:o.sn,goods:i.goods,at:o.at,qty:i.qty,state,eta_from:lone?.eta_from||null,eta_to:lone?.eta_to||null,delivered_at:lone?.delivered_at||null})
+      ;(out[d.sku]||=[]).push({sn:o.sn,goods:i.goods,line,at:o.at,qty:i.qty,state,eta_from:lone?.eta_from||null,eta_to:lone?.eta_to||null,delivered_at:lone?.delivered_at||null})
     }
   }
   return out
