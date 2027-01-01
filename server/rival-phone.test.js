@@ -606,7 +606,7 @@ test('nombre de pièces différent dans les deux titres : jamais « sûr »',asy
   assert.deepEqual(['Lot de 5 étagères','Étagère 2 pièces','Cadre photo 30x40 cm','Set de 4 mugs, 4 pcs','Organiseur 1/2/3 pièces'].map(piecesOf),[[5],[2],[],[4],[1,2,3]])
   for(const [title,product,sure] of [['Lot de 5 étagères murales noires','Étagères murales 2 pièces',false],['Lot de 2 étagères murales noires','Étagères murales 1/2/3 pièces',true],['Étagères murales noires design','Étagères murales 2 pièces',true]]){
     const {db,rows}=base(),ai=tools([]);ai.pick=async()=>({match:1,sure:true,words:''})
-    await many(db,[[11,title]]);for(let k=0;k<4;k++)await search(db,ai,t0+h+k*m,[card(product)])
+    await many(db,[[11,title,bag]]);for(let k=0;k<4;k++)await search(db,ai,t0+h+k*m,[card(product)])
     assert.equal(rows.get(log).items['11'].sure,sure,title)
   }
 })
@@ -654,8 +654,10 @@ test('une seule photo dans l’annonce : la seconde passe la reprend en grand, p
 
 // ——— Le bon produit, au meilleur prix. ———
 // Les produits lus par le téléphone, la réponse de l'IA, et ce que le site demande d'ouvrir puis garde.
+// Le sac vendu des essais est sans marque et a 40 favoris : depuis le 01/01/2027, un sac à moins de 30 favoris n'est plus cherché (rival-wanted.js).
+const bag={likes:40}
 async function choice(cards,verdict,title='Sac bandouliere noir multipoches tendance'){
-  const {db,rows}=base(),ai=tools([verdict]);await many(db,[[11,title]])
+  const {db,rows}=base(),ai=tools([verdict]);await many(db,[[11,title,bag]])
   const {open}=await search(db,ai,t0+h,cards);return {open,item:rows.get(log).items['11'],asked:ai.asked.length}
 }
 test('même produit vendu par plusieurs boutiques : le moins cher est pris, avec son lien et son prix, sans question de plus à l’IA',async()=>{
@@ -672,7 +674,7 @@ test('moins cher mais pas comparable : autre nombre de pièces, autres mesures, 
 })
 test('produit pas sûr : jamais échangé contre un moins cher, et jamais montré comme sûr',async()=>{
   const {db,rows}=base(),ai=tools([]);ai.pick=async()=>({match:1,sure:false,same:[1,2]})
-  await many(db,[[11,'Sac bandouliere noir multipoches tendance']]);for(let k=0;k<4;k++)await search(db,ai,t0+h+k*m,[card('Sac A',20),card('Sac B',12)])
+  await many(db,[[11,'Sac bandouliere noir multipoches tendance',bag]]);for(let k=0;k<4;k++)await search(db,ai,t0+h+k*m,[card('Sac A',20),card('Sac B',12)])
   const item=rows.get(log).items['11'];assert.deepEqual([item.title,item.price,item.sure],['Sac A',20,false])
 })
 test('réponse de l’IA abîmée (numéros inconnus, pas une liste) : le produit reconnu est gardé',async()=>{
@@ -704,7 +706,7 @@ test('lien du moins cher pas copié : un autre exemplaire au même prix est essa
 test('de la réponse de l’IA au lien : le moins cher des mêmes produits est gardé ; un sac d’une autre forme n’est plus « sûr »',async()=>{
   const answer=reply=>async q=>pickTemuMatch({...q,key:'k',wait:async()=>{},fetcher:async()=>new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify(reply)}}]}),{headers:{'content-type':'application/json'}})})
   for(const [reply,title,price,sure] of [[{match:1,diff:'couleur',sure:true,same:[1,2],words:''},'Sac B',12,true],[{match:1,diff:'forme',sure:true,same:[1,2],words:''},'Sac A',20,false],[{match:1,sure:true,words:''},'Sac A',20,true]]){
-    const {db,rows}=base(),ai={...tools([]),pick:answer(reply)};await many(db,[[11,'Sac bandouliere noir multipoches tendance']])
+    const {db,rows}=base(),ai={...tools([]),pick:answer(reply)};await many(db,[[11,'Sac bandouliere noir multipoches tendance',bag]])
     for(let k=0;k<4;k++)await search(db,ai,t0+h+k*m,[card('Sac A',20),card('Sac B',12)])
     const item=rows.get(log).items['11'];assert.deepEqual([item.title,item.price,item.sure],[title,price,sure])
   }
@@ -715,7 +717,7 @@ const paid=(match,sure)=>({match,sure,usd:.0001}),spent=rows=>rows.get('rival-ph
 // Une vente, des réponses de Muse, et l'IA gratuite sûre du premier produit. Rend tout ce que le téléphone a cherché.
 async function checked(answers,{cards=[card('Sac A',20)],verdict={match:1,sure:true},link=true,prepare,turns=6}={}){
   const {db,rows}=base(),ai=tools([]),muse=museTools(answers),all={...ai,pick:async()=>verdict,second:muse.second},jobs=[]
-  prepare?.(rows);await many(db,[[11,'Sac bandouliere noir multipoches tendance']])
+  prepare?.(rows);await many(db,[[11,'Sac bandouliere noir multipoches tendance',bag]])
   for(let k=0;k<turns;k++){const job=await search(db,all,t0+h+k*m,cards,link);if(job)jobs.push(job)}
   return {db,rows,jobs,asked:muse.asked,item:rows.get(log).items['11']}
 }
@@ -743,7 +745,7 @@ test('plafond du mois, panne ou réponse illisible : le produit reste « sûr »
 test('produit pas sûr pour l’IA gratuite, ou choisi par Muse elle-même : rien n’est revérifié',async()=>{
   assert.equal((await checked([paid(1,true)],{verdict:{match:1,sure:false}})).asked.length,0)
   const {db,rows}=base(),muse=museTools([paid(1,true),paid(0,false)]),all={...tools([]),pick:async()=>{throw Object.assign(Error('quota'),{status:429})},second:muse.second}
-  await many(db,[[11,'Sac bandouliere noir multipoches tendance']]);await search(db,all,t0+h,[card('Sac A',20)])
+  await many(db,[[11,'Sac bandouliere noir multipoches tendance',bag]]);await search(db,all,t0+h,[card('Sac A',20)])
   assert.deepEqual([muse.asked.length,rows.get(log).items['11'].sure,rows.get(log).items['11'].ai],[1,true,'muse'])
 })
 test('moins cher refusé par Muse : le produit le plus proche est vérifié à son tour ; deux comparaisons au plus',async()=>{
@@ -762,7 +764,7 @@ test('lien pas copié : l’autre exemplaire au même prix n’est essayé que s
 test('lien repris plus tard : l’article refusé reste « pas sûr », et un article déjà trouvé n’est jamais revérifié',async()=>{
   for(const [first,sure] of [[paid(0,false),false],[paid(1,true),true]]){
     const {db,rows}=base(),muse=museTools([first]),all={...tools([]),pick:async()=>({match:1,sure:true}),second:muse.second}
-    await many(db,[[11,'Sac bandouliere noir multipoches tendance']])
+    await many(db,[[11,'Sac bandouliere noir multipoches tendance',bag]])
     for(let k=0;k<2;k++)await search(db,all,t0+h+k*m,[card('Sac A',20)],false)
     // À la reprise, le titre a changé dans l'appli : l'IA gratuite choisit de nouveau.
     const again=await search(db,all,t0+8*h,[card('Sac A nouveau titre',20)]),item=rows.get(log).items['11']
