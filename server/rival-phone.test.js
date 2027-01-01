@@ -503,7 +503,7 @@ test('IA gratuite au quota : Muse compare à sa place, tout de suite ; l’IA gr
   await phoneReport(db,pc,{id:next.id,shop:next.shop,link:links[next.shop]},t0+h+3*m,all)
   const later=(await phoneNext(db,pc,{},t0+2*h+5*m)).job
   assert.equal((await phoneReport(db,pc,{id:later.id,shop:later.shop,cards:[card('A'),card('B')]},t0+2*h+5*m,all)).open,'B')
-  assert.deepEqual([ai.asked.length,muse.asked.length,seenBy.length],[2,2,1])
+  assert.deepEqual([ai.asked.length,muse.asked.length,seenBy.length],[2,3,1],'le produit « sûr » de l’IA gratuite est revérifié par Muse')
   await phoneReport(db,pc,{id:later.id,shop:later.shop,link:links[later.shop]},t0+2*h+6*m,all)
   assert.deepEqual([rows.get(log).items[later.id].state,rows.get(log).items[later.id].ai],['found',undefined],'réponse de l’IA gratuite : pas de marque Muse')
 })
@@ -530,7 +530,7 @@ test('IA gratuite en panne (pas le quota) : Muse répond aussi ; l’IA gratuite
   await phoneReport(db,pc,{id:job.id,shop:'temu',link:links.temu},t0+h+1000,all)
   const next=(await phoneNext(db,pc,{},t0+h+phonePace.aiShort)).job
   assert.equal((await phoneReport(db,pc,{id:next.id,shop:next.shop,cards:[card('A'),card('B')]},t0+h+phonePace.aiShort,all)).open,'B')
-  assert.deepEqual([ai.asked.length,muse.asked.length],[2,1])
+  assert.deepEqual([ai.asked.length,muse.asked.length],[2,2],'Muse a remplacé l’IA gratuite, puis revérifié sa réponse')
 })
 
 // 01/01/2027, « qu'il améliore sa recherche » : ce qui faisait perdre un produit ou en donnait un mauvais.
@@ -708,4 +708,67 @@ test('de la réponse de l’IA au lien : le moins cher des mêmes produits est g
     for(let k=0;k<4;k++)await search(db,ai,t0+h+k*m,[card('Sac A',20),card('Sac B',12)])
     const item=rows.get(log).items['11'];assert.deepEqual([item.title,item.price,item.sure],[title,price,sure])
   }
+})
+
+// ——— 01/01/2027, « Oui, branche-la » : Muse revérifie chaque produit que l'IA gratuite dit « sûr ». ———
+const paid=(match,sure)=>({match,sure,usd:.0001}),spent=rows=>rows.get('rival-photo-muse')
+// Une vente, des réponses de Muse, et l'IA gratuite sûre du premier produit. Rend tout ce que le téléphone a cherché.
+async function checked(answers,{cards=[card('Sac A',20)],verdict={match:1,sure:true},link=true,prepare,turns=6}={}){
+  const {db,rows}=base(),ai=tools([]),muse=museTools(answers),all={...ai,pick:async()=>verdict,second:muse.second},jobs=[]
+  prepare?.(rows);await many(db,[[11,'Sac bandouliere noir multipoches tendance']])
+  for(let k=0;k<turns;k++){const job=await search(db,all,t0+h+k*m,cards,link);if(job)jobs.push(job)}
+  return {db,rows,jobs,asked:muse.asked,item:rows.get(log).items['11']}
+}
+test('Muse confirme un produit « sûr » : il le reste ; une seule comparaison, lui seul, comptée dans le total du mois',async()=>{
+  const {db,rows,jobs,asked,item}=await checked([paid(1,true)])
+  assert.deepEqual([item.sure,item.muse,item.title,item.url],[true,true,'Sac A',links.temu])
+  assert.deepEqual([jobs.length,asked.length,asked[0].rule,asked[0].shop,asked[0].candidates],[1,1,'soft','Temu',[{n:1,title:'Sac A',image:png}]])
+  assert.deepEqual([spent(rows).usd,spent(rows).n],[.0001,1]);assert.deepEqual((await seen(db,t0+h+9*m)).status.paid,{usd:.0001,n:1,cap:musePace.cap})
+})
+test('Muse refuse : le produit reste montré avec son lien, mais n’est plus « sûr » ; aucune recherche ni comparaison de plus',async()=>{
+  for(const answer of [paid(0,false),paid(1,false)]){
+    const {db,jobs,asked,item}=await checked([answer,paid(1,true)])
+    assert.deepEqual([item.state,item.sure,item.muse,item.title,item.price,item.url],['found',false,false,'Sac A',20,links.temu])
+    assert.deepEqual([jobs.length,asked.length],[1,1]);assert.equal((await seen(db,t0+h+9*m))['11'].sure,false)
+  }
+})
+test('plafond du mois, panne ou réponse illisible : le produit reste « sûr » comme avant, sans nouvel essai',async()=>{
+  const full=rows=>rows.set('rival-photo-muse',{month:'2026-12',usd:musePace.cap,n:9,rest_until:null})
+  for(const [name,answers,prepare,calls] of [['plafond',[paid(0,false)],full,0],['panne',[Object.assign(Error('muse_refus'),{status:500}),paid(0,false)],undefined,1],['illisible',[{usd:.0001},paid(0,false)],undefined,1]]){
+    // Le premier lien ne se copie pas : l'article revient, et Muse n'est pas redemandée.
+    const {jobs,asked,item}=await checked(answers,{prepare,link:false})
+    assert.deepEqual([item.state,item.sure,item.muse,asked.length,jobs.length],['found',true,undefined,calls,2],name)
+  }
+})
+test('produit pas sûr pour l’IA gratuite, ou choisi par Muse elle-même : rien n’est revérifié',async()=>{
+  assert.equal((await checked([paid(1,true)],{verdict:{match:1,sure:false}})).asked.length,0)
+  const {db,rows}=base(),muse=museTools([paid(1,true),paid(0,false)]),all={...tools([]),pick:async()=>{throw Object.assign(Error('quota'),{status:429})},second:muse.second}
+  await many(db,[[11,'Sac bandouliere noir multipoches tendance']]);await search(db,all,t0+h,[card('Sac A',20)])
+  assert.deepEqual([muse.asked.length,rows.get(log).items['11'].sure,rows.get(log).items['11'].ai],[1,true,'muse'])
+})
+test('moins cher refusé par Muse : le produit le plus proche est vérifié à son tour ; deux comparaisons au plus',async()=>{
+  const cards=[card('Sac A',20),card('Sac B',12),card('Sac C',12)],verdict={match:1,sure:true,same:[1,2,3]}
+  for(const [answers,title,sure] of [[[paid(0,false),paid(1,true)],'Sac A',true],[[paid(0,false),paid(0,false)],'Sac A',false],[[paid(1,true),paid(1,true)],'Sac B',true]]){
+    const {asked,item,jobs}=await checked([...answers,paid(1,true)],{cards,verdict})
+    assert.deepEqual([item.title,item.sure,asked.length,jobs.length],[title,sure,2,1])
+  }
+})
+test('lien pas copié : l’autre exemplaire au même prix n’est essayé que si Muse ne l’a pas refusé',async()=>{
+  for(const [answer,opens] of [[paid(1,true),['Sac A','Sac B']],[paid(0,false),['Sac A','Sac A']]]){
+    const {jobs,asked}=await checked([paid(1,true),answer],{cards:[card('Sac A',12),card('Sac B',12)],verdict:{match:1,sure:true,same:[1,2]},link:false,turns:2})
+    assert.deepEqual([jobs.map(j=>j.open),asked.length],[opens,2])
+  }
+})
+test('lien repris plus tard : l’article refusé reste « pas sûr », et un article déjà trouvé n’est jamais revérifié',async()=>{
+  for(const [first,sure] of [[paid(0,false),false],[paid(1,true),true]]){
+    const {db,rows}=base(),muse=museTools([first]),all={...tools([]),pick:async()=>({match:1,sure:true}),second:muse.second}
+    await many(db,[[11,'Sac bandouliere noir multipoches tendance']])
+    for(let k=0;k<2;k++)await search(db,all,t0+h+k*m,[card('Sac A',20)],false)
+    // À la reprise, le titre a changé dans l'appli : l'IA gratuite choisit de nouveau.
+    const again=await search(db,all,t0+8*h,[card('Sac A nouveau titre',20)]),item=rows.get(log).items['11']
+    assert.deepEqual([again?.id,muse.asked.length,item.sure,item.url],['11',1,sure,links.temu])
+  }
+  const old=base(),ai=tools([yes]);await sales(old.db,[1]);for(let k=0;k<2;k++)await search(old.db,ai,t0+h+k*m,null,false)
+  const muse=museTools([paid(0,false)]);await search(old.db,{...tools([]),pick:async()=>({match:1,sure:true}),second:muse.second},t0+8*h,[card('Autre titre')])
+  assert.deepEqual([muse.asked.length,old.rows.get(log).items['1'].sure],[0,true])
 })

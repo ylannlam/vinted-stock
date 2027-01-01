@@ -118,7 +118,7 @@ async function fill(db,s,now,sales,mine){
       if(!retry)queue.push({...row,...((again||best)&&{pass:2})})
       // Il ne manque que le lien : le même produit est recherché dans la même appli, et reconnu à son titre.
       else if(noLink(entry))queue.push({...row,order:[entry.shop],again:(entry.again||0)+1,...(entry.deep&&{pass:2}),relink:true,
-        want:{shop:entry.shop,title:entry.title,price:entry.price,sure:entry.sure===true,...(entry.from&&{from:true}),...(entry.ai&&{ai:entry.ai})},best:clean(entry)})
+        want:{shop:entry.shop,title:entry.title,price:entry.price,sure:entry.sure===true,...(entry.from&&{from:true}),...(entry.ai&&{ai:entry.ai}),...(typeof entry.muse==='boolean'&&{muse:entry.muse})},...(typeof entry.muse==='boolean'&&{muse:entry.muse}),best:clean(entry)})
       else queue.push({...row,order:list(entry.missed).length?row.order.filter(o=>entry.missed.includes(o)):row.order,pass:2,again:(entry.again||0)+1})
     }
     // Un article déjà commencé passe devant les nouveaux ; le rattrapage vient après ; plus de sept jours : hors de la file.
@@ -186,8 +186,10 @@ async function settle(db,s,item,shop,hit,now,{why='',step=''}={}){
   const missed={...item.missed};delete missed[shop];if(why)missed[shop]=why
   item.missed=missed
   const linked=h=>!noLink({...h,state:'found',phone:true})
-  if(hit&&(!item.best||hit.sure&&!item.best.sure||hit.sure===item.best.sure&&linked(hit)&&!linked(item.best)))item.best=hit
-  if(!item.relink){
+  // Refusé par Muse : l'article est réglé, comme quand il était « sûr ». Aucune recherche de plus sur le téléphone.
+  const refused=hit?.muse===false
+  if(hit&&(!item.best||refused||hit.sure&&!item.best.sure||hit.sure===item.best.sure&&linked(hit)&&!linked(item.best)))item.best=hit
+  if(!item.relink&&!refused){
     if(!item.best?.sure&&item.order.some(o=>!item.done.includes(o)))return
     // Rien de sûr dans les deux applis : l'article repart pour une seconde passe, une seule.
     if(!item.best?.sure&&item.pass!==2){item.pass=2;item.done=[];return}
@@ -220,6 +222,25 @@ async function judge(db,s,question,now,{pick,second}){
   if(failure)throw failure
   s.free_until=null
   return {verdict:await pick(question),by:'free'}
+}
+
+// Demandé le 01/01/2027 (« Oui, branche-la ») : l'IA gratuite se dit sûre même d'un autre article (7 sur 48). Muse (Meta, payante)
+// revérifie ce produit seul, avec sa consigne souple : à l'essai, elle en a refusé 6 sur 7, et 2 bons sur 41. Deux comparaisons au
+// plus, une seule fois par article, dans le plafond du mois de museSecond. Refusé, il reste montré mais n'est plus « sûr ».
+//   item.muse   true : confirmé ; false : refusé ; null : Muse n'a pas pu répondre, tout reste comme sans elle, sans réessayer
+async function confirm({near,chosen,item,ask}){
+  const check=async card=>{
+    const answer=await ask([{n:1,title:card.title,image:card.image}]).catch(()=>null)
+    return answer?answer.match===1&&answer.sure===true:null
+  }
+  const {card,equal}=chosen,first=await check(card)
+  item.muse=first
+  if(first===null)return chosen
+  // Confirmé : l'exemplaire au même prix, essayé si le lien ne se copie pas, est vérifié lui aussi ; refusé, il est laissé.
+  if(first)return {card,equal:equal.length&&await check(equal[0])!==false?equal.slice(0,1):[]}
+  // Refusé : si c'était un exemplaire moins cher, celui que l'IA gratuite trouvait le plus proche a sa chance.
+  if(card!==near)item.muse=await check(near)
+  return {card:near,equal:[]}
 }
 
 // Le robot rend les produits lus, puis le lien de celui que le site a choisi, ou dit ce qui l'a arrêté.
@@ -307,10 +328,13 @@ export async function phoneResult(db,body,now,{pick=pickTemuMatch,second=museSec
   const near=verdict&&cards[verdict.match-1]
   if(!near){await settle(db,s,item,shop,null,now,{why});return done()}
   // Les deux titres annoncent un nombre de pièces différent (lot de 5, lot de 2) : ressemblant, mais jamais « sûr ».
-  const [asked,given]=[item.title,near.title].map(piecesOf),sure=verdict.sure===true&&!(asked.length&&given.length&&!asked.some(n=>given.includes(n)))
+  const [asked,given]=[item.title,near.title].map(piecesOf);let sure=verdict.sure===true&&!(asked.length&&given.length&&!asked.some(n=>given.includes(n)))
   // Le bon produit est reconnu : le moins cher de ses exemplaires est gardé. Un produit pas sûr reste celui qui ressemble le plus.
-  const {card,equal}=cheapest(cards,sure?verdict:{match:verdict.match})
-  s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure,...(by==='muse'&&{ai:'muse'})},...(equal.length&&{equal:equal.map(c=>c.title)})}
+  let chosen=cheapest(cards,sure?verdict:{match:verdict.match})
+  if(sure&&by==='free'&&item.muse===undefined&&!item.relink)chosen=await confirm({near,chosen,item,ask:candidates=>second(db,{sold,title:item.title,shop:shop==='shein'?'SHEIN':'Temu',candidates},now)})
+  if(item.muse===false)sure=false
+  const {card,equal}=chosen
+  s.current={...cur,pick:{title:card.title,price:card.price,...(card.from&&{from:true}),sure,...(by==='muse'&&{ai:'muse'}),...(typeof item.muse==='boolean'&&{muse:item.muse})},...(equal.length&&{equal:equal.map(c=>c.title)})}
   return opened(card)
 }
 
