@@ -33,7 +33,13 @@ async function oneImage(api,request,options){
     return ask()
   }
 }
-export async function museRobe(row,api){
+// Deux onglets de ce navigateur ont la même réservation : la robe en cours dans l'un n'est pas payée une seconde fois par l'autre.
+export function museRobe(row,api){
+  const locks=globalThis.navigator?.locks
+  if(!locks)return paidRobe(row,api)
+  return locks.request('stock-vinted-muse-robe:'+row.id,{ifAvailable:true},lock=>lock?paidRobe(row,api):{state:'skipped',text:'Déjà en cours dans un autre onglet.'})
+}
+async function paidRobe(row,api){
   const options={wait:api.wait,stopped:()=>!!controller?.signal.aborted}
   const detail=await patient(()=>api.getTask(row.id),options)
   if(detail.draft||detail.submitted_at||row.submitted_at)return {state:'skipped',text:'Déjà traitée.'}

@@ -18,6 +18,22 @@ test('une robe : la face puis le dos sont demandés avec la robe attendue, et d�
   assert.deepEqual(a.calls[0].expected,{sku:'SKU1',size:'M',account:'acc',productId:'p1'})
   assert.deepEqual(a.deposits[0].images.map(i=>i.base64),['front','back']);assert.equal(a.deposits[0].target.id,'robe-1')
 })
+test('deux onglets ouverts : la même robe n’est payée qu’une fois ; l’onglet suivant la reprend si le premier a échoué',async()=>{
+  const before=Object.getOwnPropertyDescriptor(globalThis,'navigator'),held=new Set()
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:{async request(name,options,work){
+    if(held.has(name)){assert.equal(options.ifAvailable,true);return work(null)}
+    held.add(name);try{return await work({name})}finally{held.delete(name)}
+  }}}})
+  try{
+    const other=await import('./musePhotos.js?onglet=2'),a=api(),slow=a.generate
+    a.generate=async request=>{const image=await slow(request);await new Promise(r=>setTimeout(r,20));return image}
+    const [one,two]=await Promise.all([museRobe(row(1),a),other.museRobe(row(1),a)])
+    assert.equal(a.calls.length,2);assert.equal(a.deposits.length,1)
+    assert.equal(one.state,'done');assert.equal(two.state,'skipped');assert.match(two.text,/autre onglet/)
+    await assert.rejects(museRobe(row(2),{...a,generate:async()=>{throw Object.assign(Error('refusée'),{status:422})}}),/refusée/)
+    assert.equal((await other.museRobe(row(2),a)).state,'done')
+  }finally{if(before)Object.defineProperty(globalThis,'navigator',before);else delete globalThis.navigator}
+})
 test('robe sans photo de dos : générée quand même, et signalée comme dos déduit',async()=>{
   const a=api({getViews:async()=>({front:'face',back:null})}),result=await museRobe(row(1),a)
   assert.deepEqual([result.state,result.paid,result.guessed],['done',2,true]);assert.equal(a.deposits.length,1)
