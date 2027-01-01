@@ -5,9 +5,10 @@ import {readSheinReturns} from './shein-returns.js'
 import {readCartRobot} from './shein-cart.js'
 import {chainStatus} from './photo-chain-lease.js'
 import {starterSummary} from './real-articles.js'
-import {arrivalInfo,arrivalMap,deadlineInfo,dressMissing,packStage,stalledSale} from '../src/lib/packing.js'
+import {arrivalInfo,arrivalMap,deadlineInfo,dressMissing,packStage,parcelLines,stalledSale,withTemuArrivals} from '../src/lib/packing.js'
 import {purchaseDay,shiftPurchaseDay} from '../src/lib/dailyPurchases.js'
 import {saleBucket} from '../src/lib/shopView.js'
+import {isDropSku} from '../src/lib/realArticles.js'
 import {returnGroups} from '../src/lib/sheinReturns.js'
 import {parisDay} from '../src/lib/publications.js'
 
@@ -65,7 +66,8 @@ export function dayRobots({devices,statuses,chain},now=Date.now()){
   return {shein:{installed:seen.length>0,seen_at:seen[0]?.at||null,on,needs:on?seen[0].needs:null},
     photos:chain?{on:chain.active,stopped:!!chain.stop_at,waiting:chain.waiting,last:chain.last_deposit}:null}
 }
-export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}={}){
+const temuOrdersOf=(db,user)=>import('./temu-orders.js').then(m=>m.temuSkuOrders(db,user))
+export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard,temu=temuOrdersOf}={}){
   // Une partie illisible n'efface pas le reste de l'accueil : elle est rendue vide et nommée dans « missing ».
   // Durée de chaque partie, écrite en une ligne dans le journal du serveur : c'est ce qui dit quoi accélérer.
   const took={},start=Date.now(),clock=(name,work)=>{const t=Date.now();return Promise.resolve().then(work).finally(()=>{took[name]=Math.max(took[name]||0,Date.now()-t)})}
@@ -75,7 +77,7 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
   const shopRead=clock('boutiques',()=>board(db,user,false))
   const matchRead=safe('achats',()=>readPurchaseMatches(db,user,{board:()=>shopRead}))
   const admin=role==='admin'
-  const [shop,matches,received,cart,returns,starters,planning,devices,statuses,chain,lastRead]=await Promise.all([
+  const [shop,matches,received,cart,returns,starters,planning,devices,statuses,chain,lastRead,temuOrders]=await Promise.all([
     shopRead,matchRead,
     safe('réception',()=>readBoardRows(()=>db.from('shein_receipts').select('sale,sale_line,return_stage,physical:items!inner(emplacement,deleted_at)',{count:'exact'}).is('physical.deleted_at',null).not('sale','is',null).order('stock_id'))),
     safe('panier',()=>readCartRobot(db)),
@@ -85,12 +87,14 @@ export async function readDay(db,user,role,{now=Date.now(),board=readShopBoard}=
     safe('robots',async()=>checked(await db.from('catalog_collectors').select('id,name,last_seen_at,enabled').is('revoked_at',null))),
     safe('robots',async()=>checked(await db.from('scalency_settings').select('id,value').like('id','collector-status:%'))),
     safe('photos',()=>chainStatus(db,now)),
-    safe('robots',async()=>checked(await db.from('shein_sync_runs').select('errors').not('finished_at','is',null).order('finished_at',{ascending:false}).limit(1)))
+    safe('robots',async()=>checked(await db.from('shein_sync_runs').select('errors').not('finished_at','is',null).order('finished_at',{ascending:false}).limit(1))),
+    // Comme dans Ventes : les commandes Temu disent si l'article est arrivé. Lues seulement s'il y a une vente Temu à envoyer.
+    shopRead.then(s=>s.sales.some(r=>saleBucket(r)==='dispatch'&&parcelLines(r).some(l=>isDropSku(l.sku)))?safe('commandes Temu',()=>temu(db,user)):null)
   ])
   console.log('day-parts',JSON.stringify({...took,total:Date.now()-start}))
   const here=(received||[]).filter(p=>!p.return_stage).map(p=>({sale:p.sale,sale_line:p.sale_line,state:'arrived',location:p.physical?.emplacement||null}))
   const known=new Set(here.map(r=>r.sale+'|'+r.sale_line))
-  const arrivals=matches?arrivalMap([...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))]):null
+  const arrivals=matches?withTemuArrivals(arrivalMap([...here,...saleArrivals(matches).filter(r=>!known.has(r.sale+'|'+r.sale_line))]),shop.sales,temuOrders):null
   const groups=returns&&!returns.sales_unavailable?returnGroups(returns.rows):null
   const open=groups?[...groups.toReturn,...groups.decide]:[]
   // Robes que le retour automatique renverra seul : elles ne sont plus « à décider » en urgence.
