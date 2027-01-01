@@ -2,6 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {rankSort,toggleSort} from '../lib/shopView'
 import {groupSales} from '../lib/rivalGroups'
+import {groupType,rivalType,savedTypes,typeCounts} from '../lib/rivalCategory'
 import {temuLine,temuMargin,temuNote} from '../lib/rivalTemu'
 import {ratioOf,ratioSteps,shownRatio} from '../lib/rivalSpread'
 import {act,query} from '../lib/scalency'
@@ -34,6 +35,9 @@ const size=60,top=10
 // Les quatre parties de l'onglet : une seule à l'écran. La répartition s'ouvre par le bouton du haut (partie « spread »).
 const parts={sales:'Leurs ventes',post:'À poster',mine:'Mes annonces',setup:'Comptes'}
 const savedPart=()=>{try{const p=localStorage.getItem('stock-vinted:rival-part');return parts[p]?p:'post'}catch{return 'post'}}
+// Les types choisis (Bijoux, Meubles…), un choix par côté, gardé d'une visite à l'autre.
+const typesKey='stock-vinted:rival-types'
+const keptTypes=()=>{try{return savedTypes(localStorage.getItem(typesKey))}catch{return savedTypes('')}}
 // Le robot passe une fois par heure : la vente a eu lieu entre deux lectures.
 export const soldBetween=(item,now=Date.now())=>!item.since?'Vendu avant '+(sameDay(item.at,now)?hour(item.at):dayHour(item.at))
   :sameDay(item.since,item.at)?'Vendu '+(sameDay(item.at,now)?'':'le '+new Date(item.at).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})+' ')+'entre '+hour(item.since)+' et '+hour(item.at)
@@ -128,6 +132,20 @@ function SaleCard({item,group,made,onPost}){
     </div>
   </article>
 }
+// Le filtre par type : une ligne de boutons, « Tout » d'abord. Plusieurs types à la fois ; retirer le dernier revient à « Tout ».
+function TypeBar({list,chosen,total,onPick}){
+  const bar=useRef(null)
+  // Sur téléphone la ligne défile : le type gardé de la dernière fois est amené à l'écran.
+  useEffect(()=>{
+    const b=bar.current,on=b?.querySelector('[aria-pressed=true]')
+    if(!on)return
+    const left=on.offsetLeft-b.offsetLeft
+    if(left+on.offsetWidth>b.clientWidth)b.scrollLeft=left-60
+  },[])
+  return <div className="rc-types" role="group" aria-label="Types d’articles" ref={bar}>
+    <button type="button" aria-pressed={!chosen.length} onClick={()=>onPick([])}>Tout <b>{total}</b></button>
+    {list.map(t=><button type="button" key={t.key} aria-pressed={chosen.includes(t.key)} onClick={()=>onPick(chosen.includes(t.key)?chosen.filter(k=>k!==t.key):[...chosen,t.key])}>{t.name} <b>{t.n}</b></button>)}</div>
+}
 // Une ligne de réglage : ce que fait la recherche, et son interrupteur.
 function Switch({label,on,disabled,onChange,children}){
   return <div className="rc-row"><label><span>{label}</span><input type="checkbox" checked={on} disabled={disabled} onChange={e=>onChange(e.target.checked)}/></label>{children}</div>
@@ -135,7 +153,7 @@ function Switch({label,on,disabled,onChange,children}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sortBy,setSortBy]=useState({articles:['recent'],clothes:['likes']}),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[adding,setAdding]=useState(false),[ownOpen,setOwnOpen]=useState(false),[judged,setJudged]=useState(false),[jump,setJump]=useState(''),[go,setGo]=useState(0),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState('')
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sortBy,setSortBy]=useState({articles:['recent'],clothes:['likes']}),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[adding,setAdding]=useState(false),[ownOpen,setOwnOpen]=useState(false),[judged,setJudged]=useState(false),[jump,setJump]=useState(''),[go,setGo]=useState(0),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState(''),[types,setTypes]=useState(keptTypes)
   const asked=useRef(0),closePost=useCallback(()=>setPosting(null),[])
   // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
   const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
@@ -178,25 +196,34 @@ export default function Rivals(){
   const add=e=>{e.preventDefault();if(links.trim())send({action:'rival-add',links},'add',r=>{setLinks('');setNotice(plural(r.added,'compte ajouté','comptes ajoutés')+'. La première lecture sert de repère : les ventes sont comptées à partir de la suivante.')})}
   // Les comptes qui vendent le plus sur la période d'abord : avec des centaines de comptes, ce sont eux qu'on veut voir.
   const accounts=[...data?.accounts||[]].sort((a,b)=>b.sold.length-a.sold.length),chosen=accounts.some(a=>a.id===only)?only:''
-  // Le choix du vendeur compte les ventes du côté affiché (articles ou vêtements) : les nombres sont ceux de la page.
+  // Le choix du vendeur compte les ventes du côté et des types affichés : les nombres sont ceux de la page.
   // Chaque côté garde son tri : les vêtements s'ouvrent sur les plus aimés, les articles sur les plus récents.
   const sort=sortBy[kind],setSort=next=>setSortBy(all=>({...all,[kind]:next}))
-  const clothes=kind==='clothes',mineOf=a=>a.sold.filter(i=>!!i.clothes===clothes).length,sellers=accounts.map(a=>({id:a.id,login:a.login,n:mineOf(a)})).filter(a=>a.n||a.id===chosen)
+  const clothes=kind==='clothes',wanted=types[kind],fits=x=>!wanted.length||wanted.includes(x.type)
+  const pickTypes=next=>{const all={...types,[kind]:next};setTypes(all);setPage(0);try{localStorage.setItem(typesKey,JSON.stringify(all))}catch{}}
   // Deux côtés : les articles et les vêtements. Ils ne vont pas sur les mêmes comptes.
   const newest=(a,b)=>a.at<b.at?1:a.at>b.at?-1:0
-  const every=useMemo(()=>(data?.accounts||[]).flatMap(a=>a.sold.filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login,seller:a.id}))),[data,clothes])
+  const every=useMemo(()=>(data?.accounts||[]).flatMap(a=>a.sold.filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login,seller:a.id,type:rivalType(i,kind)}))),[data,clothes,kind])
+  const ofType=every.filter(fits),soldBy=new Map()
+  for(const i of ofType)soldBy.set(i.seller,(soldBy.get(i.seller)||0)+1)
+  const sellers=accounts.map(a=>({id:a.id,login:a.login,n:soldBy.get(a.id)||0})).filter(a=>a.n||a.id===chosen)
   // « À poster » : les produits trouvés, une carte par article, les plus récents en haut (vêtements : les plus aimés). Ceux qui ont déjà leur annonce n'y sont plus.
-  const lanes=useMemo(()=>{
+  const found=useMemo(()=>{
     const taken=new Set((prepared?.articles||[]).map(a=>String(a.fields?.drop?.sale||''))),out={good:[],check:[]}
     for(const g of groupSales(every.filter(i=>laneOf(i)))){
       if(g.items.some(i=>taken.has(String(i.id))))continue
       const item=g.items.find(i=>laneOf(i)==='good')||g.items[0]
-      out[laneOf(item)].push({...g,item})
+      out[laneOf(item)].push({...g,item,type:groupType(g.items,item)})
     }
     const last=(a,b)=>(clothes?likesOf(b)-likesOf(a):0)||newest(a.items[0],b.items[0])
-    return {good:out.good.sort(last),check:out.check.sort(last),low:every.filter(i=>{const r=ratioOf(i);return r!==null&&r<ratioSteps[0]-1e-9}).length}
+    return {good:out.good.sort(last),check:out.check.sort(last),low:every.filter(i=>{const r=ratioOf(i);return r!==null&&r<ratioSteps[0]-1e-9})}
   },[every,prepared,clothes])
-  const sales=every.filter(i=>!chosen||i.seller===chosen),lane=part==='sales'?'sales':'post'
+  const lanes={good:found.good.filter(fits),check:found.check.filter(fits),low:found.low.filter(fits).length}
+  const ofSeller=every.filter(i=>!chosen||i.seller===chosen),sales=ofSeller.filter(fits),lane=part==='sales'?'sales':'post'
+  // Le nombre de chaque type est celui de la liste affichée, avant le filtre.
+  const before=lane==='post'?[...found.good,...found.check]:ofSeller,typeList=typeCounts(before.map(x=>x.type),kind,wanted)
+  const typeText=wanted.length>2?wanted.length+' types':typeList.filter(t=>wanted.includes(t.key)).map(t=>t.name).join(', ')
+  const showAll=<button type="button" className="shop-link" onClick={()=>pickTypes([])}>Tout afficher</button>
   const listed=lane==='post'?[...lanes.good,...lanes.check]:view==='articles'?groupSales(sales).map(g=>({...g,item:g.items.find(i=>laneOf(i)==='good')||g.items.find(i=>laneOf(i))||g.items[0]})):rankSort(sales,sort,values,newest,'recent')
   const shown=Math.min(page,Math.max(0,Math.ceil(listed.length/size)-1)),screen=listed.slice(shown*size,(shown+1)*size)
   const alert=!!data&&(!data.on||!!data.paused_until),temuAlert=!!data?.temu&&(!data.temu.on||!!data.temu.waiting||!!data.temu.paused_until||data.temu.phone?.paused.length>0)
@@ -207,8 +234,8 @@ export default function Rivals(){
   const mine=board(prepared?.articles,photos,kind).counts,own=(prepared?.accounts||[]).filter(a=>a.kind===kind),places=own.reduce((n,a)=>n+(a.free||0),0)
   const span={today:'aujourd’hui',yesterday:'hier',week:'sur 7 jours',month:'sur 30 jours'}[period]
   const toSort=clothes?data?.train?.left||0:data?.unsorted||0
-  const tiles=data?{sales:[every.length,span+' · '+plural(accounts.length,'compte suivi','comptes suivis')],
-    post:[lanes.good.length,lanes.check.length?'produit trouvé · '+plural(lanes.check.length,'autre à vérifier','autres à vérifier'):'produit trouvé, marge ×1,8 ou plus'],
+  const tiles=data?{sales:[ofType.length,(typeText?typeText+' · ':'')+span+(typeText?'':' · '+plural(accounts.length,'compte suivi','comptes suivis'))],
+    post:[lanes.good.length,(typeText?typeText+' · ':'produit trouvé'+(lanes.check.length?' · ':', '))+(lanes.check.length?plural(lanes.check.length,'autre à vérifier','autres à vérifier'):'marge ×1,8 ou plus')],
     mine:[mine.todo,['à faire',mine.making&&mine.making+' en préparation',plural(mine.queued,'programmée','programmées'),mine.online+' en ligne',plural(mine.sold,'vendue','vendues')].filter(Boolean).join(' · ')],
     setup:toSort?[toSort,clothes?'à juger, pour entraîner le robot':'à trier, trouvés par le robot']:[accounts.length,'suivis · rien à trier']}:{}
   const scout=clothes?data?.scout_clothes||data?.scout:data?.scout
@@ -296,24 +323,25 @@ export default function Rivals(){
 
       <div hidden={part!=='sales'&&part!=='post'} data-part={lane}>
         {!accounts.length&&<p className="shop-empty">Aucun compte suivi pour l’instant. <button type="button" className="shop-link" onClick={()=>pick('setup','comptes-suivis')}>Suivre un compte</button></p>}
+        {(typeList.length>1||wanted.length>0)&&<TypeBar key={kind+lane} list={typeList} chosen={wanted} total={before.length} onPick={pickTypes}/>}
         {accounts.length>0&&lane==='post'&&<>
           <div className="rc-bar"><h2>À poster · {lanes.good.length}</h2><p>Trouvés sur Temu ou SHEIN, marge d’au moins ×1,8. {clothes?'Les plus likés en haut.':'Les plus récents en haut.'}</p><div className="rc-tools">{periodBar}</div></div>
           {screen.some(g=>laneOf(g.item)==='good')&&<div className="shop-grid rc-grid">{screen.filter(g=>laneOf(g.item)==='good').map(card)}</div>}
-          {!lanes.good.length&&<p className="shop-empty">{clothes?'Aucun vêtement':'Aucun article'} prêt à poster {span}. {(period==='today'||period==='yesterday')&&<button type="button" className="shop-link" onClick={()=>{setPeriod('week');setPage(0)}}>Voir les 7 derniers jours</button>}</p>}
+          {!lanes.good.length&&found.good.length>0?<p className="shop-empty">Rien à poster dans « {typeText} » {span}. {showAll}</p>:!lanes.good.length&&<p className="shop-empty">{clothes?'Aucun vêtement':'Aucun article'} prêt à poster {span}. {(period==='today'||period==='yesterday')&&<button type="button" className="shop-link" onClick={()=>{setPeriod('week');setPage(0)}}>Voir les 7 derniers jours</button>}</p>}
           {screen.some(g=>laneOf(g.item)==='check')&&<><div className="rc-bar"><h2>À vérifier · {lanes.check.length}</h2><p>Le robot n’est pas sûr que ce soit le même produit. Compare les deux photos.</p></div>
             <div className="shop-grid rc-grid">{screen.filter(g=>laneOf(g.item)==='check').map(card)}</div></>}
           {lanes.low>0&&<p className="ra-note rc-low">{plural(lanes.low,'autre vente trouvée rapporte','autres ventes trouvées rapportent')} moins de ×1,8 : {lanes.low>1?'elles sont':'elle est'} seulement dans « Leurs ventes ».</p>}
         </>}
         {accounts.length>0&&lane==='sales'&&<>
           <div className="rc-bar"><h2>Leurs ventes · {sales.length}</h2><p>{view==='articles'?'Le même article vendu plusieurs fois est regroupé. Les plus vendus en haut.':sort.join()==='recent'?'Les plus récentes en haut.':sort.join()==='likes'?'Les plus likées en haut.':'Triées par : '+sort.map(k=>sorts[k].toLowerCase()).join(', ')+'.'}</p>
-            <div className="rc-tools">{sellers.length>1&&<label className="rv-seller"><select aria-label="Vendeur" value={chosen} onChange={e=>{setOnly(e.target.value);setPage(0)}}>
+            <div className="rc-tools">{(sellers.length>1||chosen)&&<label className="rv-seller"><select aria-label="Vendeur" value={chosen} onChange={e=>{setOnly(e.target.value);setPage(0)}}>
               <option value="">Tous les vendeurs ({sellers.reduce((n,a)=>n+a.n,0)})</option>{sellers.map(a=><option key={a.id} value={a.id}>{a.login} ({a.n})</option>)}</select></label>}
             {periodBar}
             <MoreMenu label="Affichage et tri"><p>Affichage</p>{Object.entries({sales:'Vente par vente',articles:'Par article'}).map(([key,label])=><button type="button" key={key} aria-pressed={view===key} onClick={()=>{setView(key);setPage(0)}}>{label}</button>)}
               {view==='sales'&&<><hr/><p>Trier par (plusieurs choix possibles)</p>{Object.entries(sorts).map(([key,label])=><button type="button" key={key} aria-pressed={sort.includes(key)} onClick={()=>{setSort(toggleSort(sort,key));setPage(0)}}>{label}</button>)}</>}</MoreMenu></div></div>
           {view==='sales'&&sort.includes('margin')&&sales.some(i=>temuMargin(i)===null)&&<p className="shop-sort-note" role="status">La marge est connue quand l’article a été trouvé sur Temu ou SHEIN avec son prix. Les autres passent à la fin. Attention aux lots : le titre du produit dit combien de pièces sont vendues.</p>}
           {view==='sales'&&sort.includes('fast')&&sales.some(i=>!i.hours)&&<p className="shop-sort-note" role="status">La durée est connue pour les articles mis en ligne après le début du suivi. Les autres passent à la fin.</p>}
-          {sales.length?<div className="shop-grid rc-grid">{screen.map(card)}</div>:<p className="shop-empty">{clothes?'Aucun vêtement vendu':'Aucun article vendu'} {span}.</p>}
+          {sales.length?<div className="shop-grid rc-grid">{screen.map(card)}</div>:ofSeller.length?<p className="shop-empty">Rien dans « {typeText} » {span}. {showAll}</p>:<p className="shop-empty">{clothes?'Aucun vêtement vendu':'Aucun article vendu'} {span}.</p>}
         </>}
         {listed.length>0&&<PageBar page={shown} setPage={setPage} total={listed.length} size={size}/>}
       </div>
