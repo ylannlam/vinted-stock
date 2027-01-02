@@ -156,7 +156,7 @@ function Switch({label,on,disabled,onChange,children}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [lucky,setLucky]=useState(false),[links,setLinks]=useState(''),[only,setOnly]=useState(''),[sortBy,setSortBy]=useState({articles:['recent'],clothes:['likes']}),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[adding,setAdding]=useState(false),[ownOpen,setOwnOpen]=useState(false),[judged,setJudged]=useState(false),[jump,setJump]=useState(''),[go,setGo]=useState(0),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState(''),[types,setTypes]=useState(keptTypes)
+  const [lucky,setLucky]=useState(false),[links,setLinks]=useState(''),[only,setOnly]=useState(''),[sortBy,setSortBy]=useState({articles:['recent'],clothes:['likes']}),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[selfies,setSelfies]=useState(false),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[adding,setAdding]=useState(false),[ownOpen,setOwnOpen]=useState(false),[judged,setJudged]=useState(false),[jump,setJump]=useState(''),[go,setGo]=useState(0),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState(''),[types,setTypes]=useState(keptTypes)
   const asked=useRef(0),closePost=useCallback(()=>setPosting(null),[])
   // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
   const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
@@ -199,6 +199,8 @@ export default function Rivals(){
   const add=e=>{e.preventDefault();if(links.trim())send({action:'rival-add',links},'add',r=>{setLinks('');setNotice(plural(r.added,'compte ajouté','comptes ajoutés')+'. La première lecture sert de repère : les ventes sont comptées à partir de la suivante.')})}
   // Les comptes qui vendent le plus sur la période d'abord : avec des centaines de comptes, ce sont eux qu'on veut voir.
   const accounts=[...data?.accounts||[]].sort((a,b)=>b.sold.length-a.sold.length),chosen=accounts.some(a=>a.id===only)?only:''
+  // Comptes « femme selfie » : l'habit est porté sur leurs photos (vu par l'IA). Un bouton ne montre qu'eux.
+  const selfie=accounts.filter(a=>a.selfie),rowsOf=selfies&&selfie.length?selfie:accounts
   // Le choix du vendeur compte les ventes du côté et des types affichés : les nombres sont ceux de la page.
   // Chaque côté garde son tri : les vêtements s'ouvrent sur les plus aimés, les articles sur les plus récents.
   const sort=sortBy[kind],setSort=next=>setSortBy(all=>({...all,[kind]:next}))
@@ -286,7 +288,8 @@ export default function Rivals(){
         {!clothes&&part==='setup'&&(data.unsorted>0||judged)&&<RivalSort total={data.unsorted||0} onChange={(kept,account,left)=>{setJudged(true);setData(d=>({...d,unsorted:left,accounts:kept?d.accounts:d.accounts.filter(a=>a.id!==account.id)}))}}/>}
 
         <section id="comptes-suivis" aria-label="Comptes suivis"><div className="rc-bar"><h2>Comptes suivis · {accounts.length}</h2><p>Ceux qui vendent le plus en haut.</p>
-          <div className="rc-tools"><button type="button" className="shop-button" aria-expanded={adding} onClick={()=>setAdding(!adding)}>{adding?'Fermer l’ajout':'Suivre un compte'}</button></div></div>
+          <div className="rc-tools">{selfie.length>0&&<button type="button" className="shop-button" aria-pressed={selfies} onClick={()=>setSelfies(!selfies)}>Comptes selfie · {selfie.length}</button>}
+            <button type="button" className="shop-button" aria-expanded={adding} onClick={()=>setAdding(!adding)}>{adding?'Fermer l’ajout':'Suivre un compte'}</button></div></div>
           {(adding||!accounts.length)&&<form className="shop-filterbar rc-add" onSubmit={add}>
             <label className="shop-search"><span>Compte à suivre (lien du profil Vinted, un ou plusieurs)</span>
               <input value={links} onChange={e=>setLinks(e.target.value)} placeholder="https://www.vinted.fr/member/…"/></label>
@@ -295,8 +298,8 @@ export default function Rivals(){
           {accounts.length>0&&<>
             <div className="rc-table"><table className="shop-rank">
               <thead><tr><th scope="col">Compte</th><th scope="col">Ventes {span}</th><th scope="col">Total vendu</th><th scope="col">En ligne</th><th scope="col" aria-label="Actions"/></tr></thead>
-              <tbody>{accounts.slice(0,all?accounts.length:top).map(a=><tr key={a.id}>
-                <th scope="row"><a href={a.url} target="_blank" rel="noreferrer">{a.login} ↗</a><small>{accountLine(a)}</small>{a.found&&<small>{foundLine(a.found)}</small>}</th>
+              <tbody>{rowsOf.slice(0,all?rowsOf.length:top).map(a=><tr key={a.id}>
+                <th scope="row"><a href={a.url} target="_blank" rel="noreferrer">{a.login} ↗</a><small>{accountLine(a)}</small>{a.found&&<small>{foundLine(a.found)}</small>}{a.selfie&&<small>Selfie : l’habit est porté sur ses photos.</small>}</th>
                 <td><strong>{a.sold.length}</strong></td><td>{a.sold.length?euros(total(a.sold)):'–'}</td><td>{a.online??'–'}</td>
                 <td><MoreMenu label={'Autres actions pour '+a.login}>
                   {a.sold.length>0&&<a href="#ventes" onClick={e=>{e.preventDefault();setOnly(a.id);pick('sales')}}>Voir ses ventes</a>}
@@ -304,7 +307,7 @@ export default function Rivals(){
                   ?<button type="button" className="danger" disabled={!!working} aria-label={a.login+' n’est pas un compte drop : le retirer'} onClick={()=>send({action:'rival-reject',id:a.id},'reject',()=>setNotice(a.login+' est retiré. La recherche automatique ne le reprendra plus.'))}>Pas du drop</button>
                   :<button type="button" className="danger" disabled={!!working} aria-label={'Ne plus suivre '+a.login} onClick={()=>send({action:'rival-remove',id:a.id},'remove',()=>setNotice(a.login+' n’est plus suivi. Ses ventes déjà vues sont gardées : remets son lien pour les retrouver.'))}>Ne plus suivre</button>}</MoreMenu></td>
               </tr>)}</tbody></table></div>
-            {accounts.length>top&&<p className="rc-more"><button type="button" className="shop-button" aria-expanded={all} onClick={()=>setAll(!all)}>{all?'Voir seulement les '+top+' premiers':'Voir les '+accounts.length+' comptes'}</button></p>}
+            {rowsOf.length>top&&<p className="rc-more"><button type="button" className="shop-button" aria-expanded={all} onClick={()=>setAll(!all)}>{all?'Voir seulement les '+top+' premiers':'Voir les '+rowsOf.length+' comptes'}</button></p>}
           </>}
         </section>
 

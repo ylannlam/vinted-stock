@@ -18,7 +18,7 @@ import {fromShein,isClothing,mostlyClothes,phoneJob,phoneResult} from './rival-p
 import {oneByOne} from './rival-log.js'
 import {keepWanted} from './rival-wanted.js'
 import {isClothesRobot} from '../src/lib/collector.js'
-import {lookAt,readReviews,reviewNext,reviewVerdict,sampleAds} from './rival-review.js'
+import {lookAt,readReviews,reviewNext,reviewVerdict,sampleAds,selfieCloset} from './rival-review.js'
 import {notifyCollector} from './collector-wake.js'
 import {readRobots} from './robot-watch.js'
 import {answer,forgetWaiting,readExample,readTrain,signsOf,trainView} from './clothes-train.js'
@@ -353,7 +353,8 @@ async function closetRead(db,device,body,now){
 // Un compte pas encore regardé : quelques photos de son dressing passent devant l'IA (rival-review.js).
 export async function rivalReview(db,now=Date.now(),tools){
   if(!tools&&!process.env.gemini_vinted)return null
-  const {accounts,kept}=await readConfig(db),r=await reviewNext(db,{accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools})
+  const {accounts,kept}=await readConfig(db),state=await readState(db)
+  const r=await reviewNext(db,{accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools,again:a=>state.accounts[a.id]?.clothes===true})
   // Suivi sans avoir été regardé (l'IA ne répondait pas ce jour-là) : ce n'était pas du drop, il ressort de lui-même.
   // Sauf si l'utilisateur l'a validé lui-même dans le tri : son avis passe avant celui de l'IA.
   if(r?.verdict==='out'&&accounts.find(a=>a.id===r.id)?.found?.waiting&&!kept.includes(r.id))await saveRivals(db,{action:'rival-reject',id:r.id,auto:true},now)
@@ -524,7 +525,7 @@ export const temuReport=async(db,device,body,now=Date.now(),tools={})=>device?.e
 
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
 export async function listRivals(db,period,now=Date.now()){
-  const days=periodDays(period,now),[config,state,scout,temu,robots,worn,train]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now,periodDays('month',now)),readRobots(db,now).catch(()=>[]),scoutView(db,now,true),readTrain(db)])
+  const days=periodDays(period,now),[config,state,scout,temu,robots,worn,train,looked]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now,periodDays('month',now)),readRobots(db,now).catch(()=>[]),scoutView(db,now,true),readTrain(db),readReviews(db).catch(()=>({accounts:{}}))])
   const logs=await readLogs(db,config,state,days)
   const paused=Date.parse(state.paused_until||'')>now
   // En retard : pas relu depuis plus de deux fois son rythme. Avec beaucoup de comptes, le robot lit d'abord ceux qui vendent.
@@ -538,7 +539,8 @@ export async function listRivals(db,period,now=Date.now()){
     accounts:config.accounts.map(a=>{
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
-      return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),found:a.found||null,every:readEvery(s,now)/hour,read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
+      // selfie : compte de vêtements dont les photos montrent l'habit porté (vu par l'IA, à la découverte ou depuis).
+      return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),found:a.found||null,...(s.clothes&&(a.found?.selfie||selfieCloset(looked.accounts[a.id]))&&{selfie:true}),every:readEvery(s,now)/hour,read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
         sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id),temu:match(i),...(isClothing(i)&&{clothes:true})}))}
     })}
 }

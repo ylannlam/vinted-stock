@@ -17,7 +17,7 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
  const account=(id,login,more={})=>({id,login,url:'https://www.vinted.fr/member/'+id,read_at:iso(600000),since:iso(9e7),online:12,complete:true,problem:null,waiting:0,sold:[],...more})
  const data={on:true,max:20,last_at:iso(600000),paused_until:null,reason:null,accounts:[
    account('7','lea',{sold:[{...sale(1,40,'2026-01-05T10:00:00.000Z'),...sheet},sale(3,null,'2026-01-05T08:30:00.000Z')]}),
-   account('8','nina',{complete:false,sold:[sale(2,25.5,'2026-01-05T11:00:00.000Z')]}),
+   account('8','nina',{complete:false,selfie:true,sold:[sale(2,25.5,'2026-01-05T11:00:00.000Z')]}),
    account('9','zoe',{read_at:null,online:null})]}
  const calls=[],reads=[];let fail='',slow=null
  globalThis.rivalRequest=async(method,body,query)=>{
@@ -152,6 +152,10 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    let release;slow={period:'yesterday',wait:new Promise(r=>{release=r})}
    await click(button('Hier'));await click(button('7 jours'));release();await wait()
    assert.equal(rows().length,3);slow=null
+   // Comptes « femme selfie » : la ligne le dit, et un bouton ne montre qu'eux.
+   assert.deepEqual(rows().map(r=>/Selfie : l’habit est porté/.test(r.textContent)),rows().map(r=>/nina/.test(r.textContent)))
+   await click(button('Comptes selfie · 1'));assert.deepEqual([rows().length,/nina/.test(rows()[0].textContent),button('Comptes selfie').getAttribute('aria-pressed')],[1,true,'true'])
+   await click(button('Comptes selfie · 1'));assert.deepEqual([rows().length,button('Comptes selfie').getAttribute('aria-pressed')],[3,'false'])
    // Un lien refusé reste dans le champ avec le message ; accepté, il est vidé.
    const follow=()=>document.querySelector('form.rc-add button')
    assert.equal(document.querySelector('form'),null,'le formulaire s’ouvre à la demande');await click(button('Suivre un compte'))

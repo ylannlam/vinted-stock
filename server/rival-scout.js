@@ -23,7 +23,7 @@ const isId=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
 // hour : pages par heure. gap : écart entre deux pages quand des comptes suivis attendent leur lecture. ads, sellers : annonces
 // ouvertes et vendeurs lus par recherche. added : comptes ajoutés par jour (garde-fou, jamais atteint). again : délai avant
 // de refaire une recherche. jewel : une recherche d'objets sur ce nombre est gardée pour les bijoux (essai du drop de bijoux).
-export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120,handed:10,mine:25,example:6,jewel:8,warm:20}
+export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120,handed:10,mine:25,example:6,jewel:8,warm:20,looks:60}
 // Pour démarrer sans aucun compte suivi : des objets qu'on trouve sur Temu.
 const seeds=['lampe champignon','demi sphères disco miroir','organiseur bureau effet cuir','étagère murale acrylique','abat-jour bauhaus','tête de cerf murale résine','miroir soleil doré','tapis de couloir',
   'distributeur savon doré','dérouleur papier toilette original','miroir autocollant mural','suspension rotin','lampe de table rechargeable','horloge murale design','porte manteau mural doré','guirlande lumineuse décorative',
@@ -204,16 +204,23 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
     const model=learn((await readTrain(db)).answers),r=judgeClothes({items,reviews:body.reviews,ready:job.ready},model,await knownWords(db,true)),mine=await taken(job.id)
     let verdict=r.verdict
     tick(scout,now,'sellers')
+    // Sa demande du 02/01/2027 : trouver les comptes « femme selfie ». Un vendeur que la note ne refuse pas (assez d'annonces,
+    // seulement des habits, pas que des petits prix, des ventes), sans vraies marques ni habits portés, et qui n'est pas déjà
+    // suivi d'office : l'IA regarde ses photos. L'habit porté par une femme chez elle sur la moitié ou plus : suivi.
+    // looks : pas plus de soixante vendeurs montrés par jour, le quota gratuit de Gemini sert aussi aux titres des annonces.
+    const ask=!mine&&!r.hot&&room&&(verdict==='drop'||verdict==='doubt')&&r.signs.brands!==true&&r.signs.used!==true&&(scout.today.looks||0)<scoutPace.looks
+    if(ask)tick(scout,now,'looks')
+    const shown=ask?await look(items,r.note):null,selfie=shown?.selfie===true
     if(!mine&&(r.hot||verdict==='drop'||verdict==='doubt')){
       // Il vend beaucoup (évaluations) : suivi tout de suite, entraînement fini ou non, note haute ou non, sans attendre l'IA. L'utilisateur garde
       // le dernier mot : sans la marque « auto », le compte lui est encore montré dans l'entraînement.
-      const fast=r.hot&&room
+      const fast=(r.hot||selfie)&&room
       // Sinon, suivi tout seul quand l'entraînement est fini, la note nette, et que l'IA a vraiment vu les photos. Ou l'utilisateur dit.
-      const view=!fast&&model.ready&&r.sure&&room?await look(items,r.note):null
+      const view=!fast&&model.ready&&r.sure&&room?shown||await look(items,r.note):null
       if(view?.answer==='out')verdict='photos'
       else if(fast||view?.answer==='follow'&&!view.waiting){
         verdict='followed'
-        follow={id:job.id,login,added_at:iso(now),found:{at:iso(now),note:r.note,sales:r.sales,likes:r.likes,objects:r.objects,why:r.why.slice(0,5),q:job.q||'',...(fast?{pace:r.pace,busy:true}:{auto:true})}}
+        follow={id:job.id,login,added_at:iso(now),found:{at:iso(now),note:r.note,sales:r.sales,likes:r.likes,objects:r.objects,why:r.why.slice(0,5),q:job.q||'',...(selfie?{selfie:true,...(r.hot&&{pace:r.pace,busy:true})}:fast?{pace:r.pace,busy:true}:{auto:true})}}
         tick(scout,now,'added')
         if(swap)tick(scout,now,'retired')
       }

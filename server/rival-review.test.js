@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {forgetPace,lookAt,readReviews,reviewNext,reviewPace,reviewVerdict,sampleAds} from './rival-review.js'
+import {forgetPace,lookAt,readReviews,reviewNext,reviewPace,reviewVerdict,sampleAds,selfieCloset} from './rival-review.js'
 import {judgeCloset} from './listing-gemini-free.js'
 
 function base(){
@@ -9,7 +9,7 @@ function base(){
 }
 const ad=(k,more={})=>({id:String(k),title:'Objet '+k,brand:'',price:30,image:'https://images1.vinted.net/t/'+k+'.jpeg',...more}),ads=n=>Array.from({length:n},(_,k)=>ad(k))
 const request=async()=>new Response(Buffer.from('photo'),{headers:{'content-type':'image/jpeg'}})
-const say=other=>async({photos})=>photos.map((p,k)=>({n:p.n,other:k<other}))
+const say=(other,worn=0)=>async({photos})=>photos.map((p,k)=>({n:p.n,other:k<other,worn:k>=photos.length-worn}))
 const t0=Date.parse('2026-12-29T18:00:00Z')
 
 test('photos prises d’un bout à l’autre du dressing, jamais deux fois le même article',()=>{
@@ -24,6 +24,16 @@ test('nouveau vendeur : regardé avant d’être suivi ; mélangé, il faut une 
   assert.deepEqual([await look(say(0),7),await look(say(8),14),await look(say(3),8),await look(say(3),9)].map(r=>r.answer),['follow','out','out','follow'])
   assert.deepEqual([await look(down,8),await look(down,9),await look(slow,9,{limit:20})],[{answer:'later'},{answer:'follow',waiting:true},{answer:'follow',waiting:true}])
   assert.deepEqual(await lookAt(ads(20),7,{key:''}),{answer:'later'})
+  // « Femme selfie » : l'habit porté sur la moitié des photos ou plus. Jamais pour un compte que l'IA écarte (marques, occasion).
+  assert.deepEqual([await look(say(0,4),7),await look(say(0,3),7),await look(say(8,8),14),await look(say(3,8),8)],[{answer:'follow',selfie:true},{answer:'follow'},{answer:'out'},{answer:'out',selfie:true}])
+  assert.deepEqual([{n:8,worn:4},{n:8,worn:3},{n:3,worn:3},{n:8},null].map(selfieCloset),[true,false,false,false,false])
+})
+test('comptes de vêtements regardés avant la question « habit porté ? » : ils repassent une fois, après les jamais vus ; les autres, jamais',async()=>{
+  const {db,rows}=base(),accounts=[{id:'1'},{id:'2'},{id:'3'},{id:'4'}],asked=[];forgetPace()
+  rows.set('rival-review',{accounts:{'1':{at:'x',n:8,other:0},'2':{at:'x',n:8,other:0},'3':{at:'x',n:8,other:0,worn:0}}})
+  const go=now=>reviewNext(db,{accounts,adsOf:async id=>{asked.push(id);return ads(20)},now,tools:{judge:say(0,5),request},again:a=>a.id!=='2'})
+  assert.deepEqual([(await go(t0)).id,(await go(t0+60000)).id,await go(t0+120000),asked],['4','1',null,['4','1']])
+  const {accounts:done}=await readReviews(db);assert.deepEqual([done[1].worn,done[4].worn,done[2].worn,selfieCloset(done[1])],[5,5,undefined,true])
 })
 test('les moins bien notés d’abord, un seul à la fois ; quota atteint : tout attend une heure, puis reprend',async()=>{
   const {db}=base(),accounts=[{id:'1',found:{note:12}},{id:'2',found:{note:7}},{id:'3'},{id:'4',found:{note:7}}],asked=[]
@@ -51,8 +61,9 @@ test('photos illisibles : pas d’avis au hasard',async()=>{
 })
 test('la question posée à l’IA : chaque photo avec son titre, réponses remises dans l’ordre',async()=>{
   let sent
-  const fetcher=async(_,init)=>{sent=JSON.parse(init.body);return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({photos:[{n:2,other:false},{n:1,other:true},{n:9,other:true}]})}}]}))}
-  assert.deepEqual(await judgeCloset({photos:[{n:1,title:'Vase',image:'data:image/png;base64,a'},{n:2,title:'Lampe',brand:'Nike',image:'data:image/png;base64,b'}],key:'x',fetcher}),[{n:1,other:true},{n:2,other:false}])
+  const fetcher=async(_,init)=>{sent=JSON.parse(init.body);return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({photos:[{n:2,other:false},{n:1,other:true,worn:true},{n:9,other:true}]})}}]}))}
+  assert.deepEqual(await judgeCloset({photos:[{n:1,title:'Vase',image:'data:image/png;base64,a'},{n:2,title:'Lampe',brand:'Nike',image:'data:image/png;base64,b'}],key:'x',fetcher}),[{n:1,other:true,worn:true},{n:2,other:false,worn:false}])
   assert.equal(sent.messages[0].content.filter(c=>c.type==='image_url').length,2);assert.match(JSON.stringify(sent),/marque : Nike/)
+  assert.match(sent.messages[0].content[0].text,/« worn »/);assert.deepEqual(sent.response_format.json_schema.schema.properties.photos.items.required,['n','other','worn'])
   assert.equal(await judgeCloset({photos:[],key:''}),null)
 })

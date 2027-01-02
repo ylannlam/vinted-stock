@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createClient} from '@supabase/supabase-js'
-import {listRivals,listTrain,rivalNext,rivalReport,rivalScout,saveRivals} from './rivals.js'
+import {listRivals,listTrain,rivalNext,rivalReport,rivalReview,rivalScout,saveRivals} from './rivals.js'
+import {forgetPace} from './rival-review.js'
 import {judgeClothes,learn,modelAd,signs,signsOf,trainPace} from './clothes-train.js'
-import {scoutIdeas} from './rival-scout.js'
+import {scoutIdeas,scoutPace} from './rival-scout.js'
 
 // Fausse base : les réglages, et mes annonces vendues (scalency_records).
 function base(records=[]){
@@ -36,8 +37,8 @@ const own=(from,n=12)=>Array.from({length:n},(_,k)=>({id:String(from+k),title:['
 const reviews=['il y a 2 jours','il y a 1 semaine','il y a 3 semaines','il y a 5 jours','il y a 6 jours'].flatMap(l=>[l,l])
 const sees=async()=>({answer:'follow'})
 // Le robot trouve ce vendeur et lit son dressing.
-async function find(b,id,items,now,look=sees,said=reviews){
-  b.rows.set('rival-scout-clothes',{on:true,sellers:[{id:String(id),q:'robe'}],ads:[]})
+async function find(b,id,items,now,look=sees,said=reviews,today){
+  b.rows.set('rival-scout-clothes',{on:true,sellers:[{id:String(id),q:'robe'}],ads:[],...(today&&{today})})
   const {scout}=await rivalNext(b.db,pc,lane,now);assert.equal(scout.id,String(id))
   await rivalScout(b.db,pc,{kind:'seller',lane:'clothes',login:'v'+id,items,reviews:said},now,look)
 }
@@ -77,6 +78,49 @@ test('avis de départ : le vendeur SHEIN passe, la garde-robe non ; moins de dix
   assert.equal(judgeClothes({items:[...shein(1,4),...lamps(8)],reviews},start).verdict,'objects')
 })
 
+// 02/01/2027, sa demande : « essaye de trouver des comptes femme selfie », comme ses anciennes annonces de fleurlicia.
+test('comptes « femme selfie » : l’habit porté sur ses photos, le vendeur est suivi sans attendre beaucoup de ventes ; jamais montré à l’IA s’il a de vraies marques, s’il mélange ou s’il ne vend pas',async()=>{
+  const b=base(),never=async()=>{throw Error('pas d’IA pour ce vendeur')},lamps=shein(6450,5).map(i=>({...i,title:'Lampe champignon chromée',size:''}))
+  await find(b,610,shein(6100),t0,async()=>({answer:'follow',selfie:true}))
+  assert.deepEqual([ids(config(b).accounts),verdictOf(b,610),b.rows.get('rival-scout-clothes').today.added],[['610'],'followed',1])
+  const found=config(b).accounts[0].found;assert.deepEqual([found.selfie,found.busy,found.auto,found.sales],[true,undefined,undefined,10])
+  // Il lui est encore montré pour son avis, et la liste des comptes le dit « selfie ».
+  assert.deepEqual((await listTrain(b.db)).accounts.map(a=>a.id),['610'])
+  assert.equal((await listRivals(b.db,'today',t0)).accounts.find(a=>a.id==='610').selfie,true)
+  // Photos à plat : il attend son avis, comme avant.
+  await find(b,611,shein(6200),t0+m,async()=>({answer:'follow'}));assert.equal(verdictOf(b,611),'ask')
+  await find(b,612,shein(6300).map(i=>({...i,brand:'Zara'})),t0+2*m,never)
+  await find(b,613,[...shein(6400,10),...lamps],t0+3*m,never);await find(b,614,shein(6500),t0+4*m,never,reviews.slice(0,5))
+  assert.deepEqual([verdictOf(b,613),verdictOf(b,614),ids(config(b).accounts)],['mix','dead',['610']])
+  // Robot entraîné, note dans le doute : l'habit porté fait suivre le compte, sans second appel à l'IA.
+  const c=base(),plain=shein(6800).map((i,k)=>({...i,brand:'',title:'Robe '+k,size:'M',likes:0,state:k%5<3?'Neuf sans étiquette':'Très bon état',price:k%3<2?30:12})),calls=[];trained(c)
+  assert.equal(judgeClothes({items:plain,reviews},learn(c.rows.get('rival-train-clothes').answers)).verdict,'doubt')
+  await find(c,621,plain,t0,async()=>{calls.push(1);return {answer:'follow',selfie:true}})
+  assert.deepEqual([verdictOf(c,621),ids(config(c).accounts),config(c).accounts[0].found.selfie,calls],['followed',['621'],true,[1]])
+  // Note nette et photos à plat : suivi comme avant, et l'IA n'est appelée qu'une fois pour les deux questions.
+  await find(c,622,shein(6900),t0+m,async()=>{calls.push(2);return {answer:'follow'}})
+  assert.deepEqual([verdictOf(c,622),calls,config(c).accounts.find(a=>a.id==='622')?.found.auto,config(c).accounts.find(a=>a.id==='622')?.found.selfie],['followed',[1,2],true,undefined])
+  // Pas plus de soixante vendeurs montrés à l'IA par jour ; le lendemain, cela reprend.
+  const day=24*60*m,seen=[],full={...b.rows.get('rival-scout-clothes').today,looks:scoutPace.looks}
+  await find(b,615,shein(6600),t0+5*m,never,reviews,full);assert.equal(verdictOf(b,615),'ask')
+  await find(b,616,shein(6700),t0+day,async()=>{seen.push(1);return {answer:'follow'}},reviews,full);assert.deepEqual([seen,b.rows.get('rival-scout-clothes').today.looks],[[1],1])
+  // Un compte suivi que l'IA a regardé depuis : « selfie » aussi, d'après ses photos. Un compte d'articles, jamais.
+  await saveRivals(b.db,{action:'rival-train',id:'611',good:true},t0+2*day)
+  b.rows.set('rival-config',{...config(b),accounts:[...config(b).accounts,{id:'77',login:'objets',added_at:new Date(t0).toISOString()}]})
+  const old={at:'x',n:8,other:0},selfieOf=async()=>(await listRivals(b.db,'today',t0+2*day)).accounts.map(a=>[a.id,a.selfie===true])
+  b.rows.set('rival-review',{accounts:{'610':{...old,worn:1},'611':old,'77':old}})
+  assert.deepEqual(await selfieOf(),[['610',true],['611',false],['77',false]],'vu à la découverte : il le reste')
+  // Regardés avant la question « habit porté ? » : le compte de vêtements repasse une fois devant l'IA, le compte d'articles non.
+  const photo={title:'Robe',brand:'',image:'https://images1.vinted.net/t/1.jpeg'},ads=Object.fromEntries(Array.from({length:9},(_,k)=>[k,{...photo,id:String(k),title:'Robe '+k}]))
+  for(const id of ['610','611','77'])b.rows.set('rival:'+id,{ads})
+  const tools={request:async()=>new Response(Buffer.from('x'),{headers:{'content-type':'image/jpeg'}}),judge:async({photos})=>photos.map(p=>({n:p.n,other:false,worn:true}))}
+  forgetPace();const first=await rivalReview(b.db,t0+2*day,tools);forgetPace()
+  assert.deepEqual([first.id,await rivalReview(b.db,t0+2*day+m,tools)],['611',null])
+  assert.deepEqual(await selfieOf(),[['610',true],['611',true],['77',false]])
+  b.rows.set('rival-review',{accounts:{...b.rows.get('rival-review').accounts,'77':{...old,worn:8}}})
+  assert.deepEqual((await selfieOf())[2],['77',false],'jamais un compte d’articles')
+})
+
 test('seulement des habits : les comptes qui attendaient son avis sont relus une fois, et celui qui mélange ne revient pas',async()=>{
   const b=base(),waiting=(id,v)=>({v,id,login:'v'+id,q:'robe',sales:12,photos:[],signs:{busy:false,ready:false}})
   b.rows.set('rival-train-clothes',{answers:[],waiting:[waiting('831',5),waiting('832',6)]});b.rows.set('rival-scout-seen-clothes',{v:5,ads:[],sellers:[['831','ask'],['832','ask']]})
@@ -101,10 +145,11 @@ test('ses réponses changent la note : un signe qu’il n’aime pas finit par �
   assert.equal(learn(Array.from({length:12},(_,k)=>({good:k%2===0,signs:seen('dear')}))).ready,false)
 })
 
-test('avant l’entraînement : un vendeur trouvé attend son avis, sans être suivi ni montré à l’IA ; « Bon compte » le suit',async()=>{
-  const b=base(),never=async()=>{throw Error('aucune IA avant l’entraînement')}
-  await find(b,600,shein(6000),t0,never)
-  assert.deepEqual([config(b),verdictOf(b,600)],[undefined,'ask'])
+test('avant l’entraînement : un vendeur trouvé attend son avis, sans être suivi, même si l’IA trouve ses photos bonnes ; « Bon compte » le suit',async()=>{
+  // Depuis la recherche des comptes « femme selfie », l'IA regarde ses photos (habit porté ou non) : « à suivre » ne suffit pas.
+  const b=base(),asked=[],flat=async items=>{asked.push(items.length);return {answer:'follow'}}
+  await find(b,600,shein(6000),t0,flat)
+  assert.deepEqual([config(b),verdictOf(b,600),asked],[undefined,'ask',[12]])
   let view=await listTrain(b.db)
   assert.deepEqual([view.left,view.good,view.bad,view.ready,view.accounts[0].id,view.accounts[0].fresh,view.accounts[0].sales,view.accounts[0].photos.length],[1,0,0,false,'600',true,10,3],'trois pièces différentes : trois photos')
   assert.deepEqual(await saveRivals(b.db,{action:'rival-train',id:'600',good:true},t0+m),{kept:1})
@@ -132,7 +177,7 @@ test('compte drop qui vend beaucoup (évaluations) : suivi tout de suite, sans e
   // Lu par la fenêtre des vêtements dès maintenant.
   b.rows.set('rival-scout-clothes',{on:false});assert.equal((await rivalNext(b.db,pc,lane,t0+m)).closet?.id,'700')
   // Dix ventes seulement : comme avant, il attend son avis. Beaucoup de ventes mais de vraies marques portées : jamais suivi.
-  await find(b,701,shein(7100),t0+2*m,never)
+  await find(b,701,shein(7100),t0+2*m,async()=>({answer:'follow'}))
   await find(b,702,own(7200),t0+3*m,never,busy)
   assert.deepEqual([ids(config(b).accounts),verdictOf(b,701),verdictOf(b,702)],[['700'],'ask','no'])
   // De vraies marques sur des habits neufs en série : la note peut rester haute, mais il n'est jamais suivi d'office.
