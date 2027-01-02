@@ -15,7 +15,8 @@ const trainKey='rival-train-clothes',turn=queue()
 // de ventes. dear : part des habits à 25 € ou plus, en dessous la marge est trop petite. margin : prix du milieu d'une bonne marge. note : seuil de départ. near : juste en dessous, l'avis est demandé quand
 // même. sure : marge au-dessus du seuil pour suivre sans demander. trust : réponses de chaque sorte pour que ses avis pèsent
 // autant que les poids de départ.
-export const trainPace={goal:10,good:3,agree:.8,ask:30,sales:10,busy:15,dear:.5,margin:35,note:6,near:3,sure:2,trust:5,answers:400}
+// young : un compte jeune, avec au moins ce nombre d'évaluations, a quand même ses photos montrées à l'IA (comptes « selfie »).
+export const trainPace={goal:10,good:3,agree:.8,ask:30,sales:10,young:3,busy:15,dear:.5,margin:35,note:6,near:3,sure:2,trust:5,answers:400}
 
 // Les signes d'un dressing d'habits. start : poids de départ. why : la raison, dite en clair.
 export const signs={

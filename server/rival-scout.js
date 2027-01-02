@@ -12,7 +12,7 @@ import {isClothing} from './rival-phone.js'
 import {isJewel,searchable,wanted} from './rival-wanted.js'
 import {brandOf,dropScore,readyMade,titleKey,plain,stopWords} from './drop-score.js'
 import {parisDay} from './allocation-performance.js'
-import {askAbout,judgeClothes,learn,modelAd,readTrain,recheck} from './clothes-train.js'
+import {askAbout,judgeClothes,learn,modelAd,readTrain,recheck,trainPace} from './clothes-train.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const read=async(db,id)=>check(await db.from('scalency_settings').select('value').eq('id',id).maybeSingle())?.value||null
@@ -50,8 +50,10 @@ async function readIdeas(db,worn){
 // v4 (02/01/2027) : ceux que la note seule avait écartés (« no », « doubt ») sont rejugés sur leurs ventes ; les annonces vues restent vues.
 // v5 (02/01/2027) : pareil une fois de plus, pour les rejuger avec les signes du modèle de son concurrent.
 async function readSeen(db,worn){
-  const v=await read(db,seenKey(worn)),old=worn&&v&&![3,4,5].includes(v.v),noted=worn&&(v?.v===3||v?.v===4)
-  return {...(worn&&{v:5}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>old?['followed','photos','objects'].includes(s[1]):!noted||!['no','doubt'].includes(s[1])),...(v?.handed&&{handed:list(v.handed)})}
+  // v6 (02/01/2027 au soir) : les vendeurs écartés « pas assez de ventes » avant la règle des comptes jeunes sont oubliés une fois,
+  // leurs photos n'avaient jamais été montrées à l'IA.
+  const v=await read(db,seenKey(worn)),old=worn&&v&&![3,4,5,6].includes(v.v),noted=worn&&(v?.v===3||v?.v===4),before=worn&&[3,4,5].includes(v?.v)
+  return {...(worn&&{v:6}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>old?['followed','photos','objects'].includes(s[1]):!(noted&&['no','doubt'].includes(s[1]))&&!(before&&s[1]==='dead')),...(v?.handed&&{handed:list(v.handed)})}
 }
 // Les vendeurs drop que l'autre recherche a écartés parce qu'ils vendent surtout ce que cherche celle-ci. Chacun n'est repris qu'une fois.
 async function handedOver(db,worn){
@@ -71,29 +73,37 @@ export const queryOf=title=>{const w=String(title||'').toLowerCase().split(/[^\p
 // Les articles vendus d'abord (les plus récents), puis les recherches de départ, puis celles faites il y a longtemps.
 // Vêtements (worn) : parmi les articles vendus, celui vendu le plus de fois d'abord, puis le plus aimé ; à égalité, le plus récent.
 // Une pièce que l'utilisateur a vendue lui-même compte comme un vêtement qui plaît.
-const heat=i=>[i.n||1,i.mine?scoutPace.warm:i.likes||0]
+// Depuis le 02/01/2027 au soir (« je veux que le robot trouve plus de comptes selfie », « ce que je vends en priorité c'est les
+// robes, et c'est aussi là qu'on trouve le plus de comptes selfie ») : une robe passe devant, un habit vendu par un compte
+// « selfie » aussi, et la robe d'un compte selfie devant tout.
+export const isDress=text=>/\brobes?\b/.test(plain(text))
+const heat=i=>[(i.selfie?1:0)+(isDress(i.q)?1:0),i.n||1,i.mine?scoutPace.warm:i.likes||0]
+const hotter=(a,b)=>{const x=heat(a),y=heat(b),k=x.findIndex((v,n)=>v!==y[n]);return k<0||x[k]>y[k]}
 function nextIdea(doc,now,worn=false){
   const fresh=doc.ideas.filter(i=>!i.used),sold=fresh.filter(i=>!i.seed)
-  const best=worn?sold.reduce((top,i)=>{const [a,b]=heat(i),[c,d]=top?heat(top):[0,-1];return a>c||a===c&&b>=d?i:top},null):sold.pop()
+  const best=worn?sold.reduce((top,i)=>!top||hotter(i,top)?i:top,null):sold.pop()
   return best||fresh[0]||doc.ideas.filter(i=>now-Date.parse(i.used)>scoutPace.again).sort((a,b)=>a.used<b.used?-1:1)[0]||null
 }
 
 // Après chaque lecture d'un compte suivi : ses articles vendus et ses objets les plus aimés deviennent des recherches.
 // Un vêtement nourrit la recherche de vêtements, un objet l'autre. Ce que le robot ne relève plus (chaussures, sacs de marque ou
 // peu aimés, bijoux de marque) ne donne aucune recherche.
-export async function scoutIdeas(db,ads,sold){for(const worn of [false,true])await laneIdeas(db,ads,sold,worn)}
-async function laneIdeas(db,ads,sold,worn){
+// selfie : le compte lu est un compte de vêtements « selfie » ; ses recherches de vêtements passent devant.
+export async function scoutIdeas(db,ads,sold,{selfie=false}={}){for(const worn of [false,true])await laneIdeas(db,ads,sold,worn,worn&&selfie===true)}
+async function laneIdeas(db,ads,sold,worn,selfie=false){
   const object=i=>(worn?isClothing(i):!i.size&&!isClothing(i))&&i.price>=scoutPace.price&&i.title&&wanted(i),liked=ads.filter(object).sort((a,b)=>b.likes-a.likes)
   const winners=[...sold.filter(object),...liked.filter(i=>i.likes>=scoutPace.liked).slice(0,2)]
   if(!winners.length&&!liked.length)return
   const doc=await readIdeas(db,worn);let changed=false
   for(const i of winners){
     const q=queryOf(i.title),key=q&&keyOf(q),old=key&&doc.ideas.find(x=>x.key===key)
-    if(key&&!old){doc.ideas.push({q,key,...(worn&&i.likes>0&&{likes:i.likes})});changed=true}
-    // Vêtements : la même pièce vendue une fois de plus, ou plus aimée ailleurs, fait monter sa recherche tant qu'elle n'est pas faite.
-    else if(worn&&old&&!old.used&&!old.seed){
-      if(sold.includes(i)){old.n=(old.n||1)+1;changed=true}
-      if((i.likes||0)>(old.likes||0)){old.likes=i.likes;changed=true}
+    if(key&&!old){doc.ideas.push({q,key,...(worn&&i.likes>0&&{likes:i.likes}),...(selfie&&{selfie:true})});changed=true}
+    else if(worn&&old&&!old.seed){
+      // Compte selfie : sa recherche passe devant. Faite avant que le robot sache reconnaître ces comptes, elle est refaite une fois.
+      if(selfie&&!old.selfie){old.selfie=true;delete old.used;changed=true}
+      // La même pièce vendue une fois de plus, ou plus aimée ailleurs, fait monter sa recherche tant qu'elle n'est pas faite.
+      if(!old.used&&sold.includes(i)){old.n=(old.n||1)+1;changed=true}
+      if(!old.used&&(i.likes||0)>(old.likes||0)){old.likes=i.likes;changed=true}
     }
   }
   for(const i of [...winners,...liked.slice(0,8)]){
@@ -185,9 +195,9 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
     tick(scout,now,'searches')
     // Les objets d'abord (annonces sans taille), puis les plus aimés. Le robot des vêtements n'ouvre que des vêtements, jamais
     // une vraie marque, et d'abord les annonces qui ressemblent au modèle de son concurrent (marque inventée ou SHEIN, taille
-    // dans le titre, neuf ou très bon état). Aucune chaussure n'est ouverte, ni
+    // dans le titre, neuf ou très bon état), les robes avant le reste. Aucune chaussure n'est ouverte, ni
     // un sac de marque ou à moins de 30 favoris, ni un bijou de marque.
-    const fresh=items.filter(i=>i.price>=scoutPace.price&&!i.sold&&!seen.ads.includes(i.id)&&wanted(i)&&(!clothes||isClothing(i)&&(!brandOf(i.brand)||/shein/i.test(i.brand)))).sort((a,b)=>(clothes?modelAd(b)-modelAd(a):!b.size-!a.size)||b.likes-a.likes).slice(0,scoutPace.ads)
+    const fresh=items.filter(i=>i.price>=scoutPace.price&&!i.sold&&!seen.ads.includes(i.id)&&wanted(i)&&(!clothes||isClothing(i)&&(!brandOf(i.brand)||/shein/i.test(i.brand)))).sort((a,b)=>(clothes?isDress(b.title)-isDress(a.title)||modelAd(b)-modelAd(a):!b.size-!a.size)||b.likes-a.likes).slice(0,scoutPace.ads)
     scout.ads.push(...fresh.map(i=>({id:i.id,q:job.text})))
     seen.ads.push(...fresh.map(i=>i.id))
   }else if(job.kind==='ad'){
@@ -208,10 +218,16 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
     // seulement des habits, pas que des petits prix, des ventes), sans vraies marques ni habits portés, et qui n'est pas déjà
     // suivi d'office : l'IA regarde ses photos. L'habit porté par une femme chez elle sur la moitié ou plus : suivi.
     // looks : pas plus de soixante vendeurs montrés par jour, le quota gratuit de Gemini sert aussi aux titres des annonces.
-    const ask=!mine&&!r.hot&&room&&(verdict==='drop'||verdict==='doubt')&&r.signs.brands!==true&&r.signs.used!==true&&(scout.today.looks||0)<scoutPace.looks
+    // young (02/01/2027 au soir) : beaucoup de comptes selfie sont récents. Un vendeur écarté seulement parce qu'il a peu de ventes
+    // (trainPace.young évaluations au moins) a aussi ses photos montrées à l'IA, et seul le style selfie le fait suivre.
+    const young=verdict==='dead'&&r.sales>=trainPace.young,fit=!mine&&!r.hot&&room&&r.signs.brands!==true&&r.signs.used!==true
+    const ask=fit&&(verdict==='drop'||verdict==='doubt'||young)&&(scout.today.looks||0)<scoutPace.looks
     if(ask)tick(scout,now,'looks')
     const shown=ask?await look(items,r.note):null,selfie=shown?.selfie===true
-    if(!mine&&(r.hot||verdict==='drop'||verdict==='doubt')){
+    // L'IA n'a pas vu ses photos (saturée, ou soixante regards déjà faits aujourd'hui) : un compte jeune n'est pas noté comme vu,
+    // une autre recherche le retrouvera.
+    const blind=young&&fit&&!(shown&&shown.waiting!==true&&shown.answer!=='later')
+    if(!mine&&(r.hot||verdict==='drop'||verdict==='doubt'||young&&selfie)){
       // Il vend beaucoup (évaluations) : suivi tout de suite, entraînement fini ou non, note haute ou non, sans attendre l'IA. L'utilisateur garde
       // le dernier mot : sans la marque « auto », le compte lui est encore montré dans l'entraînement.
       const fast=(r.hot||selfie)&&room
@@ -227,7 +243,7 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
       else verdict=await askAbout(db,{id:job.id,login,items,judged:r,q:job.q},now)?'ask':'later'
     }
     // Pas de place pour demander son avis : le compte n'est pas noté comme vu, une autre recherche le retrouvera.
-    if(verdict==='later')seen=null
+    if(verdict==='later'||blind)seen=null
     // Un compte relu (il attendait un avis) garde un seul verdict : le dernier.
     else seen.sellers=[...seen.sellers.filter(s=>s[0]!==job.id),[job.id,verdict]]
     if(!mine)scout.recent=[{id:job.id,login,verdict,note:r.note,sales:r.sales,likes:r.likes,at:iso(now)},...scout.recent.filter(x=>x.id!==job.id)].slice(0,scoutPace.recent)

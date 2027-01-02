@@ -301,6 +301,8 @@ async function undo(db,id,back){
     if(log.sold.some(i=>ids.has(i.id)))await saveSetting(db,logKey(id,day),{...log,sold:log.sold.filter(i=>!ids.has(i.id))})
   }
 }
+// Un compte « selfie » : l'habit est porté sur ses photos. Le robot l'a vu en le trouvant, ou l'IA en relisant ses photos.
+const isSelfie=async(db,id)=>{const [config,looked]=await Promise.all([readConfig(db),readReviews(db)]);return config.accounts.find(a=>a.id===id)?.found?.selfie===true||selfieCloset(looked.accounts[id])}
 async function stop(db,state,problem,now,clothes){
   const refused=clothes?(state.clothes_refused||0)+1:0,tired=refused>=pace.tired
   await saveState(db,{...state,paused_until:iso(now+pace.pause),reason:problem,...(refused&&{clothes_refused:tired?0:refused}),...(tired&&{clothes_rest:iso(now+pace.rest)})},now)
@@ -338,7 +340,7 @@ async function closetRead(db,device,body,now){
     clothes:items.length?mostlyClothes(items)||undefined:state.accounts[id]?.clothes}
   await saveState(db,state,now)
   // Tout est enregistré : une panne de la recherche de nouveaux comptes ne coûte jamais une vente.
-  await scoutIdeas(db,Object.values(row.ads),sold).catch(()=>{})
+  await scoutIdeas(db,Object.values(row.ads),sold,{selfie:state.accounts[id]?.clothes===true&&await isSelfie(db,id).catch(()=>false)}).catch(()=>{})
   // Un bon compte montré par l'utilisateur, lu pour la première fois : il entre dans l'entraînement et donne ses recherches.
   if(!before&&await readExample(db,id,items,now).catch(()=>false))await exampleIdeas(db,items).catch(()=>{})
   // Le regard sur les photos se fait à côté : le robot n'attend pas l'IA.
@@ -480,7 +482,7 @@ async function pagesRead(db,device,body,now){
   if(blocked(body.problem))return stop(db,state,body.problem,now,forClothes(device,body))
   await saveState(db,state,now)
   // Un article qui vient de se vendre : la recherche de nouveaux comptes ira voir qui d'autre le vend.
-  await scoutIdeas(db,[],sold).catch(()=>{})
+  await scoutIdeas(db,[],sold,{selfie:state.accounts[id]?.clothes===true&&await isSelfie(db,id).catch(()=>false)}).catch(()=>{})
   return {saved:true,sold:sold.length}
 }
 

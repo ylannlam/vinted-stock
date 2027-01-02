@@ -4,7 +4,7 @@ import {createClient} from '@supabase/supabase-js'
 import {listRivals,listTrain,rivalNext,rivalReport,rivalReview,rivalScout,saveRivals} from './rivals.js'
 import {forgetPace} from './rival-review.js'
 import {judgeClothes,learn,modelAd,signs,signsOf,trainPace} from './clothes-train.js'
-import {scoutIdeas,scoutPace} from './rival-scout.js'
+import {isDress,scoutIdeas,scoutPace} from './rival-scout.js'
 
 // Fausse base : les réglages, et mes annonces vendues (scalency_records).
 function base(records=[]){
@@ -94,7 +94,7 @@ test('comptes « femme selfie » : l’habit porté sur ses photos, le vendeur e
   // Photos à plat : il attend son avis, comme avant.
   await find(b,611,shein(6200),t0+m,async()=>({answer:'follow'}));assert.equal(verdictOf(b,611),'ask')
   await find(b,612,shein(6300).map(i=>({...i,brand:'Zara'})),t0+2*m,never)
-  await find(b,613,[...shein(6400,10),...lamps],t0+3*m,never);await find(b,614,shein(6500),t0+4*m,never,reviews.slice(0,5))
+  await find(b,613,[...shein(6400,10),...lamps],t0+3*m,never);await find(b,614,shein(6500),t0+4*m,never,reviews.slice(0,2))
   assert.deepEqual([verdictOf(b,613),verdictOf(b,614),ids(config(b).accounts)],['mix','dead',['610']])
   // Robot entraîné, note dans le doute : l'habit porté fait suivre le compte, sans second appel à l'IA.
   const c=base(),plain=shein(6800).map((i,k)=>({...i,brand:'',title:'Robe '+k,size:'M',likes:0,state:k%5<3?'Neuf sans étiquette':'Très bon état',price:k%3<2?30:12})),calls=[];trained(c)
@@ -291,6 +291,84 @@ test('recherche : mes robes les plus vendues d’abord, relues une fois par jour
   assert.deepEqual(b.rows.get('rival-scout-clothes').sellers.map(s=>s.id),['1'])
 })
 
+// 02/01/2027 au soir, sa demande : « je veux que le robot trouve plus de comptes selfie ».
+test('comptes jeunes : quelques ventes seulement, ses photos sont quand même montrées à l’IA, et seul le style selfie le fait suivre',async()=>{
+  const b=base(),few=reviews.slice(0,5),never=async()=>{throw Error('pas d’IA pour ce vendeur')},seen=id=>b.rows.get('rival-scout-seen-clothes')?.sellers.find(s=>s[0]===String(id))
+  assert.deepEqual([trainPace.young,trainPace.sales,judgeClothes({items:shein(6990),reviews:few},learn([])).verdict],[3,10,'dead'])
+  // 5 évaluations, l'habit porté sur ses photos : suivi, marqué selfie, montré pour son avis.
+  await find(b,700,shein(7000),t0,async()=>({answer:'follow',selfie:true}),few)
+  const found=config(b).accounts[0].found
+  assert.deepEqual([verdictOf(b,700),ids(config(b).accounts),found.selfie,found.sales,found.busy,found.auto,b.rows.get('rival-scout-clothes').today.looks],['followed',['700'],true,5,undefined,undefined,1])
+  // Photos à plat, ou IA qui dit « à écarter » : écarté comme avant, et noté vu.
+  await find(b,701,shein(7100),t0+m,async()=>({answer:'follow'}),few);await find(b,702,shein(7200),t0+2*m,async()=>({answer:'out'}),reviews.slice(0,3))
+  assert.deepEqual([seen(701),seen(702),ids(config(b).accounts)],[['701','dead'],['702','dead'],['700']])
+  // 2 évaluations : pas regardé. Vraies marques : jamais montré à l'IA, même jeune.
+  await find(b,703,shein(7300),t0+3*m,never,reviews.slice(0,2));await find(b,704,shein(7400).map(i=>({...i,brand:'Zara'})),t0+4*m,never,few)
+  assert.deepEqual([seen(703),ids(config(b).accounts)],[['703','dead'],['700']])
+  // L'IA n'a pas vu ses photos (saturée, ou soixante regards déjà faits aujourd'hui) : il n'est pas noté comme vu, une autre
+  // recherche le retrouvera. La liste des derniers vendeurs regardés le dit quand même écarté.
+  await find(b,705,shein(7500),t0+5*m,async()=>({answer:'later'}),few);assert.deepEqual([seen(705),b.rows.get('rival-scout-clothes').recent[0].verdict],[undefined,'dead'])
+  await find(b,706,shein(7600),t0+6*m,async()=>({answer:'follow',waiting:true}),few);assert.equal(seen(706),undefined)
+  await find(b,707,shein(7700),t0+7*m,never,few,{...b.rows.get('rival-scout-clothes').today,looks:scoutPace.looks});assert.equal(seen(707),undefined)
+  assert.deepEqual(ids(config(b).accounts),['700'])
+  // Les vendeurs écartés « pas assez de ventes » avant cette règle sont oubliés une fois : une annonce d'eux les rouvre. Les autres, non.
+  b.rows.set('rival-scout-seen-clothes',{v:5,ads:['9'],sellers:[['801','dead'],['802','mix'],['803','followed'],['804','cheap']]})
+  for(const [k,id] of ['801','802','804'].entries()){
+    b.rows.set('rival-scout-clothes',{on:true,ads:[{id:String(90+k),q:''}]})
+    await rivalNext(b.db,pc,lane,t0+(20+k)*m);await rivalScout(b.db,pc,{kind:'ad',lane:'clothes',seller:id,text:''},t0+(20+k)*m)
+    assert.deepEqual(b.rows.get('rival-scout-clothes').sellers.map(s=>s.id),id==='801'?['801']:[],id)
+  }
+  // Une fois la liste réécrite (v6), un vendeur écarté « pas assez de ventes » reste écarté.
+  await find(b,708,shein(7800),t0+30*m,never,reviews.slice(0,2));const kept=b.rows.get('rival-scout-seen-clothes')
+  assert.deepEqual([kept.v,kept.ads,kept.sellers],[6,['9'],[['802','mix'],['803','followed'],['804','cheap'],['708','dead']]])
+  b.rows.set('rival-scout-clothes',{on:true,ads:[{id:'99',q:''}]})
+  await rivalNext(b.db,pc,lane,t0+31*m);await rivalScout(b.db,pc,{kind:'ad',lane:'clothes',seller:'708',text:''},t0+31*m)
+  assert.deepEqual(b.rows.get('rival-scout-clothes').sellers,[])
+})
+
+test('recherches : les robes et les habits des comptes selfie passent devant, et une recherche déjà faite est refaite une fois',async()=>{
+  const b=base(),piece=(id,title,likes)=>({id:String(id),title,brand:'',size:'M',price:32.99,likes,image:picture(id),sold:false})
+  const ideas=()=>b.rows.get('rival-scout-ideas-clothes').ideas.filter(i=>!i.seed).map(({key,...i})=>i)
+  assert.deepEqual(['Robe longue','robes d’été','Garde-robe capsule','Top dérobé','Pull'].map(isDress),[true,true,true,false,false])
+  // Un pantalon vendu trois fois et très aimé, une robe vendue deux fois, un top et une robe de comptes selfie vendus une fois.
+  await scoutIdeas(b.db,[],[1,2,3].map(n=>piece(n,'Pantalon large fluide taille haute',99)))
+  await scoutIdeas(b.db,[],[piece(4,'Robe longue satinée dos nu',90),piece(5,'Robe longue satinée dos nu',80)])
+  await scoutIdeas(b.db,[],[piece(6,'Top dentelle manches longues',2),piece(7,'Robe courte fleurie volants',1)],{selfie:true})
+  await scoutIdeas(b.db,[],[{...piece(8,'Lampe champignon chromée rechargeable',50),size:''}],{selfie:true})
+  assert.deepEqual(ideas(),[{q:'pantalon large fluide taille',likes:99,n:3},{q:'robe longue satinée dos',likes:90,n:2},{q:'top dentelle manches longues',likes:2,selfie:true},{q:'robe courte fleurie volants',likes:1,selfie:true}])
+  assert.deepEqual(b.rows.get('rival-scout-ideas').ideas.filter(i=>!i.seed).map(({key,...i})=>i),[{q:'lampe champignon chromée rechargeable'}],'les objets ne changent pas')
+  // La robe du compte selfie d'abord ; puis la robe et le top selfie (à égalité, la plus vendue) ; le pantalon, pourtant le plus vendu, en dernier.
+  b.rows.set('rival-scout-clothes',{on:true});const asked=[]
+  for(let k=0;k<4;k++){asked.push((await rivalNext(b.db,pc,lane,t0+k*m)).scout.text.split(' ').slice(0,2).join(' '));await rivalScout(b.db,pc,{kind:'search',lane:'clothes',items:[]},t0+k*m)}
+  assert.deepEqual(asked,['robe courte','robe longue','top dentelle','pantalon large']);assert.ok(ideas().every(i=>i.used))
+  // Dans les résultats d'une recherche, les robes sont ouvertes avant le reste, même moins aimées.
+  const shown=[{...piece(31,'Top côtelé beige',90),brand:''},{...piece(32,'Robe pull col roulé',3),brand:''},{...piece(33,'Jupe plissée longue',50),brand:''},{...piece(34,'Robe bohème fleurie',10),brand:''}]
+  const kept=b.rows.get('rival-scout-ideas-clothes');b.rows.set('rival-scout-ideas-clothes',{...kept,ideas:[...kept.ideas,{q:'essai robes',key:'essai robes'}]});assert.equal((await rivalNext(b.db,pc,lane,t0+9*m)).scout.text,'essai robes')
+  await rivalScout(b.db,pc,{kind:'search',lane:'clothes',items:shown},t0+9*m)
+  assert.deepEqual(b.rows.get('rival-scout-clothes').ads.map(a=>a.id),['34','32','31','33'])
+  // La robe, déjà cherchée, se revend chez un compte selfie : sa recherche est marquée selfie et refaite une fois. Pas deux.
+  b.rows.set('rival-scout-clothes',{on:true})
+  await scoutIdeas(b.db,[],[piece(9,'Robe longue satinée dos nu',10)],{selfie:true})
+  assert.deepEqual(ideas().filter(i=>/^robe longue/.test(i.q)).map(i=>[!!i.used,!!i.selfie,i.n]),[[false,true,3]]);assert.equal(ideas().filter(i=>!i.used).length,1)
+  assert.match((await rivalNext(b.db,pc,lane,t0+20*m)).scout.text,/^robe longue/);await rivalScout(b.db,pc,{kind:'search',lane:'clothes',items:[]},t0+20*m)
+  await scoutIdeas(b.db,[],[piece(10,'Robe longue satinée dos nu',10)],{selfie:true});assert.ok(ideas().every(i=>i.used),'déjà refaite : elle ne repart pas')
+})
+
+test('lecture d’un compte suivi : les habits aimés d’un compte selfie donnent des recherches qui passent devant',async()=>{
+  const b=base(),liked=(from,title)=>shein(from).map((i,k)=>({...i,title:title+' '+['satin','dentelle','velours'][k%3],likes:20+k}))
+  await saveRivals(b.db,{action:'rival-add',links:[77,78,79].map(link).join('\n')},t0)
+  // 77 : trouvé « selfie » par le robot. 78 : l'IA a vu l'habit porté en relisant ses photos. 79 : photos à plat.
+  b.rows.set('rival-config',{...config(b),accounts:config(b).accounts.map(a=>a.id==='77'?{...a,found:{at:new Date(t0).toISOString(),selfie:true}}:a)})
+  b.rows.set('rival-review',{accounts:{78:{n:8,other:0,worn:6},79:{n:8,other:0,worn:1}}})
+  const flagged=()=>Object.fromEntries(b.rows.get('rival-scout-ideas-clothes').ideas.filter(i=>!i.seed).map(i=>[i.q.split(' ').slice(0,2).join(' '),!!i.selfie]))
+  // Première lecture : le site ne sait pas encore que le compte vend des habits. Dès la suivante, ses recherches sont marquées.
+  for(const [id,title] of [['77','Robe longue fendue'],['78','Combinaison pantalon fluide'],['79','Jupe plissée courte']]){
+    await rivalReport(b.db,pc,{id,login:'v'+id,count:12,items:liked(Number(id)*100,title)},t0)
+    await rivalReport(b.db,pc,{id,login:'v'+id,count:12,items:liked(Number(id)*100,title)},t0+2*h)
+  }
+  assert.deepEqual(flagged(),{'robe longue':true,'combinaison pantalon':true,'jupe plissée':false})
+})
+
 test('comptes en attente dont les ventes étaient mal comptées : relus une fois, puis redemandés seulement s’ils vendent assez',async()=>{
   const b=base(),old=id=>({id,login:'v'+id,q:'robe',sales:20,photos:[],signs:{ready:true}})
   b.rows.set('rival-train-clothes',{answers:[],waiting:[old('601'),old('602')]});b.rows.set('rival-scout-seen-clothes',{v:2,ads:[],sellers:[['601','ask'],['602','ask']]})
@@ -338,7 +416,7 @@ test('comptes qui vendent beaucoup, en attente d’avis ou écartés sur leur se
   await rivalScout(b.db,pc,{kind:'seller',lane:'clothes',login:'v811',items:shein(8110),reviews:Array(20).fill('il y a 3 jours')},t0)
   assert.deepEqual([ids(config(b).accounts),verdictOf(b,811)],[['811'],'followed'])
   const seen=b.rows.get('rival-scout-seen-clothes')
-  assert.deepEqual([seen.v,seen.ads,seen.sellers.map(s=>s[0]).sort()],[5,['5','6'],['811','812','813','816','817']],'« no » et « doubt » seront rejugés ; les annonces vues restent vues')
+  assert.deepEqual([seen.v,seen.ads,seen.sellers.map(s=>s[0]).sort()],[6,['5','6'],['811','812','813','817']],'« no », « doubt » et « dead » seront rejugés ; les annonces vues restent vues')
   assert.notEqual((await rivalNext(b.db,pc,lane,t0+m)).scout?.kind,'seller')
 })
 
@@ -445,7 +523,7 @@ test('modèle de son concurrent : les comptes en attente écartés comme « déj
   await rivalScout(b.db,pc,{kind:'seller',lane:'clothes',login:'v821',items:copy(8210),reviews},t0)
   assert.deepEqual([ids(config(b).accounts),verdictOf(b,821)],[['821'],'followed'])
   const seen=b.rows.get('rival-scout-seen-clothes')
-  assert.deepEqual([seen.v,seen.ads,seen.sellers.map(s=>s[0]).sort()],[5,['5'],['821','822','823','826']],'« no » et « doubt » seront rejugés ; les annonces vues restent vues')
+  assert.deepEqual([seen.v,seen.ads,seen.sellers.map(s=>s[0]).sort()],[6,['5'],['821','822','823']],'« no », « doubt » et « dead » seront rejugés ; les annonces vues restent vues')
   assert.notEqual((await rivalNext(b.db,pc,lane,t0+m)).scout?.kind,'seller')
   // Une fois rejugés avec le modèle, un « no » reste vu : son vendeur n'est plus rouvert. Avant le modèle, il l'était.
   for(const [v,again] of [[5,[]],[4,['1']]]){

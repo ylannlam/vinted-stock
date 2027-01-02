@@ -9,7 +9,9 @@ import {iso,list,read,save,small,text} from './rival-log.js'
 
 const reviewKey='rival-review',minute=60000
 // selfie : part des photos où l'habit est porté par une personne chez elle, à partir de laquelle le compte est « selfie ».
-export const reviewPace={gap:20000,photos:8,least:4,stop:60*minute,out:.5,doubt:.25,sure:9,wait:14000,selfie:.5}
+// stop : quota gratuit de Gemini atteint, tout attend une heure. retry : Google saturé ou en panne (503), on réessaie dix minutes
+// plus tard (avant le 02/01/2027 au soir, une heure aussi : les comptes « selfie » restaient sans regard tout l'après-midi).
+export const reviewPace={gap:20000,photos:8,least:4,stop:60*minute,retry:10*minute,out:.5,doubt:.25,sure:9,wait:14000,selfie:.5}
 // Des annonces prises d'un bout à l'autre du dressing : huit photos du même article ne diraient rien du reste.
 export function sampleAds(ads,most=reviewPace.photos){
   const good=[...new Map(list(ads).filter(a=>a?.image&&a.title).map(a=>[a.title,a])).values()]
@@ -67,7 +69,7 @@ export async function reviewNext(db,{accounts,adsOf,now=Date.now(),key=process.e
       catch(error){
         // Quota ou panne de Google : tout attend. Une réponse illisible ne concerne que ce compte : il ne bloque pas les autres.
         console.warn('rival_review_wait',error.message)
-        if(error.status!==422){await save(db,reviewKey,{...doc,until:iso(now+reviewPace.stop)});return null}
+        if(error.status!==422){await save(db,reviewKey,{...doc,until:iso(now+(error.status===429?reviewPace.stop:reviewPace.retry))});return null}
         r={n:0,other:0,worn:0}
       }
       if(!r)return null

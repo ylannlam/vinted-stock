@@ -46,6 +46,7 @@ test('les moins bien notés d’abord, un seul à la fois ; quota atteint : tout
   judge=async()=>{throw Object.assign(Error('quota'),{status:429})}
   assert.equal(await go(t0+60000),null);judge=say(0)
   assert.equal(await go(t0+120000),null,'le quota laisse tout en attente')
+  assert.equal(await go(t0+60000+reviewPace.retry+30000),null,'quota : une heure d’attente, pas dix minutes')
   const next=await go(t0+60000+reviewPace.stop)
   assert.deepEqual([next.id,next.verdict],['3','drop'])
   // Une réponse illisible ne bloque pas les autres comptes.
@@ -53,6 +54,11 @@ test('les moins bien notés d’abord, un seul à la fois ; quota atteint : tout
   assert.deepEqual([(await go(t0+3*3600000)).verdict,(await readReviews(db)).until],['unknown',null])
   const {accounts:done}=await readReviews(db)
   assert.deepEqual(Object.keys(done).sort(),['1','3','4']);assert.deepEqual([done[4].other,done[4].shown.length],[6,8])
+  // Google saturé ou en panne (503) : dix minutes d'attente, pas une heure (02/01/2027 au soir).
+  const t4=t0+4*3600000;accounts.push({id:'5',found:{note:3}});judge=async()=>{throw Object.assign(Error('saturé'),{status:503})}
+  assert.deepEqual([reviewPace.retry,reviewPace.stop],[600000,3600000])
+  assert.equal(await go(t4),null);assert.equal((await readReviews(db)).until,new Date(t4+reviewPace.retry).toISOString());judge=say(0)
+  assert.equal(await go(t4+reviewPace.retry-1000),null,'encore en attente');assert.equal((await go(t4+reviewPace.retry+30000)).id,'5')
 })
 test('photos illisibles : pas d’avis au hasard',async()=>{
   const {db}=base();forgetPace()
