@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {act,formatMoney} from '../lib/scalency'
 import {rivalEngine,watchRivalEngine} from '../lib/rivalPost'
-import {aimOf,aimSteps,marginOf,ratioSteps,shownRatio,shotsNeeded,slotRoom,spareFor,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
+import {aimOf,aimSteps,bagsPerDay,bagsWaiting,marginOf,ratioSteps,shownRatio,shotsNeeded,slotRoom,spareFor,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
 import {autoLast,autoOn,launchRows,planRows,readSpread,savePricing,saveSize,savedSize,setAuto,withPricing} from '../lib/rivalLaunch'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
 import SpreadList,{atLoss,hourOf as hour} from './SpreadList'
@@ -88,11 +88,13 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   }
   const day=inputs.window.today?'aujourd’hui':'demain'
   const held=waitingCount(inputs.ready,inputs.articles)
+  // Sacs : 2 par jour au plus. Ceux qui attendent un autre jour sont dits.
+  const bags=bagsWaiting(inputs,rows)
   // Toutes les places demandées : ce qui empêche de les remplir est dit.
   const all=size===0&&!issue&&!running&&!done,fit=spreadRoom(inputs),roomOf=a=>slotRoom(inputs.window,a.taken),short=all&&rows.length>0&&rows.length<fit.places
   // Un compte rempli jusqu'à la dernière heure de départ alors qu'il lui reste des places.
   const cut=all&&inputs.accounts.some(a=>a.kind===kind&&a.free>roomOf(a)&&rows.filter(r=>r.account===a.id).length>=roomOf(a))
-  const hints=cut||short||rows.length>0&&!done||!running&&!done&&(held>0||inputs.thin>0||inputs.unsure>0||inputs.lucky>0)
+  const hints=cut||short||rows.length>0&&!done||!running&&!done&&(held>0||bags>0||inputs.thin>0||inputs.unsure>0||inputs.lucky>0)
   return <div className="rs-box">
     <div className="rs-head"><h3>Répartition pour {day} · {plural(rows.length,'annonce','annonces')}</h3>
       <div className="rs-sets">
@@ -110,6 +112,7 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
       {cut&&<p>Un compte reçoit au plus {plural(fit.room,'annonce','annonces')} {day} : 45 minutes d’écart entre deux départs, jusqu’à 21 h 30. Ses autres places attendent la prochaine répartition.</p>}
       {short&&<p>Il reste {plural(fit.places-rows.length,'place libre','places libres')} : pas assez d’{w.many} sûrs pour tout remplir. Un {w.one} vendu {winnerSales} fois ou plus va sur 2 comptes, les autres sur un seul.</p>}
       {held>0&&!running&&!done&&<p>{plural(held,w.one+' déjà en attente n’est plus proposé',w.many+' déjà en attente ne sont plus proposés')} : annonce préparée ou programmée.</p>}
+      {bags>0&&!running&&!done&&<p>{plural(bags,'sac attend','sacs attendent')} un autre jour : {bagsPerDay} sacs par jour au plus, tous comptes confondus. Ceux que tu as déjà vendus passent d’abord, puis les plus vendus.</p>}
       {rows.length>0&&!done&&<p>Dès que ses photos sont prêtes, l’annonce part seule sur son compte à l’heure indiquée. Garde le site ouvert sur ce PC pendant la création des photos.</p>}
       {inputs.thin>0&&!running&&!done&&<p>{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : {goal?'prix d’achat pas encore lu':'moins de '+shownRatio(ratio)+' le prix d’achat, ou prix d’achat pas encore lu'}.</p>}
       {inputs.lucky>0&&!running&&!done&&<p>{plural(inputs.lucky,'vêtement laissé','vêtements laissés')} de côté : vendus une seule fois, peu aimés. Seules les ventes prouvées sont réparties.</p>}

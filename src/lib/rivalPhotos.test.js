@@ -258,3 +258,23 @@ test('photos « Poster » : une annonce vendue avec une seule photo ne demande q
     assert.match(run.prompt,/Crée 1 photo réaliste/);assert.match(run.prompt,/Livre exactement 1 image finale, ni plus ni moins\./)
   }finally{p.close()}
 })
+
+// Panne du 02/01/2027 : Edge avait endormi l'onglet du site resté en arrière-plan, et plus aucune photo n'arrivait.
+test('photos « Poster » : la page tient un verrou tant qu’une création est suivie, pour ne pas être endormie par le navigateur',async()=>{
+  const held=[],freed=[],before=Object.getOwnPropertyDescriptor(globalThis,'navigator')
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:{request(name,work){held.push(name);return work().then(()=>{freed.push(name)})}}}})
+  const p=await page()
+  try{
+    assert.deepEqual(held,[],'rien à suivre : aucun verrou')
+    let remote={state:'sent',text:''};p.status=ids=>Object.fromEntries(ids.map(i=>[i,remote]))
+    await p.lib.startRivalPhotos(article());await tick()
+    assert.equal(held.length,1);assert.match(held[0],/^stock-vinted-photos-/);assert.deepEqual(freed,[])
+    // Le suivi continue : toujours un seul verrou, jamais rendu en route.
+    await p.turn();await p.turn();assert.deepEqual([held.length,freed.length],[1,0])
+    // Photos déposées : plus rien à suivre, le verrou est rendu.
+    remote={state:'deposited',text:'',deposited:true};await p.turn();await p.turn();await tick()
+    assert.deepEqual(freed,held)
+    // Une création suivante reprend un verrou neuf.
+    remote={state:'sent',text:''};await p.lib.startRivalPhotos(article());await tick();assert.equal(held.length,2);assert.notEqual(held[1],held[0])
+  }finally{p.close();if(before)Object.defineProperty(globalThis,'navigator',before);else delete globalThis.navigator}
+})

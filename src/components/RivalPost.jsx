@@ -3,8 +3,9 @@ import {catalogRequest} from '../lib/api'
 import {act,formatDate,formatMoney} from '../lib/scalency'
 import {dropLink,dropSource,supplierPhoto} from '../lib/realArticles'
 import {rivalFilesIssue,rivalPhase,rivalPhotoCount,shotsOf,shotsText} from '../lib/rivalPost'
-import {accountOf,board,daysOnline,gainOf,slow,stageAccounts,stageEmpty,stageHelp,stageNames,stages} from '../lib/rivalBoard'
-import {askPrice,ratioSteps,shownPrice,shownRatio,soonSlot,sourceOf,under} from '../lib/rivalSpread'
+import {accountOf,board,daysOnline,gainOf,slow,stageAccounts,stageEmpty,stageHelp,stageNames,stages,todoGroups,todoHelp,todoNames} from '../lib/rivalBoard'
+import {askPrice,ratioSteps,resendPlan,shownPrice,shownRatio,soonSlot,sourceOf,under} from '../lib/rivalSpread'
+import {sendPatient} from '../lib/rivalGo'
 import {savedPricing} from '../lib/rivalLaunch'
 import {cancelRivalPhotos,recoverRivalPhotos,startRivalPhotos} from '../lib/rivalPhotos'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
@@ -270,12 +271,19 @@ export function Stages({counts,current,onPick}){
 // Des photos sont arrivées : le crédit Muse affiché est relu.
 const busyKey=data=>String((data?.articles||[]).filter(a=>a.count).length)
 const pageSize=30,glance=8
+const plural=(n,one,many)=>n+' '+(n>1?many:one)
+// Quand partent les annonces de « Programmer les N » : « 9 aujourd’hui, 4 demain ».
+function daysText(send,now=new Date()){
+  const day=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime(),today=day(now),found=new Map()
+  for(const {at} of send)found.set(day(at),(found.get(day(at))||0)+1)
+  return [...found].sort((a,b)=>a[0]-b[0]).map(([t,n])=>n+' '+(t===today?'aujourd’hui':t-today<=90000000?'demain':'le '+new Date(t).toLocaleDateString('fr-FR',{day:'numeric',month:'long'}))).join(', ')
+}
 // « Mes annonces » : toutes les étapes à la suite (les premières de chacune), ou une seule en entier, compte par compte si besoin.
 // kind : « articles » ou « clothes ».
 export function Prepared({data,photos,reload,say,kind='articles',stage='',onStage=()=>{}}){
   const shoot=usePhotoEngine(photos,busyKey(data))
   const [open,setOpen]=useState(null),[busy,setBusy]=useState({id:'',label:''}),[error,setError]=useState(''),gate=useRef(false)
-  const [only,setOnly]=useState(''),[pages,setPages]=useState(1),tried=useRef(new Set())
+  const [only,setOnly]=useState(''),[pages,setPages]=useState(1),tried=useRef(new Set()),halt=useRef(false)
   // Un compte bloqué avant l'envoi : ses annonces en file reviennent d'elles-mêmes dans « À faire », une seule tentative par annonce et par visite.
   useEffect(()=>{
     const lost=(data?.articles||[]).filter(a=>a.lost&&!tried.current.has(a.id))
@@ -294,6 +302,31 @@ export function Prepared({data,photos,reload,say,kind='articles',stage='',onStag
     gate.current=true;setBusy({id,label});setError('');say('')
     try{const done=await work();setOpen(null);await reload();if(done)say(done)}catch(e){setError(e.message);await reload().catch(()=>{})}finally{gate.current=false;setBusy({id:'',label:''})}
   }
+  // Tout un groupe de « À faire » d'un seul clic : une annonce après l'autre. Deux échecs de suite arrêtent la série (extension
+  // absente, Muse à sec, Scalency qui refuse tout) ; « Arrêter » la coupe après l'annonce en cours.
+  // each(ligne,rang) : le geste ; told(n) : la phrase de fin pour n annonces réussies.
+  async function runAll(key,list,verb,each,told){
+    if(gate.current||!list.length)return
+    gate.current=true;halt.current=false;setOpen(null);setError('');say('')
+    let done=0,failed=0,streak=0,why=''
+    try{
+      for(const [i,line] of list.entries()){
+        if(halt.current||streak>1)break
+        setBusy({id:'group:'+key,label:verb+' : '+(i+1)+' sur '+list.length+'…'})
+        try{await each(line,i,text=>setBusy({id:'group:'+key,label:text}));done++;streak=0}catch(e){failed++;streak++;why=e.message||'Échec.'}
+      }
+      await reload().catch(()=>{})
+      const rest=list.length-done-failed
+      if(done)say(told(done)+(rest>0&&!failed?' '+plural(rest,'annonce reste','annonces restent')+' à faire.':''))
+      if(failed)setError(plural(failed,'annonce n’a pas abouti','annonces n’ont pas abouti')+' : '+why+(rest>0?' La suite est arrêtée : '+plural(rest,'annonce reste','annonces restent')+' à faire.':''))
+    }finally{gate.current=false;setBusy({id:'',label:''})}
+  }
+  const photosAll=list=>runAll('photos',list,'Envoi à '+shoot.name,(a,i)=>startRivalPhotos(a,{series:i>0}),
+    n=>shoot.name+' crée les photos de '+plural(n,'annonce','annonces')+'.'+(shoot.muse?'':' Garde cet onglet affiché à l’écran jusqu’à la fin.'))
+  const recoverAll=list=>runAll('recover',list,'Reprise',a=>recoverRivalPhotos(a.id),n=>'Photos reprises pour '+plural(n,'annonce','annonces')+'.')
+  const sendAll=plan=>runAll('send',plan,'Programmation',({article:a,account,at},i,tell)=>sendPatient(()=>act('real-send',{id:a.id,version:a.version,account,schedule:at.toISOString()}),
+    {paused:()=>tell('Scalency demande une pause : '+(i+1)+' sur '+plan.length+' dans un instant…')}),
+    n=>plural(n,'annonce programmée','annonces programmées')+' : chacune sur son compte, à sa première heure libre.')
   // Fin de relecture : la liste est relue ; si l'annonce y a été supprimée, sa création de photos est abandonnée aussi.
   async function reviewed(id,text){
     setOpen(null);if(text)say(text)
@@ -311,16 +344,33 @@ export function Prepared({data,photos,reload,say,kind='articles',stage='',onStag
     {/* Les cinq étapes restent montées : passer de l'une à l'autre est immédiat, et un formulaire ouvert le reste. */}
     {stages.map(s=>{
       const list=made.rows[s],people=stageAccounts(list),chosen=current&&people.some(p=>p.id===only)?only:''
-      const rows=list.filter(a=>!chosen||accountOf(a)?.id===chosen),shown=rows.slice(0,s===current?pages*pageSize:glance)
-      // Le choix ChatGPT ou Muse n'apparaît que s'il sert : une annonce attend ses photos. Pour refaire des photos, il est dans le formulaire.
-      const drafts=s==='todo'&&list.some(a=>a.state==='draft'&&!a.count)
+      const rows=list.filter(a=>!chosen||accountOf(a)?.id===chosen)
+      // « À faire » est rangé par geste, un bouton par groupe. Les lignes montrées suivent l'ordre des groupes.
+      const groups=s==='todo'?todoGroups(rows,photos):null,ordered=groups?groups.flatMap(g=>g.rows):rows,shown=ordered.slice(0,s===current?pages*pageSize:glance)
+      const line=a=><Row key={a.id} article={a} accounts={data.accounts||[]} photos={photos} run={run} busy={busy} open={open} setOpen={setOpen} shoot={shoot}/>
       const seen=current?s===current:list.length>0||!made.total&&s==='todo'
       return <div key={s} className="rb-stage" hidden={!seen} data-stage={s}>
         <div className="rb-head"><div><h3>{stageNames[s]} · {list.length}</h3><p className="ra-note">{made.total?list.length?stageHelp[s]:stageEmpty[s]:'Aucune annonce pour l’instant : lance une répartition, ou clique sur « Poster » sous une vente d’un concurrent.'}</p></div>
           {current&&people.length>1&&<label className="rs-size"><span>Compte</span><select value={chosen} onChange={e=>setOnly(e.target.value)}><option value="">Tous les comptes ({list.length})</option>{people.map(p=><option key={p.id} value={p.id}>{p.login} ({p.n})</option>)}</select></label>}</div>
-        {drafts&&<EngineChoice shoot={shoot} disabled={!!busy.id}/>}
-        {drafts&&shoot.problem&&<p className="sc-error" role="status">{shoot.problem}</p>}
-        {shown.length>0&&<ul className="rp-rows rb-rows">{shown.map(a=><Row key={a.id} article={a} accounts={data.accounts||[]} photos={photos} run={run} busy={busy} open={open} setOpen={setOpen} shoot={shoot}/>)}</ul>}
+        {groups?groups.map(g=>{
+          const lines=shown.filter(a=>g.rows.includes(a)),going=busy.id==='group:'+g.key,many=g.rows.length>1
+          // Photos : le choix ChatGPT ou Muse est ici, avec le nombre d'images du groupe. Muse ne paie jamais plus que son plafond.
+          const images=g.key==='photos'?g.rows.reduce((n,a)=>n+shotsOf(a.fields.drop?.source),0):0,tooMany=shoot.muse&&images>shoot.images
+          const plan=g.key==='send'?resendPlan(g.rows,{accounts:data.accounts||[],articles}):null
+          return <div key={g.key} className="rb-group" data-group={g.key}>
+            <div className="rb-ghead"><div><h4>{todoNames[g.key]} · {g.rows.length}</h4><p className="ra-note">{todoHelp[g.key]}</p></div>
+              {going?<p className="rb-going" role="status"><span>{busy.label}</span><button type="button" onClick={()=>{halt.current=true}}>Arrêter après celle-ci</button></p>
+                :g.key==='photos'&&many?<button type="button" className="sc-primary" disabled={!!busy.id||!shoot.able||tooMany} onClick={()=>photosAll(g.rows)}>Créer les photos des {g.rows.length}</button>
+                :g.key==='recover'&&many?<button type="button" className="sc-primary" disabled={!!busy.id||!photos.usable} onClick={()=>recoverAll(g.rows)}>Récupérer les photos des {g.rows.length}</button>
+                :plan&&plan.send.length>1?<button type="button" className="sc-primary" disabled={!!busy.id} onClick={()=>sendAll(plan.send)}>Programmer les {plan.send.length}</button>:null}</div>
+            {g.key==='photos'&&<EngineChoice shoot={shoot} images={many?images:0} disabled={!!busy.id}/>}
+            {g.key==='photos'&&shoot.problem&&<p className="sc-error" role="status">{shoot.problem}</p>}
+            {g.key==='photos'&&many&&tooMany&&!shoot.problem&&<p className="sc-error" role="status">Muse peut faire {plural(shoot.images,'image','images')} de plus aujourd’hui, pas {images}. Passe à ChatGPT, ou lance-les une par une.</p>}
+            {g.key==='photos'&&many&&!shoot.muse&&<p className="ra-note">Pendant la création, garde cet onglet affiché à l’écran : en arrière-plan, le navigateur l’endort et les photos n’arrivent plus.</p>}
+            {plan&&plan.send.length>1&&<p className="ra-note">Départs : {daysText(plan.send)}. Un compte sans place aujourd’hui reçoit les siennes demain matin{plan.left.length?' ; '+plural(plan.left.length,'annonce sans compte reste','annonces sans compte restent')+' à programmer une par une':''}.</p>}
+            {lines.length>0&&<ul className="rp-rows rb-rows">{lines.map(line)}</ul>}
+          </div>})
+          :shown.length>0&&<ul className="rp-rows rb-rows">{shown.map(line)}</ul>}
         {rows.length>shown.length&&<p className="rb-next"><button type="button" onClick={()=>current?setPages(pages+1):onStage(s)}>{current?'Voir les '+Math.min(pageSize,rows.length-shown.length)+' suivantes':'Voir les '+rows.length}</button> <small>{shown.length} sur {rows.length}</small></p>}
       </div>})}
   </section></div>

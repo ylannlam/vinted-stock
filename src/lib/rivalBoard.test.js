@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {accountOf,board,daysOnline,gainOf,kindOf,slow,stageAccounts,stageNames,stageOf,stages} from './rivalBoard.js'
+import {accountOf,board,daysOnline,gainOf,kindOf,slow,stageAccounts,stageNames,stageOf,stages,todoGroups,todoKind,todoKinds,todoNames} from './rivalBoard.js'
 
 const now=Date.parse('2026-12-30T12:00:00Z'),at=h=>new Date(now+h*3600000).toISOString()
 let n=0
@@ -84,4 +84,26 @@ test('marge et ancienneté : marge quand le prix d’achat est connu ; dix jours
   assert.equal(daysOnline(online(3),now),3);assert.equal(daysOnline(one({state:'published',published_at:at(5)}),now),0)
   assert.deepEqual([9,10,25].map(d=>slow(online(d),now)),[false,true,true])
   assert.equal(slow({...online(25),sold:true},now),false,'vendue : elle ne traîne pas');assert.equal(slow(one({published_at:at(-999)}),now),false)
+})
+
+test('« À faire » par geste : photos à créer, photos à récupérer, à programmer, puis ce qui se règle une par une',()=>{
+  assert.deepEqual(todoKinds.map(k=>todoNames[k]),['Photos à créer','Photos à récupérer','À programmer','À régler une par une'])
+  const bare={count:0,ready:false,missing:['Photos']},job={token:'t',at:now-60000}
+  // Rien de lancé, Muse en échec, création interrompue : un seul bouton les relance toutes.
+  assert.equal(todoKind(one(bare)),'photos')
+  assert.equal(todoKind(one(bare),{by:'muse',failed:'Muse n’a pas répondu.',at:now},null,now),'photos')
+  assert.equal(todoKind(one(bare),job,{state:'ready'},now),'photos');assert.equal(todoKind(one(bare),job,{state:'error',text:'Arrêt.'},now),'photos')
+  // ChatGPT a fini sans dépôt, chat plus suivi, à vérifier : les photos existent, elles se récupèrent.
+  for(const remote of [{state:'generated'},{state:'check'},{state:'sent',needsDepositRecovery:true}])assert.equal(todoKind(one(bare),job,remote,now),'recover')
+  // Prête avec ses photos : départ annulé, ou jamais répartie.
+  assert.equal(todoKind(one({},plan('c1',2,{stopped:'Plus de place.'}))),'send');assert.equal(todoKind(one()),'send')
+  // Le reste demande un geste propre à chaque annonce : fiche incomplète, refus après l'envoi, compte bloqué, message bloqué dans ChatGPT.
+  assert.equal(todoKind(one({ready:false,missing:['Couleur']})),'fix');assert.equal(todoKind(one({state:'attention'})),'fix')
+  assert.equal(todoKind(one({state:'scheduled',lost:true})),'fix');assert.equal(todoKind(one(bare),job,{state:'running',attention:true,text:'Connexion demandée.'},now),'fix')
+  // Prête, mais ses photos sont en train d'être refaites et ChatGPT attend un geste : elle ne se programme pas dans le lot.
+  assert.equal(todoKind(one(),job,{state:'running',attention:true,text:'Connexion demandée.'},now),'fix')
+  // Les groupes vides n'apparaissent pas ; chaque annonce garde sa place dans son groupe.
+  const a=one(bare),b=one(),c=one(bare),d=one({state:'attention'})
+  assert.deepEqual(todoGroups([d,a,b,c],{jobs:{},states:{}},now).map(g=>[g.key,g.rows.map(r=>r.id)]),[['photos',[a.id,c.id]],['send',[b.id]],['fix',[d.id]]])
+  assert.deepEqual(todoGroups(undefined),[])
 })

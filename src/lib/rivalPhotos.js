@@ -59,8 +59,19 @@ async function poll(){
     }
   }catch{/* extension muette : nouvel essai au prochain tour */}finally{polling=false;tell()}
 }
-function start(){if(!timer&&typeof window!=='undefined'){timer=setInterval(poll,4000);void poll()}}
-function stop(){if(timer){clearInterval(timer);timer=null}}
+// Un onglet resté en arrière-plan est endormi par le navigateur (Edge : « onglets en veille »), et les photos n'arrivent
+// plus : c'est cette page qui lit les photos jointes et reçoit le dépôt (panne du 02/01/2027). Le navigateur n'endort pas une
+// page qui tient un verrou : elle en tient un, à elle seule, tant qu'une création est suivie.
+let awake=null
+function keepAwake(){
+  const locks=globalThis.navigator?.locks
+  if(awake||!locks)return
+  const held=new Promise(resolve=>{awake=resolve})
+  Promise.resolve().then(()=>locks.request('stock-vinted-photos-'+crypto.randomUUID(),()=>held)).catch(()=>{})
+}
+function letSleep(){if(awake){awake();awake=null}}
+function start(){if(!timer&&typeof window!=='undefined'){timer=setInterval(poll,4000);keepAwake();void poll()}}
+function stop(){if(timer){clearInterval(timer);timer=null}letSleep()}
 // Les photos viennent d'arriver sur l'annonce (generatedPhotoDeposit) : la liste se recharge.
 function deposited(event){
   const id=event.detail?.id,job=id&&readRivalJobs()[id]

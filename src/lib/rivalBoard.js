@@ -6,7 +6,7 @@ import {staleDays} from './rivalSpread.js'
 // Programmées : en file chez Scalency. En ligne, puis vendues.
 export const stages=['todo','making','queued','online','sold']
 export const stageNames={todo:'À faire',making:'En préparation',queued:'Programmées',online:'En ligne',sold:'Vendues'}
-export const stageHelp={todo:'Ces annonces attendent un geste de ta part : la raison est écrite sur chaque ligne.',
+export const stageHelp={todo:'Ces annonces attendent un geste de ta part. Elles sont rangées par geste : un seul bouton règle tout un groupe.',
   making:'Rien à faire : les photos se créent, puis chaque annonce part seule sur son compte.',
   queued:'En file chez Scalency : chacune part à son heure, PC allumé et Scalency ouvert.',
   online:'En ligne sur Vinted.',sold:'Vendues chez toi. Leur place est libre : la prochaine répartition les remet en premier.'}
@@ -25,6 +25,26 @@ export function stageOf(a,job,remote,now=Date.now()){
   if(phase.kind!=='done')return 'todo'
   const plan=a.fields?.drop?.plan
   return a.ready&&plan&&!plan.stopped?'making':'todo'
+}
+// « À faire », rangé par geste : d'abord ce qu'un seul bouton règle pour tout le groupe, puis ce qui se règle annonce par annonce.
+export const todoKinds=['photos','recover','send','fix']
+export const todoNames={photos:'Photos à créer',recover:'Photos à récupérer',send:'À programmer',fix:'À régler une par une'}
+export const todoHelp={photos:'Ces annonces n’ont pas leurs photos. Un seul bouton les lance toutes, l’une après l’autre.',
+  recover:'Les photos sont faites, mais pas arrivées sur l’annonce. Un seul bouton va toutes les chercher.',
+  send:'Prêtes, avec leurs photos. Un seul bouton les programme toutes : chacune sur son compte, à sa première heure libre.',
+  fix:'Chacune demande un geste différent : la raison est écrite sur sa ligne.'}
+export function todoKind(a,job,remote,now=Date.now()){
+  if(a.state!=='draft')return 'fix'
+  const phase=rivalPhase(a,job,remote,now),can=phase.can||[]
+  if(can.includes('recover'))return 'recover'
+  if(can.includes('start')||phase.kind==='failed')return 'photos'
+  return phase.kind==='done'&&a.ready?'send':'fix'
+}
+// Les groupes non vides de « À faire », dans l'ordre ; chaque annonce garde sa place dans son groupe.
+export function todoGroups(list,photos,now=Date.now()){
+  const found=Object.fromEntries(todoKinds.map(k=>[k,[]]))
+  for(const a of list||[])found[todoKind(a,photos?.jobs?.[a.id],photos?.states?.[a.id],now)].push(a)
+  return todoKinds.filter(k=>found[k].length).map(key=>({key,rows:found[key]}))
 }
 const time=value=>Date.parse(value||'')||0
 // Dans chaque étape, ce qui arrive en premier est en haut : le prochain départ, la dernière mise en ligne.

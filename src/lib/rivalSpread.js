@@ -5,6 +5,7 @@ import {groupSales} from './rivalGroups.js'
 import {proofOf} from './rivalBanger.js'
 import {rivalFilesIssue,shotsOf} from './rivalPost.js'
 import {dropSource,soldShots} from './realArticles.js'
+import {isBag} from './rivalCategory.js'
 
 // Un même article est en ligne sur 2 comptes au plus. Une de tes annonces vendue libère sa place : l'article repart.
 export const perArticle=2
@@ -22,6 +23,9 @@ export const shownRatio=n=>'×'+String(Math.floor(n*10+1e-6)/10).replace('.',','
 export const aimSteps=[0,2,2.5,3],aimDefault=2.5
 // Jusqu'où un prix trop bas est monté : jamais moins que la marge minimum. 0 : on ne monte rien.
 export const aimOf=({ratio=0,aim=0}={})=>aim>0?Math.max(aim,ratio):0
+// Sacs (demandé le 02/01/2027) : 2 annonces de sac par jour au plus, tous comptes confondus. Seuls les sacs qui marchent
+// vraiment partent : ceux que tu as déjà vendus d'abord, puis les plus vendus par les concurrents. Les autres attendent.
+export const bagsPerDay=2
 // En ligne chez toi depuis ce nombre de jours sans une seule vente : l'article n'est plus reposté.
 export const staleDays=10
 // Départs entre 9 h et 21 h 30, à 45 minutes d'écart au moins sur un même compte. Le premier attend 40 minutes : le temps
@@ -141,6 +145,15 @@ export function usage(groups,prepared,now=Date.now()){
   }))
 }
 const closed=seen=>!!seen&&(seen.waiting||seen.count>=perArticle||seen.stale)
+// Un sac : l'article proposé ou une de ses ventes en est un (rubrique ou titre de l'annonce vendue).
+export const bagGroup=group=>isBag(group?.item)||(group?.items||[]).some(isBag)
+// Une de tes annonces est un sac : le titre de l'annonce reprise, ou le tien.
+export const bagArticle=a=>(a?.fields?.drop?.kind||'articles')==='articles'&&(isBag({title:a.fields.drop?.sold})||isBag({title:a.fields.title}))
+const localDay=value=>{const d=new Date(value||NaN);return Number.isFinite(d.getTime())?dayOf(d):''}
+// Le jour où une de tes annonces part : celui de sa répartition, de sa file chez Scalency, ou de sa mise en ligne.
+const dayOfArticle=a=>localDay(a.state==='draft'?(a.fields?.drop?.plan&&!a.fields.drop.plan.stopped?a.fields.drop.plan.at:''):a.state==='published'?a.published_at:a.scheduled_at)
+// Combien de sacs partent déjà ce jour-là sur tes comptes : préparés avec leur heure, en file, ou déjà en ligne.
+export const bagsOn=(prepared,day)=>(prepared||[]).filter(a=>a?.fields?.drop&&bagArticle(a)&&dayOfArticle(a)===day).length
 // Les articles qui peuvent encore recevoir une annonce : pas déjà en attente, pas déjà sur 2 comptes, pas arrêtés faute de vente.
 export const stillOpen=(groups,prepared,now=Date.now())=>{const used=usage(groups,prepared,now);return groups.filter(g=>!closed(used.get(g.key)))}
 // Ceux que la répartition laisse de côté parce qu'une de leurs annonces attend déjà.
@@ -173,12 +186,15 @@ function spreadOrder(groups,used){
 }
 // Une place que son article ne peut pas remplir (aucun titre possible, déjà prévu sur ce compte) : même compte, même heure, et
 // le premier article pas encore proposé. rows : la liste proposée au départ, lignes que tu as retirées comprises.
-export function spareFor({ready,articles},rows,now=Date.now()){
+export function spareFor({ready,articles,window},rows,now=Date.now()){
   const used=usage(ready,articles,now),offered=new Set(rows.map(r=>r.group.key)),order=spreadOrder(ready,used)
+  // Les sacs de la liste comptent tous, même ceux dont la ligne a été retirée : jamais plus de 2 par jour.
+  let bags=(window?bagsOn(articles,window.day):0)+rows.filter(r=>bagGroup(r.group)).length
   return row=>{
-    const group=order.find(g=>!offered.has(g.key)&&!used.get(g.key).accounts.has(row.account))
+    const group=order.find(g=>!offered.has(g.key)&&!used.get(g.key).accounts.has(row.account)&&!(bags>=bagsPerDay&&bagGroup(g)))
     if(!group)return null
     offered.add(group.key)
+    if(bagGroup(group))bags++
     return {key:group.key+'@'+row.account,group,item:group.item,account:row.account,login:row.login,at:row.at,mine:used.get(group.key).sold,price:shownPrice(group.price??group.item.price)}
   }
 }
@@ -191,13 +207,18 @@ export function spreadPlan({groups,accounts,prepared,limit=0,now=new Date(),rand
   const open=(accounts||[]).filter(a=>a.kind===kind&&a.free>0).map(a=>({...a,left:Math.min(a.free,slotRoom(window,a.taken)),got:[]}))
   const order=spreadOrder(groups,used)
   const seenOf=g=>used.get(g.key)||none,planned=new Set()
+  // Sacs : ceux déjà prévus ce jour-là comptent. L'ordre met en premier ceux que tu as vendus, puis les plus vendus.
+  let bags=kind==='articles'?bagsOn(prepared,window.day):0
+  const bag=g=>kind==='articles'&&bagGroup(g)
   for(const group of order){
     const seen=seenOf(group),winner=group.items.length>=winnerSales||seen.sold>0
     for(let copy=0;copy<(winner?perArticle-seen.count:1);copy++){
       if(open.reduce((n,a)=>n+a.got.length,0)>=most)break
+      if(bag(group)&&bags>=bagsPerDay)break
       const target=open.filter(a=>a.left>0&&!seen.accounts.has(a.id)&&!a.got.some(x=>x.group===group)).sort((x,y)=>x.got.length-y.got.length||y.left-x.left||x.login.localeCompare(y.login,'fr'))[0]
       if(!target)break
       target.left--;target.got.push({group,second:copy>0});planned.add(group)
+      if(bag(group))bags++
     }
   }
   // Première annonce d'un winner tôt dans la journée de son compte, la seconde tard dans celle de l'autre.
@@ -207,11 +228,19 @@ export function spreadPlan({groups,accounts,prepared,limit=0,now=new Date(),rand
   })
   // Journée trop courte pour écarter les deux annonces d'un article : la seconde laisse sa place à un autre article.
   for(const row of spreadPairs(rows,window,id=>busy(open.find(a=>a.id===id)?.taken,window))){
-    const other=order.find(g=>!planned.has(g)&&!seenOf(g).accounts.has(row.account))
+    // La place rendue va à un article qui n'est pas un sac : le compte des sacs du jour ne bouge pas.
+    const other=order.find(g=>!planned.has(g)&&!seenOf(g).accounts.has(row.account)&&!bag(g))
     if(other){row.group=other;row.second=false;planned.add(other)}else rows.splice(rows.indexOf(row),1)
   }
   return rows.map(({group,account,login,at})=>({key:group.key+'@'+account,group,item:group.item,account,login,at,mine:seenOf(group).sold}))
     .sort((x,y)=>x.at-y.at||x.login.localeCompare(y.login,'fr'))
+}
+// Les sacs sûrs laissés pour un autre jour : la limite de 2 par jour est atteinte. rows : la liste proposée.
+export function bagsWaiting({ready,articles,window,kind='articles'},rows,now=Date.now()){
+  if(kind!=='articles')return 0
+  const used=usage(ready,articles,now),listed=new Set(rows.map(r=>r.group.key))
+  if(bagsOn(articles,window.day)+rows.filter(r=>bagGroup(r.group)).length<bagsPerDay)return 0
+  return spreadOrder(ready,used).filter(g=>bagGroup(g)&&!listed.has(g.key)).length
 }
 // Les places qu'une répartition peut remplir ce jour-là : celles de chaque compte, sans dépasser les heures de la journée.
 export function spreadRoom({accounts,kind='articles',window}){
@@ -258,4 +287,33 @@ export function soonSlot(articles,account,now=new Date(),known=[]){
     else if(!near.length)break
   }
   return new Date(at)
+}
+
+// « Programmer les N » : chaque annonce garde le compte que la répartition lui avait donné et prend la première heure libre
+// de ce compte. Compte sans place ce jour-là : le lendemain matin. Un sac en trop pour la journée (2 par jour) part le
+// premier jour où il en reste un. rows : les annonces prêtes, dans l'ordre ; accounts, articles : ceux de « drop-articles ».
+// Rend send : [{article,account,login,at}], et left : celles sans compte possible (jamais réparties, compte retiré).
+export function resendPlan(rows,{accounts,articles,now=new Date()}={}){
+  const byId=new Map((accounts||[]).map(a=>[a.id,a])),mine=new Map(),room=new Map(),bags=new Map(),send=[],left=[],today=dayOf(now)
+  const bagsThat=day=>{if(!bags.has(day))bags.set(day,bagsOn(articles,day));return bags.get(day)}
+  for(const article of rows||[]){
+    const drop=article?.fields?.drop,account=byId.get(drop?.plan?.account)
+    if(!account||drop.kind&&account.kind!==drop.kind){left.push(article);continue}
+    const bag=bagArticle(article)
+    // Places du jour inconnues : le site refait le contrôle à l'envoi.
+    if(!room.has(account.id))room.set(account.id,account.free===null||account.free===undefined?Infinity:Math.max(0,account.free))
+    let from=new Date(now),at=null
+    for(let turn=0;turn<21&&!at;turn++){
+      const slot=soonSlot(articles,account.id,from,[...(account.taken||[]),...(mine.get(account.id)||[])]),day=dayOf(slot)
+      if(day===today&&room.get(account.id)<1||bag&&bagsThat(day)>=bagsPerDay)from=atMinute(new Date(slot.getFullYear(),slot.getMonth(),slot.getDate()+1),0)
+      else at=slot
+    }
+    if(!at){left.push(article);continue}
+    const day=dayOf(at)
+    if(day===today)room.set(account.id,room.get(account.id)-1)
+    if(bag)bags.set(day,bagsThat(day)+1)
+    mine.set(account.id,[...(mine.get(account.id)||[]),at.toISOString()])
+    send.push({article,account:account.id,login:account.login||account.id,at})
+  }
+  return {send,left}
 }

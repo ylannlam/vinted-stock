@@ -111,3 +111,14 @@ export function savedTypes(text){
   const keep=kind=>(Array.isArray(saved?.[kind])?saved[kind]:[]).filter((k,i,all)=>all.indexOf(k)===i&&sideOf(kind).list.some(t=>t.key===k))
   return {articles:keep('articles'),clothes:keep('clothes')}
 }
+
+// Le type « Sacs et accessoires » mêle les sacs aux ceintures, montres et foulards : seul un vrai sac est concerné. La rubrique
+// Vinted le dit ; sinon le titre, quand le sac y est nommé avant tout autre accessoire (« bijou de sac » reste un bijou de sac).
+const bagWord=/\b(?:sacs?|sacoches?|pochettes?|cabas|tote bags?|besaces?|cartables?|valises?|bagages?|bagagerie)\b/
+const otherWord=/\b(?:ceintures?|echarpes?|foulards?|bonnets?|chapeaux?|casquettes?|berets?|gants?|moufles?|lunettes?|montres?|parapluies?|barrettes?|chouchous?|serre tetes?|bandeaux?|pinces?|chales?|etoles?|cravates?|noeuds? papillons?|eventails?|chaussettes?|snoods?|cagoules?|portefeuilles?|porte ?monnaies?|porte ?feuilles?|porte cartes?|porte cles?|porte passeports?|trousses?|vanity|charms?|bijoux?)\b/
+export function isBag(item){
+  if(rivalType(item,'articles')!=='bags')return false
+  if((Array.isArray(item?.category)?item.category:[]).map(plain).some(c=>bagWord.test(c)))return true
+  const title=plain(item?.title),at=title.search(bagWord),other=title.search(otherWord)
+  return at>=0&&(other<0||at<other)
+}

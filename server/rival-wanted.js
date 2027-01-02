@@ -6,7 +6,7 @@
 // Une vraie marque n'est pas du drop. Les vêtements et les autres objets ne sont pas concernés.
 // Rien n'est effacé : une vente déjà relevée reste dans la base, elle n'est plus montrée, ni cherchée sur Temu, ni reprise
 // comme idée de recherche. Changer la règle ici la fait revenir.
-import {rivalType} from '../src/lib/rivalCategory.js'
+import {isBag,rivalType} from '../src/lib/rivalCategory.js'
 import {brandOf,plain,titleKey} from './drop-score.js'
 import {isClothing} from './rival-phone.js'
 import {readAll,readParts} from './paged-read.js'
@@ -14,20 +14,11 @@ import {soldInOrders} from './sold-drops.js'
 
 // bagLikes : les favoris qu'il faut à un sac. own : durée de vie de la liste des sacs déjà vendus, relue au plus à ce rythme.
 export const wantedPace={bagLikes:30,own:600000}
+// Un vrai sac, et non une ceinture ou une montre : la règle sert aussi à la répartition (2 sacs par jour), elle est dans le code partagé.
+export {isBag}
 const checked=r=>{if(r.error)throw r.error;return r.data}
 const flat=t=>plain(t).replace(/œ/g,'oe').replace(/[^a-z0-9&]+/g,' ').trim()
 const crumbs=item=>(Array.isArray(item?.category)?item.category:[]).map(flat).filter(Boolean)
-
-// Le type « Sacs et accessoires » mêle les sacs aux ceintures, montres et foulards : seul un vrai sac est concerné. La rubrique
-// Vinted le dit ; sinon le titre, quand le sac y est nommé avant tout autre accessoire (« bijou de sac » reste un bijou de sac).
-const bagWord=/\b(?:sacs?|sacoches?|pochettes?|cabas|tote bags?|besaces?|cartables?|valises?|bagages?|bagagerie)\b/
-const otherWord=/\b(?:ceintures?|echarpes?|foulards?|bonnets?|chapeaux?|casquettes?|berets?|gants?|moufles?|lunettes?|montres?|parapluies?|barrettes?|chouchous?|serre tetes?|bandeaux?|pinces?|chales?|etoles?|cravates?|noeuds? papillons?|eventails?|chaussettes?|snoods?|cagoules?|portefeuilles?|porte ?monnaies?|porte ?feuilles?|porte cartes?|porte cles?|porte passeports?|trousses?|vanity|charms?|bijoux?)\b/
-export function isBag(item){
-  if(rivalType(item,'articles')!=='bags')return false
-  if(crumbs(item).some(c=>bagWord.test(c)))return true
-  const title=flat(item?.title),at=title.search(bagWord),other=title.search(otherWord)
-  return at>=0&&(other<0||at<other)
-}
 
 // Une vraie marque : celle du champ « marque » de l'annonce, ou un grand nom écrit dans le titre. SHEIN, Temu et les marques
 // inventées n'en sont pas : c'est justement du drop. « style Dior », « compatible Pandora » ne sont pas la marque non plus.

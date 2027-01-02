@@ -94,6 +94,10 @@
 .rp .rb-stage .rb-rows{margin-top:10px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:0 16px;grid-template-columns:206px minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1.4fr) auto}
 .rp .rb-rows>.rb-row{align-items:center;padding:14px 0}
 .rb-stage .rb-shots img,.rb-stage .rb-none{width:66px;height:86px;border-radius:8px}
+/* « À faire » rangé par geste : un titre, une phrase et un seul bouton par groupe. */
+.rb-group{margin-top:18px}.rb-group+.rb-group{margin-top:26px}
+.rb-ghead{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px 18px}.rb-ghead h4{margin:0;font:650 15px/1.3 var(--disp)}.rb-ghead .ra-note{margin:3px 0 0}
+.rb-going{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-weight:600}.rb-group>.ra-note,.rb-group>.pe{margin-top:8px}
 .rb-stage .rb-what b{font-size:16px}
 /* Bouton et « ⋯ » gardent leur place d'une ligne à l'autre, même quand l'un des deux manque. */
 .rb-row .rp-actions{grid-column:5;display:grid;grid-template-columns:200px 40px;max-width:none}.rb-row .rp-actions>.cl-more{grid-column:2;grid-row:1}.rb-row .rp-actions>small{grid-column:1/-1}

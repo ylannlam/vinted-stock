@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,soonSlot,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,askPrice,aimDefault,aimOf,aimSteps,ratioSteps,shownRatio,spareFor,waitingCount,winnerSales} from './rivalSpread.js'
-import {goAll,goPlanned,plannedReady} from './rivalGo.js'
+import {marginOf,myResults,perArticle,postable,shownPrice,slotRoom,slotTimes,soonSlot,spreadDay,spreadIssue,spreadPlan,spreadRoom,spreadSizes,staleDays,stillOpen,usage,validPrice,askPrice,aimDefault,aimOf,aimSteps,ratioSteps,shownRatio,spareFor,waitingCount,winnerSales,bagGroup,bagsOn,bagsPerDay,bagsWaiting,resendPlan} from './rivalSpread.js'
+import {goAll,goPlanned,plannedReady,sendPatient} from './rivalGo.js'
 
 const temu=n=>'https://img.kwcdn.com/product/fancy/abc-'+n+'.jpg',shot=n=>'https://images1.vinted.net/t/0'+n+'/a.webp?s=1'
 let next=100
@@ -345,4 +345,74 @@ test('images d’une répartition : chaque article en demande autant que son ann
   // Fiche pas lue : seule la photo de la carte est connue, on ne sait pas combien l'annonce en avait. Trois, comme avant.
   assert.deepEqual(sourceOf({image:photo(1)}),{temu:'',sold:[photo(1)]});assert.equal(shotsFor({image:photo(1)}),3);assert.equal(shotsFor({image:photo(1),photos:[]}),3)
   assert.equal(shotsNeeded([{item:item(1)},{item:item(2)},{item:{image:photo(1)}}]),6);assert.equal(shotsNeeded([]),0)
+})
+
+// 02/01/2027, sa consigne : « je voulais juste les sacs qui marchaient vraiment bien donc pas plus de 2 sacs à poster par jour ».
+const bagSale=(title,more={})=>sale(title,{category:['Femmes','Sacs','Sacs à main'],category_id:'19',...more})
+test('sacs : 2 annonces de sac par jour au plus, tous comptes confondus ; ceux que tu as vendus d’abord, puis les plus vendus',()=>{
+  const sold=[bagSale('Sac bandoulière matelassé noir'),bagSale('Sac seau tressé beige'),bagSale('Sac banane velours vert'),bagSale('Cabas toile rayée marine'),bagSale('Pochette soirée strass argent'),
+    sale('Lampe champignon chromée'),sale('Vase céramique blanc'),sale('Tapis berbère rond'),sale('Ceinture cuir tressée',{category:['Femmes','Accessoires','Ceintures'],category_id:'20'})]
+  const {ready}=postable([account('a',sold)]),now=new Date(2026,11,30,10,0),window=spreadDay(now),accounts=[articles('x',9),articles('y',9)]
+  assert.equal(bagsPerDay,2);assert.equal(ready.filter(bagGroup).length,5,'une ceinture n’est pas un sac')
+  const plan=spreadPlan({groups:ready,accounts,prepared:[],window,now,random:()=>0})
+  // Les 4 autres articles partent tous ; des 5 sacs, 2 seulement.
+  assert.equal(plan.filter(r=>bagGroup(r.group)).length,2);assert.equal(plan.filter(r=>!bagGroup(r.group)).length,4)
+  assert.equal(bagsWaiting({ready,articles:[],window},plan),3)
+  // Un sac déjà prévu ce jour-là (préparé, en file ou déjà en ligne) compte : il ne reste qu'une place de sac.
+  const mine=(state,at,more={})=>({state,...(state==='published'?{published_at:at}:{scheduled_at:at}),fields:{title:'Sac cabas fleuri',account_id:'z',drop:{sale:'999',kind:'articles',sold:'Sac cabas fleuri rose',...more}}})
+  const at=h=>new Date(2026,11,30,h,0).toISOString()
+  for(const one of [mine('scheduled',at(15)),mine('published',at(9)),{state:'draft',fields:{title:'Sac cabas fleuri',drop:{sale:'999',kind:'articles',sold:'Joli sac',plan:{account:'z',at:at(16)}}}}]){
+    assert.equal(bagsOn([one],window.day),1)
+    assert.equal(spreadPlan({groups:ready,accounts,prepared:[one],window,now,random:()=>0}).filter(r=>bagGroup(r.group)).length,1)
+  }
+  // Ne comptent pas : un sac d'un autre jour, un départ annulé, une ceinture, une robe.
+  const others=[mine('scheduled',new Date(2026,11,31,15,0).toISOString()),{state:'draft',fields:{title:'Sac',drop:{sale:'1',kind:'articles',sold:'Sac',plan:{account:'z',at:at(16),stopped:'Plus de place.'}}}},
+    {state:'scheduled',scheduled_at:at(15),fields:{title:'Ceinture cuir',drop:{sale:'2',kind:'articles',sold:'Ceinture cuir'}}},{state:'scheduled',scheduled_at:at(15),fields:{title:'Robe avec sac assorti',drop:{sale:'3',kind:'clothes',sold:'Sac'}}}]
+  assert.equal(bagsOn(others,window.day),0);assert.equal(bagsOn(undefined,window.day),0)
+  // Deux sacs déjà prévus : plus aucun sac, les autres articles partent quand même.
+  const full=spreadPlan({groups:ready,accounts,prepared:[mine('scheduled',at(15)),mine('scheduled',at(17))],window,now,random:()=>0})
+  assert.deepEqual([full.filter(r=>bagGroup(r.group)).length,full.length],[0,4])
+  // Le sac que tu as déjà vendu passe devant les autres sacs.
+  const seau=ready.find(g=>/seau/.test(g.item.title)),gone={state:'published',sold:true,published_at:at(8),fields:{title:'Sac seau',account_id:'q',drop:{sale:seau.item.id,kind:'articles',sold:'Sac seau'}}}
+  const old={...gone,published_at:new Date(2026,11,20,8,0).toISOString()}
+  const first=spreadPlan({groups:ready,accounts,prepared:[old],window,now,random:()=>0}).filter(r=>bagGroup(r.group))
+  // Vendu chez toi : il part sur 2 comptes, et prend donc les 2 places de sac du jour.
+  assert.deepEqual(first.map(r=>[r.group===seau,r.mine]),[[true,1],[true,1]]);assert.notEqual(first[0].account,first[1].account)
+  // Une place à remplir en cours de route ne va jamais à un 3e sac.
+  const onlyBags=postable([account('a',[bagSale('Sac bandoulière matelassé noir'),bagSale('Sac seau tressé beige'),bagSale('Sac banane velours vert'),sale('Lampe champignon chromée')])]).ready
+  const rows=spreadPlan({groups:onlyBags,accounts:[articles('x',2)],prepared:[],window,now,random:()=>0})
+  assert.equal(rows.filter(r=>bagGroup(r.group)).length,2)
+  const spare=spareFor({ready:onlyBags,articles:[],window},rows),next=spare(rows[0])
+  assert.equal(bagGroup(next.group),false);assert.equal(spare(rows[0]),null)
+  // Côté Vêtements : la règle ne s'applique pas.
+  assert.equal(bagsWaiting({ready,articles:[],window,kind:'clothes'},[]),0)
+})
+test('« Programmer les N » : chaque annonce sur son compte, à sa première heure libre ; compte plein, demain matin ; jamais un 3e sac le même jour',()=>{
+  const now=new Date(2026,11,30,14,10),when=d=>d.getDate()+' '+hm(d),iso=(h,m,d=30)=>new Date(2026,11,d,h,m).toISOString()
+  const ready=(id,account,title='Lampe chromée',more={})=>({id,version:3,state:'draft',ready:true,fields:{title,drop:{sale:id,kind:'articles',sold:title,plan:{account,at:iso(9,0),stopped:'Ce compte a déjà toutes ses annonces du jour.'},...more}}})
+  const accounts=[{...articles('a1',2),taken:[iso(15,0)]},articles('a2',0),{id:'r1',login:'robes',kind:'clothes',free:3},articles('a3',null)]
+  const list=[ready('1','a1'),ready('2','a1'),ready('3','a1'),ready('4','a2'),ready('5','parti'),ready('6','r1'),{id:'7',state:'draft',ready:true,fields:{title:'Sans répartition',drop:{sale:'7',kind:'articles'}}},ready('8','a3')]
+  const {send,left}=resendPlan(list,{accounts,articles:list,now})
+  // a1 a 2 places aujourd'hui, et un départ déjà en file à 15 h : 15 h 45 puis 16 h 30 ; la 3e part demain à 9 h.
+  assert.deepEqual(send.map(s=>[s.article.id,s.account,when(s.at)]),[['1','a1','30 15:45'],['2','a1','30 16:30'],['3','a1','31 09:00'],['4','a2','31 09:00'],['8','a3','30 14:50']])
+  // Sans compte possible : compte disparu, article sur un compte Vêtements, annonce jamais répartie.
+  assert.deepEqual(left.map(a=>a.id),['5','6','7'])
+  // Sacs : un sac part déjà aujourd'hui ; un seul de plus ce jour-là, les suivants 2 par jour.
+  const bag=(id,account)=>ready(id,account,'Sac bandoulière noir'),queued={state:'scheduled',scheduled_at:iso(18,0),fields:{title:'Sac seau',account_id:'b9',drop:{sale:'50',kind:'articles',sold:'Sac seau beige'}}}
+  const bags=[bag('b1','b1'),bag('b2','b2'),bag('b3','b3'),bag('b4','b4'),ready('l1','b5')],five=['b1','b2','b3','b4','b5'].map(id=>articles(id,5))
+  assert.deepEqual(resendPlan(bags,{accounts:five,articles:[...bags,queued],now}).send.map(s=>[s.article.id,when(s.at)]),[['b1','30 14:50'],['b2','31 09:00'],['b3','31 09:00'],['b4','1 09:00'],['l1','30 14:50']])
+  assert.deepEqual(resendPlan(undefined),{send:[],left:[]})
+})
+test('« Programmer les N » : Scalency demande une pause, le même envoi est redemandé ; un autre refus est rendu tout de suite',async()=>{
+  const busy=Object.assign(Error('Limite Scalency atteinte.'),{status:429}),slept=[],sleep=async ms=>{slept.push(ms)}
+  let calls=0
+  assert.equal(await sendPatient(async()=>{if(++calls<3)throw busy;return 'parti'},{sleep}),'parti');assert.deepEqual([calls,slept],[3,[20000,20000]])
+  // L'attente indiquée par Scalency est suivie, 70 secondes au plus.
+  slept.length=0;calls=0
+  await sendPatient(async()=>{if(++calls<3)throw Object.assign(Error('x'),{status:429,retryAfterSeconds:calls===1?5:300});return 1},{sleep});assert.deepEqual(slept,[5000,70000])
+  // 4 pauses au plus, puis le refus est rendu.
+  calls=0;const paused=[]
+  await assert.rejects(sendPatient(async()=>{calls++;throw busy},{sleep,paused:n=>paused.push(n)}),/Limite Scalency/);assert.deepEqual([calls,paused],[5,[1,2,3,4]])
+  calls=0
+  await assert.rejects(sendPatient(async()=>{calls++;throw Object.assign(Error('Ce compte a déjà toutes ses annonces du jour.'),{status:409})},{sleep}),/toutes ses annonces/);assert.equal(calls,1)
 })

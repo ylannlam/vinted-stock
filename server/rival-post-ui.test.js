@@ -156,7 +156,8 @@ test('« Poster » : chaque échec est dit, rien n’est créé en double, et le
 })
 
 test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; sans extension, l’annonce est créée sans ses photos',async()=>{
-  const p=await page({sold:[sale(1,{photos:shots(1),price:39.9}),sale(2,{title:'Miroir soleil',photos:undefined,temu:{state:'none'}})],extension:null})
+  // La deuxième vente est plus ancienne d'une heure : l'ordre ne dépend pas de la milliseconde où les deux sont fabriquées.
+  const p=await page({sold:[sale(1,{photos:shots(1),price:39.9}),sale(2,{title:'Miroir soleil',photos:undefined,temu:{state:'none'},at:new Date(Date.now()-7200000).toISOString()})],extension:null})
   try{
     await p.click(p.tile('Leurs ventes'));const posts=p.all('.rc-card button')
     assert.deepEqual(posts.map(b=>b.getAttribute('aria-label')),['Comparer : Lampe champignon chromée','Donner le lien : Miroir soleil'])
@@ -1077,5 +1078,62 @@ test('photos : autant que l’annonce vendue avait de photos (1 à 3), dans « P
     assert.match(engine(spread(p)).textContent,/Payant : 3 images, soit 0,03 \$/);assert.match(spread(p).textContent,/ · 3 images Muse en tout/)
     // Trois images tiennent dans les 3 centimes qui restent : avant, deux annonces en auraient demandé six.
     assert.ok(!p.within(spread(p),'Lancer la répartition').disabled);assert.deepEqual(p.alerts(spread(p)),[])
+  }finally{await p.close()}
+})
+
+// 02/01/2027, sa consigne : « c'est très mal fait on doit tout faire un par un, idem pour les autres à programmer […] regroupe-les entre eux ».
+test('à faire : rangé par geste, et un seul bouton règle tout un groupe — photos, récupération, programmation',async()=>{
+  const job={token:'t',reference:'r',sku:'TEMU-A',at:Date.now()-60000},stopped=(n,account)=>prepared(n,{...ready,fields:{title:'Annonce '+n,price:'32.99',drop:{sale:String(n),kind:'articles',source:{temu,sold:shots(2)},plan:{account,at:'2026-12-30T10:00:00Z',stopped:'Ce compte a déjà toutes ses annonces du jour.'}}}})
+  const p=await page({articles:[prepared(1),prepared(2),prepared(3),prepared(4),prepared(5),stopped(6,'a1'),stopped(7,'a1'),stopped(8,'a2'),stopped(9,'parti'),prepared(10,{...ready,missing:['Couleur'],ready:false}),prepared(11,ready)]})
+  try{
+    p.photos.jobs={[uuid(4)]:job,[uuid(5)]:job};p.photos.states={[uuid(4)]:{state:'generated',text:''},[uuid(5)]:{state:'check',text:''}}
+    await p.act(async()=>p.notify());await p.settle()
+    await p.click(p.tile('Mes annonces'));await p.click(p.all('.rb-strip [data-k]')[0])
+    const groups=()=>p.all('[data-stage=todo] .rb-group'),group=key=>groups().find(g=>g.getAttribute('data-group')===key),names=g=>[...g.querySelectorAll('.rb-what b')].map(b=>b.textContent.replace('Annonce ',''))
+    const button=key=>group(key)?.querySelector('.rb-ghead>button')
+    // Quatre groupes, dans l'ordre, chacun avec son titre, son compte et ses annonces.
+    assert.deepEqual(groups().map(g=>[g.querySelector('h4').textContent,names(g).join(' ')]),[['Photos à créer · 3','1 2 3'],['Photos à récupérer · 2','4 5'],['À programmer · 5','6 7 8 9 11'],['À régler une par une · 1','10']])
+    assert.deepEqual(['photos','recover','send','fix'].map(k=>button(k)?.textContent||''),['Créer les photos des 3','Récupérer les photos des 2','Programmer les 3',''])
+    // Le choix ChatGPT ou Muse est dans le groupe des photos, avec le nombre d'images ; les départs sont annoncés avant le clic.
+    assert.match(group('photos').querySelector('.pe').textContent,/9 images/);assert.match(group('photos').textContent,/garde cet onglet affiché à l’écran/)
+    assert.match(group('send').textContent,/Départs : 3 aujourd’hui\..*2 annonces sans compte restent à programmer une par une/)
+    // Photos : les 3 partent l'une après l'autre ; la 2e et la 3e sont la suite d'une même série.
+    await p.click(button('photos'))
+    assert.deepEqual(p.calls.filter(c=>c[0]==='photos').map(c=>c[1].fields.title),['Annonce 1','Annonce 2','Annonce 3'])
+    assert.match(p.notice(),/ChatGPT crée les photos de 3 annonces\. Garde cet onglet affiché/)
+    // Récupération : les 2.
+    await p.click(button('recover'));assert.deepEqual(p.calls.filter(c=>c[0]==='recover').map(c=>c[1]),[uuid(4),uuid(5)]);assert.match(p.notice(),/Photos reprises pour 2 annonces\./)
+    // Programmation : chacune sur le compte de sa répartition, à une heure à venir ; deux annonces d'un même compte à 45 minutes d'écart.
+    await p.click(button('send'))
+    const sent=p.calls.filter(c=>c[0]==='real-send').map(c=>c[1])
+    assert.deepEqual(sent.map(s=>[s.id,s.account,s.version]),[[uuid(6),'a1',1],[uuid(7),'a1',1],[uuid(8),'a2',1]])
+    assert.ok(sent.every(s=>Date.parse(s.schedule)>Date.now()));assert.ok(Date.parse(sent[1].schedule)-Date.parse(sent[0].schedule)>=45*60000)
+    assert.match(p.notice(),/3 annonces programmées : chacune sur son compte/)
+    // Ce qui reste : les deux sans compte, une par une ; un groupe d'une seule annonce n'a pas de bouton de groupe.
+    assert.deepEqual(names(group('send')),['9','11']);assert.equal(button('send'),null)
+    assert.ok(p.within(p.row(9),'Programmer'))
+  }finally{await p.close()}
+})
+test('à faire : deux échecs de suite arrêtent la série et le disent ; « Arrêter » la coupe après l’annonce en cours',async()=>{
+  const alone=prepared(6,{...ready,fields:{title:'Annonce 6',price:'32.99',drop:{sale:'6',kind:'articles',source:{temu,sold:shots(2)},plan:{account:'a1',at:'2026-12-30T10:00:00Z',stopped:'Ce compte a déjà toutes ses annonces du jour.'}}}})
+  const p=await page({articles:[prepared(1),prepared(2),prepared(3),prepared(4),alone]})
+  try{
+    await p.click(p.tile('Mes annonces'));await p.click(p.all('.rb-strip [data-k]')[0])
+    const head=()=>document.querySelector('[data-group=photos] .rb-ghead'),button=()=>head().querySelector(':scope>button')
+    // Une seule annonce à programmer : pas de bouton de groupe, le bouton de sa ligne suffit.
+    assert.equal(document.querySelector('[data-group=send] h4').textContent,'À programmer · 1');assert.equal(document.querySelector('[data-group=send] .rb-ghead>button'),null);assert.ok(p.within(p.row(6),'Programmer'))
+    // L'extension ne répond plus : inutile d'essayer les 4.
+    p.fail.photos='L’extension photo ne répond pas.'
+    await p.click(button())
+    assert.equal(p.calls.filter(c=>c[0]==='photos').length,2)
+    assert.deepEqual(p.alerts(p.list()),['2 annonces n’ont pas abouti : L’extension photo ne répond pas. La suite est arrêtée : 2 annonces restent à faire.'])
+    // Arrêt demandé pendant la 1re : elle finit, les autres attendent.
+    p.fail={};p.calls.length=0
+    let release;p.wait={photos:new Promise(r=>{release=r})}
+    await p.act(async()=>{button().dispatchEvent(new window.Event('click',{bubbles:true}))});await p.settle(2)
+    assert.match(head().querySelector('[role=status]').textContent,/Envoi à ChatGPT : 1 sur 4…/)
+    await p.click(p.within(head(),'Arrêter après celle-ci'))
+    p.wait=null;release();await p.settle()
+    assert.equal(p.calls.filter(c=>c[0]==='photos').length,1);assert.match(p.notice(),/ChatGPT crée les photos de 1 annonce\. Garde cet onglet.* 3 annonces restent à faire\./)
   }finally{await p.close()}
 })

@@ -30,6 +30,18 @@ export async function goSure(id,send,told=()=>{},wait=70000){
 }
 // Une annonce après l'autre : Scalency limite les envois.
 export async function goExpected(send,told,wait){for(const id of Object.keys(expected()))await goSure(id,send,told,wait)}
+// « Programmer les N » : Scalency accepte 10 envois par minute. S'il demande une pause (429), le même envoi est redemandé
+// après l'attente qu'il indique (20 secondes sinon, 70 au plus), 4 fois au plus. Tout autre refus est rendu tel quel.
+// paused(n) : une pause commence. sleep : l'attente, remplacée dans les essais.
+export async function sendPatient(send,{tries=4,wait=20000,sleep=ms=>new Promise(r=>setTimeout(r,ms)),paused=()=>{}}={}){
+  for(let turn=0;;turn++){
+    try{return await send()}catch(error){
+      if(error?.status!==429||turn>=tries)throw error
+      paused(turn+1)
+      await sleep(Math.min(70000,error.retryAfterSeconds>0?error.retryAfterSeconds*1000:wait))
+    }
+  }
+}
 // Les annonces réparties qui n'attendent plus rien : photos arrivées, fiche complète.
 export const plannedReady=articles=>(articles||[]).filter(a=>a.state==='draft'&&a.ready&&a.fields?.drop?.plan&&!a.fields.drop.plan.stopped)
 // Vrai quand au moins une annonce a changé (partie, ou répartition arrêtée) : la liste est à relire.
