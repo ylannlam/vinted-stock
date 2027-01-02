@@ -19,6 +19,7 @@ import {oneByOne} from './rival-log.js'
 import {keepWanted} from './rival-wanted.js'
 import {isClothesRobot} from '../src/lib/collector.js'
 import {lookAt,readReviews,reviewNext,reviewVerdict,sampleAds,selfieCloset} from './rival-review.js'
+import {closetJudge} from './photo-muse.js'
 import {notifyCollector} from './collector-wake.js'
 import {readRobots} from './robot-watch.js'
 import {answer,forgetWaiting,readExample,readTrain,signsOf,trainView} from './clothes-train.js'
@@ -356,7 +357,8 @@ async function closetRead(db,device,body,now){
 export async function rivalReview(db,now=Date.now(),tools){
   if(!tools&&!process.env.gemini_vinted)return null
   const {accounts,kept}=await readConfig(db),state=await readState(db)
-  const r=await reviewNext(db,{accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools,again:a=>state.accounts[a.id]?.clothes===true})
+  // Gemini au quota ou en panne : Muse regarde à sa place, dans son plafond du mois (photo-muse.js).
+  const r=await reviewNext(db,{accounts,adsOf:async id=>Object.values((await readSetting(db,rowKey(id)))?.ads||{}),now,tools:tools||{judge:closetJudge(db,now)},again:a=>state.accounts[a.id]?.clothes===true})
   // Suivi sans avoir été regardé (l'IA ne répondait pas ce jour-là) : ce n'était pas du drop, il ressort de lui-même.
   // Sauf si l'utilisateur l'a validé lui-même dans le tri : son avis passe avant celui de l'IA.
   if(r?.verdict==='out'&&accounts.find(a=>a.id===r.id)?.found?.waiting&&!kept.includes(r.id))await saveRivals(db,{action:'rival-reject',id:r.id,auto:true},now)
@@ -419,7 +421,7 @@ async function teach(db,id,good,now){
 }
 
 // Le robot rend une recherche de nouveaux comptes : résultats d'une recherche, vendeur d'une annonce, ou dressing d'un vendeur.
-export async function rivalScout(db,device,body,now=Date.now(),look=lookAt){
+export async function rivalScout(db,device,body,now=Date.now(),look=process.env.gemini_vinted?(ads,note)=>lookAt(ads,note,{tools:{judge:closetJudge(db,now)}}):lookAt){
   const problem=text(body?.problem,40),head=await readState(db,[]),clothes=forClothes(device,body)
   const items=[...new Map((Array.isArray(body?.items)?body.items.slice(0,300):[]).map(ad).filter(Boolean).map(i=>[i.id,i])).values()]
   // Garde-fou atteint : un nouveau compte drop n'entre que si un compte sans vente peut lui laisser sa place. C'est le seul cas

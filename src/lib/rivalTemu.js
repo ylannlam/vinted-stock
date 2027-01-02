@@ -40,6 +40,8 @@ function phoneLine(t,when){
     +t.phone.paused.map(p=>' L’appli '+shopName(p)+' '+(stops[p.reason]||'est en pause')+' (nouvel essai le '+when(p.until)+').').join('')
     +(t.ai_late?' La comparaison des photos attend le quota gratuit de Gemini.':'')
     +(t.paid?' L’IA de Meta a comparé '+plural(t.paid.n,'photo','photos')+' ce mois-ci ('+dollars(t.paid.usd)+')'+(t.paid.full?' : plafond de '+dollars(t.paid.cap)+' atteint, elle reprend le mois prochain.':'.'):'')
+    // 02/01/2027 : quand Gemini est au quota, Muse regarde aussi les photos des comptes de vêtements (vraies marques ? selfie ?).
+    +(t.paid?.looks?' Elle a aussi regardé les photos de '+plural(t.paid.looks,'compte','comptes')+' à la place de Gemini ('+dollars(t.paid.looks_usd)+' sur '+dollars(t.paid.looks_cap)+(t.paid.looks_full?', plafond atteint':'')+').':'')
 }
 // Où en est la recherche. when : écrit une date (« 28 déc. à 22:00 »).
 export function temuLine(t,when){

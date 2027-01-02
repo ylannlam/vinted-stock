@@ -5,6 +5,7 @@ import {listRivals,listTrain,rivalNext,rivalReport,rivalReview,rivalScout,saveRi
 import {forgetPace} from './rival-review.js'
 import {judgeClothes,learn,modelAd,signs,signsOf,trainPace} from './clothes-train.js'
 import {isDress,scoutIdeas,scoutPace} from './rival-scout.js'
+import {forgetFree,musePace} from './photo-muse.js'
 
 // Fausse base : les réglages, et mes annonces vendues (scalency_records).
 function base(records=[]){
@@ -352,6 +353,50 @@ test('recherches : les robes et les habits des comptes selfie passent devant, et
   assert.deepEqual(ideas().filter(i=>/^robe longue/.test(i.q)).map(i=>[!!i.used,!!i.selfie,i.n]),[[false,true,3]]);assert.equal(ideas().filter(i=>!i.used).length,1)
   assert.match((await rivalNext(b.db,pc,lane,t0+20*m)).scout.text,/^robe longue/);await rivalScout(b.db,pc,{kind:'search',lane:'clothes',items:[]},t0+20*m)
   await scoutIdeas(b.db,[],[piece(10,'Robe longue satinée dos nu',10)],{selfie:true});assert.ok(ideas().every(i=>i.used),'déjà refaite : elle ne repart pas')
+})
+
+// 02/01/2027, sa demande : « dès que l'IA de Gemini est atteinte, celle de Muse prend le relais, avec un contrôle sur le crédit ».
+test('Gemini au quota : Muse regarde les photos à sa place, le compte selfie est suivi, et la dépense est notée',async t=>{
+  const b=base(),asked=[],old={fetch:globalThis.fetch,g:process.env.gemini_vinted,v:process.env.AI_GATEWAY_API_KEY}
+  const back=(k,v)=>v===undefined?delete process.env[k]:process.env[k]=v
+  t.after(()=>{globalThis.fetch=old.fetch;back('gemini_vinted',old.g);back('AI_GATEWAY_API_KEY',old.v);forgetFree();forgetPace()})
+  forgetFree();forgetPace();process.env.gemini_vinted='cle-gemini';process.env.AI_GATEWAY_API_KEY='cle-vercel'
+  let muse=true
+  globalThis.fetch=async(url,init={})=>{
+    const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
+    if(String(url).includes('generativelanguage')){asked.push('gemini');return json({error:{message:'quota'}},429)}
+    if(String(url).includes('ai-gateway.vercel.sh')){
+      asked.push('muse');assert.equal(new Headers(init.headers).get('authorization'),'Bearer cle-vercel')
+      if(!muse)return json({error:{type:'insufficient_funds'}},402)
+      const n=JSON.parse(init.body).messages[0].content.filter(c=>c.type==='image_url').length
+      return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({photos:Array.from({length:n},(_,k)=>({n:k+1,other:false,worn:true}))})}}],usage:{cost:.0004}})
+    }
+    assert.match(String(url),/^https:\/\/images1\.vinted\.net\//);return new Response(Buffer.from('photo'),{headers:{'content-type':'image/jpeg'}})
+  }
+  const worn=from=>shein(from).map((i,k)=>({...i,title:i.title+' '+['noire','rouge','verte','bleue'][k%4]}))
+  const seller=async(id,now)=>{
+    b.rows.set('rival-scout-clothes',{...b.rows.get('rival-scout-clothes'),on:true,sellers:[{id:String(id),q:'robe'}],ads:[]});await rivalNext(b.db,pc,lane,now)
+    await rivalScout(b.db,pc,{kind:'seller',lane:'clothes',login:'v'+id,items:worn(id*10),reviews:reviews.slice(0,5)},now)
+  }
+  // Un compte jeune : Gemini dit « quota atteint », Muse voit l'habit porté sur ses photos. Il est suivi comme compte selfie.
+  await seller(900,t0)
+  assert.deepEqual([asked.splice(0),ids(config(b).accounts),config(b).accounts[0].found.selfie],[['gemini','muse'],['900'],true])
+  assert.deepEqual(b.rows.get('rival-photo-muse'),{month:'2026-12',usd:.0004,n:0,rest_until:null,looks:1,looks_usd:.0004})
+  // Dans le quart d'heure, Gemini n'est pas redemandé.
+  await seller(901,t0+5*m);assert.deepEqual([asked.splice(0),ids(config(b).accounts),b.rows.get('rival-photo-muse').looks],[['muse'],['900','901'],2])
+  // Plafond des regards atteint : Muse n'est plus appelée, le vendeur n'est ni suivi ni noté comme vu (il sera retrouvé).
+  b.rows.set('rival-photo-muse',{...b.rows.get('rival-photo-muse'),looks_usd:musePace.looks})
+  await seller(902,t0+6*m);assert.deepEqual([asked.splice(0),ids(config(b).accounts),verdictOf(b,902)],[[],['900','901'],undefined])
+  // Solde Vercel vide : noté, Muse se repose une heure, rien n'est suivi à l'aveugle.
+  b.rows.set('rival-photo-muse',{...b.rows.get('rival-photo-muse'),looks_usd:.0008});muse=false
+  await seller(903,t0+7*m);assert.deepEqual([asked.splice(0),ids(config(b).accounts),b.rows.get('rival-photo-muse').rest_until],[['muse'],['900','901'],new Date(t0+7*m+musePace.closed).toISOString()])
+  await seller(904,t0+8*m);assert.deepEqual(asked.splice(0),[],'pendant la pause, ni Gemini ni Muse')
+  // La relecture d'un compte déjà suivi passe par le même relais : elle part toute seule à la lecture de son dressing.
+  muse=true;b.rows.set('rival-photo-muse',{...b.rows.get('rival-photo-muse'),rest_until:null})
+  await rivalReport(b.db,pc,{id:'900',lane:'clothes',login:'v900',count:12,items:worn(9000)},t0+h)
+  const looked=()=>b.rows.get('rival-review')?.accounts?.['900']
+  for(let k=0;k<200&&!looked();k++)await new Promise(r=>setTimeout(r,10))
+  assert.deepEqual([looked().n,looked().worn,asked.splice(0),b.rows.get('rival-photo-muse').looks],[8,8,['gemini','muse'],3])
 })
 
 test('lecture d’un compte suivi : les habits aimés d’un compte selfie donnent des recherches qui passent devant',async()=>{

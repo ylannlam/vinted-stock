@@ -548,6 +548,11 @@ test('IA gratuite au quota : Muse compare à sa place, tout de suite ; l’IA gr
   assert.equal(view.status.ai_late,false,'plus d’attente du quota : la recherche continue')
   assert.deepEqual(view.status.paid,{usd:.0002,n:1,cap:musePace.cap})
   assert.match(temuLine(view.status,()=>''),/L’IA de Meta a comparé 1 photo ce mois-ci \(0,00 \$\)\./)
+  // 02/01/2027 : Muse regarde aussi les photos des comptes quand Gemini est au quota. Sans regard, la phrase n'y est pas.
+  assert.doesNotMatch(temuLine(view.status,()=>''),/à la place de Gemini/)
+  const looked=more=>temuLine({...view.status,paid:{...view.status.paid,looks:3,looks_usd:.25,looks_cap:2,...more}},()=>'')
+  assert.match(looked(),/ce mois-ci \(0,00 \$\)\. Elle a aussi regardé les photos de 3 comptes à la place de Gemini \(0,25 \$ sur 2,00 \$\)\.$/)
+  assert.match(looked({looks:1,looks_usd:2,looks_full:true}),/les photos de 1 compte à la place de Gemini \(2,00 \$ sur 2,00 \$, plafond atteint\)\.$/)
   // Dans l'heure : l'IA gratuite n'est pas redemandée, Muse répond directement.
   const next=(await phoneNext(db,pc,{},t0+h+2*m)).job
   assert.ok(next,'pas de pause : un autre article est donné');assert.notEqual(next.id,job.id)
