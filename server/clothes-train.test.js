@@ -75,6 +75,10 @@ test('avis de départ : le vendeur SHEIN passe, la garde-robe non ; moins de dix
   assert.deepEqual((r=>[r.verdict,r.hot,r.objects])(judgeClothes({items:[...shein(1,10),...lamps(5)],reviews:many},start)),['mix',false,.33])
   assert.equal(judgeClothes({items:[...shein(1,18),...lamps(3)],reviews},start).verdict,'mix','trois objets pour dix-huit habits : mélangé')
   assert.deepEqual((r=>[r.verdict,r.objects])(judgeClothes({items:[...shein(1,18),...lamps(2)],reviews},start)),['drop',.1],'une annonce sur dix : toléré')
+  // Sa remarque du 02/01/2027 (« vend aussi des sacs ») : deux sacs, chaussures ou bijoux suffisent, même sur quarante habits.
+  const extra=(...titles)=>judgeClothes({items:[...shein(1,40),...shein(500,titles.length).map((i,k)=>({...i,title:titles[k],size:k?'':'M'}))],reviews},start).verdict
+  assert.deepEqual([extra('Sac à main marron vintage','Grand sac cabas effet daim'),extra('Bottines noires à talons','Collier doré pendentif'),extra('Sac à main marron vintage')],['mix','mix','drop'])
+  assert.deepEqual([extra('Robe noire avec collier','Jupe courte et bottes assorties','Robe sac noire'),extra('Ceinture large','Foulard fleuri','Écharpe')],['drop','drop'],'un habit qui parle de sac, ou de petits accessoires : pas un mélange')
   assert.equal(judgeClothes({items:[...shein(1,4),...lamps(8)],reviews},start).verdict,'objects')
 })
 

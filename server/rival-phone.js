@@ -23,6 +23,7 @@ import {shadow} from './photo-trial.js'
 import {museSecond,museView} from './photo-muse.js'
 import {dropLink,sheinPhoto,temuPhoto} from '../src/lib/realArticles.js'
 import {titleWords} from '../src/lib/rivalGroups.js'
+import {isBag,rivalType} from '../src/lib/rivalCategory.js'
 import {beats,freshPace,goodsIn,saveFresh,soldToSearch} from './sold-fresh.js'
 import {ago,cheapest,copyKey,iso,keyOf,list,locked,phoneKey,piecesOf,read,readLog,save,seconds,small,text,tick,writeLog} from './rival-log.js'
 
@@ -50,7 +51,11 @@ export const mostlyClothes=items=>items.length>0&&items.filter(isClothing).lengt
 // habit se reconnaît à son titre ou à sa taille, et un titre sans mot d'habit (« ensemble deux pièces ») ne doit pas faire
 // écarter un vrai compte. Sur les comptes suivis ce jour-là, les vrais comptes d'habits étaient tous sous 5 %.
 export const mixedLimit=.1
-export const onlyClothes=items=>items.length>0&&items.filter(i=>!isClothing(i)).length<=items.length*mixedLimit
+// Sa remarque du 02/01/2027 sur un compte proposé (« vend aussi des sacs ») : 6 sacs pour 96 annonces, sous la tolérance.
+// Un sac, une paire de chaussures ou un bijou se reconnaît sans doute possible à son titre : deux ou plus, le compte mélange.
+export const strayLimit=2
+const stray=i=>!clothes.test(plain(i?.title))&&(isBag(i)||['shoes','jewelry'].includes(rivalType(i,'articles')))
+export const onlyClothes=items=>items.length>0&&items.filter(i=>!isClothing(i)).length<=items.length*mixedLimit&&items.filter(stray).length<strayLimit
 export const shopOrder=sale=>isClothing(sale)?['shein']:['temu','shein']
 // Le résultat vient de SHEIN ? Son appli le dit ; pour un ancien résultat, son adresse.
 export const fromShein=e=>e?.shop?e.shop==='shein':dropLink(e?.url)?.name==='SHEIN'
