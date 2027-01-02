@@ -47,7 +47,8 @@ export default function PackingRow({row:r,lines,arrivals,checked,busy,main,racks
         <div><a href={open}>{line.title||r.title||'Commande'}</a>
           {closed?<p className="pack-bad">Annulée · ne pas mettre dans le colis</p>:<p className="pack-facts">
             {line.size?<b>Taille {line.size}</b>:<span>Taille inconnue</span>}{line.quantity>1&&<b>× {line.quantity}</b>}{line.quantity===null&&<span>Quantité à vérifier</span>}</p>}
-          <small>{line.sku?'SKU '+line.sku:'SKU à identifier'}</small></div></div>})}{unread&&<p className="pack-bad">{unread}</p>}</div>
+          <small>{line.sku?'SKU '+line.sku:'SKU à identifier'}</small>
+          {(line.adUrl||line.rivalUrl)&&<p className="pack-ads">{line.adUrl&&<a href={line.adUrl} target="_blank" rel="noreferrer">Mon annonce ↗</a>}{line.rivalUrl&&<a href={line.rivalUrl} target="_blank" rel="noreferrer">Annonce du concurrent ↗</a>}</p>}</div></div>})}{unread&&<p className="pack-bad">{unread}</p>}</div>
     <div className="pack-sale"><b>{r.account}</b><small>{saleDate(r)}</small><small>{[r.carrier,price(r.amount,r.currency)].filter(Boolean).join(' · ')}</small></div>
     <div className="pack-state">
       {arrival&&(stage!=='packed'||dressMissing(r,arrivals))&&!(arrival.state==='unknown'&&notes.length>0)&&<span className={'pack-badge '+arrival.state}>{arrival.label}</span>}

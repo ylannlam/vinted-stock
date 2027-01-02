@@ -173,6 +173,7 @@
 .rb-none{display:grid;place-items:center;color:var(--edge)}
 .rb-what,.rb-where{display:grid;gap:2px;min-width:0;font-size:14px}.rb-what b{font-size:15px;overflow-wrap:anywhere}
 .rb-what small,.rb-where small{color:var(--soft)}
+.rb-ads{display:flex;flex-wrap:wrap;gap:4px 14px;margin:2px 0 0}.rb-ads a{font-size:13px;padding:3px 0;font-weight:600;color:var(--act);text-decoration:underline;text-underline-offset:3px}
 .rb-row .rp-actions{grid-column:5;justify-content:flex-end;max-width:330px}.rb-row .rp-inline{grid-column:1/-1}
 /* Sous 1400 px de large, les boutons passent sous le texte : le titre et la raison gardent leur place. */
 @media (max-width:1399px){.rp .rb-rows{grid-template-columns:auto minmax(0,1.4fr) minmax(min-content,.8fr) minmax(0,1.2fr)}.rb-row .rp-actions{grid-column:2/-1;justify-content:flex-start;max-width:none}}

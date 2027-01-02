@@ -212,32 +212,32 @@ test('annonces préparées : chaque annonce dit où en sont ses photos et ne mon
     // Le bandeau compte chaque étape ; la première qui demande un geste est ouverte.
     assert.deepEqual(['À faire','En préparation','Programmées','En ligne','Vendues'].map(p.count),['6','3','1','1','0']);assert.equal(p.stage(),'todo')
     const seen=n=>{const row=p.row(n);return [row.querySelector('.rp-state span').textContent,[...row.querySelectorAll('.rp-actions button,.rp-actions a')].map(b=>b.textContent+(b.disabled?' (grisé)':'')).join(' | ')]}
-    assert.deepEqual(seen(1),['Prête à programmer','Programmer | Relire | Refaire les photos | Supprimer'])
-    assert.deepEqual(seen(2),['À compléter','Créer les photos | Compléter | Supprimer']);assert.match(p.row(2).textContent,/Photos pas encore créées\./)
-    assert.deepEqual(seen(3),['À compléter','Compléter | Refaire les photos | Supprimer']);assert.match(p.row(3).querySelector('.rp-state').textContent,/Couleur/)
+    assert.deepEqual(seen(1),['Prête à programmer','Programmer | Relire | Refaire les photos | Annonce du concurrent ↗ | Supprimer'])
+    assert.deepEqual(seen(2),['À compléter','Créer les photos | Compléter | Annonce du concurrent ↗ | Supprimer']);assert.match(p.row(2).textContent,/Photos pas encore créées\./)
+    assert.deepEqual(seen(3),['À compléter','Compléter | Refaire les photos | Annonce du concurrent ↗ | Supprimer']);assert.match(p.row(3).querySelector('.rp-state').textContent,/Couleur/)
     // Photos en cours : pas de « Programmer » ni de « Refaire », le chat s'ouvre.
-    assert.deepEqual(seen(4),['Photos en cours','Compléter | Ouvrir le chat ↗ | Supprimer']);assert.match(p.row(4).textContent,/ChatGPT crée les 3 photos/)
+    assert.deepEqual(seen(4),['Photos en cours','Compléter | Ouvrir le chat ↗ | Annonce du concurrent ↗ | Supprimer']);assert.match(p.row(4).textContent,/ChatGPT crée les 3 photos/)
     assert.equal(p.row(4).querySelector('.rp-actions a').getAttribute('href'),'https://chatgpt.com/c/4')
-    assert.deepEqual(seen(5),['Photos en cours','Récupérer les photos | Compléter | Refaire les photos | Supprimer']);assert.match(p.row(5).textContent,/n’est plus suivi/)
-    assert.deepEqual(seen(6),['Photos à relancer','Refaire les photos | Compléter | Supprimer']);assert.match(p.row(6).textContent,/La préparation de cette annonce a été interrompue\./)
-    assert.deepEqual(seen(7),['Photos en cours','Compléter | Annuler les photos | Supprimer'])
+    assert.deepEqual(seen(5),['Photos en cours','Récupérer les photos | Compléter | Refaire les photos | Annonce du concurrent ↗ | Supprimer']);assert.match(p.row(5).textContent,/n’est plus suivi/)
+    assert.deepEqual(seen(6),['Photos à relancer','Refaire les photos | Compléter | Annonce du concurrent ↗ | Supprimer']);assert.match(p.row(6).textContent,/La préparation de cette annonce a été interrompue\./)
+    assert.deepEqual(seen(7),['Photos en cours','Compléter | Annuler les photos | Annonce du concurrent ↗ | Supprimer'])
     // Photos en train d'être refaites sur une annonce prête : elle ne se programme pas avant leur arrivée.
-    assert.deepEqual(seen(11),['Photos en cours','Relire | Supprimer'])
+    assert.deepEqual(seen(11),['Photos en cours','Relire | Annonce du concurrent ↗ | Supprimer'])
     // Annonces parties : elles se suivent ici, plus dans « Articles réels » — changer l'heure, retirer de la file, voir sur Vinted.
-    assert.deepEqual(seen(8),['Programmée','Changer l’heure | Retirer de la file']);assert.match(p.row(8).querySelector('.rb-where').textContent,/^fleurle 2026-12-30/)
-    assert.deepEqual(seen(9),['En ligne','Voir sur Vinted ↗']);assert.match(p.row(9).querySelector('.rb-where').textContent,/^cleale 2026-12-28/)
-    assert.deepEqual(seen(10),['Refusée après l’envoi','Remettre à programmer']);assert.match(p.row(10).textContent,/Scalency a refusé\./)
+    assert.deepEqual(seen(8),['Programmée','Changer l’heure | Retirer de la file | Annonce du concurrent ↗']);assert.match(p.row(8).querySelector('.rb-where').textContent,/^fleurle 2026-12-30/)
+    assert.deepEqual(seen(9),['En ligne','Voir sur Vinted ↗ | Annonce du concurrent ↗']);assert.match(p.row(9).querySelector('.rb-where').textContent,/^cleale 2026-12-28/)
+    assert.deepEqual(seen(10),['Refusée après l’envoi','Remettre à programmer | Annonce du concurrent ↗']);assert.match(p.row(10).textContent,/Scalency a refusé\./)
     assert.equal(p.row(9).querySelector('a').getAttribute('href'),'https://www.vinted.fr/items/555');assert.doesNotMatch(p.text(),/Articles réels/)
     assert.match(p.row(1).textContent,/32,99 € · Luminaires/);assert.match(p.row(2).textContent,/32,99 € · Luminaires$|32,99 € · Luminaires[^·]/)
     // Les photos arrivent (ici ou dans un autre onglet) : la liste se recharge seule.
     const before=p.reads;p.articles[3]=prepared(4,ready);p.photos.jobs[uuid(4)]={...job,deposited:Date.now()}
     await p.act(async()=>p.notify());await p.settle()
-    assert.equal(p.reads,before+1);assert.deepEqual(seen(4),['Prête à programmer','Programmer | Relire | Refaire les photos | Supprimer'])
+    assert.equal(p.reads,before+1);assert.deepEqual(seen(4),['Prête à programmer','Programmer | Relire | Refaire les photos | Annonce du concurrent ↗ | Supprimer'])
     await p.act(async()=>p.notify());await p.settle();assert.equal(p.reads,before+1,'pas de rechargement sans nouveau dépôt')
     // Dépôt confirmé mais liste pas encore à jour : pas de bouton « Créer les photos » qui relancerait tout.
     p.photos.jobs[uuid(2)]={...job,deposited:Date.now()};p.fail['drop-articles']='hors ligne'
     await p.act(async()=>p.notify());await p.settle()
-    assert.deepEqual(seen(2),['Photos en cours','Compléter | Supprimer']);assert.match(p.row(2).textContent,/Les photos arrivent sur l’annonce/)
+    assert.deepEqual(seen(2),['Photos en cours','Compléter | Annonce du concurrent ↗ | Supprimer']);assert.match(p.row(2).textContent,/Les photos arrivent sur l’annonce/)
   }finally{await p.close()}
 })
 
@@ -714,7 +714,7 @@ test('mes articles postés : vendus, en ligne, arrêtés ; un article déjà ven
     // Le bandeau les compte ; chaque étape a sa liste, avec le compte, le prix et la marge.
     assert.deepEqual(['En ligne','Vendues'].map(p.count),['1','1'])
     const stage=name=>[...p.list().querySelectorAll('[data-stage="'+name+'"] .rb-row')].map(li=>[li.querySelector('.rb-what').textContent,li.querySelector('.rb-where b').textContent,li.querySelector('.rp-state').textContent])
-    assert.deepEqual(stage('sold'),[['Vase vendu25,00 € · marge 16,53 € · Luminaires','clea','Vendue']])
+    assert.deepEqual(stage('sold'),[['Vase vendu25,00 € · marge 16,53 € · LuminairesAnnonce du concurrent ↗','clea','Vendue']])
     assert.deepEqual(stage('online'),[['Tapis lent20,00 € · Luminaires','fleur','En ligneDepuis 12 jours sans vente : elle n’est plus repostée ailleurs.']])
     // Un clic sur le bandeau ouvre l'étape dans « Mes annonces ».
     await p.click(p.tile('Mes annonces'));await p.click(p.all('.rb-strip [data-k]')[4]);assert.equal(p.part(),'Mes annonces');assert.equal(p.stage(),'sold')
@@ -888,7 +888,7 @@ test('mes annonces : une annonce partie se suit ici — ses 3 photos, changer l�
     assert.deepEqual(stageNamesShown.map(p.count),['3','0','2','1','0'])
     const state=n=>p.row(n).querySelector('.rp-state span').textContent,buttons=n=>[...p.row(n).querySelectorAll('.rp-actions button,.rp-actions a')].map(b=>b.textContent).join(' | ')
     assert.deepEqual([1,2,3,4,5,6].map(state),['Programmée','Refusée après l’envoi','Réponse de Scalency perdue','Réponse de Scalency perdue','En ligne','Envoi en cours'])
-    assert.deepEqual([2,3,6].map(buttons),['Remettre à programmer','Vérifier chez Scalency',''])
+    assert.deepEqual([2,3,6].map(buttons),['Remettre à programmer | Annonce du concurrent ↗','Vérifier chez Scalency | Annonce du concurrent ↗','Annonce du concurrent ↗'])
     // Les 3 photos se voient avant la mise en ligne ; un clic ouvre la grande.
     assert.deepEqual([...p.row(1).querySelectorAll('.rb-shots a')].map(a=>[a.getAttribute('href'),a.getAttribute('aria-label'),a.querySelector('img').getAttribute('src'),a.getAttribute('rel')]),
       [1,2,3].map(n=>['https://stock.example/f'+n+'.jpg','Ouvrir la photo '+n+' de « Annonce 1 »','https://stock.example/s'+n+'.webp','noreferrer']))
@@ -904,7 +904,7 @@ test('mes annonces : une annonce partie se suit ici — ses 3 photos, changer l�
     await p.click(p.within(p.row(1),'Retirer de la file'));assert.deepEqual(p.calls.at(-1),['real-return',{id:uuid(1)}])
     assert.equal(p.notice(),'« Annonce 1 » est sortie de la file : elle attend dans « À faire ».');assert.deepEqual(stageNamesShown.map(p.count),['4','0','1','1','0'])
     assert.equal(state(1),'Départ annulé');assert.match(p.row(1).querySelector('.rp-state').textContent,/Retirée de la file de ce compte\. Programme-la à la main\./)
-    assert.equal(buttons(1),'Programmer | Relire | Refaire les photos | Supprimer');assert.ok(!p.names().includes('drop-go'),'aucun renvoi automatique')
+    assert.equal(buttons(1),'Programmer | Relire | Refaire les photos | Annonce du concurrent ↗ | Supprimer');assert.ok(!p.names().includes('drop-go'),'aucun renvoi automatique')
     // Refusée après l'envoi : un bouton la remet à programmer.
     await p.click(p.within(p.row(2),'Remettre à programmer'));assert.deepEqual(p.calls.at(-1),['real-return',{id:uuid(2)}]);assert.equal(state(2),'Départ annulé')
     // Réponse de Scalency perdue : retrouvée, son suivi reprend ; jamais arrivée, elle revient et repart seule.
@@ -913,7 +913,7 @@ test('mes annonces : une annonce partie se suit ici — ses 3 photos, changer l�
     p.found=false;p.calls.length=0;await p.click(p.within(p.row(4),'Vérifier chez Scalency'));assert.deepEqual(p.calls[0],['real-check',{id:uuid(4)}])
     assert.equal(p.notice(),'« Annonce 4 » n’était jamais arrivée chez Scalency : elle revient en préparation et repart seule sur son compte.')
     // En ligne : le lien Vinted, et rien d'autre.
-    assert.equal(buttons(5),'Voir sur Vinted ↗');assert.deepEqual([p.row(5).querySelector('.rp-actions a').getAttribute('href'),p.row(5).querySelector('.rp-actions a').getAttribute('rel')],['https://www.vinted.fr/items/555','noreferrer'])
+    assert.equal(buttons(5),'Voir sur Vinted ↗ | Annonce du concurrent ↗');assert.deepEqual([p.row(5).querySelector('.rp-actions a').getAttribute('href'),p.row(5).querySelector('.rp-actions a').getAttribute('rel')],['https://www.vinted.fr/items/555','noreferrer'])
     // Le message se ferme d'un clic.
     await p.click(p.within(document.querySelector('.rv-notice'),'Fermer'));assert.equal(document.querySelector('.rv-notice'),null)
   }finally{await p.close()}
@@ -924,10 +924,13 @@ test('mes annonces : une annonce vendue montre où la commander (Temu ou SHEIN) 
   try{
     const links=n=>[...p.row(n).querySelectorAll('.rp-actions a')].map(a=>[a.textContent,a.getAttribute('href')])
     await p.click(document.querySelectorAll('.rb-strip [data-k]')[4])
-    assert.deepEqual(links(1),[['Commander sur Temu ↗','https://share.temu.com/EssaiLien01'],['Voir sur Vinted ↗','https://www.vinted.fr/items/551']])
-    assert.deepEqual(links(2).map(l=>l[0]),['Commander sur SHEIN ↗','Voir sur Vinted ↗'])
+    // 02/01/2027 : vendue, ses deux annonces Vinted sont sur la ligne (la sienne, celle du concurrent) ; le bouton reste « Commander ».
+    const ads=n=>[...p.row(n).querySelectorAll('.rb-what .rb-ads a')].map(a=>[a.textContent,a.getAttribute('href'),a.getAttribute('rel')])
+    assert.deepEqual(links(1),[['Commander sur Temu ↗','https://share.temu.com/EssaiLien01']])
+    assert.deepEqual(ads(1),[['Mon annonce ↗','https://www.vinted.fr/items/551','noreferrer'],['Annonce du concurrent ↗','https://www.vinted.fr/items/1','noreferrer']])
+    assert.deepEqual([links(2).map(l=>l[0]),ads(2).map(l=>l[0])],[['Commander sur SHEIN ↗'],['Mon annonce ↗','Annonce du concurrent ↗']])
     await p.click(document.querySelectorAll('.rb-strip [data-k]')[3])
-    assert.deepEqual(links(3).map(l=>l[0]),['Voir sur Vinted ↗'])
+    assert.deepEqual(links(3).map(l=>l[0]),['Voir sur Vinted ↗','Annonce du concurrent ↗']);assert.equal(p.row(3).querySelector('.rb-ads'),null,'pas vendue : rien de plus sur la ligne')
   }finally{await p.close()}
 })
 test('mes annonces : compte bloqué avant l’envoi — l’annonce en file revient d’elle-même dans « À faire », une seule fois',async()=>{

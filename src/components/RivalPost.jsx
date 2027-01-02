@@ -214,6 +214,8 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
   const working=busy.id===a.id
   // Vendue : il reste à la commander, le lien du produit passe donc devant.
   const shop=a.sold?dropLink(a.fields.drop?.temu):null
+  // L'annonce du concurrent dont cet article est repris.
+  const rival=/^\d{1,15}$/.test(String(a.fields.drop?.sale??''))?'https://www.vinted.fr/items/'+a.fields.drop.sale:null
   // Chaque geste possible ; le premier utile est le seul bouton de la ligne, les autres sont dans « ⋯ ».
   const acts=draft?[
     can.includes('start')&&{key:'start',lead:true,node:<button type="button" disabled={working||!shoot.able} onClick={()=>run(a.id,'Envoi à '+shoot.name+'…',async()=>{await startRivalPhotos(a);return shoot.name+' crée les '+rivalPhotoCount+' photos de '+title+'.'})}>Créer les photos</button>},
@@ -223,19 +225,22 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
     (can.includes('redo')||phase.kind==='done')&&{key:'redo',lead:phase.kind==='failed',node:<button type="button" disabled={working||!shoot.able} aria-expanded={mine==='redo'} onClick={()=>toggle('redo')}>Refaire les photos</button>},
     can.includes('cancel')&&{key:'cancel',node:<button type="button" disabled={working} onClick={()=>run(a.id,'Annulation…',async()=>{await cancelRivalPhotos(a.id);return 'Création des photos annulée.'})}>Annuler les photos</button>},
     can.includes('open')&&{key:'open',node:<a href={photos.states[a.id].url} target="_blank" rel="noreferrer">Ouvrir le chat ↗</a>},
+    rival&&{key:'rival',node:<a href={rival} target="_blank" rel="noreferrer">Annonce du concurrent ↗</a>},
   ]:[
     a.checkable&&{key:'check',lead:true,node:<button type="button" disabled={working} onClick={check}>Vérifier chez Scalency</button>},
     a.returnable&&{key:'back',lead:true,node:<button type="button" disabled={working} onClick={giveBack}>Remettre à programmer</button>},
     a.movable&&{key:'move',lead:!a.lost,quiet:true,node:<button type="button" disabled={working} aria-expanded={mine==='move'} onClick={()=>toggle('move')}>Changer l’heure</button>},
     a.movable&&{key:'out',lead:!!a.lost,node:<button type="button" disabled={working} onClick={giveBack}>Retirer de la file</button>},
     a.sold&&shop&&{key:'order',lead:true,node:<a href={shop.url} target="_blank" rel="noreferrer">Commander sur {shop.name} ↗</a>},
-    a.state==='published'&&a.vinted_id&&{key:'vinted',lead:true,quiet:true,node:<a href={'https://www.vinted.fr/items/'+a.vinted_id} target="_blank" rel="noreferrer">Voir sur Vinted ↗</a>},
+    !a.sold&&a.state==='published'&&a.vinted_id&&{key:'vinted',lead:true,quiet:true,node:<a href={'https://www.vinted.fr/items/'+a.vinted_id} target="_blank" rel="noreferrer">Voir sur Vinted ↗</a>},
+    !a.sold&&rival&&{key:'rival',node:<a href={rival} target="_blank" rel="noreferrer">Annonce du concurrent ↗</a>},
   ]
   const all=acts.filter(Boolean),first=all.find(x=>x.lead),rest=all.filter(x=>x!==first)
   const tone=label==='Départ annulé'?'warn':label==='Prête à programmer'||a.state==='published'?'ok':phase.kind==='failed'||phase.kind==='attention'||label==='À compléter'||a.state==='attention'||a.checkable||a.lost?'warn':''
   return <li className="rb-row">
     <Shots article={a}/>
-    <div className="rb-what"><b>{a.fields.title}</b><small>{[formatMoney(a.fields.price),gain!==null?'marge '+formatMoney(gain):'',a.category].filter(Boolean).join(' · ')}</small></div>
+    <div className="rb-what"><b>{a.fields.title}</b><small>{[formatMoney(a.fields.price),gain!==null?'marge '+formatMoney(gain):'',a.category].filter(Boolean).join(' · ')}</small>
+      {a.sold&&(a.vinted_id||rival)&&<p className="rb-ads">{a.vinted_id&&<a href={'https://www.vinted.fr/items/'+a.vinted_id} target="_blank" rel="noreferrer">Mon annonce ↗</a>}{rival&&<a href={rival} target="_blank" rel="noreferrer">Annonce du concurrent ↗</a>}</p>}</div>
     <div className="rb-where">{place?<><b>{place.login}</b>{when&&<small>{when}</small>}</>:<small>Compte à choisir</small>}</div>
     <div className={'rp-state '+tone} role="status"><span>{working?busy.label:label}</span>{detail&&<small>{detail}</small>}
       {auto&&<small className="rp-plan">Elle part seule sur son compte dès qu’elle est prête.</small>}

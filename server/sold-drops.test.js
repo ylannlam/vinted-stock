@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {addDropLinks,soldInOrders} from './sold-drops.js'
+import {addDropLinks,soldInOrders,vintedAd} from './sold-drops.js'
 import {dropArticles} from './real-articles.js'
 import {arrivalInfo} from '../src/lib/packing.js'
 import {dropLink} from '../src/lib/realArticles.js'
@@ -65,4 +65,12 @@ test('écran Ventes : « Commander sur Temu » ou « Commander sur SHEIN » sur 
   assert.doesNotMatch(html([line({})]),/Voir sur|Commander sur/);assert.doesNotMatch(html([line({sku:'sz1'})]),/Voir sur|Commander sur/)
   assert.doesNotMatch(html([line({dropUrl:temu,state:'cancelled'})]),/Voir sur|Commander sur/,'ligne annulée : rien à commander')
   assert.equal(arrivalInfo(row([line({dropUrl:temu}),line({id:'m',dropUrl:shein})]),new Map()).label,'Article Temu et SHEIN : à commander sur Temu et SHEIN')
+})
+test('02/01/2027 : chaque vente d’un article repris reçoit aussi ses deux annonces Vinted, la sienne et celle du concurrent',async()=>{
+  const draft=(l,vinted,sale)=>({vinted_id:vinted,fields:{sku:'TEMU-'+l.repeat(10),drop:{temu,...(sale!==undefined&&{sale})}}})
+  // A : les deux. B : pas encore en ligne chez lui. C : numéro du concurrent illisible. D : aucune annonce préparée.
+  const list=[{id:'v1',lines:[{id:'a',sku:'temu-aaaaaaaaaa'},{id:'b',sku:'TEMU-BBBBBBBBBB'},{id:'c',sku:'TEMU-CCCCCCCCCC'},{id:'d',sku:'TEMU-DDDDDDDDDD'},{id:'e',sku:'sz2501'}]}]
+  await addDropLinks(memory({listing_drafts:[draft('A','551','9001'),draft('B',null,'9002'),draft('C','553','javascript:alert(1)')]}),list)
+  assert.deepEqual(list[0].lines.map(l=>[l.adUrl,l.rivalUrl]),[['https://www.vinted.fr/items/551','https://www.vinted.fr/items/9001'],[undefined,'https://www.vinted.fr/items/9002'],['https://www.vinted.fr/items/553',undefined],[undefined,undefined],[undefined,undefined]])
+  assert.deepEqual(['12','0012345',12,'',null,undefined,'12a','https://x','1'.repeat(16)].map(vintedAd).map(Boolean),[true,true,true,false,false,false,false,false,false])
 })

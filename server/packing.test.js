@@ -206,6 +206,11 @@ test('31/12/2026 : écran Ventes épuré — un seul bouton par ligne, le reste 
   const drop=html(row([{id:'l1',title:'Lampe',sku:'TEMU-ABC',size:'',dropUrl:'https://www.temu.com/fr/lampe-g-1.html'}]))
   assert.equal(buttons(drop),1);assert.match(drop,/href="https:\/\/www\.temu\.com\/fr\/lampe-g-1\.html"[^>]*>Commander sur Temu ↗</)
   assert.match(drop.split('cl-more-list')[1],/Imprimer le bordereau.*Marquer emballée/)
+  // 02/01/2027 : ses deux annonces Vinted sont sur la ligne, en petits liens ; le bouton de la ligne reste seul. Sans elles, rien.
+  const ads=html(row([{id:'l1',title:'Lampe',sku:'TEMU-ABC',size:'',dropUrl:'https://www.temu.com/fr/lampe-g-1.html',adUrl:'https://www.vinted.fr/items/551',rivalUrl:'https://www.vinted.fr/items/9001'}]))
+  assert.equal(buttons(ads),1);assert.match(ads,/class="pack-ads"><a href="https:\/\/www\.vinted\.fr\/items\/551" target="_blank" rel="noreferrer">Mon annonce ↗<\/a><a href="https:\/\/www\.vinted\.fr\/items\/9001" target="_blank" rel="noreferrer">Annonce du concurrent ↗<\/a>/)
+  assert.doesNotMatch(drop,/pack-ads/);assert.doesNotMatch(dress,/pack-ads/)
+  assert.match(html(row([{id:'l1',title:'Lampe',sku:'TEMU-ABC',size:'',rivalUrl:'https://www.vinted.fr/items/9001'}])),/class="pack-ads"><a [^>]*>Annonce du concurrent ↗/)
   // Une fois la commande Temu connue, la ligne retrouve « Imprimer ».
   const ordered=html(row([{id:'l1',title:'Lampe',sku:'TEMU-ABC',size:'',dropUrl:'https://www.temu.com/fr/lampe-g-1.html'}]),new Map([['v1|l1',{sale:'v1',sale_line:'l1',shop:'temu',state:'ordered',at:new Date().toISOString()}]]))
   assert.match(ordered.split('class="pack-actions"')[1].split('<details')[0],/>Imprimer</);assert.match(ordered.split('cl-more-list')[1],/Voir sur Temu ↗/)
