@@ -17,6 +17,9 @@ const EMPTY = {
   browser: '',
 }
 
+// Le plus utilisé en premier ; le champ accepte aussi un autre nom.
+const BROWSERS = ['Scalency', 'Chrome', 'Safari', 'Edge', 'Firefox']
+
 export default function AccountFormModal({ account, onClose, onSave, error }) {
   const [form, setForm] = useState(() => {
     if (!account) return { ...EMPTY, ...initialCreation(), is_shadowbanned: false }
@@ -112,7 +115,7 @@ export default function AccountFormModal({ account, onClose, onSave, error }) {
               <input aria-label="Prochaine échéance" type="datetime-local" className="w-full mt-1 border border-gray-200 rounded-lg px-3 py-2 text-sm" value={localDateInput(form.creation_next_at)} onChange={e=>set('creation_next_at',e.target.value?new Date(e.target.value).toISOString():null)}/>
             </label>}
             <div className="grid grid-cols-2 gap-3">
-              <label className="text-xs text-gray-500">Navigateur<input aria-label="Navigateur" className="w-full mt-1 border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Chrome, Safari…" value={form.browser || ''} onChange={e=>set('browser',e.target.value)}/></label>
+              <label className="text-xs text-gray-500">Navigateur<input aria-label="Navigateur" list="account-browsers" className="w-full mt-1 border border-gray-200 rounded-lg px-3 py-2 text-sm" placeholder="Scalency, Chrome…" value={form.browser || ''} onChange={e=>set('browser',e.target.value)}/><datalist id="account-browsers">{BROWSERS.map(name=><option key={name} value={name}/>)}</datalist></label>
               <label className="text-xs text-gray-500">Compte créé le<input aria-label="Compte créé le" type="datetime-local" className="w-full mt-1 border border-gray-200 rounded-lg px-3 py-2 text-sm" value={localDateInput(form.created_at)} onChange={e=>{const value=e.target.value?new Date(e.target.value).toISOString():null;setForm(prev=>({...prev,created_at:value,...(prev.creation_stage==='post1'&&value?{creation_next_at:new Date(Date.parse(value)+7200000).toISOString()}:{} )}))}}/></label>
             </div>
           </section>
