@@ -45,6 +45,12 @@ export function isClothing({category,title,size}={}){
   return (clothes.test(words)||clothingSize.test(size||''))&&!notClothes.test(words)
 }
 export const mostlyClothes=items=>items.length>0&&items.filter(isClothing).length>=items.length/2
+// Sa consigne du 02/01/2027 : « il faut trouver des comptes qui font seulement des habits, pas de mélanges ». Un compte de
+// vêtements ne vend que des habits. Une annonce sur dix peut ne pas en être un : l'annonce n'a pas de rubrique ici, un
+// habit se reconnaît à son titre ou à sa taille, et un titre sans mot d'habit (« ensemble deux pièces ») ne doit pas faire
+// écarter un vrai compte. Sur les comptes suivis ce jour-là, les vrais comptes d'habits étaient tous sous 5 %.
+export const mixedLimit=.1
+export const onlyClothes=items=>items.length>0&&items.filter(i=>!isClothing(i)).length<=items.length*mixedLimit
 export const shopOrder=sale=>isClothing(sale)?['shein']:['temu','shein']
 // Le résultat vient de SHEIN ? Son appli le dit ; pour un ancien résultat, son adresse.
 export const fromShein=e=>e?.shop?e.shop==='shein':dropLink(e?.url)?.name==='SHEIN'

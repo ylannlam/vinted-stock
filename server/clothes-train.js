@@ -4,7 +4,7 @@
 // avis ; ensuite, seuls les comptes hésitants attendent. Une exception, à sa demande : le compte drop qui vend beaucoup (« hot »)
 // est suivi tout de suite, et reste à juger dans l'entraînement.
 //   rival-train-clothes   réponses (signes du dressing et avis), comptes à juger avec leurs photos, exemples pas encore lus
-import {isClothing,mostlyClothes} from './rival-phone.js'
+import {isClothing,mostlyClothes,onlyClothes} from './rival-phone.js'
 import {brandOf,plain,readReviews,titleKey} from './drop-score.js'
 import {sampleAds} from './rival-review.js'
 import {iso,list,queue,read,save,text} from './rival-log.js'
@@ -96,11 +96,12 @@ export function learn(answers){
   const agree=all.length?all.filter(a=>(noteOf(a.signs,weights)>=limit)===a.good).length/all.length:0
   return {weights,limit,good:good.length,bad:bad.length,agree,ready:all.length>=trainPace.goal&&good.length>=trainPace.good&&agree>=trainPace.agree}
 }
-// L'avis sur un vendeur. Ce qui ne s'apprend pas : assez d'annonces, surtout des habits, pas que des petits prix, et des ventes.
+// L'avis sur un vendeur. Ce qui ne s'apprend pas : assez d'annonces, seulement des habits, pas que des petits prix, et des ventes.
 export function judgeClothes({items,reviews,ready},model,known=[]){
   const worn=list(items).filter(isClothing),dear=worn.filter(i=>i.price>=25).length/(worn.length||1),n=list(items).length||1
   const {sales,pace}=readReviews(reviews),seen=signsOf(items,{ready:ready===true,known,sales}),note=noteOf(seen,model.weights)
-  const verdict=list(items).length<4?'small':!mostlyClothes(items)?'objects':dear<trainPace.dear?'cheap':sales<trainPace.sales?'dead'
+  // mix : il vend des habits et autre chose (objets, sacs, chaussures). Jamais suivi, jamais demandé, même s'il vend beaucoup.
+  const verdict=list(items).length<4?'small':!mostlyClothes(items)?'objects':!onlyClothes(list(items))?'mix':dear<trainPace.dear?'cheap':sales<trainPace.sales?'dead'
     :note>=model.limit?'drop':note>=model.limit-trainPace.near?'doubt':'no'
   // hot : sa consigne du 31/12/2026, « suivre en priorité les comptes drop qui font beaucoup de ventes, fie-toi aux
   // commentaires ». Depuis le 02/01/2027 (« je ne veux pas des vêtements qui se vendent par chance »), la preuve de vente suffit,
@@ -122,14 +123,15 @@ const photosOf=items=>sampleAds(items).map(i=>({title:text(i.title,90),price:i.p
 // Un compte à montrer à l'utilisateur. false : trop de comptes attendent déjà.
 export const askAbout=(db,{id,login,items,judged,q},now)=>change(db,doc=>{
   if(doc.waiting.length>=trainPace.ask||doc.waiting.some(w=>w.id===id))return false
-  doc.waiting.push({v:5,id,login,q:q||'',at:iso(now),note:judged.note,sales:judged.sales,pace:judged.pace,likes:judged.likes,count:items.length,why:judged.why.slice(0,5),signs:judged.signs,photos:photosOf(items.filter(isClothing))})
+  doc.waiting.push({v:6,id,login,q:q||'',at:iso(now),note:judged.note,sales:judged.sales,pace:judged.pace,likes:judged.likes,count:items.length,why:judged.why.slice(0,5),signs:judged.signs,photos:photosOf(items.filter(isClothing))})
   return true
 })
 // Les comptes mis en attente quand les ventes étaient mal comptées (« 1 mois »), et ceux qui vendent beaucoup, mis en attente
 // avant que ces comptes-là soient suivis d'office : retirés de la liste, le robot les relit une fois.
 // Depuis le 02/01/2027 : ceux qui vendent beaucoup, mis en attente avant que la preuve de vente suffise (v3), aussi.
 // Depuis le modèle du concurrent (v5) : ceux que « déjà portés » écartait (tout en « Très bon état »), aussi.
-const stale=w=>w.v!==5&&(w.v===4?w.signs?.used===true:w.v!==3&&w.v!==2||w.signs?.busy===true)
+// Depuis « seulement des habits » (v6) : tous ceux d'avant, relus une fois ; un compte qui mélange ne revient pas.
+const stale=w=>w.v!==6&&(w.v===5||(w.v===4?w.signs?.used===true:w.v!==3&&w.v!==2||w.signs?.busy===true))
 // Remise à zéro des vêtements : plus aucun compte en attente d'avis ni d'exemple à lire. Ses réponses restent.
 export const forgetWaiting=db=>change(db,doc=>{doc.waiting=[];doc.examples=[]})
 export const recheck=db=>change(db,doc=>{

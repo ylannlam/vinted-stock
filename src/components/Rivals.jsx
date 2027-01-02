@@ -85,7 +85,7 @@ export function robotCheckLine(r,now=Date.now()){
 const total=items=>items.reduce((sum,i)=>sum+(i.price||0),0)
 // Recherche automatique : ce que le robot a examiné aujourd'hui, et pourquoi un vendeur a été gardé ou écarté.
 const verdicts={followed:'Ajouté au suivi',ask:'En attente de ton avis',later:'À revoir plus tard : photos pas encore contrôlées',photos:'Écarté : ses photos montrent de vraies marques, de l’ancien ou de l’occasion',cheap:'Écarté : trop d’articles sous 25 €',mixed:'Écarté : compte mélangé (vraies marques ou objets anciens)',
-  dead:'Écarté : il ne vend pas et ses annonces ne plaisent pas',clothes:'Écarté : surtout des vêtements',objects:'Écarté : surtout des objets',small:'Écarté : trop peu d’annonces',doubt:'Écarté : pas assez de signes de drop',no:'Écarté : pas du drop'}
+  dead:'Écarté : il ne vend pas et ses annonces ne plaisent pas',clothes:'Écarté : surtout des vêtements',objects:'Écarté : surtout des objets',mix:'Écarté : il mélange vêtements et autres articles',small:'Écarté : trop peu d’annonces',doubt:'Écarté : pas assez de signes de drop',no:'Écarté : pas du drop'}
 const numbers=v=>[plural(v.sales||0,'vente','ventes')+' en 30 jours',String(v.likes||0).replace('.',',')+' ♥ par annonce'].join(' · ')
 export function scoutLine(scout,on=true){
   if(!scout)return ''

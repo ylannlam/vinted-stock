@@ -68,9 +68,24 @@ test('avis de départ : le vendeur SHEIN passe, la garde-robe non ; moins de dix
   // Il vend beaucoup, à des prix qui laissent de la marge : la note monte, et c'est dit.
   const best=judgeClothes({items:shein(1).map(i=>({...i,price:44.99})),reviews:[...reviews,...reviews]},start)
   assert.equal(best.note,r.note+signs.busy.start+signs.margin.start);assert.match(best.why[0],/beaucoup de ventes/);assert.match(best.why.join(),/bonne marge/)
-  // Compte mélangé (deux tiers d'habits) : gardé.
-  const lamps=shein(50,5).map(i=>({...i,title:'Lampe champignon chromée',size:''}))
-  assert.equal(judgeClothes({items:[...shein(1,10),...lamps],reviews},start).verdict,'drop')
+  // 02/01/2027, sa consigne : « des comptes qui font seulement des habits, pas de mélanges ». Deux tiers d'habits : écarté,
+  // même s'il vend beaucoup. Une annonce sur dix qui n'est pas reconnue comme un habit ne fait pas écarter un vrai compte.
+  const lamps=n=>shein(50,n).map(i=>({...i,title:'Lampe champignon chromée',size:''})),many=Array(20).fill('il y a 6 jours')
+  assert.deepEqual((r=>[r.verdict,r.hot,r.objects])(judgeClothes({items:[...shein(1,10),...lamps(5)],reviews:many},start)),['mix',false,.33])
+  assert.equal(judgeClothes({items:[...shein(1,18),...lamps(3)],reviews},start).verdict,'mix','trois objets pour dix-huit habits : mélangé')
+  assert.deepEqual((r=>[r.verdict,r.objects])(judgeClothes({items:[...shein(1,18),...lamps(2)],reviews},start)),['drop',.1],'une annonce sur dix : toléré')
+  assert.equal(judgeClothes({items:[...shein(1,4),...lamps(8)],reviews},start).verdict,'objects')
+})
+
+test('seulement des habits : les comptes qui attendaient son avis sont relus une fois, et celui qui mélange ne revient pas',async()=>{
+  const b=base(),waiting=(id,v)=>({v,id,login:'v'+id,q:'robe',sales:12,photos:[],signs:{busy:false,ready:false}})
+  b.rows.set('rival-train-clothes',{answers:[],waiting:[waiting('831',5),waiting('832',6)]});b.rows.set('rival-scout-seen-clothes',{v:5,ads:[],sellers:[['831','ask'],['832','ask']]})
+  const {scout}=await rivalNext(b.db,pc,lane,t0);assert.deepEqual([scout.kind,scout.id],['seller','831'])
+  assert.deepEqual(b.rows.get('rival-train-clothes').waiting.map(w=>w.id),['832'])
+  const lamps=shein(8350,5).map(i=>({...i,title:'Lampe champignon chromée',size:''}))
+  await rivalScout(b.db,pc,{kind:'seller',lane:'clothes',login:'v831',items:[...shein(8310,10),...lamps],reviews:Array(20).fill('il y a 3 jours')},t0)
+  assert.deepEqual([config(b),verdictOf(b,831),b.rows.get('rival-train-clothes').waiting.map(w=>w.id)],[undefined,'mix',['832']],'ni suivi ni redemandé, même avec vingt ventes')
+  assert.notEqual((await rivalNext(b.db,pc,lane,t0+m)).scout?.kind,'seller','relu une seule fois')
 })
 
 test('ses réponses changent la note : un signe qu’il n’aime pas finit par écarter, et l’inverse',()=>{
@@ -144,7 +159,7 @@ test('comptes en attente qui vendent beaucoup, mis de côté avant cette consign
   const c=base();c.rows.set('rival-train-clothes',{answers:[],waiting:[waiting('803',true)]});c.rows.set('rival-scout-seen-clothes',{v:3,ads:[],sellers:[['803','ask']]})
   assert.equal((await rivalNext(c.db,pc,lane,t0)).scout.id,'803')
   await rivalScout(c.db,pc,{kind:'seller',lane:'clothes',login:'v803',items:shein(8100).map(i=>({...i,brand:'Zara'})),reviews:Array(20).fill('il y a 3 jours')},t0)
-  assert.deepEqual([config(c),c.rows.get('rival-train-clothes').waiting.map(w=>[w.id,w.v,w.pace])],[undefined,[['803',5,200]]])
+  assert.deepEqual([config(c),c.rows.get('rival-train-clothes').waiting.map(w=>[w.id,w.v,w.pace])],[undefined,[['803',6,200]]])
   assert.notEqual((await rivalNext(c.db,pc,lane,t0+m)).scout?.kind,'seller','relu une seule fois')
 })
 
@@ -374,7 +389,7 @@ test('modèle de son concurrent : suivi d’office dès dix ventes, sans « beau
 
 test('modèle de son concurrent : les comptes en attente écartés comme « déjà portés », et ceux notés trop bas, sont rejugés une fois',async()=>{
   const b=base(),waiting=(id,v,used)=>({v,id,login:'v'+id,q:'robe',sales:12,photos:[],signs:{busy:false,used,ready:false}})
-  b.rows.set('rival-train-clothes',{answers:[],waiting:[waiting('821',4,true),waiting('822',4,false),waiting('823',5,true)]})
+  b.rows.set('rival-train-clothes',{answers:[],waiting:[waiting('821',4,true),waiting('822',4,false),waiting('823',6,true)]})
   b.rows.set('rival-scout-seen-clothes',{v:4,ads:['5'],sellers:[['821','ask'],['822','ask'],['823','ask'],['824','no'],['825','doubt'],['826','dead']]})
   const {scout}=await rivalNext(b.db,pc,lane,t0);assert.deepEqual([scout.kind,scout.id],['seller','821'])
   assert.deepEqual(b.rows.get('rival-train-clothes').waiting.map(w=>w.id),['822','823'],'seul le compte « déjà porté » d’avant le modèle est relu')
