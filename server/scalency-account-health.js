@@ -1,7 +1,7 @@
 import {remote,remoteId,ScalencyError} from './scalency-api.js'
 import {readStarts,rememberStarts} from './account-start.js'
 import {readKinds} from './account-kind.js'
-import {vintedLogin} from '../src/lib/accountTracking.js'
+import {creationSteps,vintedLogin} from '../src/lib/accountTracking.js'
 
 import {readBoardRows} from './team-board.js'
 
@@ -190,7 +190,10 @@ export async function readAccountHealth(db,read=readPublicAccounts,{record=true}
       stored:observations.get('profile-restriction:'+account.id),seenAt:report.checkedAt})
     const chosen=strongest(account.block,observedBlock(observations.get('profile-ban:'+account.id),observations.get('profile-restriction:'+account.id),now),...fiches.map(f=>nativeBlock(f,now)))
     const start=starting.starters.get(account.id)
-    const extra={...(fiches.length?{}:{without_fiche:true}),...(start?{start}:{}),...(articles.has(account.id)?{kind:'articles'}:{})}
+    // « Pas encore prêt » : sa fiche est à une étape connue de la préparation (jour 1, jour 2, fin de l'isolement).
+    // Sans fiche, ou avec une étape vide ou inconnue, rien n'est dit : la page Publication le laisse affiché.
+    const preparing=fiches.length>0&&fiches.every(f=>creationSteps.includes(f.creation_stage))
+    const extra={...(fiches.length?{}:{without_fiche:true}),...(start?{start}:{}),...(articles.has(account.id)?{kind:'articles'}:{}),...(preparing?{preparing:true}:{})}
     // Scalency se sert du compte alors que le site le dit banni : il est remis tout seul dans l'état d'avant (consigne du 31/12/2026).
     // Un ban constaté autrement que par Scalency n'est mis en doute que si Scalency répond clairement « pas banni ».
     if(works&&chosen?.kind==='banned'&&(ban?.status!=='banned'||ban.source==='scalency'||cleared)){

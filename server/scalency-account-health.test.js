@@ -136,6 +136,18 @@ test('le compte reçoit le blocage le plus fort de toutes les sources',async()=>
   assert.equal(await kind([{id:'x',pseudo:'boutique-test',statut:'actif'}]),undefined)
   assert.equal((await readAccountHealth(healthDb([],[]),read)).accounts[0].without_fiche,true)
 })
+test('« pas encore prêt » : seulement une fiche à une étape connue de la préparation',async()=>{
+  const read=createHealthReader(async()=>({data:[account()]}),()=>now)
+  const preparing=async registry=>(await readAccountHealth(healthDb([],registry),read)).accounts[0].preparing
+  const fiche=(creation_stage,more={})=>({id:'x',pseudo:'boutique-test',statut:'en_preparation',creation_stage,...more})
+  for(const stage of ['post1','post2','wait'])assert.equal(await preparing([fiche(stage)]),true,stage)
+  // Prête, sans étape, étape inconnue, ou sans fiche : rien n'est dit, le compte reste affiché.
+  for(const stage of ['ready',null,undefined,'autre'])assert.equal(await preparing([fiche(stage)]),undefined,String(stage))
+  assert.equal(await preparing([]),undefined)
+  // Deux fiches au même pseudo : il faut que les deux soient en préparation.
+  assert.equal(await preparing([fiche('post1'),{...fiche('ready'),id:'y'}]),undefined)
+  assert.equal(await preparing([fiche('post1'),{...fiche('wait'),id:'y'}]),true)
+})
 test('un ban vu par le robot passe une seule fois en Banni déf. dans l’onglet Comptes',async()=>{
   const writes=[],settings=new Map()
   const db={from(table){

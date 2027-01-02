@@ -64,7 +64,8 @@ export default function PublicationPlanning({account,health,revision,initialDay}
 
   const error=failure?.key===key?failure.message:'',past=day<today,future=day>today
   const profiles=new Map((health.report?.accounts||[]).filter(a=>a.linked).map(a=>[String(a.id),a]))
-  const board=data&&health.report?publicationDay({accounts:data.accounts,rows:data.rows,past,blocks:new Map([...profiles].map(([id,a])=>[id,a.block||null]))}):null
+  const board=data&&health.report?publicationDay({accounts:data.accounts,rows:data.rows,past,blocks:new Map([...profiles].map(([id,a])=>[id,a.block||null])),
+    preparing:new Set([...profiles].filter(([,a])=>a.preparing===true).map(([id])=>id))}):null
   const link=id=>{const params=String(new URLSearchParams({...(id?{account:id}:{}),...(day===today?{}:{jour:day})}));return '#publication'+(params&&'?'+params)}
   const canPlan=card=>card.ready>0&&!past&&!card.block&&isPublicationProfile(profiles.get(card.id))
   const big=card=>future?card.coming:card.posted
@@ -98,6 +99,7 @@ export default function PublicationPlanning({account,health,revision,initialDay}
         {card.limit>0&&!past&&<span className="pd-bar" aria-hidden="true"><i style={{width:Math.min(100,big(card)/card.limit*100)+'%'}}/></span>}
         <span className="pd-line">{line(card)}{card.failed>0&&<> · <em>{plural(card.failed,'échec','échecs')}</em></>}</span></a>)}</div>
       {!board.cards.length&&<p>Aucun compte relié à afficher.</p>}
+      {board.waiting>0&&<p className="pd-foot"><a href="#comptes">{plural(board.waiting,'compte pas encore prêt','comptes pas encore prêts')}</a>, rien ce jour-là.</p>}
       {board.asleep>0&&<p className="pd-foot"><a href="#comptes">{plural(board.asleep,'autre compte bloqué ou suspendu','autres comptes bloqués ou suspendus')}</a>, rien ce jour-là.</p>}
     </>}
     {opened&&<>

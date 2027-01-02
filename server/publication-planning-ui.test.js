@@ -24,6 +24,18 @@ test('jour par compte : postées, à venir, échecs, comptes bloqués à part',(
   // Dora n'a qu'une place réservée par une vieille annonce, sans ligne : un compte banni ne l'enverra pas.
   assert.deepEqual(day.blocked.map(c=>c.login),['Chloé']);assert.equal(day.asleep,1)
 })
+// 02/01/2027, sa réponse « Oui, masque-les » : un compte pas encore prêt n'a sa case que s'il a quelque chose ce jour-là.
+test('jour par compte : un compte pas encore prêt n’a sa case que s’il a quelque chose ce jour-là',()=>{
+  const input={now:at,accounts:[account('a','Alice',0,0),account('b','Béa',0,0),account('c','Chloé',1,0),account('d','Dora',0,1),account('e','Éva',0,0),account('f','Fanny',0,0,{ready:2}),account('g','Gaby',0,0),account('h','Hana',0,0)],
+    rows:[row('c','1','done'),row('e','2','failed')],blocks:new Map('abcdefg'.split('').map(id=>[id,null]).concat([['h',{kind:'banned',label:'Compte banni'}]])),preparing:new Set('bcdefgh'.split(''))}
+  // Alice est prête : sa case reste, même à 0. Béa et Gaby n'ont rien : une ligne en bas. Hana, bannie, reste avec les bloqués.
+  const day=publicationDay(input)
+  assert.deepEqual([day.cards.map(c=>c.login),day.waiting,day.asleep],[['Chloé','Dora','Alice','Éva','Fanny'],2,1])
+  // Un jour passé : une annonce prête aujourd'hui ne compte pas, une place réservée non plus.
+  const past=publicationDay({...input,past:true});assert.deepEqual([past.cards.map(c=>c.login),past.waiting],[['Chloé','Alice','Éva'],4])
+  // Sans la liste (état des comptes pas encore lu) : tout le monde garde sa case.
+  const {preparing,...bare}=input;assert.deepEqual([publicationDay(bare).cards.length,publicationDay(bare).waiting],[7,0])
+})
 test('jour par compte : une annonce sans heure compte quand même, et rien n’est à venir un jour passé',()=>{
   const input={now:at,accounts:[account('a','Alice',2,2)],rows:[row('a','1','done'),row('a','2','queued')],blocks:new Map([['a',null]])}
   assert.deepEqual(publicationDay(input).cards.map(c=>[c.coming,c.untimed]),[[2,2]])
@@ -52,6 +64,9 @@ test('page : une case par compte, le compte banni à part, puis les annonces du 
       rows:future?[row('a','9','queued',late)]:[row('a','1','done',early),row('a','2','done',early),row('a','3','queued',late),row('c','4','done',early)]}
   })
   const health={error:'',report:{accounts:[{id:'a',login:'alice',linked:true,block:{kind:'articles',label:'Compte Articles'}},{id:'b',login:'bea',linked:true},{id:'c',login:'chloe',linked:true,block:{kind:'banned',label:'Compte banni'}},{id:'d',login:'dora',linked:true,block:{kind:'banned',label:'Compte banni'}}]}}
+  // Tant que bea a une annonce prête à programmer, elle garde sa case, même pas encore prête.
+  await page.show({health:{...health,report:{accounts:health.report.accounts.map(a=>a.id==='b'?{...a,preparing:true}:a)}}})
+  assert.deepEqual([...document.querySelectorAll('.pd-grid>a strong')].map(e=>e.textContent),['alice','bea']);assert.doesNotMatch(document.body.textContent,/pas encore prêt/)
   await page.show({health})
   assert.ok(asked.every(([view,day,all])=>view==='publication-planning'&&day===today&&all==='1'))
   assert.equal(document.querySelector('.pd-total').textContent.replace(/\s+/g,' ').trim(),'3 annonces postées1 encore à venir')
@@ -79,4 +94,18 @@ test('page : une case par compte, le compte banni à part, puis les annonces du 
   assert.match(document.querySelector('.pd-total').textContent,/^1 annonce prévue$/)
   assert.match(cards()[0].querySelector('.pd-line').textContent,/^première \d\d:\d\d$/)
   assert.equal(cards()[0].getAttribute('href'),'#publication?account=a&jour='+addDays(today,1))
+})
+
+test('page : les comptes pas encore prêts qui n’ont rien ce jour-là tiennent en une ligne, avec un lien vers Comptes',async t=>{
+  const page=await screen(t,async()=>({total:0,pageSize:40,accounts:[account('a','alice',0,0),account('b','bea',0,0),account('c','chloe',0,0),account('d','dora',1,0)],rows:[]}))
+  const linked=(id,login,more={})=>({id,login,linked:true,...more}),names=()=>[...document.querySelectorAll('.pd-grid>a strong')].map(e=>e.textContent)
+  const feet=()=>[...document.querySelectorAll('.pd-foot')].map(p=>[p.textContent,p.querySelector('a').getAttribute('href')])
+  await page.show({health:{error:'',report:{accounts:[linked('a','alice'),linked('b','bea',{preparing:true}),linked('c','chloe',{preparing:true}),linked('d','dora',{preparing:true})]}}})
+  // alice est prête : sa case reste à 0. dora, pas encore prête, a posté : sa case reste. bea et chloe n'ont rien.
+  assert.deepEqual(names(),['dora','alice']);assert.deepEqual(feet(),[['2 comptes pas encore prêts, rien ce jour-là.','#comptes']])
+  await page.show({health:{error:'',report:{accounts:[linked('a','alice'),linked('b','bea'),linked('c','chloe',{preparing:true}),linked('d','dora')]}}})
+  assert.deepEqual(names(),['dora','alice','bea']);assert.deepEqual(feet(),[['1 compte pas encore prêt, rien ce jour-là.','#comptes']])
+  // Son lien direct ouvre quand même le compte masqué.
+  await page.show({health:{error:'',report:{accounts:[linked('a','alice'),linked('c','chloe',{preparing:true})]}},account:'c'})
+  assert.equal(document.querySelector('h2').textContent,'chloe');assert.match(document.querySelector('.pub-empty').textContent,/Aucune annonce/)
 })
