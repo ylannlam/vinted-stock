@@ -33,11 +33,12 @@ export const signs={
   liked:{start:1,why:'ses annonces plaisent'},
   // Le modèle de son concurrent, lu sur 13 de ses comptes le 02/01/2027 (« je veux que tu te calques sur le modèle de mon
   // concurrent ») : une seule taille par compte, trois marques inventées qui reviennent, la taille dans chaque titre, et tout
-  // en « Très bon état ».
+  // en « Très bon état ». Le sien est presque pareil (« le modèle de mon concurrent mais aussi mon modèle », lu sur 3 de ses
+  // comptes) : une taille qui domine, la taille dans le titre, tout en « Très bon état », mais le plus souvent sans marque.
   labels:{start:3,why:'quelques marques inventées qui reviennent'},
   onesize:{start:3,why:'une seule taille pour tout le compte'},
   sized:{start:2,why:'la taille écrite dans les titres'},
-  mint:{start:2,why:'tout en « Très bon état », avec des marques inventées'},
+  mint:{start:2,why:'tout en « Très bon état », sans vraie marque'},
   brands:{start:-4,why:'des vraies marques'},
   used:{start:-3,why:'des habits déjà portés'}
 }
@@ -49,7 +50,7 @@ const label=i=>{const b=plain(i?.brand).trim();return b&&!brandOf(i.brand)&&!/sh
 // « T.L », « T XXL », « taille XS », « T 38 » dans un titre. Pas « t-shirt ».
 const sizeInTitle=/(?:^|[^\p{L}\d])(?:t|taille)[\s.]*(?:xxs|xs|s|m|l|xl|xxl|xxxl|[3-5]\d)(?![\p{L}\d])/iu
 // Une annonce de recherche qui ressemble au modèle : c'est elle que le robot ouvre d'abord pour trouver son vendeur.
-export const modelAd=i=>(label(i)||/shein/i.test(i?.brand||'')?2:0)+(sizeInTitle.test(i?.title||'')?1:0)+(/^(neuf|très bon)/i.test(i?.state||'')?1:0)
+export const modelAd=i=>(label(i)||/shein/i.test(i?.brand||'')?2:plain(i?.brand).trim()?0:1)+(sizeInTitle.test(i?.title||'')?1:0)+(/^(neuf|très bon)/i.test(i?.state||'')?1:0)
 // known : les articles des comptes suivis. Pour un compte déjà suivi il reste vide : il se reconnaîtrait lui-même.
 // items : annonces lues ; « state » (neuf, très bon état…) n'est connu que pour un vendeur lu par la recherche. Un signe qu'on
 // ne peut pas voir reste absent : il ne compte ni pour ni contre.
@@ -62,8 +63,10 @@ export function signsOf(items,{ready,known,sales}={}){
   // Peu de noms, et chacun revient : trois marques pour quarante annonces, pas une marque différente par habit.
   const made=worn.map(label).filter(Boolean),labels=worn.length>=6&&made.length/n>=.6&&new Set(made).size<=6&&new Set(made).size*2<=made.length
   const sized=worn.map(sizeOf).filter(Boolean),most=Math.max(0,...sized.reduce((m,s)=>m.set(s,(m.get(s)||0)+1),new Map()).values())
-  // Tout en « Très bon état » avec des marques inventées : c'est le modèle, pas une garde-robe portée.
-  const mint=labels&&states.length>=4&&states.filter(i=>/^très bon/i.test(i.state)).length/states.length>=.9
+  // Tout en « Très bon état », sans vraie marque, avec des marques inventées ou la taille dans les titres : c'est le modèle,
+  // pas une garde-robe portée.
+  const titled=part(i=>sizeInTitle.test(i.title))>=.6
+  const mint=(labels||titled)&&brands<.1&&states.length>=4&&states.filter(i=>/^très bon/i.test(i.state)).length/states.length>=.9
   return {
     ...(Number.isInteger(sales)&&{busy:sales>=trainPace.busy}),
     margin:middle>=trainPace.margin,
@@ -72,7 +75,7 @@ export function signsOf(items,{ready,known,sales}={}){
     ...(states.length>=4&&{fresh:fresh>=.8,used:fresh<.5&&!mint,mint}),
     nobrand:brands<.1,brands:brands>=.2,
     // Une garde-robe aussi n'a qu'une taille : le signe ne vaut que sans vraies marques.
-    labels,onesize:sized.length>=6&&most/sized.length>=.85&&brands<.2,sized:part(i=>sizeInTitle.test(i.title))>=.6,
+    labels,onesize:sized.length>=6&&most/sized.length>=.8&&brands<.2,sized:titled,
     titles:worn.reduce((s,i)=>s+i.title.length,0)/n>=34,
     dear:priced.length>0&&priced.filter(i=>i.price>=25).length/priced.length>=.6,
     endings:priced.length>0&&priced.filter(i=>[.99,.49,.9,.5].includes(Math.round(i.price%1*100)/100)).length/priced.length>=.5,
@@ -106,9 +109,9 @@ export function judgeClothes({items,reviews,ready},model,known=[]){
   // « prêt à expédier », article déjà connu). La note haute compte comme un signe.
   const proof=['drop','doubt','no'].includes(verdict)&&seen.busy===true&&seen.brands!==true&&seen.used!==true
   const series=verdict==='drop'||[seen.nobrand,seen.fresh,seen.repeat,seen.ready,seen.known,seen.labels].includes(true)
-  // Le modèle de son concurrent (une seule taille et quelques marques inventées) : suivi d'office dès qu'il vend assez, sans
-  // attendre « beaucoup de ventes ».
-  const copy=['drop','doubt','no'].includes(verdict)&&seen.onesize===true&&seen.labels===true
+  // Le modèle de son concurrent ou le sien (une seule taille, et des marques inventées ou tout en « Très bon état » sans
+  // vraie marque) : suivi d'office dès qu'il vend assez, sans attendre « beaucoup de ventes ».
+  const copy=['drop','doubt','no'].includes(verdict)&&seen.onesize===true&&(seen.labels===true||seen.mint===true)
   return {verdict,note:round(note),sure:note>=model.limit+trainPace.sure,hot:proof&&series||copy,signs:seen,sales,pace,likes:round(list(items).reduce((s,i)=>s+(i.likes||0),0)/n),objects:Math.round((1-worn.length/n)*100)/100,
     why:Object.keys(signs).filter(k=>seen[k]===true&&model.weights[k]>0).sort((a,b)=>model.weights[b]-model.weights[a]).map(k=>signs[k].why)}
 }

@@ -312,8 +312,15 @@ test('modèle de son concurrent : une seule taille, des marques inventées qui r
   // De vraies marques : une garde-robe à sa taille, déjà portée.
   const real=but((i,k)=>({brand:['Zara','Mango','H&M'][k%3]}))
   assert.deepEqual(['labels','onesize','mint','used'].map(k=>real[k]),[false,false,false,true])
-  // Une marque différente par habit, ou aucune : pas des marques qui reviennent, donc encore « déjà portés ».
-  for(const brand of [(i,k)=>({brand:'Marque'+k}),()=>({brand:''})]){const s=but(brand);assert.deepEqual([s.labels,s.mint,s.used,s.onesize],[false,false,true,true])}
+  // Une marque différente par habit, ou aucune : pas des marques qui reviennent. La taille dans les titres suffit alors à
+  // reconnaître le modèle (le sien) ; sans elle, ce sont des habits portés.
+  for(const brand of [(i,k)=>({brand:'Marque'+k}),()=>({brand:''})]){
+    const s=but(brand);assert.deepEqual([s.labels,s.mint,s.used,s.onesize],[false,true,false,true])
+    const plainTitle=but((i,k)=>({...brand(i,k),title:'Robe longue fleurie '+k}));assert.deepEqual([plainTitle.mint,plainTitle.used],[false,true])
+  }
+  assert.equal(but((i,k)=>({title:'Robe longue fleurie '+k})).mint,true,'des marques inventées suffisent, sans la taille dans les titres')
+  // Une vraie marque sur douze habits passe ; deux, non.
+  assert.equal(but((i,k)=>({brand:k<1?'Zara':''})).mint,true);assert.deepEqual((s=>[s.mint,s.used])(but((i,k)=>({brand:k<2?'Zara':''}))),[false,true])
   // SHEIN écrit comme marque n'est pas une marque inventée.
   assert.equal(but(()=>({brand:'SHEIN'})).labels,false)
   // Six noms au plus ; et six habits sur dix au moins avec une marque inventée.
@@ -323,7 +330,7 @@ test('modèle de son concurrent : une seule taille, des marques inventées qui r
   // Chaque nom revient : cinq noms pour huit habits, ce sont des marques au hasard ; quatre, des marques maison.
   assert.equal(but((i,k)=>({brand:k<8?'Nom'+k%5:''})).labels,false);assert.equal(but((i,k)=>({brand:k<8?'Nom'+k%4:''})).labels,true)
   // Une autre taille sur un habit sur dix passe ; davantage, non.
-  assert.equal(but((i,k)=>({size:k<10?'L':'M'})).onesize,false);assert.equal(but((i,k)=>({size:k<11?'L':'M'})).onesize,true)
+  assert.equal(but((i,k)=>({size:k<9?'L':'M'})).onesize,false);assert.equal(but((i,k)=>({size:k<10?'L':'M'})).onesize,true)
   assert.equal(but(()=>({size:'L / 40 / 12'})).onesize,true)
   // Un autre état sur un habit sur dix passe ; davantage, c'est de nouveau « déjà portés ».
   assert.equal(but((i,k)=>({state:k<1?'Bon état':i.state})).mint,true)
@@ -344,12 +351,18 @@ test('modèle de son concurrent : suivi d’office dès dix ventes, sans « beau
   const hot=(items,said=reviews)=>(r=>[r.verdict,r.hot])(judgeClothes({items,reviews:said},cold)),two=(i,k)=>({...i,size:k%2?'L':'M'})
   assert.deepEqual(hot(copy(1)),['no',true])
   assert.deepEqual(hot(copy(1),reviews.slice(1)),['dead',false],'neuf ventes : pas assez')
+  assert.deepEqual(hot(copy(1).map(i=>({...i,state:'Neuf sans étiquette'}))),['no',true],'marques inventées et une seule taille, même en neuf')
   assert.deepEqual(hot(copy(1).map(two)),['no',false],'deux tailles et dix ventes')
-  assert.deepEqual(hot(copy(1).map(i=>({...i,brand:''}))),['no',false],'sans marques inventées')
+  // Son propre modèle : sans marque, la taille dans chaque titre, tout en « Très bon état », une taille.
+  const mine=copy(1).map((i,k)=>({...i,brand:'',title:'Robe longue satinée dos nu '+k+' taille L',size:'L / 40 / 12'})),untitled=i=>({...i,title:i.title.replace(/ taille L$/,'')})
+  assert.deepEqual(hot(mine),['no',true]);assert.deepEqual(hot(mine.map(untitled)),['no',false],'sans marque ni taille dans les titres')
+  assert.deepEqual(hot(mine.map((i,k)=>({...i,brand:k<2?'Zara':''}))),['no',false],'de vraies marques')
+  assert.deepEqual(hot(mine.map((i,k)=>({...i,state:k<2?'Bon état':i.state}))),['no',false],'des habits en « Bon état »')
+  assert.match(judgeClothes({items:mine,reviews},learn([])).why.join(', '),/tout en « Très bon état », sans vraie marque/)
   assert.deepEqual(hot(copy(1).map(i=>({...i,price:12}))),['cheap',false])
   // Beaucoup de ventes : le « tout en Très bon état » du modèle ne compte plus comme des habits portés.
   assert.deepEqual(hot(copy(1).map(two),busy),['no',true])
-  assert.deepEqual(hot(copy(1).map(two).map(i=>({...i,brand:''})),busy),['no',false],'très bon état sans marques inventées : des habits portés')
+  assert.deepEqual(hot(mine.map(two),busy),['no',true]);assert.deepEqual(hot(mine.map(two).map(untitled),busy),['no',false],'très bon état sans marque ni taille dans les titres : des habits portés')
   assert.deepEqual(hot(own(1),busy),['no',false],'une garde-robe reste une garde-robe')
   // Les raisons, dites en clair, les plus lourdes d'abord.
   assert.deepEqual(judgeClothes({items:copy(1),reviews},learn([])).why.slice(0,2),['quelques marques inventées qui reviennent','une seule taille pour tout le compte'])
@@ -380,8 +393,8 @@ test('modèle de son concurrent : les comptes en attente écartés comme « déj
 
 test('recherche : une annonce qui ressemble au modèle vaut plus de points',()=>{
   const ad=more=>modelAd({title:'Robe longue',brand:'',state:'',...more})
-  assert.deepEqual([ad({}),ad({brand:'Zindie'}),ad({brand:'SHEIN'}),ad({brand:'Zara'}),ad({title:'T.L Robe'}),ad({state:'Très bon état'}),ad({state:'Neuf avec étiquette'}),ad({state:'Bon état'})],[0,2,2,0,1,1,1,0])
-  assert.equal(ad({brand:'Zindie',title:'robe - Zindie - T XXL - comme neuf',state:'Très bon état'}),4);assert.equal(modelAd({}),0)
+  assert.deepEqual([ad({}),ad({brand:'Zindie'}),ad({brand:'SHEIN'}),ad({brand:'Zara'}),ad({title:'T.L Robe'}),ad({state:'Très bon état'}),ad({state:'Neuf avec étiquette'}),ad({state:'Bon état'})],[1,2,2,0,2,2,2,1])
+  assert.equal(ad({brand:'Zindie',title:'robe - Zindie - T XXL - comme neuf',state:'Très bon état'}),4);assert.equal(modelAd({}),1)
 })
 
 test('remise à zéro des vêtements : d’abord le compte seul, puis comptes, annonces et ventes effacés ; les articles, ses réponses et ses « Pas bon » restent',async()=>{
