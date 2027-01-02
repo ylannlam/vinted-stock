@@ -12,7 +12,7 @@
 import {AppError} from './dotb.js'
 import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
-import {exampleIdeas,scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
+import {exampleIdeas,forgetClothes,scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
 import {fromShein,isClothing,mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
 import {oneByOne} from './rival-log.js'
@@ -21,7 +21,7 @@ import {isClothesRobot} from '../src/lib/collector.js'
 import {lookAt,readReviews,reviewNext,reviewVerdict,sampleAds} from './rival-review.js'
 import {notifyCollector} from './collector-wake.js'
 import {readRobots} from './robot-watch.js'
-import {answer,readExample,readTrain,signsOf,trainView} from './clothes-train.js'
+import {answer,forgetWaiting,readExample,readTrain,signsOf,trainView} from './clothes-train.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const configKey='rival-config',stateKey='rival-state'
@@ -56,7 +56,9 @@ async function readConfig(db){
     // retired : comptes sans vente sortis du suivi par le robot pour faire de la place.
     retired:(Array.isArray(v?.retired)?v.retired:[]).filter(isAd).slice(-3000),
     // kept : les comptes que l'utilisateur a validés « Drop » dans le tri. Ils ne lui sont plus remontrés.
-    kept:(Array.isArray(v?.kept)?v.kept:[]).filter(isAd).slice(-pace.accounts)}
+    kept:(Array.isArray(v?.kept)?v.kept:[]).filter(isAd).slice(-pace.accounts),
+    // clothes_from : la dernière remise à zéro de l'onglet Vêtements. Un vêtement vendu avant n'est plus montré ni cherché.
+    ...(typeof v?.clothes_from==='string'&&{clothes_from:v.clothes_from})}
 }
 // Le résumé des comptes est rangé en 64 paquets. ids : ne lire que les paquets de ces comptes (sinon tous). Seuls les paquets
 // qui ont changé sont réécrits.
@@ -496,7 +498,9 @@ async function readLogs(db,config,state,days){
   // Un compte suivi avant ce repère des jours de vente n'en a pas encore : tous ses jours sont lus, comme avant.
   const keys=config.accounts.flatMap(a=>days.filter(d=>state.accounts[a.id]?.days?.includes(d)??true).map(d=>logKey(a.id,d)))
   // Sans ce que le robot ne relève plus (chaussures, sacs de marque ou peu aimés, bijoux de marque : rival-wanted.js).
-  return keys.length?keepWanted(db,(await readParts(keys,async part=>check(await db.from('scalency_settings').select('id,value').in('id',part)))).flat().map(r=>r.value)):[]
+  const logs=keys.length?await keepWanted(db,(await readParts(keys,async part=>check(await db.from('scalency_settings').select('id,value').in('id',part)))).flat().map(r=>r.value)):[]
+  const from=config.clothes_from,old=i=>isClothing(i)&&i.at<from
+  return from?logs.map(l=>Array.isArray(l?.sold)&&l.sold.some(old)?{...l,sold:l.sold.filter(i=>!old(i))}:l):logs
 }
 // Recherche Temu : le robot demande quel article vendu chercher. Les ventes d'hier et d'aujourd'hui alimentent la file.
 // tools : l'IA et le téléchargement des photos, remplacés dans les tests.
@@ -552,9 +556,34 @@ async function follow(db,accounts,now){
   for(const a of accounts){const {off,rejected,...kept}=state.accounts[a.id]||{};state.accounts[a.id]={...kept,added_at:a.added_at,clothes:true}}
   await saveState(db,state,now)
 }
+// Remise à zéro de l'onglet Vêtements (sa demande du 02/01/2027, après le modèle de son concurrent : « on repart à zéro ») :
+// les comptes de vêtements sortent du suivi, leurs annonces et leurs ventes sont effacées, les vêtements déjà vendus par les
+// autres comptes ne sont plus montrés (clothes_from), et le robot des vêtements oublie ce qu'il a vu et ce qu'il cherchait.
+// Restent : les comptes d'articles et leurs ventes, ses réponses d'entraînement, ses « Pas bon ».
+// sure : sans lui, rien n'est touché ; la réponse dit seulement ce qui partirait.
+async function resetClothes(db,config,sure,now){
+  const state=await readState(db),worn=Object.keys(state.accounts).filter(id=>state.accounts[id]?.clothes),gone=new Set(worn)
+  const out=config.accounts.filter(a=>gone.has(a.id))
+  if(!sure){
+    // articles : les vêtements montrés sur trente jours. objects : ce que ces comptes ont vendu d'autre, qui partirait aussi.
+    const logs=await readLogs(db,config,state,periodDays('month',now)),sold=l=>Array.isArray(l?.sold)?l.sold:[]
+    return {reset:false,accounts:out.length,kept:out.filter(a=>config.kept.includes(a.id)).length,articles:logs.flatMap(sold).filter(isClothing).length,
+      objects:logs.filter(l=>gone.has(l.id)).flatMap(sold).filter(i=>!isClothing(i)).length,waiting:(await readTrain(db)).waiting.length}
+  }
+  await saveSetting(db,configKey,{...config,accounts:config.accounts.filter(a=>!gone.has(a.id)),kept:config.kept.filter(id=>!gone.has(id)),retired:config.retired.filter(id=>!gone.has(id)),clothes_from:iso(now)})
+  // Les fiches d'abord, les résumés ensuite : interrompue, la remise à zéro se relance et finit le travail.
+  for(let k=0;k<worn.length;k+=100)check(await db.from('scalency_settings').delete().in('id',worn.slice(k,k+100).map(rowKey)))
+  for(let k=0;k<worn.length;k+=8)await Promise.all(worn.slice(k,k+8).map(async id=>check(await db.from('scalency_settings').delete().like('id',logKey(id,'%')))))
+  // Un « Pas bon » reste refusé : son résumé garde seulement cela.
+  for(const id of worn){if(state.accounts[id].rejected===true)state.accounts[id]={off:true,rejected:true,clothes:true};else delete state.accounts[id]}
+  await saveState(db,state,now)
+  await forgetClothes(db);await forgetWaiting(db)
+  return {reset:true,accounts:out.length}
+}
 export const saveRivals=(db,body,now=Date.now(),wake=notifyCollector)=>oneByOne(()=>change(db,body,now,wake))
 async function change(db,body,now,wake){
   const config=await readConfig(db)
+  if(body?.action==='rival-reset-clothes')return resetClothes(db,config,body.sure===true,now)
   if(body?.action==='rival-add'){
     const {accounts,error}=rivalLinks(body.links)
     if(error)throw new AppError('« '+error+' » n’est pas un lien de profil Vinted. Ouvre le profil du vendeur et copie son adresse (vinted.fr/member/…).')

@@ -143,7 +143,7 @@ async function handler(req, res) {
       return res.status(200).send(image.data)
     }
     // Concurrents suivis sur Vinted : leurs ventes, et la liste des comptes à suivre.
-    if(req.method==='GET'&&['rivals','rival-reviews','rival-sort','rival-train','rival-photo-trial'].includes(req.query?.view)||req.method==='POST'&&['rival-add','rival-remove','rival-reject','rival-keep','rival-train','rival-train-add','rival-config'].includes(req.body?.action)){
+    if(req.method==='GET'&&['rivals','rival-reviews','rival-sort','rival-train','rival-photo-trial'].includes(req.query?.view)||req.method==='POST'&&['rival-add','rival-remove','rival-reject','rival-keep','rival-train','rival-train-add','rival-config','rival-reset-clothes'].includes(req.body?.action)){
       if(role!=='admin')throw new AppError('Accès administrateur requis.',403)
       const rivals=await import('../server/rivals.js')
       res.setHeader('Cache-Control','private, no-store')

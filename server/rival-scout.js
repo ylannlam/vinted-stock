@@ -12,7 +12,7 @@ import {isClothing} from './rival-phone.js'
 import {isJewel,searchable,wanted} from './rival-wanted.js'
 import {brandOf,dropScore,readyMade,titleKey,plain,stopWords} from './drop-score.js'
 import {parisDay} from './allocation-performance.js'
-import {askAbout,judgeClothes,learn,readTrain,recheck} from './clothes-train.js'
+import {askAbout,judgeClothes,learn,modelAd,readTrain,recheck} from './clothes-train.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const read=async(db,id)=>check(await db.from('scalency_settings').select('value').eq('id',id).maybeSingle())?.value||null
@@ -48,9 +48,10 @@ async function readIdeas(db,worn){
 }
 // Les vendeurs d'habits jugés avec une ancienne note ont droit à la nouvelle : ils ne comptent plus comme vus.
 // v4 (02/01/2027) : ceux que la note seule avait écartés (« no », « doubt ») sont rejugés sur leurs ventes ; les annonces vues restent vues.
+// v5 (02/01/2027) : pareil une fois de plus, pour les rejuger avec les signes du modèle de son concurrent.
 async function readSeen(db,worn){
-  const v=await read(db,seenKey(worn)),old=worn&&v&&v.v!==3&&v.v!==4,noted=worn&&v?.v===3
-  return {...(worn&&{v:4}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>old?['followed','photos','objects'].includes(s[1]):!noted||!['no','doubt'].includes(s[1])),...(v?.handed&&{handed:list(v.handed)})}
+  const v=await read(db,seenKey(worn)),old=worn&&v&&![3,4,5].includes(v.v),noted=worn&&(v?.v===3||v?.v===4)
+  return {...(worn&&{v:5}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>old?['followed','photos','objects'].includes(s[1]):!noted||!['no','doubt'].includes(s[1])),...(v?.handed&&{handed:list(v.handed)})}
 }
 // Les vendeurs drop que l'autre recherche a écartés parce qu'ils vendent surtout ce que cherche celle-ci. Chacun n'est repris qu'une fois.
 async function handedOver(db,worn){
@@ -183,10 +184,10 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
     seen=await readSeen(db,clothes)
     tick(scout,now,'searches')
     // Les objets d'abord (annonces sans taille), puis les plus aimés. Le robot des vêtements n'ouvre que des vêtements, jamais
-    // une vraie marque, et les habits neufs d'abord : c'est là que sont les vendeurs SHEIN. Aucune chaussure n'est ouverte, ni
+    // une vraie marque, et d'abord les annonces qui ressemblent au modèle de son concurrent (marque inventée ou SHEIN, taille
+    // dans le titre, neuf ou très bon état). Aucune chaussure n'est ouverte, ni
     // un sac de marque ou à moins de 30 favoris, ni un bijou de marque.
-    const worn=i=>/^neuf/i.test(i.state||'')
-    const fresh=items.filter(i=>i.price>=scoutPace.price&&!i.sold&&!seen.ads.includes(i.id)&&wanted(i)&&(!clothes||isClothing(i)&&(!brandOf(i.brand)||/shein/i.test(i.brand)))).sort((a,b)=>(clothes?worn(b)-worn(a):!b.size-!a.size)||b.likes-a.likes).slice(0,scoutPace.ads)
+    const fresh=items.filter(i=>i.price>=scoutPace.price&&!i.sold&&!seen.ads.includes(i.id)&&wanted(i)&&(!clothes||isClothing(i)&&(!brandOf(i.brand)||/shein/i.test(i.brand)))).sort((a,b)=>(clothes?modelAd(b)-modelAd(a):!b.size-!a.size)||b.likes-a.likes).slice(0,scoutPace.ads)
     scout.ads.push(...fresh.map(i=>({id:i.id,q:job.text})))
     seen.ads.push(...fresh.map(i=>i.id))
   }else if(job.kind==='ad'){
@@ -250,5 +251,11 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
 export async function scoutView(db,now,worn=false){
   const s=await readScout(db,worn),t=s.today.day===parisDay(now)?s.today:{}
   return {on:s.on,searches:t.searches||0,sellers:t.sellers||0,added:t.added||0,retired:t.retired||0,waiting:s.ads.length+s.sellers.length,recent:s.recent}
+}
+// Remise à zéro des vêtements : le robot oublie les annonces et les vendeurs vus, ses recherches et sa file. L'interrupteur et
+// ses compteurs restent.
+export async function forgetClothes(db){
+  await save(db,scoutKey(true),{...await readScout(db,true),ads:[],sellers:[],job:null,recent:[],query:null})
+  await save(db,seenKey(true),{v:5,ads:[],sellers:[]});await save(db,ideasKey(true),{ideas:[],known:[]})
 }
 export async function setScout(db,on){for(const worn of [false,true])await save(db,scoutKey(worn),{...await readScout(db,worn),on})}
