@@ -3,8 +3,8 @@
 import {catalogRequest} from './api'
 import {act,query} from './scalency'
 import {startRivalPhotos} from './rivalPhotos'
-import {museRoom,rivalEngine,rivalEngines} from './rivalPost'
-import {aimDefault,aimSteps,postable,ratioDefault,ratioSteps,shownPrice,sourceOf,spareFor,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
+import {museImages,rivalEngine,rivalEngines} from './rivalPost'
+import {aimDefault,aimSteps,postable,ratioDefault,ratioSteps,shownPrice,shotsFor,sourceOf,spareFor,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
 
 // Réglages gardés dans ce navigateur, un jeu par côté (articles, vêtements).
 const read=name=>{try{return localStorage.getItem(name)}catch{return null}}
@@ -93,6 +93,8 @@ export const autoLast=kind=>{try{const v=JSON.parse(read(key('auto-last',kind)))
 export const autoDue=(kind,now=new Date())=>autoOn(kind)&&now.getHours()>=9&&now.getHours()<20&&autoLast(kind)?.day!==dayOf(now)
 // usable : l'extension photo répond dans ce navigateur. Sans elle, ou si le site ne répond pas, rien n'est noté : le prochain
 // passage réessaie. null : rien n'a été tenté.
+// Les premières lignes dont les images tiennent dans ce que Muse peut encore payer (chaque annonce en demande de 1 à 3).
+const fitting=(rows,images)=>{let used=0;return rows.filter(r=>(used+=shotsFor(r.item))<=images)}
 export async function runAuto(kind,{now=new Date(),usable=false}={}){
   const muse=rivalEngine()==='muse'
   if(!autoDue(kind,now)||!usable&&!muse)return null
@@ -100,15 +102,15 @@ export async function runAuto(kind,{now=new Date(),usable=false}={}){
   let inputs,room=Infinity
   try{
     inputs=await readSpread(kind,{now})
-    // Muse se paie à l'image : jamais plus d'annonces que ce que le plafond du jour et le crédit permettent.
+    // Muse se paie à l'image : jamais plus d'images que ce que le plafond du jour et le crédit permettent.
     if(muse){
       const status=await catalogRequest('GET',undefined,'?view=muse-status')
       if(status?.reason==='gateway')return null
-      room=museRoom(status)
+      room=museImages(status)
     }
   }catch{return null}
   if(!room)return stamp({made:0,failed:0,why:'Muse n’a plus de crédit, ou son plafond du jour est atteint.'})
-  const issue=spreadIssue(inputs),rows=issue?[]:planRows(inputs,savedSize(kind)).slice(0,room)
+  const issue=spreadIssue(inputs),rows=issue?[]:fitting(planRows(inputs,savedSize(kind)),room)
   if(!rows.length)return stamp({made:0,failed:0,why:issue||'Rien à répartir : tout est déjà préparé.'})
   const before=read(key('auto-last',kind))
   // Noté avant de lancer : la liste du jour ne part qu'une fois, même si la page est fermée en cours de route.

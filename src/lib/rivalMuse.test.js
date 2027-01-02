@@ -181,3 +181,17 @@ test('Muse après ChatGPT sur la même annonce : l’extension oublie d’abord 
     assert.deepEqual(p.ext,['reset'],'l’extension n’est jamais interrogée sur une création de Muse')
   }finally{p.close()}
 })
+
+test('Muse : une annonce vendue avec 1 ou 2 photos ne demande que 1 ou 2 images',async()=>{
+  for(const shots of [1,2]){
+    const p=await page()
+    try{
+      const a=article(1),got=[];a.fields.drop.source={temu,sold,shots}
+      p.window.addEventListener('stock-vinted:rival-deposited',e=>got.push([e.detail.count,e.detail.expected]))
+      await p.lib.startRivalPhotos(a);assert.equal(p.jobs()[idOf(1)].shots,shots)
+      await p.until(()=>got.length,'dépôt');await new Promise(r=>setTimeout(r,30))
+      assert.deepEqual(p.asked.map(x=>x.slice(0,2)).sort(),Array.from({length:shots},(_,i)=>[1,i+1]))
+      assert.equal(deposits(p).length,1);assert.equal(deposits(p)[0][1].photos.length,shots);assert.equal(p.uploads,shots);assert.deepEqual(got,[[shots,shots]])
+    }finally{p.close()}
+  }
+})

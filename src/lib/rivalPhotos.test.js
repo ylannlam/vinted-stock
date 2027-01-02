@@ -96,7 +96,7 @@ test('photos « Poster » : lancement, photos jointes relayées par le serveur, 
     assert.deepEqual(run.deposit,{sku,reference:job.reference,minimum:3});assert.equal(run.token,job.token);assert.notEqual(job.token,job.reference)
     assert.match(run.token,/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
     assert.ok(run.prompt.includes('Référence de suivi : '+sku+'.')&&run.prompt.includes('Repère de génération : '+job.reference+'.')&&run.prompt.includes('Lampe champignon'))
-    assert.deepEqual(Object.keys(job).sort(),['at','reference','sku','token']);assert.equal(job.sku,sku)
+    assert.deepEqual(Object.keys(job).sort(),['at','reference','shots','sku','token']);assert.equal(job.shots,3);assert.equal(job.sku,sku)
     // L'autorisation de dépôt vise cette annonce et cette tentative seulement.
     const [grant]=p.grants();assert.deepEqual({...grant,created:0},{kind:'rival',id,sku,reference:job.reference,minimum:3,created:0})
     const [reader]=p.readers;assert.deepEqual([reader.token,reader.id,reader.started,reader.released],[job.token,id,true,false])
@@ -243,4 +243,18 @@ test('photos « Poster » : dépôt refusé ou étranger, formats, et reprise du
     q.status=ids=>Object.fromEntries(ids.map(i=>[i,{state:'sent',text:''}]));await q.turn()
     assert.equal(q.jobs()[id].closed,true);assert.equal(q.kept.has(grantKey+'t'),false)
   }finally{q.close()}
+})
+
+test('photos « Poster » : une annonce vendue avec une seule photo ne demande qu’une image à ChatGPT',async()=>{
+  const p=await page()
+  try{
+    const a=article();a.fields.drop.source={...a.fields.drop.source,shots:1}
+    await p.lib.startRivalPhotos(a)
+    const run=p.calls[1],job=p.jobs()[id]
+    assert.equal(run.deposit.minimum,1);assert.equal(job.shots,1);assert.equal(p.grants()[0].minimum,1)
+    // Le chat est rouvert pour récupérer la photo : une seule est attendue, pas trois.
+    p.recover=()=>({state:'depositing',text:'Reprise.'});await p.lib.recoverRivalPhotos(id)
+    assert.equal(p.calls.filter(c=>c.action==='recover-deposit').at(-1).minimum,1)
+    assert.match(run.prompt,/Crée 1 photo réaliste/);assert.match(run.prompt,/Livre exactement 1 image finale, ni plus ni moins\./)
+  }finally{p.close()}
 })

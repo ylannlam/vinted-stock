@@ -2,9 +2,9 @@ import {Fragment,useEffect,useMemo,useRef,useState} from 'react'
 import {catalogRequest} from '../lib/api'
 import {act,formatDate,formatMoney} from '../lib/scalency'
 import {dropLink,dropSource,supplierPhoto} from '../lib/realArticles'
-import {rivalFilesIssue,rivalPhase,rivalPhotoCount} from '../lib/rivalPost'
+import {rivalFilesIssue,rivalPhase,rivalPhotoCount,shotsOf,shotsText} from '../lib/rivalPost'
 import {accountOf,board,daysOnline,gainOf,slow,stageAccounts,stageEmpty,stageHelp,stageNames,stages} from '../lib/rivalBoard'
-import {askPrice,ratioSteps,shownPrice,shownRatio,soonSlot,under} from '../lib/rivalSpread'
+import {askPrice,ratioSteps,shownPrice,shownRatio,soonSlot,sourceOf,under} from '../lib/rivalSpread'
 import {savedPricing} from '../lib/rivalLaunch'
 import {cancelRivalPhotos,recoverRivalPhotos,startRivalPhotos} from '../lib/rivalPhotos'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
@@ -60,7 +60,7 @@ export function PostPanel({item,login,photos,kind='articles',accounts=[],article
     document.addEventListener('keydown',close)
     return ()=>document.removeEventListener('keydown',close)
   },[onClose])
-  const sold=soldPhotos(item),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed),source={temu:typed,sold}
+  const sold=soldPhotos(item),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed),source={...sourceOf(item),temu:typed},shots=shotsOf(source)
   const issue=wrong?'Adresse de photo refusée. '+temuHelp:rivalFilesIssue(source)
   const shop=item.temu?.shop==='shein'?'SHEIN':'Temu'
   const priceOk=price.test(amountText.trim())&&amount(amountText)>0,low=priceOk&&!!cost&&under(item,amountText.trim(),least),floor=cost?Math.ceil(round(cost*least)*100)/100:0
@@ -83,7 +83,7 @@ export function PostPanel({item,login,photos,kind='articles',accounts=[],article
       if(!shoot.able)note+=' '+(shoot.muse?shoot.problem||'Lance ses photos depuis la liste.':photos.extension?'L’extension photo est trop ancienne : mets-la à jour, puis lance les photos.':'Lance ses photos depuis le navigateur où l’extension ChatGPT est installée.')
       else{
         setStep('Envoi à '+shoot.name+'…')
-        try{await startRivalPhotos(article);note+=' '+shoot.name+' crée ses '+rivalPhotoCount+' photos : elles arrivent toutes seules sur l’annonce.'}
+        try{await startRivalPhotos(article);note+=' '+shoot.name+' crée '+(shots>1?'ses '+shots+' photos : elles arrivent toutes seules':'sa photo : elle arrive toute seule')+' sur l’annonce.'}
         catch(e){note+=' Mais ses photos n’ont pas pu être lancées : '+e.message}
       }
       if(target)note+=' Une fois prête, elle part seule sur '+target.login+'.'
@@ -120,8 +120,8 @@ export function PostPanel({item,login,photos,kind='articles',accounts=[],article
         <option value="later">Je relis d’abord, je choisis après</option>
         {open.map(a=><option key={a.id} value={a.id}>{a.login} ({a.free} {a.free>1?'places':'place'})</option>)}</select></label>
       {target&&<label className="sc-field"><span>Départ (vide = dès que les photos sont prêtes)</span><input type="datetime-local" min={local(new Date())} value={at} onChange={e=>setAt(e.target.value)}/></label>}
-      <EngineChoice shoot={shoot}/>
-      <p className="rc-hint">Le site écrit un nouveau titre et une nouvelle description. {shoot.name} crée {rivalPhotoCount} photos{shoot.muse?'':' (elles comptent dans ton quota d’images ChatGPT)'}. {target
+      <EngineChoice shoot={shoot} images={shots}/>
+      <p className="rc-hint">Le site écrit un nouveau titre et une nouvelle description. {shoot.name} crée {shots>1?shots+' photos':'1 photo'}{shoot.muse?'':shots>1?' (elles comptent dans ton quota d’images ChatGPT)':' (elle compte dans ton quota d’images ChatGPT)'}. {target
         ?<b>Puis l’annonce part seule sur {target.login}{late?'':' '+near(at||slot)}, sans relecture.</b>
         :<b>Puis elle attend dans « Mes annonces » : tu la relis et tu choisis le compte. Rien ne part sur Vinted avant.</b>}</p>
       {shoot.problem&&<p className="sc-error" role="status">{shoot.problem}</p>}
@@ -152,11 +152,11 @@ function SendForm({accounts,kind,planned,working,send}){
     <p className="ra-note">Scalency doit être ouvert sur ton PC à cette heure.</p></form>
 }
 function RedoForm({article:a,working,redo,shoot}){
-  const [temu,setTemu]=useState(a.fields.drop?.source?.temu||''),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed)
+  const [temu,setTemu]=useState(a.fields.drop?.source?.temu||''),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed),shots=shotsOf(a.fields.drop?.source)
   return <form className="rp-inline" onSubmit={e=>{e.preventDefault();if(!wrong)redo(typed)}}>
     <label className="sc-field"><span>Adresse de la photo du produit</span><input value={temu} onChange={e=>setTemu(e.target.value)} placeholder="https://img.kwcdn.com/product/…" inputMode="url" autoComplete="off" spellCheck={false} aria-invalid={wrong}/></label>
-    <EngineChoice shoot={shoot} disabled={working}/>
-    <button className="sc-primary" disabled={wrong||working||!shoot.able}>Refaire les {rivalPhotoCount} photos</button>
+    <EngineChoice shoot={shoot} images={shots} disabled={working}/>
+    <button className="sc-primary" disabled={wrong||working||!shoot.able}>Refaire {shotsText(shots)}</button>
     <p className="ra-note">{wrong?'Adresse refusée. ':''}{temuHelp} Les nouvelles photos remplacent les anciennes{shoot.muse?'.':' et comptent dans ton quota d’images ChatGPT.'}</p></form>
 }
 // Changer l'heure d'une annonce déjà en file chez Scalency.
@@ -195,7 +195,7 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
     let next=a
     if(typed!==(a.fields.drop?.source?.temu||''))next={...a,...await act('drop-source',{id:a.id,temu:typed})}
     await startRivalPhotos(next)
-    return shoot.name+' crée les '+rivalPhotoCount+' photos de '+title+'.'
+    return shoot.name+' crée '+shotsText(shotsOf(next.fields.drop?.source))+' de '+title+'.'
   })
   const remove=()=>{if(window.confirm('Supprimer cette annonce préparée et ses photos ?'))run(a.id,'Suppression…',async()=>{
     await cancelRivalPhotos(a.id).catch(()=>{})
@@ -218,7 +218,7 @@ function Row({article:a,accounts,photos,run,busy,open,setOpen,shoot}){
   const rival=/^\d{1,15}$/.test(String(a.fields.drop?.sale??''))?'https://www.vinted.fr/items/'+a.fields.drop.sale:null
   // Chaque geste possible ; le premier utile est le seul bouton de la ligne, les autres sont dans « ⋯ ».
   const acts=draft?[
-    can.includes('start')&&{key:'start',lead:true,node:<button type="button" disabled={working||!shoot.able} onClick={()=>run(a.id,'Envoi à '+shoot.name+'…',async()=>{await startRivalPhotos(a);return shoot.name+' crée les '+rivalPhotoCount+' photos de '+title+'.'})}>Créer les photos</button>},
+    can.includes('start')&&{key:'start',lead:true,node:<button type="button" disabled={working||!shoot.able} onClick={()=>run(a.id,'Envoi à '+shoot.name+'…',async()=>{await startRivalPhotos(a);return shoot.name+' crée '+shotsText(shotsOf(a.fields.drop?.source))+' de '+title+'.'})}>Créer les photos</button>},
     can.includes('recover')&&{key:'recover',lead:true,node:<button type="button" disabled={working||!photos.usable} onClick={()=>run(a.id,'Reprise…',async()=>{await recoverRivalPhotos(a.id);return ''})}>Récupérer les photos</button>},
     a.ready&&!moving&&{key:'send',lead:!auto,node:<button type="button" disabled={working} aria-expanded={mine==='send'} onClick={()=>toggle('send')}>Programmer</button>},
     {key:'review',lead:!a.ready&&phase.kind==='done',node:<button type="button" disabled={working} onClick={()=>toggle('review')}>{a.ready?'Relire':'Compléter'}</button>},

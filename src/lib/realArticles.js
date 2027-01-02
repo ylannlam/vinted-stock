@@ -36,9 +36,14 @@ export const sheinPhoto=value=>{try{const u=new URL(String(value||'').trim().rep
 export const supplierPhoto=value=>temuPhoto(value)||sheinPhoto(value)
 // Jusqu'à 3 photos de l'annonce vendue servent d'inspiration : au-delà, ChatGPT s'y perd.
 export const dropInspirations=3
+// shots : combien d'images créer pour notre annonce. Autant que l'annonce vendue avait de photos, trois au plus (sa consigne du
+// 02/01/2027 : « si le concurrent a vendu avec 1 image on fait pareil »). Absent : sa fiche n'a pas été lue, on ne sait pas.
+export const dropShotsMax=3
+const valid=photos=>[...new Set((Array.isArray(photos)?photos.slice(0,20):[]).map(vintedPhoto).filter(Boolean))]
+export const soldShots=photos=>Math.min(dropShotsMax,valid(photos).length)
 export function dropSource(value){
-  const temu=supplierPhoto(value?.temu),sold=[...new Set((Array.isArray(value?.sold)?value.sold.slice(0,20):[]).map(vintedPhoto).filter(Boolean))].slice(0,dropInspirations)
-  return {...(temu?{temu}:{}),sold}
+  const temu=supplierPhoto(value?.temu),sold=valid(value?.sold).slice(0,dropInspirations),shots=Number.isInteger(value?.shots)&&value.shots>=1&&value.shots<=dropShotsMax?value.shots:0
+  return {...(temu?{temu}:{}),sold,...(shots?{shots}:{})}
 }
 
 // Figurines : Vinted demande une taille dans ces catégories (la liste des tailles d'enfant), alors qu'elles n'en ont pas.

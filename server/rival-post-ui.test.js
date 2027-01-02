@@ -123,7 +123,7 @@ test('« Poster » : une vente devient une annonce préparée — texte écrit u
     const made=p.calls[1][1]
     assert.match(made.id,/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
     assert.deepEqual(made,{id:made.id,sale:'1',sold:'Lampe champignon chromée',title:'Lampe champignon tactile chromée',description:'Jolie lampe, neuve.\n\nEnvoi soigné.',price:'40',condition:'Neuf sans étiquette',catalog_id:'1960',color:'Argenté',
-      temu:'https://www.temu.com/fr/lampe-g-601.html',cost:8.47,source:{temu:temu+'?imageView2/2/w/800',sold:shots(3)}})
+      temu:'https://www.temu.com/fr/lampe-g-601.html',cost:8.47,source:{temu:temu+'?imageView2/2/w/800',sold:shots(3),shots:3}})
     // Les photos partent pour l'annonce que le serveur vient de créer.
     assert.equal(p.calls[2][1].id,made.id);assert.deepEqual(p.calls[2][1].fields.drop.source,made.source)
     // Ensuite : panneau fermé, message, liste rechargée, et la vente dit qu'une annonce existe déjà.
@@ -184,7 +184,7 @@ test('« Poster » : adresse Temu, prix et photos vérifiés avant de créer ; s
     assert.match(panel.textContent,/Marge 16,43 € · ×2,9 avant les frais/)
     await p.click(go())
     assert.deepEqual(p.names(),['rival-text','drop-create'],'aucune photo lancée sans extension')
-    assert.equal(p.calls[1][1].price,'24.90');assert.deepEqual(p.calls[1][1].source,{temu,sold:shots(1)})
+    assert.equal(p.calls[1][1].price,'24.90');assert.deepEqual(p.calls[1][1].source,{temu,sold:shots(1),shots:1})
     assert.match(p.notice(),/Lance ses photos depuis le navigateur où l’extension ChatGPT est installée\./)
     // Dans la liste : « Créer les photos » est grisé, avec l'explication.
     assert.ok(p.within(p.rows()[0],'Créer les photos').disabled);assert.match(p.rows()[0].textContent,/n’est pas détectée dans ce navigateur/)
@@ -380,7 +380,7 @@ test('répartir les articles : un bouton fait la liste (articles sûrs, comptes 
     // Le vêtement n'y est pas ; l'article où le robot hésite non plus, et c'est dit. Jamais le compte Vêtements.
     assert.match(spread(p).querySelector('h3').textContent,/^Répartition pour (aujourd’hui|demain) · 2 annonces$/)
     assert.deepEqual(planRows(p).map(li=>[li.querySelector('.ra-name b').textContent,loginOf(li)]).sort(),[['Lampe champignon chromée','clea'],['Vase céramique blanc strié','fleur']])
-    assert.match(spread(p).textContent,/1 autre article est laissé de côté : le robot hésite/);assert.match(spread(p).textContent,/soit 6 images en tout/)
+    assert.match(spread(p).textContent,/1 autre article est laissé de côté : le robot hésite/);assert.match(spread(p).textContent,/ · 6 images ChatGPT en tout/)
     assert.match(spread(p).querySelector('.rs-sum').textContent,/^2 articles sûrs à poster · /)
     assert.deepEqual(p.calls,[],'la liste ne crée rien')
     // Un prix vide bloque le lancement ; corrigé, il est repris tel quel.
@@ -740,7 +740,7 @@ test('photos : ChatGPT ou Muse, au choix avant de lancer ; Muse dit son prix et 
     assert.match(box().textContent,/Compris dans ton abonnement ChatGPT : 6 images/);assert.equal(p.museReads,undefined);assert.ok(go().disabled)
     await p.click(p.within(box(),'Muse'))
     assert.equal(p.storage.get('stock-vinted:rival-engine'),'muse');assert.match(box().textContent,/Payant : 6 images, soit 0,06 \$\. Il te reste 2,80 \$ aujourd’hui\./)
-    assert.doesNotMatch(spread(p).textContent,/extension photo/);assert.match(spread(p).textContent,/3 images Muse par annonce/)
+    assert.doesNotMatch(spread(p).textContent,/extension photo/);assert.match(spread(p).textContent,/ · 6 images Muse en tout/)
     assert.deepEqual(p.calls,[],'choisir ne lance rien')
     await p.click(go());await p.settle(24)
     assert.deepEqual(p.names(),['rival-text','drop-create','photos','rival-text','drop-create','photos']);assert.match(p.notice(),/2 annonces créées\. Muse crée leurs photos/)
@@ -753,10 +753,10 @@ test('Muse : plafond du jour trop juste, épuisé ou illisible : rien ne part, e
   const p=await page({sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:25})],storage:{'stock-vinted:rival-engine':'muse'}})
   try{
     const open=async()=>{await p.click(p.within(spread(p),'Répartir sur tous les comptes'))},go=()=>p.within(spread(p),'Lancer la répartition'),shut=()=>p.click(p.within(spread(p).querySelector('.rs-bar'),'Annuler'))
-    p.muse.spent=2.95;await open();assert.ok(go().disabled);assert.match(p.alerts(spread(p)).join(),/Muse peut faire 1 annonce de plus aujourd’hui, pas 2/)
+    p.muse.spent=2.95;await open();assert.ok(go().disabled);assert.match(p.alerts(spread(p)).join(),/Muse peut faire 5 images de plus aujourd’hui, pas 6\./)
     await p.click(p.within(planRows(p)[0],'Retirer'));assert.ok(!go().disabled);await shut()
     p.muse.spent=2.98;await open();assert.ok(go().disabled);assert.match(p.alerts(spread(p)).join(),/plafond du jour ou le crédit est épuisé/);await shut()
-    p.muse.spent=0;p.muse.balance=0.04;await open();assert.match(p.alerts(spread(p)).join(),/Muse peut faire 1 annonce/);await shut()
+    p.muse.spent=0;p.muse.balance=0.04;await open();assert.match(p.alerts(spread(p)).join(),/Muse peut faire 4 images de plus/);await shut()
     p.fail['muse-status']='Le serveur ne répond pas.';await open();assert.ok(go().disabled);assert.match(p.alerts(spread(p)).join(),/Le serveur ne répond pas/)
     await p.click(p.within(engine(spread(p)),'ChatGPT'));assert.ok(!go().disabled);assert.deepEqual(p.alerts(spread(p)),[])
   }finally{await p.close()}
@@ -772,14 +772,14 @@ test('« Poster » et annonces préparées avec Muse : même choix, avancement, 
     assert.equal(p.within(p.row(2).querySelector('form'),'Muse').getAttribute('aria-pressed'),'true','le choix ChatGPT ou Muse est dans le formulaire')
     await p.submit(p.row(2).querySelector('form'));assert.deepEqual(p.names(),['photos']);assert.match(p.notice(),/Muse crée les 3 photos de « Annonce 2 »/)
     await p.click(p.within(p.row(3),'Créer les photos'));assert.equal(p.names().length,2)
-    await p.click(p.post());assert.match(p.panel().textContent,/Muse crée 3 photos/);assert.match(engine(p.panel()).textContent,/3 images par annonce, soit 0,03 \$/)
+    await p.click(p.post());assert.match(p.panel().textContent,/Muse crée 3 photos/);assert.match(engine(p.panel()).textContent,/Payant : 3 images, soit 0,03 \$/)
     await p.click(p.within(p.panel(),'Créer l’annonce et les photos'));assert.deepEqual(p.names().slice(2),['rival-text','drop-create','photos']);assert.match(p.notice(),/Muse crée ses 3 photos/)
   }finally{await p.close()}
 })
 test('répartition du matin avec Muse : sans extension, et jamais plus d’annonces que le plafond ne le permet',async()=>{
   const p=await page({extension:null,sold:[sure(1,'Lampe champignon chromée'),sure(2,'Vase céramique blanc strié',{price:25})],storage:{'stock-vinted:rival-auto':'1','stock-vinted:rival-engine':'muse'}})
   try{
-    assert.match(spread(p).querySelector('.rs-auto small').textContent,/avec Muse, payant : 0,03 \$ par annonce/);assert.doesNotMatch(spread(p).querySelector('.rs-auto small').textContent,/extension/)
+    assert.match(spread(p).querySelector('.rs-auto small').textContent,/avec Muse, payant : 0,01 \$ l’image, 1 à 3 par annonce/);assert.doesNotMatch(spread(p).querySelector('.rs-auto small').textContent,/extension/)
     const {runAuto,autoLast}=await bundle('src/lib/rivalLaunch.js'),at=d=>new Date(2026,11,d,10,5)
     p.muse={ready:false,reason:'gateway',error:'illisible'};assert.equal(await runAuto('articles',{now:at(29)}),null);assert.equal(autoLast('articles'),null,'solde illisible : nouvel essai plus tard')
     p.muse={ready:true,price:0.01,balance:14,spent:2.96,cap:3};assert.equal((await runAuto('articles',{now:at(29)})).made,1)
@@ -1041,4 +1041,41 @@ test('tri des comptes : un refus du serveur est dit et le compte reste affiché 
   }finally{await p.close()}
   const q=await page({extra:{unsorted:0}})
   try{await q.click(q.tile('Comptes'));assert.equal(sorting(q),null);assert.match(q.tile('Comptes').textContent,/rien à trier/)}finally{await q.close()}
+})
+
+test('photos : autant que l’annonce vendue avait de photos (1 à 3), dans « Poster », « Refaire » et la répartition',async()=>{
+  // « Poster » : l'annonce vendue n'avait qu'une photo.
+  let p=await page({sold:[sale(1,{photos:shots(1)})]})
+  try{
+    await p.click(p.post())
+    assert.match(p.panel().textContent,/ChatGPT crée 1 photo \(elle compte dans ton quota d’images ChatGPT\)\./)
+    assert.match(engine(p.panel()).textContent,/Compris dans ton abonnement ChatGPT : 1 image, prise sur ton quota\./)
+    await p.click(p.within(p.panel(),'Créer l’annonce et les photos'))
+    assert.deepEqual(p.names(),['rival-text','drop-create','photos']);assert.equal(p.calls[1][1].source.shots,1)
+    assert.match(p.notice(),/ChatGPT crée sa photo : elle arrive toute seule sur l’annonce\./)
+  }finally{await p.close()}
+  // « Refaire » : le bouton dit le nombre gardé avec l'annonce.
+  const kept=n=>prepared(n,{...ready,fields:{title:'Annonce '+n,price:'32.99',drop:{sale:'9',kind:'articles',source:{temu,sold:shots(2),shots:n}}}})
+  p=await page({articles:[kept(1),kept(2),prepared(3,{fields:{title:'Annonce 3',price:'32.99',drop:{sale:'9',kind:'articles',source:{temu,sold:shots(2),shots:2}}}})]})
+  try{
+    // Au-dessus de la liste, aucun nombre à dire : chaque annonce a le sien.
+    assert.match(engine(p.list()).textContent,/Compris dans ton abonnement ChatGPT : 1 à 3 images par annonce, prises sur ton quota\./)
+    await p.click(p.within(engine(p.list()),'Muse'));assert.match(engine(p.list()).textContent,/Payant : 1 à 3 images par annonce, soit au plus 0,03 \$\./)
+    await p.click(p.within(engine(p.list()),'ChatGPT'))
+    await p.click(p.within(p.row(1),'Refaire les photos'));let form=p.row(1).querySelector('form')
+    assert.ok(p.within(form,'Refaire la photo'));assert.match(engine(form).textContent,/ChatGPT : 1 image, prise sur ton quota/)
+    await p.submit(form);assert.match(p.notice(),/ChatGPT crée la photo de « Annonce 1 »/)
+    await p.click(p.within(p.row(2),'Refaire les photos'));form=p.row(2).querySelector('form')
+    assert.ok(p.within(form,'Refaire les 2 photos'));assert.match(engine(form).textContent,/ChatGPT : 2 images, prises sur ton quota/)
+    await p.click(p.within(p.row(3),'Créer les photos'));assert.match(p.notice(),/ChatGPT crée les 2 photos de « Annonce 3 »/)
+  }finally{await p.close()}
+  // Répartition : le total des images suit chaque annonce vendue (1 + 2), pas trois par annonce.
+  p=await page({sold:[sure(1,'Lampe champignon chromée',{photos:shots(1)}),sure(2,'Vase céramique blanc strié',{price:25,photos:shots(2)})],storage:{'stock-vinted:rival-engine':'muse'}})
+  try{
+    p.muse.spent=2.97
+    await p.click(p.within(spread(p),'Répartir sur tous les comptes'))
+    assert.match(engine(spread(p)).textContent,/Payant : 3 images, soit 0,03 \$/);assert.match(spread(p).textContent,/ · 3 images Muse en tout/)
+    // Trois images tiennent dans les 3 centimes qui restent : avant, deux annonces en auraient demandé six.
+    assert.ok(!p.within(spread(p),'Lancer la répartition').disabled);assert.deepEqual(p.alerts(spread(p)),[])
+  }finally{await p.close()}
 })

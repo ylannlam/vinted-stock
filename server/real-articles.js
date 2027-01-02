@@ -326,7 +326,7 @@ export async function saveDropSource(db,user,b){
   const row=await ownReal(db,user,b.id)
   if(!row.fields.drop)fail('Cette annonce n’est pas un article Temu.',409)
   if(row.state!=='draft')fail('Cette annonce est déjà partie : ses photos ne changent plus.',409)
-  const wanted=String(b.temu??'').trim(),old=dropSource(row.fields.drop.source),source=dropSource({temu:wanted,sold:old.sold})
+  const wanted=String(b.temu??'').trim(),old=dropSource(row.fields.drop.source),source=dropSource({...old,temu:wanted})
   if(wanted&&!source.temu)fail('Photo refusée : colle l’adresse d’une photo du produit sur Temu (elle commence par https://img.kwcdn.com/product/) ou sur SHEIN (https://img.ltwebstatic.com/).')
   const saved=checked(await db.from('listing_drafts').update({fields:{...row.fields,drop:{...row.fields.drop,source}},version:row.version+1,updated_at:now()})
     .eq('id',row.id).eq('owner_id',user.id).eq('state','draft').eq('version',row.version).select(columns).maybeSingle())

@@ -18,6 +18,10 @@ async function readTools(){
   return result
 }
 // Dessins au trait, sur une grille de 24, comme ceux du menu.
+// Tes liens : nom, adresse. Une ligne de plus ici, un lien de plus à l'écran.
+const links=[
+  ['Gmail','https://www.z2u.com/items-12962625/E-Mail-Accounts-product-title-9hPG1.html'],
+]
 const drawings={
   robot:'M5 9h14v10H5zM12 9V5M12 5h.01M9 13.5h.01M15 13.5h.01M9.5 16.5h5M2.5 12.5v3M21.5 12.5v3',
   shein:'M12 8.5V7a2 2 0 1 0-2-2M12 8.5 3.5 15a1.4 1.4 0 0 0 .9 2.5h15.2a1.4 1.4 0 0 0 .9-2.5z',
@@ -29,6 +33,7 @@ const drawings={
   link:'M10 14a4 4 0 0 0 6 .5l2.5-2.5a4 4 0 0 0-5.7-5.7L11.5 7.6M14 10a4 4 0 0 0-6-.5L5.5 12a4 4 0 0 0 5.7 5.7L12.5 16.4',
   again:'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 3.5v4h-4',
   down:'M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14',
+  out:'M9 5H5v14h14v-4M13 5h6v6M19 5l-8.5 8.5',
 }
 const Draw=({name})=><svg className={'tl-draw '+name} viewBox="0 0 24 24" aria-hidden="true"><path d={drawings[name]}/></svg>
 function Robot({device,title,busy,onRestart}){
@@ -74,6 +79,8 @@ export default function Tools(){
     {!data&&!error&&<p role="status" className="shop-empty">Chargement…</p>}
     {data&&!robots.length&&<p className="shop-empty">Aucun robot installé. Ouvre « Installer ou retirer un PC » en bas de la page.</p>}
     {robots.map(d=><Robot key={d.id} device={d} title={robots.length>1?robotCard(d,release.version).name:'Robot'} busy={busy[d.id]||''} onRestart={restart}/>)}
+    <section aria-labelledby="tl-links"><h2 id="tl-links" className="tl-title">Liens</h2>
+      <ul className="tl-files">{links.map(([name,href])=><li key={name}><a href={href} target="_blank" rel="noopener noreferrer"><span className="tl-tile file"><Draw name="link"/></span><strong>{name}</strong><Draw name="out"/></a></li>)}</ul></section>
     <section aria-labelledby="tl-files"><h2 id="tl-files" className="tl-title">Téléchargements</h2>
       <ul className="tl-files">{files.map(([icon,name,version,href])=><li key={name}><a href={href} download aria-label={'Télécharger '+name}><span className="tl-tile file"><Draw name={icon}/></span><span><strong>{name}</strong><small>{version?'Version '+version:'Programme pour PC'}</small></span><Draw name="down"/></a></li>)}</ul></section>
     {data&&<details className="tl-card tl-more" onToggle={e=>setSetup(e.currentTarget.open)}><summary>Installer ou retirer un PC</summary>

@@ -5,7 +5,7 @@ import {act,query} from './scalency'
 import {photoFile} from './photoRobot'
 import {registerExtensionPhotos,requestPhotoExtension,watchPhotoExtension} from './chatPhotoExtension'
 import {authorizePhotoDeposit,forgetPhotoDeposit} from './generatedPhotoDeposit'
-import {readRivalJobs,saveRivalJob,rivalEngine,rivalFilesIssue,rivalPhotoCount,rivalRequest,rivalExtension} from './rivalPost'
+import {readRivalJobs,saveRivalJob,rivalEngine,rivalFilesIssue,rivalPhotoCount,rivalRequest,rivalExtension,shotsOf} from './rivalPost'
 import {clearMuseHalt,museHalt,museWaiting,runMuse} from './rivalMuse'
 import {goExpected,goSure} from './rivalGo'
 
@@ -78,7 +78,7 @@ function wire(){
 }
 // La file de Muse : les photos déposées suivent le même chemin que celles de ChatGPT (liste relue, annonce répartie envoyée).
 const muse=()=>runMuse({changed:tell,done:(id,count)=>{
-  window.dispatchEvent(new CustomEvent('stock-vinted:rival-deposited',{detail:{id,count,expected:rivalPhotoCount}}))
+  window.dispatchEvent(new CustomEvent('stock-vinted:rival-deposited',{detail:{id,count,expected:readRivalJobs()[id]?.shots||rivalPhotoCount}}))
   close(id);tell()
 }})
 // À l'ouverture du site : les créations en cours reprennent leur suivi, et les départs restés sans réponse sont redemandés,
@@ -90,7 +90,7 @@ export function watchRivalPhotos(notify){
   return ()=>{listeners.delete(notify)}
 }
 
-// Lance la création des 3 photos d'une annonce préparée. Une création précédente de la même annonce est d'abord oubliée par
+// Lance la création des photos d'une annonce préparée (de 1 à 3, comme l'annonce vendue). Une création précédente de la même annonce est d'abord oubliée par
 // l'extension (elle refuse si son message est en train de partir : rien n'est alors changé).
 // ChatGPT ou Muse, selon le choix gardé dans ce navigateur. series : annonce suivante d'une même répartition.
 export async function startRivalPhotos(article,{series=false}={}){
@@ -105,10 +105,10 @@ export async function startRivalPhotos(article,{series=false}={}){
   if(old){forgetPhotoDeposit(old.token);saveRivalJob(id,null)}
   forget(id)
   const token=crypto.randomUUID(),reference=crypto.randomUUID()
-  const {files,sku,request}=rivalRequest({id,title:article.fields.title,source,mode:setting('photo-level','medium'),tabLimit:setting('photo-chat-tab-limit',4),token,reference})
-  authorizePhotoDeposit(token,{kind:'rival',id,sku,reference,minimum:rivalPhotoCount})
+  const {files,sku,count,request}=rivalRequest({id,title:article.fields.title,source,mode:setting('photo-level','medium'),tabLimit:setting('photo-chat-tab-limit',4),token,reference})
+  authorizePhotoDeposit(token,{kind:'rival',id,sku,reference,minimum:count})
   // planned : annonce répartie, qui part seule à l'arrivée de ses photos.
-  saveRivalJob(id,{token,reference,sku,at:Date.now(),...(article.fields?.drop?.plan?{planned:true}:{})})
+  saveRivalJob(id,{token,reference,sku,shots:count,at:Date.now(),...(article.fields?.drop?.plan?{planned:true}:{})})
   // Juste avant l'envoi : l'annonce doit toujours attendre dans la réserve.
   const confirm=async()=>{
     const now=await query('real-article',{id})
@@ -142,7 +142,7 @@ async function startMuse(article,series){
   forget(id)
   // Reprise après un échec : les photos déjà reçues, et déjà payées, sont gardées.
   const photos=old?.by==='muse'&&old.failed&&old.source===source?old.photos:null
-  saveRivalJob(id,{by:'muse',token:'muse',reference:crypto.randomUUID(),at:Date.now(),source,...(photos?{photos}:{}),...(article.fields.drop.plan?{planned:true}:{})})
+  saveRivalJob(id,{by:'muse',token:'muse',reference:crypto.randomUUID(),at:Date.now(),source,shots:shotsOf(article.fields.drop.source),...(photos?{photos}:{}),...(article.fields.drop.plan?{planned:true}:{})})
   tell();muse()
   return {state:'running'}
 }
@@ -162,7 +162,7 @@ export async function recoverRivalPhotos(id,automatic=false){
   const job=readRivalJobs()[id]
   try{
     if(!job)throw Error('Cette création a été lancée depuis un autre navigateur. Reprends-la là-bas, ou refais les photos.')
-    const next=await requestPhotoExtension({action:'recover-deposit',openExistingOnly:automatic,id,sku:job.sku,token:job.token,reference:job.reference,minimum:rivalPhotoCount})
+    const next=await requestPhotoExtension({action:'recover-deposit',openExistingOnly:automatic,id,sku:job.sku,token:job.token,reference:job.reference,minimum:job.shots||rivalPhotoCount})
     states={...states,[id]:next};start();tell()
     return next
   }catch(error){

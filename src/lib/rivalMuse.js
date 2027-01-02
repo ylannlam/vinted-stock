@@ -52,7 +52,7 @@ async function make(id,reference,{changed,done,wait}){
   try{
     await shot(1)
     if(!live())return
-    const rest=await Promise.allSettled(Array.from({length:rivalPhotoCount-1},(_,i)=>shot(i+2))),failed=rest.find(r=>r.status==='rejected')
+    const rest=await Promise.allSettled(Array.from({length:(live().shots||rivalPhotoCount)-1},(_,i)=>shot(i+2))),failed=rest.find(r=>r.status==='rejected')
     if(failed)throw failed.reason
     if(!live())return
     const paths=Object.keys(live().photos).sort().map(view=>({path:live().photos[view]}))

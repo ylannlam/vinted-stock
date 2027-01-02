@@ -880,3 +880,16 @@ test('un vêtement des concurrents part sur un compte Vêtements, jamais sur un 
     for(const articles of [true,false])assert.deepEqual(await sendReal(plannedDb(null,{old:true,articles}),user,{id:uuid(70),version:1,account:'neuf'},tools),{job:{id:'9'}})
   })
 })
+
+test('article repris : le nombre d’images à créer (1 à 3) est gardé avec l’annonce, même quand la photo du fournisseur change',async()=>{
+  const {db,me}=await dropDb()
+  const temu='https://img.kwcdn.com/product/fancy/abcdef-123.jpg',sold=[1,2].map(n=>'https://images1.vinted.net/t/0'+n+'/f800/a.webp?s=x')
+  const made=await createDrop(db,me,{id:uuid(81),...sheet,source:{temu,sold,shots:2}})
+  assert.deepEqual(made.fields.drop.source,{temu,sold,shots:2})
+  const next='https://img.kwcdn.com/product/open/2024/xyz_987.png'
+  assert.deepEqual((await saveDropSource(db,me,{id:uuid(81),temu:next})).fields.drop.source,{temu:next,sold,shots:2})
+  assert.deepEqual((await saveDropSource(db,me,{id:uuid(81),temu:''})).fields.drop.source,{sold,shots:2})
+  // Un nombre hors de 1 à 3 n'est pas gardé : l'annonce en demandera trois, comme avant.
+  const other=await createDrop(db,me,{id:uuid(82),...sheet,sale:'8123456791',source:{temu,sold,shots:7}})
+  assert.deepEqual(other.fields.drop.source,{temu,sold})
+})

@@ -334,3 +334,15 @@ test('vêtements à répartir : seulement les ventes prouvées, les plus fortes 
   // Les articles ne sont pas triés sur ces preuves : une seule vente suffit, comme avant.
   assert.deepEqual([postable([account('a',[sale('Lampe champignon chromée',{likes:0})])]).ready.length,postable([account('a',[sale('Lampe champignon chromée')])]).lucky],[1,0])
 })
+
+import {shotsFor,shotsNeeded,sourceOf} from './rivalSpread.js'
+test('images d’une répartition : chaque article en demande autant que son annonce vendue avait de photos',()=>{
+  const photo=n=>'https://images1.vinted.net/t/0'+n+'/f800/a.webp?s=x',item=(n,more={})=>({image:photo(1),photos:Array.from({length:n},(_,i)=>photo(i+1)),...more})
+  const supplier='https://img.kwcdn.com/product/fancy/abcdef-123.jpg'
+  assert.deepEqual(sourceOf(item(1,{temu:{image:supplier}})),{temu:supplier,sold:[photo(1)],shots:1})
+  assert.deepEqual(sourceOf(item(5)),{temu:'',sold:[photo(1),photo(2),photo(3)],shots:3})
+  assert.deepEqual([1,2,3,5].map(n=>shotsFor(item(n))),[1,2,3,3])
+  // Fiche pas lue : seule la photo de la carte est connue, on ne sait pas combien l'annonce en avait. Trois, comme avant.
+  assert.deepEqual(sourceOf({image:photo(1)}),{temu:'',sold:[photo(1)]});assert.equal(shotsFor({image:photo(1)}),3);assert.equal(shotsFor({image:photo(1),photos:[]}),3)
+  assert.equal(shotsNeeded([{item:item(1)},{item:item(2)},{item:{image:photo(1)}}]),6);assert.equal(shotsNeeded([]),0)
+})

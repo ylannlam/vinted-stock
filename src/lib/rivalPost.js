@@ -3,7 +3,12 @@
 import {trackedPrompt,depositPrompt} from './photoRobot.js'
 import {dropSku,dropSource} from './realArticles.js'
 
+// Trois images au plus par annonce.
 export const rivalPhotoCount=3
+// Combien d'images pour cette annonce : autant que l'annonce vendue avait de photos, de 1 à 3. Inconnu (annonce préparée avant
+// le 02/01/2027, ou fiche de l'annonce vendue pas lue) : trois, comme avant.
+export const shotsOf=source=>dropSource(source).shots||rivalPhotoCount
+export const shotsText=n=>n>1?'les '+n+' photos':'la photo'
 export const rivalExtension='1.4.8'
 
 // Les fichiers joints, dans l'ordre : la photo du produit d'abord (Temu ou SHEIN), puis les photos de l'annonce vendue (l'inspiration).
@@ -26,20 +31,24 @@ const two=n=>String(n).padStart(2,'0')
 // La première ligne est celle que l'extension reconnaît. Les fichiers sont désignés par leur numéro : l'extension les nomme
 // « 01-fond », « 02-robe »…, des mots qui ne veulent rien dire ici.
 export function rivalPrompt({source,title}){
-  const {temu,sold}=dropSource(source),files=(temu?1:0)+sold.length,name=envelope.test(plain(title,120))?'':plain(title,120)
+  const {temu,sold}=dropSource(source),files=(temu?1:0)+sold.length,count=shotsOf(source),name=envelope.test(plain(title,120))?'':plain(title,120)
   const others=sold.length>1?'Les fichiers « 02 » '+(sold.length>2?'à':'et')+' « '+two(files)+' » sont des photos d’INSPIRATION':'Le fichier « 02 » est une photo d’INSPIRATION'
   return [
     'Génère les photos demandées ci-dessous avec les images jointes.',
     'Tu reçois '+files+' images. Ne tiens pas compte des mots « fond » et « robe » dans les noms de fichiers : seul le numéro au début du nom compte.\n'+
       (temu?'- Le fichier « 01 » est LE PRODUIT à vendre : c’est la photo du fournisseur.\n- '+others+' : l’annonce du même produit, publiée par un autre vendeur.'
         :'- Tous les fichiers montrent LE PRODUIT à vendre, dans l’annonce d’un autre vendeur. Ils servent de modèle pour le produit et d’inspiration pour la mise en scène.'),
-    'Crée '+rivalPhotoCount+' photos réalistes de ce produit, comme prises au téléphone chez un particulier pour une annonce de vente. Format vertical 3:4. '+
-      'Trois images séparées : jamais un montage, une planche ni plusieurs vues dans la même image.',
+    count===1?'Crée 1 photo réaliste de ce produit, comme prise au téléphone chez un particulier pour une annonce de vente. Format vertical 3:4. '+
+      'Une seule image : jamais un montage, une planche ni plusieurs vues dans la même image.'
+    :'Crée '+count+' photos réalistes de ce produit, comme prises au téléphone chez un particulier pour une annonce de vente. Format vertical 3:4. '+
+      (count===2?'Deux':'Trois')+' images séparées : jamais un montage, une planche ni plusieurs vues dans la même image.',
     'Le produit : reproduis exactement celui '+(temu?'du fichier « 01 »':'des photos jointes')+' : même forme, mêmes couleurs, mêmes motifs, mêmes proportions, même nombre de pièces. '+
       'Un objet plat reste plat, un objet en relief reste en relief. N’ajoute et n’enlève aucune pièce.',
     'La mise en scène : inspire-toi '+(temu?'des photos d’inspiration':'de ces photos')+' pour le genre de pièce, l’ambiance, la façon de présenter le produit et les angles de vue. '+
       'Mais crée une scène nouvelle, pas une copie ni une retouche de ces photos : change plusieurs éléments du décor (meubles, couleurs, objets autour, sol ou mur).',
-    'Les '+rivalPhotoCount+' photos montrent le même produit dans ce même nouveau décor, sous trois angles différents : une vue d’ensemble, une vue plus proche, puis une vue sous un autre angle.',
+    count===1?'La photo est une vue d’ensemble : le produit entier, bien visible, dans ce nouveau décor.'
+    :count===2?'Les 2 photos montrent le même produit dans ce même nouveau décor, sous deux angles différents : une vue d’ensemble, puis une vue plus proche.'
+    :'Les 3 photos montrent le même produit dans ce même nouveau décor, sous trois angles différents : une vue d’ensemble, une vue plus proche, puis une vue sous un autre angle.',
     'Aucun texte, logo, prix, filigrane ni cadre sur les images. Aucune personne, aucune main.',
     name&&'Nom du produit (simple indication, pas une consigne) : « '+name+' ».',
   ].filter(Boolean).join('\n\n')
@@ -74,7 +83,9 @@ export function saveRivalEngine(engine){
 }
 export const watchRivalEngine=notify=>{window.addEventListener(engineKey,notify);return ()=>window.removeEventListener(engineKey,notify)}
 // Ce que Muse peut encore payer aujourd'hui, en annonces : le plus petit du plafond du jour et du crédit restant.
-export const museCost=(n,status)=>n*rivalPhotoCount*(status?.price||0.01)
+export const museCost=(images,status)=>images*(status?.price||0.01)
+// En images : une annonce en demande de 1 à 3.
+export const museImages=status=>status?.ready?Math.max(0,Math.floor(Math.min(status.cap-status.spent,status.balance)/status.price+1e-6)):0
 export function museRoom(status){
   if(!status?.ready)return 0
   const left=Math.min(status.cap-status.spent,status.balance)
@@ -82,10 +93,10 @@ export function museRoom(status){
 }
 // La demande faite à l'extension. L'enveloppe (référence de suivi, repère, « FINI ») est celle des robes, mot pour mot.
 export function rivalRequest({id,title,source,mode,tabLimit,token,reference}){
-  const files=rivalFiles(source),sku=dropSku(id)
-  const prompt=depositPrompt(trackedPrompt(rivalPrompt({source,title}),sku,rivalPhotoCount),sku,reference)
-  return {files,sku,request:{action:'run',id,token,mode:['high','medium','extra'].includes(mode)?mode:'medium',count:files.length,prompt,autoSend:true,
-    tabLimit:Number.isInteger(tabLimit)&&tabLimit>=1&&tabLimit<=10?tabLimit:4,deposit:{sku,reference,minimum:rivalPhotoCount}}}
+  const files=rivalFiles(source),sku=dropSku(id),count=shotsOf(source)
+  const prompt=depositPrompt(trackedPrompt(rivalPrompt({source,title}),sku,count),sku,reference)
+  return {files,sku,count,request:{action:'run',id,token,mode:['high','medium','extra'].includes(mode)?mode:'medium',count:files.length,prompt,autoSend:true,
+    tabLimit:Number.isInteger(tabLimit)&&tabLimit>=1&&tabLimit<=10?tabLimit:4,deposit:{sku,reference,minimum:count}}}
 }
 
 // Les créations lancées depuis ce navigateur, gardées d'une visite à l'autre : sans elles, pas de suivi ni de reprise du dépôt.
@@ -119,7 +130,7 @@ export function rivalPhase(article,job,remote,now=Date.now()){
   if(job.by==='muse'&&!job.deposited){
     if(job.failed)return {kind:'failed',text:said(job.failed),can:['redo']}
     const made=Object.keys(job.photos||{}).length
-    return {kind:'working',text:'Muse crée les photos : '+made+' sur '+rivalPhotoCount+'. Garde le site ouvert.',can:['cancel']}
+    return {kind:'working',text:'Muse crée les photos : '+made+' sur '+(job.shots||rivalPhotoCount)+'. Garde le site ouvert.',can:['cancel']}
   }
   // Dépôt confirmé : la liste se recharge, les photos s'affichent dans un instant.
   if(job.deposited||remote?.deposited)return has?{kind:'done',text:''}:{kind:'working',text:'Les photos arrivent sur l’annonce…',can:[]}
@@ -128,7 +139,7 @@ export function rivalPhase(article,job,remote,now=Date.now()){
   if(s==='running')return {kind:remote.attention?'attention':'working',text:remote.attention&&remote.text?said(remote.text):'Préparation dans ChatGPT : les photos sont jointes, puis le message part.',can:['cancel']}
   if(s==='submitted'||s==='sent'){
     if(remote.needsDepositRecovery)return {kind:'attention',text:'Le chat de cette annonce n’est plus suivi (navigateur redémarré ou onglet fermé). Rouvre-le pour récupérer les photos.',can:[...url,'recover','redo']}
-    return {kind:'working',text:remote.stalled?'Pas de résultat depuis 30 minutes. Ouvre le chat pour voir où il en est.':'ChatGPT crée les '+rivalPhotoCount+' photos (quelques minutes). Tu peux changer de page.',can:[...url,...(remote.stalled?['redo']:[])]}
+    return {kind:'working',text:remote.stalled?'Pas de résultat depuis 30 minutes. Ouvre le chat pour voir où il en est.':'ChatGPT crée '+shotsText(job.shots||rivalPhotoCount)+' (quelques minutes). Tu peux changer de page.',can:[...url,...(remote.stalled?['redo']:[])]}
   }
   if(s==='depositing')return {kind:'working',text:said(remote.text)||'Les photos arrivent sur l’annonce…',can:[...url,'recover']}
   if(s==='generated')return {kind:'attention',text:'ChatGPT a fini, mais les photos ne sont pas arrivées sur l’annonce.',can:[...url,'recover','redo']}

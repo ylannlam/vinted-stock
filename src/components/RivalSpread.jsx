@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {act,formatMoney} from '../lib/scalency'
-import {rivalEngine,rivalPhotoCount,watchRivalEngine} from '../lib/rivalPost'
-import {aimOf,aimSteps,marginOf,ratioSteps,shownRatio,slotRoom,spareFor,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
+import {rivalEngine,watchRivalEngine} from '../lib/rivalPost'
+import {aimOf,aimSteps,marginOf,ratioSteps,shownRatio,shotsNeeded,slotRoom,spareFor,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
 import {autoLast,autoOn,launchRows,planRows,readSpread,savePricing,saveSize,savedSize,setAuto,withPricing} from '../lib/rivalLaunch'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
 import SpreadList,{atLoss,hourOf as hour} from './SpreadList'
@@ -62,7 +62,6 @@ export function Accounts({accounts,reload}){
   </div>
 }
 
-const remaining=(rows,progress)=>rows.filter(r=>progress[r.key]?.state!=='ok').length
 function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   const kind=inputs.kind,w=words[kind],{ratio,aim}=inputs.pricing,goal=aimOf(inputs.pricing),price=change=>setPricing({...inputs.pricing,...change})
   const [size,setSize]=useState(()=>savedSize(kind))
@@ -70,7 +69,7 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   const gate=useRef(false),stop=useRef(false),ids=useRef(new Map()),offered=useRef(rows),[stopping,setStopping]=useState(false)
   const idOf=key=>{if(!ids.current.has(key))ids.current.set(key,crypto.randomUUID());return ids.current.get(key)}
   const issue=spreadIssue(inputs),states=Object.values(progress),made=states.filter(p=>p.state==='ok').length,failed=states.filter(p=>p.state==='bad').length
-  const shoot=usePhotoEngine(photos,String(running)),tooMany=shoot.muse&&shoot.able&&remaining(rows,progress)>shoot.room,able=shoot.able&&!tooMany
+  const shoot=usePhotoEngine(photos,String(running)),tooMany=shoot.muse&&shoot.able&&shotsNeeded(rows.filter(r=>progress[r.key]?.state!=='ok'))>shoot.images,able=shoot.able&&!tooMany
   const wrong=rows.some(r=>!validPrice(r.price)),losing=!wrong&&rows.some(atLoss),left=rows.filter(r=>progress[r.key]?.state!=='ok')
   const resize=n=>{const next=planRows(inputs,n);setSize(n);saveSize(kind,n);offered.current=next;setRows(next)}
   async function launch(){
@@ -101,7 +100,7 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
         <label className="rs-size"><span>Monter les prix trop bas</span><select value={aim} disabled={running||done} onChange={e=>price({aim:Number(e.target.value)})}>{aimSteps.map(n=><option key={n} value={n}>{n?'Jusqu’à '+shownRatio(n):'Non'}</option>)}</select></label>
         <label className="rs-size"><span>Nombre d’annonces</span><select value={size} disabled={running||done} onChange={e=>resize(Number(e.target.value))}>{spreadSizes.map(n=><option key={n} value={n}>{n||'Toutes les places'}</option>)}</select></label>
       </div></div>
-    <EngineChoice shoot={shoot} n={left.length} disabled={running||done}/>
+    <EngineChoice shoot={shoot} images={shotsNeeded(left)} disabled={running||done}/>
     <p className="rs-aim">{goal?<>Un {w.one} vendu moins de {shownRatio(goal)} son prix d’achat est affiché à {shownRatio(goal)}, pour garder ta marge après la négociation de l’acheteur. Les autres gardent le prix du concurrent.</>
       :<>Aucun prix n’est monté : chaque {w.one} garde le prix du concurrent, et ceux vendus moins de {shownRatio(ratio)} leur prix d’achat sont écartés.</>}</p>
     {issue&&<p className="sc-error" role="alert">{issue}</p>}
@@ -117,13 +116,13 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
       {inputs.unsure>0&&!running&&!done&&<p>{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit, ou n’a pas encore son lien. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
 </details>}
     {shoot.problem&&<p className="sc-error" role="alert">{shoot.problem}</p>}
-    {tooMany&&!running&&!done&&<p className="sc-error" role="alert">Muse peut faire {plural(shoot.room,'annonce','annonces')} de plus aujourd’hui, pas {left.length}. Baisse « Nombre d’annonces », ou passe à ChatGPT.</p>}
+    {tooMany&&!running&&!done&&<p className="sc-error" role="alert">Muse peut faire {plural(shoot.images,'image','images')} de plus aujourd’hui, pas {shotsNeeded(left)}. Baisse « Nombre d’annonces », ou passe à ChatGPT.</p>}
     {!shoot.muse&&!photos.usable&&<p className="sc-error" role="status">{photos.extension?'L’extension photo de ce navigateur est trop ancienne ('+photos.extension+') : mets-la à jour depuis la page Préparation.':'L’extension photo pour ChatGPT n’est pas détectée ici : ouvre le site dans le navigateur où elle est installée pour lancer la répartition.'}</p>}
     {wrong&&<p className="sc-error" role="alert">Indique un prix pour chaque annonce, par exemple 24,90.</p>}
     {losing&&<p className="sc-error" role="alert">Un prix est sous le prix d’achat : monte-le, ou retire la ligne.</p>}
     <div className="rs-bar">
       {rows.length>0&&<p role="status">{running||done?<span><b>{made} / {rows.length} créées</b>{failed>0&&<span className="rs-loss"> · {plural(failed,'échec','échecs')}</span>}</span>
-        :<><b>{plural(rows.length,'annonce','annonces')} sur {plural(new Set(rows.map(r=>r.account)).size,'compte','comptes')}</b><small>marge prévue {formatMoney(rows.reduce((n,r)=>n+(marginOf(r.item,r.price)||0),0))} · {rivalPhotoCount} images {shoot.name} par annonce, soit {left.length*rivalPhotoCount} images en tout</small></>}</p>}
+        :<><b>{plural(rows.length,'annonce','annonces')} sur {plural(new Set(rows.map(r=>r.account)).size,'compte','comptes')}</b><small>marge prévue {formatMoney(rows.reduce((n,r)=>n+(marginOf(r.item,r.price)||0),0))} · {plural(shotsNeeded(left),'image','images')} {shoot.name} en tout</small></>}</p>}
     <div className="sc-tools">
       {!done&&<button type="button" className="sc-primary" disabled={running||!left.length||wrong||losing||!able||!!issue} onClick={launch}>{running?'Répartition en cours…':'Lancer la répartition ('+plural(left.length,'annonce','annonces')+')'}</button>}
       {running?<button type="button" disabled={stopping} onClick={()=>{stop.current=true;setStopping(true)}}>{stopping?'Arrêt après l’annonce en cours…':'Arrêter'}</button>
@@ -149,7 +148,7 @@ function Auto({kind,usable}){
   const toggle=next=>{setAuto(kind,next);setOn(next);if(next)import('../lib/rivalAuto').then(m=>m.startRivalAuto()).catch(()=>{})}
   return <div className="rs-auto">
     <label><input type="checkbox" checked={on} onChange={e=>toggle(e.target.checked)}/><span>Répartition automatique chaque matin</span></label>
-    {on&&<small>Chaque jour à partir de 9 h, dès que le site est ouvert dans ce navigateur, la liste du jour ({savedSize(kind)?savedSize(kind)+' annonces au plus':'toutes les places de tes comptes'}) part seule, sans relecture, avec les réglages de marge et de prix choisis dans la liste. {muse?'Elle crée ses photos avec Muse, payant : 0,03 $ par annonce, dans la limite de ton plafond du jour.':'Elle utilise ton quota ChatGPT.'}
+    {on&&<small>Chaque jour à partir de 9 h, dès que le site est ouvert dans ce navigateur, la liste du jour ({savedSize(kind)?savedSize(kind)+' annonces au plus':'toutes les places de tes comptes'}) part seule, sans relecture, avec les réglages de marge et de prix choisis dans la liste. {muse?'Elle crée ses photos avec Muse, payant : 0,01 $ l’image, 1 à 3 par annonce, dans la limite de ton plafond du jour.':'Elle utilise ton quota ChatGPT.'}
       {!muse&&!usable&&' L’extension photo n’est pas détectée ici : rien ne partira de ce navigateur.'} {autoText(last)}</small>}
   </div>
 }

@@ -3,8 +3,8 @@
 // Ici, rien que du calcul : la page propose la liste, et le serveur refait ses contrôles à chaque création et à chaque envoi.
 import {groupSales} from './rivalGroups.js'
 import {proofOf} from './rivalBanger.js'
-import {rivalFilesIssue} from './rivalPost.js'
-import {dropSource} from './realArticles.js'
+import {rivalFilesIssue,shotsOf} from './rivalPost.js'
+import {dropSource,soldShots} from './realArticles.js'
 
 // Un même article est en ligne sur 2 comptes au plus. Une de tes annonces vendue libère sa place : l'article repart.
 export const perArticle=2
@@ -78,7 +78,11 @@ export function slotTimes(n,{start,end},random=Math.random,taken=[]){
 }
 
 export const soldPhotos=item=>dropSource({sold:item?.photos?.length?item.photos:[item?.image]}).sold
-export const sourceOf=item=>({temu:item?.temu?.image||'',sold:soldPhotos(item)})
+// shots : la fiche de l'annonce vendue est lue, on sait combien de photos elle avait.
+export const sourceOf=item=>({temu:item?.temu?.image||'',sold:soldPhotos(item),...(item?.photos?.length?{shots:soldShots(item.photos)}:{})})
+// Combien d'images seront créées pour cette vente, et pour une liste de lignes d'une répartition.
+export const shotsFor=item=>shotsOf(sourceOf(item))
+export const shotsNeeded=rows=>rows.reduce((n,r)=>n+shotsFor(r.item),0)
 // Une vente qu'on peut reprendre sans y regarder : le robot est sûr du produit et a son lien direct, son prix est lu, on ne vend pas à perte, et
 // les photos nécessaires sont là.
 const sure=item=>item?.temu?.state==='found'&&item.temu.sure===true&&!item.temu.nolink

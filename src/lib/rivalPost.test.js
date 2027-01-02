@@ -128,3 +128,48 @@ test('état des photos d’une annonce préparée : texte et boutons selon ce qu
   assert.match(rivalPhase(none,job,{state:'ready'},now).text,/rien n’est parti dans ChatGPT/)
   assert.equal(rivalPhotoCount,3)
 })
+
+// Depuis le 02/01/2027 : autant d'images que l'annonce vendue avait de photos, trois au plus.
+import {shotsOf as shotsFrom,shotsText,museImages,museCost,museRoom} from './rivalPost.js'
+import {dropSource as sourceFrom,soldShots} from './realArticles.js'
+test('nombre d’images : autant que l’annonce vendue avait de photos, de 1 à 3 ; inconnu, trois comme avant',()=>{
+  // Ce que la fiche vendue donne : ses photos Vinted distinctes, trois au plus.
+  assert.deepEqual([soldShots(sold(1)),soldShots(sold(2)),soldShots(sold(3)),soldShots(sold(5)),soldShots([...sold(1),...sold(1)]),soldShots(['https://evil.example/a.jpg']),soldShots('x')],[1,2,3,3,1,0,0])
+  // Gardé avec l'annonce seulement s'il va de 1 à 3.
+  assert.deepEqual(sourceFrom({temu,sold:sold(2),shots:2}),{temu,sold:sold(2),shots:2})
+  for(const bad of [0,4,-1,1.5,'2',null,undefined])assert.deepEqual(sourceFrom({temu,sold:sold(2),shots:bad}),{temu,sold:sold(2)},String(bad))
+  assert.deepEqual([1,2,3].map(n=>shotsFrom({temu,sold:sold(3),shots:n})),[1,2,3])
+  assert.equal(shotsFrom({temu,sold:sold(1)}),3);assert.equal(shotsFrom(undefined),3);assert.equal(rivalPhotoCount,3)
+  assert.deepEqual([1,2,3].map(shotsText),['la photo','les 2 photos','les 3 photos'])
+})
+test('texte pour ChatGPT : une, deux ou trois photos demandées, comme l’annonce vendue',()=>{
+  const one=rivalPrompt({source:{temu,sold:sold(1),shots:1},title:'Lampe'}),two=rivalPrompt({source:{temu,sold:sold(2),shots:2},title:'Lampe'}),three=rivalPrompt({source:{temu,sold:sold(3),shots:3},title:'Lampe'})
+  assert.match(one,/Crée 1 photo réaliste de ce produit, comme prise au téléphone/);assert.match(one,/Une seule image : jamais un montage/);assert.match(one,/La photo est une vue d’ensemble/)
+  assert.doesNotMatch(one,/Trois|trois|Deux|deux angles|Les \d photos|Crée \d photos/)
+  assert.match(two,/Crée 2 photos réalistes/);assert.match(two,/Deux images séparées : jamais un montage/)
+  assert.match(two,/Les 2 photos montrent le même produit dans ce même nouveau décor, sous deux angles différents : une vue d’ensemble, puis une vue plus proche\./);assert.doesNotMatch(two,/Trois|trois|Une seule image/)
+  assert.match(three,/Crée 3 photos réalistes/);assert.match(three,/Trois images séparées/);assert.match(three,/sous trois angles différents/)
+  assert.equal(three,rivalPrompt({source:{temu,sold:sold(3)},title:'Lampe'}),'sans nombre connu : le texte d’avant, mot pour mot')
+  for(const body of [one,two,three]){assert.ok(body.startsWith(opening+'\n\n'));assert.match(body,/Format vertical 3:4/)}
+  // La demande faite à l'extension : le même nombre dans le message et pour le dépôt, toujours reconnue par elle.
+  for(const n of [1,2,3]){
+    const {count,request}=rivalRequest({id,title:'Lampe',source:{temu,sold:sold(n),shots:n},token,reference})
+    assert.equal(count,n);assert.equal(request.deposit.minimum,n)
+    assert.match(request.prompt,new RegExp('Livre exactement '+n+' image'+(n>1?'s finales':' finale')+', ni plus ni moins\\.'))
+    assert.equal(trackedSKU(request.prompt),request.deposit.sku)
+  }
+  assert.equal(rivalRequest({id,title:'Lampe',source:{temu,sold:sold(2)},token,reference}).request.deposit.minimum,3)
+})
+test('état des photos : le nombre dit est celui de l’annonce',()=>{
+  const now=1e12,none={count:0}
+  assert.match(rivalPhase(none,{by:'muse',token:'muse',reference,at:now,shots:2,photos:{1:'a'}},null,now).text,/Muse crée les photos : 1 sur 2\./)
+  assert.match(rivalPhase(none,{by:'muse',token:'muse',reference,at:now,photos:{1:'a'}},null,now).text,/1 sur 3\./)
+  const sent=shots=>rivalPhase(none,{token,reference,sku:'TEMU-A',at:now-60000,...(shots?{shots}:{})},{state:'sent'},now).text
+  assert.match(sent(1),/^ChatGPT crée la photo \(quelques minutes\)/);assert.match(sent(2),/^ChatGPT crée les 2 photos/);assert.match(sent(0),/^ChatGPT crée les 3 photos/)
+})
+test('Muse : ce qu’il peut encore payer, compté en images',()=>{
+  const status={ready:true,price:0.01,cap:3,spent:2.95,balance:14}
+  assert.equal(museImages(status),5);assert.equal(museRoom(status),1)
+  assert.equal(museImages({...status,balance:0.02}),2);assert.equal(museImages({...status,spent:3}),0);assert.equal(museImages({...status,ready:false}),0);assert.equal(museImages(null),0)
+  assert.equal(museCost(5,status),0.05);assert.equal(museCost(1,null),0.01)
+})
