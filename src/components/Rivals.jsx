@@ -5,7 +5,7 @@ import {groupSales} from '../lib/rivalGroups'
 import {proofOf} from '../lib/rivalBanger'
 import {groupType,rivalType,savedTypes,typeCounts} from '../lib/rivalCategory'
 import {temuLine,temuMargin,temuNote,whyNoLink} from '../lib/rivalTemu'
-import {ratioOf,ratioSteps,shownRatio} from '../lib/rivalSpread'
+import {leastOf,ratioOf,shownRatio} from '../lib/rivalSpread'
 import {act,query} from '../lib/scalency'
 import {watchRivalPhotos} from '../lib/rivalPhotos'
 import {goAll,plannedReady} from '../lib/rivalGo'
@@ -98,10 +98,12 @@ export const foundLine=found=>!found?'':'Trouvé par le robot le '+new Date(foun
   +(found.objects>=0?' · '+Math.round(found.objects*100)+' % d’objets':'')+'.'
 
 const when=value=>sameDay(value,Date.now())?hour(value):moment(value)
-// À poster : le robot est sûr du produit et la marge atteint ×1,8. À vérifier : il hésite, ou le prix du produit manque.
+// La marge minimum d'une vente : ×1,8 pour un article, ×2,2 pour un vêtement.
+const leastFor=item=>leastOf(item?.clothes?'clothes':'articles')
+// À poster : le robot est sûr du produit et la marge atteint le minimum. À vérifier : il hésite, ou le prix du produit manque.
 export function laneOf(item){
   const state=item?.temu?.state,ratio=ratioOf(item)
-  if(state!=='found'&&state!=='maybe'||ratio!==null&&ratio<ratioSteps[0]-1e-9)return ''
+  if(state!=='found'&&state!=='maybe'||ratio!==null&&ratio<leastFor(item)-1e-9)return ''
   return state==='found'&&item.temu.sure===true&&ratio!==null?'good':'check'
 }
 const names=list=>list.slice(0,3).join(', ')+(list.length>3?' et '+plural(list.length-3,'autre','autres'):'')
@@ -110,7 +112,7 @@ const likesOf=x=>Math.max(0,...(x.items||[x]).map(i=>i.likes||0))
 // Une vente, ou plusieurs ventes du même article (group) : grande photo, prix, produit trouvé, marge, et un seul bouton.
 function SaleCard({item,group,made,onPost}){
   const t=item.temu,known=t?.state==='found'||t?.state==='maybe',sure=t?.state==='found'&&t.sure===true,note=known?temuNote(item):null
-  const margin=temuMargin(item),ratio=ratioOf(item),low=ratio!==null&&ratio<ratioSteps[0]-1e-9,sellers=group?.accounts||[item.login]
+  const margin=temuMargin(item),ratio=ratioOf(item),low=ratio!==null&&ratio<leastFor(item)-1e-9,sellers=group?.accounts||[item.login]
   // Vêtements : les ventes du même produit SHEIN sur trente jours comptent, et un banger est dit.
   const proof=group?.proof,count=Math.max(group?.items.length||1,proof?.times||1),hot=proof?.level==='banger'
   const hours=group?.fastest||item.hours,likes=item.clothes?likesOf(group||item):0,label=made?'Poster encore':sure?'Poster':known?'Comparer':'Donner le lien',title=item.title||'cet article'
@@ -156,7 +158,7 @@ function Switch({label,on,disabled,onChange,children}){
 
 export default function Rivals(){
   const [data,setData]=useState(null),[period,setPeriod]=useState('today'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(''),[notice,setNotice]=useState('')
-  const [lucky,setLucky]=useState(false),[links,setLinks]=useState(''),[only,setOnly]=useState(''),[sortBy,setSortBy]=useState({articles:['recent'],clothes:['likes']}),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[selfies,setSelfies]=useState(false),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[adding,setAdding]=useState(false),[ownOpen,setOwnOpen]=useState(false),[judged,setJudged]=useState(false),[jump,setJump]=useState(''),[go,setGo]=useState(0),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState(''),[types,setTypes]=useState(keptTypes)
+  const [links,setLinks]=useState(''),[only,setOnly]=useState(''),[sortBy,setSortBy]=useState({articles:['recent'],clothes:['likes']}),[page,setPage]=useState(0),[view,setView]=useState('sales'),[all,setAll]=useState(false),[selfies,setSelfies]=useState(false),[seen,setSeen]=useState(false),[kind,setKind]=useState('articles'),[adding,setAdding]=useState(false),[ownOpen,setOwnOpen]=useState(false),[judged,setJudged]=useState(false),[jump,setJump]=useState(''),[go,setGo]=useState(0),[training,setTraining]=useState(false),[part,setPart]=useState(savedPart),[stage,setStage]=useState(''),[types,setTypes]=useState(keptTypes)
   const asked=useRef(0),closePost=useCallback(()=>setPosting(null),[])
   // « Poster » : la vente en cours de préparation, les annonces déjà préparées, et où en sont leurs photos dans ChatGPT.
   const [posting,setPosting]=useState(null),[prepared,setPrepared]=useState(null),[photos,setPhotos]=useState({extension:null,usable:false,jobs:{},states:{}}),arrived=useRef(-1)
@@ -213,19 +215,18 @@ export default function Rivals(){
   for(const i of ofType)soldBy.set(i.seller,(soldBy.get(i.seller)||0)+1)
   const sellers=accounts.map(a=>({id:a.id,login:a.login,n:soldBy.get(a.id)||0})).filter(a=>a.n||a.id===chosen)
   // « À poster » : les produits trouvés, une carte par article, les plus récents en haut. Ceux qui ont déjà leur annonce n'y sont plus.
-  // Vêtements (consigne du 02/01/2027, « je veux vraiment des bangers ») : seulement les ventes prouvées (rivalBanger.js), les plus
-  // fortes preuves en haut, puis les plus aimées. weak : les ventes isolées laissées de côté, montrées sur demande (lucky).
+  // Vêtements : les ventes les mieux prouvées en haut (rivalBanger.js), puis les plus aimées. Depuis le 02/01/2027 au soir, une
+  // vente isolée n'est plus laissée de côté : un compte suivi est un bon compte, tout ce qu'il vend et qui est trouvé est pris.
   const found=useMemo(()=>{
-    const taken=new Set((prepared?.articles||[]).map(a=>String(a.fields?.drop?.sale||''))),out={good:[],check:[]};let weak=0
+    const taken=new Set((prepared?.articles||[]).map(a=>String(a.fields?.drop?.sale||''))),out={good:[],check:[]}
     for(const g of groupSales(every.filter(i=>laneOf(i)),{clothes})){
       if(g.items.some(i=>taken.has(String(i.id))))continue
       const item=g.items.find(i=>laneOf(i)==='good')||g.items[0],proof=clothes?proofOf(g.items):null
-      if(proof?.level==='luck'){weak++;if(!lucky)continue}
       out[laneOf(item)].push({...g,item,type:groupType(g.items,item),...(proof&&{proof})})
     }
     const last=(a,b)=>(clothes?b.proof.points-a.proof.points||likesOf(b)-likesOf(a):0)||newest(a.items[0],b.items[0])
-    return {weak,good:out.good.sort(last),check:out.check.sort(last),low:every.filter(i=>{const r=ratioOf(i);return r!==null&&r<ratioSteps[0]-1e-9})}
-  },[every,prepared,clothes,lucky])
+    return {good:out.good.sort(last),check:out.check.sort(last),low:every.filter(i=>{const r=ratioOf(i);return r!==null&&r<leastFor(i)-1e-9})}
+  },[every,prepared,clothes])
   const lanes={good:found.good.filter(fits),check:found.check.filter(fits),low:found.low.filter(fits).length}
   const ofSeller=every.filter(i=>!chosen||i.seller===chosen),sales=ofSeller.filter(fits),lane=part==='sales'?'sales':'post'
   // Le nombre de chaque type est celui de la liste affichée, avant le filtre.
@@ -243,7 +244,7 @@ export default function Rivals(){
   const span={today:'aujourd’hui',yesterday:'hier',week:'sur 7 jours',month:'sur 30 jours'}[period]
   const toSort=clothes?data?.train?.left||0:data?.unsorted||0
   const tiles=data?{sales:[ofType.length,(typeText?typeText+' · ':'')+span+(typeText?'':' · '+plural(accounts.length,'compte suivi','comptes suivis'))],
-    post:[lanes.good.length,(typeText?typeText+' · ':'produit trouvé'+(lanes.check.length?' · ':', '))+(lanes.check.length?plural(lanes.check.length,'autre à vérifier','autres à vérifier'):'marge ×1,8 ou plus')],
+    post:[lanes.good.length,(typeText?typeText+' · ':'produit trouvé'+(lanes.check.length?' · ':', '))+(lanes.check.length?plural(lanes.check.length,'autre à vérifier','autres à vérifier'):'marge '+shownRatio(leastOf(kind))+' ou plus')],
     mine:[mine.todo,['à faire',mine.making&&mine.making+' en préparation',plural(mine.queued,'programmée','programmées'),mine.online+' en ligne',plural(mine.sold,'vendue','vendues')].filter(Boolean).join(' · ')],
     setup:toSort?[toSort,clothes?'à juger, pour entraîner le robot':'à trier, trouvés par le robot']:[accounts.length,'suivis · rien à trier']}:{}
   const scout=clothes?data?.scout_clothes||data?.scout:data?.scout
@@ -334,13 +335,12 @@ export default function Rivals(){
         {!accounts.length&&<p className="shop-empty">Aucun compte suivi pour l’instant. <button type="button" className="shop-link" onClick={()=>pick('setup','comptes-suivis')}>Suivre un compte</button></p>}
         {(typeList.length>1||wanted.length>0)&&<TypeBar key={kind+lane} list={typeList} chosen={wanted} total={before.length} onPick={pickTypes}/>}
         {accounts.length>0&&lane==='post'&&<>
-          <div className="rc-bar"><h2>À poster · {lanes.good.length}</h2><p>{clothes?'Trouvés sur SHEIN, marge d’au moins ×1,8. Les ventes les mieux prouvées en haut.':'Trouvés sur Temu ou SHEIN, marge d’au moins ×1,8. Les plus récents en haut.'}</p><div className="rc-tools">{periodBar}</div></div>
+          <div className="rc-bar"><h2>À poster · {lanes.good.length}</h2><p>{clothes?'Trouvés sur SHEIN, marge d’au moins '+shownRatio(leastOf('clothes'))+'. Les ventes les mieux prouvées en haut.':'Trouvés sur Temu ou SHEIN, marge d’au moins '+shownRatio(leastOf('articles'))+'. Les plus récents en haut.'}</p><div className="rc-tools">{periodBar}</div></div>
           {screen.some(g=>laneOf(g.item)==='good')&&<div className="shop-grid rc-grid">{screen.filter(g=>laneOf(g.item)==='good').map(card)}</div>}
           {!lanes.good.length&&found.good.length>0?<p className="shop-empty">Rien à poster dans « {typeText} » {span}. {showAll}</p>:!lanes.good.length&&<p className="shop-empty">{clothes?'Aucun vêtement':'Aucun article'} prêt à poster {span}. {(period==='today'||period==='yesterday')&&<button type="button" className="shop-link" onClick={()=>{setPeriod('week');setPage(0)}}>Voir les 7 derniers jours</button>}</p>}
           {screen.some(g=>laneOf(g.item)==='check')&&<><div className="rc-bar"><h2>À vérifier · {lanes.check.length}</h2><p>Le robot n’est pas sûr que ce soit le même produit. Compare les deux photos.</p></div>
             <div className="shop-grid rc-grid">{screen.filter(g=>laneOf(g.item)==='check').map(card)}</div></>}
-          {clothes&&found.weak>0&&<p className="ra-note rc-low">{lucky?plural(found.weak,'vente isolée est montrée','ventes isolées sont montrées')+' aussi : vendues une fois, peu aimées.':plural(found.weak,'vente isolée laissée','ventes isolées laissées')+' de côté : vendues une fois, peu aimées.'} <button type="button" className="shop-link" aria-pressed={lucky} onClick={()=>{setLucky(!lucky);setPage(0)}}>{lucky?'Les masquer':'Les voir'}</button></p>}
-          {lanes.low>0&&<p className="ra-note rc-low">{plural(lanes.low,'autre vente trouvée rapporte','autres ventes trouvées rapportent')} moins de ×1,8 : {lanes.low>1?'elles sont':'elle est'} seulement dans « Leurs ventes ».</p>}
+          {lanes.low>0&&<p className="ra-note rc-low">{plural(lanes.low,'autre vente trouvée rapporte','autres ventes trouvées rapportent')} moins de {shownRatio(leastOf(kind))} : {lanes.low>1?'elles sont':'elle est'} seulement dans « Leurs ventes ».</p>}
         </>}
         {accounts.length>0&&lane==='sales'&&<>
           <div className="rc-bar"><h2>Leurs ventes · {sales.length}</h2><p>{view==='articles'?'Le même article vendu plusieurs fois est regroupé. Les plus vendus en haut.':sort.join()==='recent'?'Les plus récentes en haut.':sort.join()==='likes'?'Les plus likées en haut.':'Triées par : '+sort.map(k=>sorts[k].toLowerCase()).join(', ')+'.'}</p>

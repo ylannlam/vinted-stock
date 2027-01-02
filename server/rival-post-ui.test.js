@@ -618,6 +618,27 @@ test('répartir les vêtements : seulement les vêtements avec leur taille, sur 
     assert.deepEqual(['clothes' in lamp,lamp.size,['a1','a2'].includes(lamp.plan.account)],[false,'Autre',true])
   }finally{await p.close()}
 })
+test('vêtements : marge minimum ×2,2, jamais moins, dans la répartition et dans « Poster »',async()=>{
+  // Robe : 40 € pour 8,47 € (×4,7). Jupe : 18 € pour 8,47 € (×2,1), sous ×2,2. L'ancien réglage ×1,8 gardé dans ce navigateur n'est plus lu.
+  const p=await page({sold:[sure(3,'Robe longue fleurie',{clothes:true,size:'M'}),sure(7,'Jupe plissée noire',{clothes:true,size:'S',price:18})],storage:{'stock-vinted:rival-ratio-clothes':'1.8','stock-vinted:rival-aim-clothes':'0'}})
+  try{
+    await p.click(side(p,'Vêtements'))
+    const box=()=>clothesSpread(p),margin=()=>p.field(box(),'Marge minimum'),titles=()=>[...box().querySelectorAll('.rs-rows>li')].map(li=>li.querySelector('.ra-name b').textContent).sort()
+    await p.click(p.within(box(),'Répartir sur tous les comptes'))
+    assert.deepEqual([margin().value,[...margin().querySelectorAll('option')].map(o=>o.textContent),titles()],['2.2',['×2,2','×2,5','×3'],['Robe longue fleurie']])
+    assert.match(box().textContent,/1 vêtement écarté : moins de ×2,2 le prix d’achat, ou prix d’achat pas encore lu\./)
+    await p.set(margin(),'2.5');assert.equal(p.storage.get('stock-vinted:rival-ratio-clothes'),'2.5')
+    // Le côté Articles garde ×1,8 et ses quatre choix.
+    await p.click(side(p,'Articles'));await p.click(side(p,'Vêtements'))
+    // « Poster » à la main : la jupe n'est pas proposée dans « À poster » ; la robe ne descend pas sous 8,47 × 2,2 = 18,64 €.
+    const posts=()=>p.all('.rc-card button').map(b=>b.getAttribute('aria-label'))
+    assert.deepEqual(posts(),['Poster : Robe longue fleurie']);assert.match(p.all('.rc-low').map(x=>x.textContent).join(' '),/1 autre vente trouvée rapporte moins de ×2,2/)
+    await p.click(p.all('.rc-card button')[0])
+    const panel=()=>p.panel(),go=()=>p.within(panel(),'Créer l’annonce')
+    await p.set(p.field(panel(),'Prix de vente'),'18,63');assert.ok(go().disabled);assert.match(p.alerts(panel()).join(),/Prix trop bas : au moins 18,64 €, soit ×2,2 le prix d’achat/)
+    await p.set(p.field(panel(),'Prix de vente'),'18,64');assert.ok(!go().disabled);assert.deepEqual(p.alerts(panel()),[])
+  }finally{await p.close()}
+})
 test('répartir sans compte Vêtements : c’est dit, et rien ne se lance',async()=>{
   const p=await page({sold:[sure(3,'Robe longue fleurie',{clothes:true,size:'M'})]})
   try{

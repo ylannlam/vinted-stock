@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {act,formatMoney} from '../lib/scalency'
 import {rivalEngine,watchRivalEngine} from '../lib/rivalPost'
-import {aimOf,aimSteps,bagsPerDay,bagsWaiting,marginOf,ratioSteps,shownRatio,shotsNeeded,slotRoom,spareFor,spreadIssue,spreadRoom,spreadSizes,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
+import {aimOf,aimSteps,bagsPerDay,bagsWaiting,marginOf,shownRatio,shotsNeeded,slotRoom,spareFor,spreadIssue,spreadRoom,spreadSizes,stepsOf,stillOpen,validPrice,waitingCount,winnerSales} from '../lib/rivalSpread'
 import {autoLast,autoOn,launchRows,planRows,readSpread,savePricing,saveSize,savedSize,setAuto,withPricing} from '../lib/rivalLaunch'
 import {EngineChoice,usePhotoEngine} from './PhotoEngine'
 import SpreadList,{atLoss,hourOf as hour} from './SpreadList'
@@ -94,11 +94,11 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   const all=size===0&&!issue&&!running&&!done,fit=spreadRoom(inputs),roomOf=a=>slotRoom(inputs.window,a.taken),short=all&&rows.length>0&&rows.length<fit.places
   // Un compte rempli jusqu'à la dernière heure de départ alors qu'il lui reste des places.
   const cut=all&&inputs.accounts.some(a=>a.kind===kind&&a.free>roomOf(a)&&rows.filter(r=>r.account===a.id).length>=roomOf(a))
-  const hints=cut||short||rows.length>0&&!done||!running&&!done&&(held>0||bags>0||inputs.thin>0||inputs.unsure>0||inputs.lucky>0)
+  const hints=cut||short||rows.length>0&&!done||!running&&!done&&(held>0||bags>0||inputs.thin>0||inputs.unsure>0)
   return <div className="rs-box">
     <div className="rs-head"><h3>Répartition pour {day} · {plural(rows.length,'annonce','annonces')}</h3>
       <div className="rs-sets">
-        <label className="rs-size"><span>Marge minimum</span><select value={ratio} disabled={running||done} onChange={e=>price({ratio:Number(e.target.value)})}>{ratioSteps.map(n=><option key={n} value={n}>{shownRatio(n)}</option>)}</select></label>
+        <label className="rs-size"><span>Marge minimum</span><select value={ratio} disabled={running||done} onChange={e=>price({ratio:Number(e.target.value)})}>{stepsOf(kind).map(n=><option key={n} value={n}>{shownRatio(n)}</option>)}</select></label>
         <label className="rs-size"><span>Monter les prix trop bas</span><select value={aim} disabled={running||done} onChange={e=>price({aim:Number(e.target.value)})}>{aimSteps.map(n=><option key={n} value={n}>{n?'Jusqu’à '+shownRatio(n):'Non'}</option>)}</select></label>
         <label className="rs-size"><span>Nombre d’annonces</span><select value={size} disabled={running||done} onChange={e=>resize(Number(e.target.value))}>{spreadSizes.map(n=><option key={n} value={n}>{n||'Toutes les places'}</option>)}</select></label>
       </div></div>
@@ -115,7 +115,6 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
       {bags>0&&!running&&!done&&<p>{plural(bags,'sac attend','sacs attendent')} un autre jour : {bagsPerDay} sacs par jour au plus, tous comptes confondus. Ceux que tu as déjà vendus passent d’abord, puis les plus vendus.</p>}
       {rows.length>0&&!done&&<p>Dès que ses photos sont prêtes, l’annonce part seule sur son compte à l’heure indiquée. Garde le site ouvert sur ce PC pendant la création des photos.</p>}
       {inputs.thin>0&&!running&&!done&&<p>{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : {goal?'prix d’achat pas encore lu':'moins de '+shownRatio(ratio)+' le prix d’achat, ou prix d’achat pas encore lu'}.</p>}
-      {inputs.lucky>0&&!running&&!done&&<p>{plural(inputs.lucky,'vêtement laissé','vêtements laissés')} de côté : vendus une seule fois, peu aimés. Seules les ventes prouvées sont réparties.</p>}
       {inputs.unsure>0&&!running&&!done&&<p>{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit, ou n’a pas encore son lien. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
 </details>}
     {shoot.problem&&<p className="sc-error" role="alert">{shoot.problem}</p>}

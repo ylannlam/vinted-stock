@@ -16,6 +16,10 @@ export const winnerSales=3
 export const spreadSizes=[0,5,10,20]
 // Marge minimum : combien de fois le prix du fournisseur (Temu ou SHEIN) l'article est vendu. Jamais sous ×1,8.
 export const ratioSteps=[1.8,2,2.5,3],ratioDefault=1.8
+// Vêtements (sa consigne du 02/01/2027 : « pour les habits la marge minimum c'est 2,2 ») : jamais sous ×2,2.
+export const clothesSteps=[2.2,2.5,3]
+export const stepsOf=kind=>kind==='clothes'?clothesSteps:ratioSteps
+export const leastOf=kind=>stepsOf(kind)[0]
 export const shownRatio=n=>'×'+String(Math.floor(n*10+1e-6)/10).replace('.',',')
 // Prix trop bas montés (demandé le 31/12/2026) : un article que le concurrent a vendu moins de « aim » fois son prix d'achat
 // est affiché à « aim » fois ce prix, parce que l'acheteur va négocier. Celui qui se vend déjà au-dessus garde le prix du
@@ -110,24 +114,23 @@ export function askPrice(item,{ratio=0,aim=0}={}){
 // Les articles à répartir, les plus vendus d'abord. kind : « articles » (tout sauf les vêtements) ou « clothes ».
 // ratio, aim : marge minimum et prix trop bas montés (voir askPrice). price : le prix proposé pour l'article.
 // unsure : ceux où le robot hésite ou n'a pas encore le lien direct, laissés au bouton « Poster ». thin : ceux écartés pour leur marge.
-// Vêtements : seulement les pièces dont la vente est prouvée (rivalBanger.js), les plus fortes preuves d'abord. lucky : les ventes
-// isolées laissées de côté.
+// Vêtements : les plus fortes preuves de vente d'abord (rivalBanger.js). Depuis le 02/01/2027 au soir (« quand tu qualifies un
+// compte de bon tu prends tout ce qui est dropshipping dessus ») une vente isolée n'est plus laissée de côté : elle passe après.
 export function postable(accounts,{kind='articles',ratio=0,aim=0}={}){
   const clothes=kind==='clothes',goal=aimOf({ratio,aim})
   const sales=(accounts||[]).flatMap(a=>(a.sold||[]).filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login})))
-  const ready=[];let unsure=0,thin=0,lucky=0
+  const ready=[];let unsure=0,thin=0
   for(const group of groupSales(sales,{clothes})){
     const proof=clothes?proofOf(group.items):null
     const good=group.items.filter(i=>sure(i)&&sound(i,clothes)),ask=rules=>{const item=good.find(i=>askPrice(i,rules)!==null);return item&&{item,price:askPrice(item,rules)}}
     // Une vente du même article qui passe sans toucher à son prix est préférée.
     const pick=ask({ratio:goal||ratio})||goal&&ask({ratio,aim})
-    if(pick&&proof?.level==='luck')lucky++
-    else if(pick)ready.push({...group,...pick,...(proof&&{proof})})
+    if(pick)ready.push({...group,...pick,...(proof&&{proof})})
     else if(good.length)thin++
     else if(group.items.some(i=>(i.temu?.state==='found'||i.temu?.state==='maybe')&&sound(i,clothes)))unsure++
   }
   if(clothes)ready.sort((a,b)=>b.proof.points-a.proof.points)
-  return {ready,unsure,thin,lucky}
+  return {ready,unsure,thin}
 }
 // Ce qui est déjà préparé ou parti pour chaque article. count, accounts : les annonces encore en jeu (pas vendues) et leurs
 // comptes. sold : combien de tes annonces de cet article se sont vendues. stale : en ligne depuis longtemps sans aucune vente.

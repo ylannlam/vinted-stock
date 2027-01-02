@@ -4,7 +4,7 @@ import {catalogRequest} from './api'
 import {act,query} from './scalency'
 import {startRivalPhotos} from './rivalPhotos'
 import {museImages,rivalEngine,rivalEngines} from './rivalPost'
-import {aimDefault,aimSteps,postable,ratioDefault,ratioSteps,shownPrice,shotsFor,sourceOf,spareFor,spreadDay,spreadIssue,spreadPlan,spreadSizes} from './rivalSpread'
+import {aimDefault,aimSteps,postable,shownPrice,shotsFor,sourceOf,spareFor,spreadDay,spreadIssue,spreadPlan,spreadSizes,stepsOf} from './rivalSpread'
 
 // Réglages gardés dans ce navigateur, un jeu par côté (articles, vêtements).
 const read=name=>{try{return localStorage.getItem(name)}catch{return null}}
@@ -19,7 +19,9 @@ export const saveSize=(kind,n)=>write(key('spread-count',kind),String(n))
 // plus lues.
 export function savedPricing(kind){
   const ratio=Number(read(key('ratio',kind))),raw=read(key('aim',kind)),aim=Number(raw)
-  return {ratio:ratioSteps.includes(ratio)?ratio:ratioDefault,aim:raw!==null&&aimSteps.includes(aim)?aim:aimDefault}
+  // Vêtements : ×2,2 au moins ; un ancien réglage plus bas (×1,8, ×2) n'est plus lu.
+  const steps=stepsOf(kind)
+  return {ratio:steps.includes(ratio)?ratio:steps[0],aim:raw!==null&&aimSteps.includes(aim)?aim:aimDefault}
 }
 export const savePricing=(kind,{ratio,aim})=>{write(key('ratio',kind),String(ratio));write(key('aim',kind),String(aim))}
 

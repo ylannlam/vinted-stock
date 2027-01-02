@@ -4,7 +4,7 @@ import {act,formatDate,formatMoney} from '../lib/scalency'
 import {dropLink,dropSource,supplierPhoto} from '../lib/realArticles'
 import {rivalFilesIssue,rivalPhase,rivalPhotoCount,shotsOf,shotsText} from '../lib/rivalPost'
 import {accountOf,board,daysOnline,gainOf,slow,stageAccounts,stageEmpty,stageHelp,stageNames,stages,todoGroups,todoHelp,todoNames} from '../lib/rivalBoard'
-import {askPrice,ratioSteps,resendPlan,shownPrice,shownRatio,soonSlot,sourceOf,under} from '../lib/rivalSpread'
+import {askPrice,leastOf,resendPlan,shownPrice,shownRatio,soonSlot,sourceOf,under} from '../lib/rivalSpread'
 import {sendPatient} from '../lib/rivalGo'
 import {savedPricing} from '../lib/rivalLaunch'
 import {cancelRivalPhotos,recoverRivalPhotos,startRivalPhotos} from '../lib/rivalPhotos'
@@ -38,13 +38,14 @@ export function Sheet({item}){
       <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer"/></a>)}</p>}
   </details>
 }
-// Jamais vendu sous 1,8 fois le prix d'achat : la plus petite marge des réglages est aussi le minimum d'ici.
-const least=ratioSteps[0],round=n=>Math.round(n*100)/100
+// Jamais vendu sous 1,8 fois le prix d'achat (2,2 fois pour un vêtement) : la plus petite marge des réglages est aussi le
+// minimum d'ici.
+const round=n=>Math.round(n*100)/100
 const near=at=>{const d=new Date(at),today=d.toDateString()===new Date().toDateString();return (today?'':'le '+d.toLocaleDateString('fr-FR',{day:'numeric',month:'long'})+' ')+'vers '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}
 // Tout se choisit dans un seul panneau, sur le côté : le prix, le compte et l'heure. « Automatique » prend le compte qui a le
 // plus de places. « Je relis d'abord » : l'annonce attend dans « Mes annonces ».
 export function PostPanel({item,login,photos,kind='articles',accounts=[],articles=[],onClose,onDone}){
-  const found=item.temu?.price>0,cost=found?item.temu.price:null
+  const found=item.temu?.price>0,cost=found?item.temu.price:null,least=leastOf(kind)
   const [temu,setTemu]=useState(item.temu?.image||''),[amountText,setAmount]=useState(()=>shownPrice(cost?askPrice(item,savedPricing(kind))??item.price:item.price))
   const [step,setStep]=useState(''),[error,setError]=useState('')
   // Les comptes du bon côté qui ont une place, et qui n'ont pas déjà cette vente.
@@ -64,7 +65,7 @@ export function PostPanel({item,login,photos,kind='articles',accounts=[],article
   const sold=soldPhotos(item),typed=temu.trim(),wrong=!!typed&&!supplierPhoto(typed),source={...sourceOf(item),temu:typed},shots=shotsOf(source)
   const issue=wrong?'Adresse de photo refusée. '+temuHelp:rivalFilesIssue(source)
   const shop=item.temu?.shop==='shein'?'SHEIN':'Temu'
-  const priceOk=price.test(amountText.trim())&&amount(amountText)>0,low=priceOk&&!!cost&&under(item,amountText.trim(),least),floor=cost?Math.ceil(round(cost*least)*100)/100:0
+  const priceOk=price.test(amountText.trim())&&amount(amountText)>0,low=priceOk&&!!cost&&under(item,amountText.trim(),least),floor=cost?Math.ceil(cost*least*100-1e-6)/100:0
   const late=!!target&&!!at&&!(new Date(at)>new Date())
   const ready=!issue&&priceOk&&!low&&!late
   async function create(){

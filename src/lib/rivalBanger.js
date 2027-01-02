@@ -5,7 +5,8 @@
 //   la même pièce vendue 2 fois : 2 points ; 3 fois ou plus : 3 (times : ventes du même produit SHEIN en trente jours)
 //   vendue par plusieurs vendeurs : 1 point
 //   revendue au moins 2,5 fois son prix d'achat : 1 point
-// 5 points : un banger. 3 : une vente prouvée. Moins : une vente isolée, laissée de côté.
+// 5 points : un banger. 3 : une vente prouvée. Moins : une vente isolée ; elle n'est plus laissée de côté (02/01/2027 au soir),
+// elle passe après les autres.
 export const bangerPace={likes:[20,40,60],fast:[168,48],ratio:2.5,banger:5,good:3}
 const most=(items,read)=>Math.max(0,...items.map(read))
 // items : les ventes d'une même pièce.
