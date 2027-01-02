@@ -1,5 +1,6 @@
 // Recherche par photo des articles vendus par les concurrents, dans les applis SHEIN et Temu du téléphone Android du robot.
-// Un vêtement : SHEIN d'abord, Temu s'il n'y est pas. Tout le reste : Temu d'abord, puis SHEIN. Aucune limite de nombre.
+// Un vêtement : SHEIN seulement (consigne du 02/01/2027, « pour les vêtements c'est exclusivement de la recherche shein »).
+// Tout le reste : Temu d'abord, puis SHEIN. Aucune limite de nombre.
 // Rien de sûr dans les deux applis : une seconde passe, avec une autre photo de l'annonce et deux fois plus de produits lus.
 // Une panne n'est jamais un « pas trouvé » : photo illisible, appli muette, comparaison impossible ou lien non copié sont notés
 // (why, nolink) et l'article est repris plus tard, deux fois au plus.
@@ -29,7 +30,8 @@ const minute=60000,hour=60*minute
 // deep : produits lus à la seconde passe. queue : articles gardés en file à la fois (les suivants entrent au remplissage d'après).
 // extra : recherches de rattrapage par jour et par téléphone. again, retry : reprises d'un article après une panne, et leur délai.
 // winner : vendu autant de fois dans la semaine, un article passe avec les ventes du jour même si la sienne est plus ancienne.
-export const phonePace={fill:10*minute,idle:300,login:3*hour,check:6*hour,missing:hour,unread:hour,ai:hour,aiShort:10*minute,tries:3,cards:8,deep:16,queue:300,extra:80,active:hour,again:2,retry:6*hour,winner:3}
+// hot : favoris d'un vêtement qui plaît, puis d'un vêtement qui plaît beaucoup ; ceux-là passent devant (les vêtements rapportent le plus).
+export const phonePace={hot:[20,40],fill:10*minute,idle:300,login:3*hour,check:6*hour,missing:hour,unread:hour,ai:hour,aiShort:10*minute,tries:3,cards:8,deep:16,queue:300,extra:80,active:hour,again:2,retry:6*hour,winner:3}
 const shops=['shein','temu']
 
 // Un vêtement ? La rubrique de l'annonce le dit. Sans elle (annonce déjà masquée), les mots du titre.
@@ -43,7 +45,15 @@ export function isClothing({category,title,size}={}){
   return (clothes.test(words)||clothingSize.test(size||''))&&!notClothes.test(words)
 }
 export const mostlyClothes=items=>items.length>0&&items.filter(isClothing).length>=items.length/2
-export const shopOrder=sale=>isClothing(sale)?['shein','temu']:['temu','shein']
+export const shopOrder=sale=>isClothing(sale)?['shein']:['temu','shein']
+// Le résultat vient de SHEIN ? Son appli le dit ; pour un ancien résultat, son adresse.
+export const fromShein=e=>e?.shop?e.shop==='shein':dropLink(e?.url)?.name==='SHEIN'
+// Un vêtement resté en file avec Temu dans son ordre (file d'avant la consigne) : Temu en sort, et ce que Temu avait trouvé aussi.
+// SHEIN déjà fait sans produit sûr : il repart pour sa seconde passe.
+const sheinOnly=kept=>{
+  const {best,want,...row}=kept
+  return {...row,...(best?.shop==='shein'&&{best}),...(want?.shop==='shein'&&{want}),order:['shein'],done:[],...(kept.done.includes('shein')&&{pass:2})}
+}
 
 const laneKey=clothes=>clothes?phoneKey+'-clothes':phoneKey
 async function readState(db,key){
@@ -94,6 +104,12 @@ async function fill(db,s,now,sales,mine){
     // Pour un même titre, le meilleur résultat connu : trouvé, sinon introuvable pour de bon, sinon introuvable à revoir. Un
     // résultat recopié ne sert de modèle que si le titre le permettait (same).
     const keyFor=sale=>copyKey(sale.title,isClothing(sale))
+    // Vêtements : SHEIN seulement. Un vêtement trouvé sur Temu avant cette consigne n'est plus un résultat : il est recherché sur
+    // SHEIN, en seconde passe (SHEIN l'a déjà cherché une fois sans être sûr).
+    for(const sale of all){
+      const items=logs.get(sale.day),e=items[sale.id]
+      if(e?.state==='found'&&isClothing(sale)&&!fromShein(e)){items[sale.id]={state:'none',phone:true,key:keyOf(sale.title),at:e.at||iso(now),moved:'shein'};changed.add(sale.day)}
+    }
     for(const copies of [false,true])for(const sale of all){
       const e=logs.get(sale.day)[sale.id],key=keyFor(sale)
       if(key&&e?.phone&&!!e.copy===copies&&(!copies||e.same)&&(!known.has(key)||!copies&&rank(e)>rank(known.get(key))))known.set(key,e)
@@ -115,9 +131,20 @@ async function fill(db,s,now,sales,mine){
       if(key&&keys.has(key))continue
       if(key)keys.add(key)
       // Déjà cherché une fois sans succès (lui-même, ou le même article vendu une autre fois) : directement la seconde passe.
-      const other=second(sale),kept=old.get(sale.id),n=sold.get(sale.id)||1
-      if(kept){queue.push({...kept,n,...(!kept.image2&&!kept.one&&other&&{image2:other})});continue}
-      const row={id:sale.id,day:sale.day,title:text(sale.title,200),image:sale.image,...(other&&{image2:other}),n,order:shopOrder(sale),done:[]}
+      const other=second(sale),n=sold.get(sale.id)||1,worn=isClothing(sale),liked=likes.get(sale.id)||0,hot=worn?liked>=phonePace.hot[1]?2:liked>=phonePace.hot[0]?1:0:0
+      let kept=old.get(sale.id)
+      if(kept&&worn&&kept.order.some(o=>o!=='shein')){
+        // Il ne lui manquait que son lien Temu : il est recherché sur SHEIN comme un nouveau.
+        if(kept.relink)kept=null
+        // Ses deux passes SHEIN sont faites, il n'attendait plus que Temu : il est classé avec ce que SHEIN a donné.
+        else if(kept.pass===2&&kept.done.includes('shein')){
+          const best=kept.best?.shop==='shein'?kept.best:null
+          items[sale.id]={...(best||{}),state:best?'found':'none',phone:true,key:keyOf(sale.title),at:iso(now),deep:true};changed.add(sale.day);continue
+        }
+        else kept=sheinOnly(kept)
+      }
+      if(kept){queue.push({...kept,n,...(hot&&{hot}),...(!kept.image2&&!kept.one&&other&&{image2:other})});continue}
+      const row={id:sale.id,day:sale.day,title:text(sale.title,200),image:sale.image,...(other&&{image2:other}),n,...(hot&&{hot}),order:shopOrder(sale),done:[]}
       if(!retry)queue.push({...row,...((again||best)&&{pass:2})})
       // Il ne manque que le lien : le même produit est recherché dans la même appli, et reconnu à son titre.
       else if(noLink(entry))queue.push({...row,order:[entry.shop],again:(entry.again||0)+1,...(entry.deep&&{pass:2}),relink:true,
@@ -125,9 +152,9 @@ async function fill(db,s,now,sales,mine){
       else queue.push({...row,order:list(entry.missed).length?row.order.filter(o=>entry.missed.includes(o)):row.order,pass:2,again:(entry.again||0)+1})
     }
     // Un article déjà commencé passe devant les nouveaux ; le rattrapage vient après ; plus de sept jours : hors de la file.
-    // Dans chaque groupe, l'article vendu le plus de fois passe devant, puis le plus aimé ; à égalité, le plus récent (le tri
-    // garde l'ordre). Un produit sûr à qui il ne manque que son lien passe avant les nouveaux : une recherche, et il est prêt.
-    const late=lateAt(now),begun=q=>q.done.length>0,winners=rows=>[...rows].sort((a,b)=>b.n-a.n||(likes.get(b.id)||0)-(likes.get(a.id)||0))
+    // Dans chaque groupe, l'article vendu le plus de fois passe devant, puis le vêtement qui plaît (hot), puis le plus aimé ; à
+    // égalité, le plus récent (le tri garde l'ordre). Un produit sûr à qui il ne manque que son lien passe avant les nouveaux : une recherche, et il est prêt.
+    const late=lateAt(now),begun=q=>q.done.length>0,winners=rows=>[...rows].sort((a,b)=>b.n-a.n||(b.hot||0)-(a.hot||0)||(likes.get(b.id)||0)-(likes.get(a.id)||0))
     const rest=queue.filter(q=>!begun(q)&&!ready(q))
     s.queue=[...s.queue.filter(q=>q.own),...[...queue.filter(begun),...winners(queue.filter(q=>!begun(q)&&ready(q))),...winners(rest.filter(q=>!late(q))),...winners(rest.filter(late))].slice(0,phonePace.queue)]
     for(const day of changed)await writeLog(db,day,logs.get(day))
@@ -137,8 +164,8 @@ async function fill(db,s,now,sales,mine){
 // Le résultat d'un article, sans ce qui ne concerne que son dernier essai.
 const clean=({state,phone,key,at,copy,same,deep,why,missed,again,retry_at,nolink,step,...hit})=>hit
 const ready=q=>q.relink===true&&q.want?.sure===true
-// Rattrapage : une seconde passe, ou une vente d'avant-hier et plus (sauf un article qui se vend beaucoup).
-const lateAt=now=>{const yesterday=parisDay(now-24*hour);return q=>!ready(q)&&(q.pass===2||q.relink===true||q.day<yesterday&&!(q.n>=phonePace.winner))}
+// Rattrapage : une seconde passe, ou une vente d'avant-hier et plus (sauf un article qui se vend beaucoup, ou un vêtement qui plaît beaucoup).
+const lateAt=now=>{const yesterday=parisDay(now-24*hour);return q=>!ready(q)&&(q.pass===2||q.relink===true||q.day<yesterday&&!(q.n>=phonePace.winner||q.hot===2))}
 const nextShop=(s,item,now)=>item.order.find(shop=>!item.done.includes(shop)&&!closed(s,shop,now))
 
 // Les articles de l'utilisateur vendus, relus toutes les deux minutes au plus (freshPace.every) ; entre deux lectures, ceux de la file y
@@ -149,7 +176,8 @@ async function ownFirst(db,s,now,worn,orders){
   try{
     const other=!worn&&phoneActive(await read(db,laneKey(true)),now),old=new Map(s.queue.filter(q=>q.own).map(q=>[q.id,q]))
     const mine=(await soldToSearch(db,now,{orders})).filter(q=>worn?q.own.worn:!q.own.worn||!other)
-    s.queue=[...mine.map(q=>old.get(q.id)||q),...s.queue.filter(q=>!q.own)];s.own_at=iso(now)
+    // Un vêtement à lui resté en file avec Temu dans son ordre : il reprend sa recherche, sur SHEIN seulement.
+    s.queue=[...mine.map(q=>{const kept=old.get(q.id);return kept&&!(q.own.worn&&kept.order.some(o=>o!=='shein'))?kept:q}),...s.queue.filter(q=>!q.own)];s.own_at=iso(now)
   }catch(error){console.warn('sold_fresh_failed',{code:error?.code||'unknown'})}
 }
 

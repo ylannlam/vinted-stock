@@ -14,7 +14,7 @@ import {readParts} from './paged-read.js'
 import {parisDay} from './allocation-performance.js'
 import {exampleIdeas,scoutIdeas,scoutJob,scoutReport,scoutView,setScout} from './rival-scout.js'
 import {setTemu,temuJob,temuOn,temuResult,temuView} from './rival-temu.js'
-import {isClothing,mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
+import {fromShein,isClothing,mostlyClothes,phoneJob,phoneResult} from './rival-phone.js'
 import {oneByOne} from './rival-log.js'
 import {keepWanted} from './rival-wanted.js'
 import {isClothesRobot} from '../src/lib/collector.js'
@@ -520,18 +520,22 @@ export const temuReport=async(db,device,body,now=Date.now(),tools={})=>device?.e
 
 // L'onglet « Concurrents » : les comptes suivis et leurs ventes sur la période.
 export async function listRivals(db,period,now=Date.now()){
-  const days=periodDays(period,now),[config,state,scout,temu,robots,worn,train]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now),readRobots(db,now).catch(()=>[]),scoutView(db,now,true),readTrain(db)])
+  const days=periodDays(period,now),[config,state,scout,temu,robots,worn,train]=await Promise.all([readConfig(db),readState(db),scoutView(db,now),temuView(db,days,now,periodDays('month',now)),readRobots(db,now).catch(()=>[]),scoutView(db,now,true),readTrain(db)])
   const logs=await readLogs(db,config,state,days)
   const paused=Date.parse(state.paused_until||'')>now
   // En retard : pas relu depuis plus de deux fois son rythme. Avec beaucoup de comptes, le robot lit d'abord ceux qui vendent.
   const late=config.accounts.filter(a=>{const s=state.accounts[a.id]||{},last=Date.parse(s.read_at||a.added_at||'')||0;return !s.problem&&last&&now-last>2*readEvery(s,now)+hour}).length
   const sorted=new Set(config.kept)
+  // Vêtements : SHEIN seulement (consigne du 02/01/2027). Un vêtement trouvé sur Temu avant elle est montré « en recherche » : le
+  // téléphone le recherche sur SHEIN. Vendu il y a plus de sept jours, le téléphone ne le cherche plus : « pas trouvé ».
+  const week=new Set(periodDays('week',now))
+  const match=i=>{const r=temu.results.get(i.id)||null;return r&&(r.state==='found'||r.state==='maybe')&&isClothing(i)&&!fromShein(r)?{state:week.has(parisDay(Date.parse(i.at)||0))?'waiting':'none'}:r}
   return {on:config.on,scout,scout_clothes:worn,train:{...trainView(train),left:train.waiting.length+toTrain(config,state).length},temu:temu.status,robots,unsorted:config.accounts.filter(a=>!sorted.has(a.id)&&!state.accounts[a.id]?.clothes).length,max:pace.accounts,late,last_at:state.last_at||null,paused_until:paused?state.paused_until:null,reason:paused?state.reason||null:null,
     accounts:config.accounts.map(a=>{
       const s=state.accounts[a.id]||{},mine=logs.filter(l=>l?.id===a.id)
       const sold=mine.flatMap(l=>Array.isArray(l.sold)?l.sold:[]).sort((x,y)=>x.at<y.at?1:x.at>y.at?-1:x.id<y.id?1:-1)
       return {id:a.id,login:s.login||a.login||a.id,url:closetUrl(a.id),found:a.found||null,every:readEvery(s,now)/hour,read_at:s.read_at||null,since:s.since||null,online:s.online??null,complete:s.complete!==false,problem:s.problem||null,waiting:s.waiting||0,
-        sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id),temu:temu.results.get(i.id)||null,...(isClothing(i)&&{clothes:true})}))}
+        sold:sold.map(({posted,...i})=>({...i,size:size(i.size),hours:hoursOnline({...i,posted}),url:itemUrl(i.id),temu:match(i),...(isClothing(i)&&{clothes:true})}))}
     })}
 }
 

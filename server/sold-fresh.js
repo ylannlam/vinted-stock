@@ -91,7 +91,7 @@ export async function soldToSearch(db,now,{orders=ordersOf}={}){
     }
     if(rows.some(r=>r.own.sold===sold&&r.own.product===base.product))continue
     const worn=drop.kind==='clothes',{at:_,...kept}=base
-    rows.push({id:'vente:'+l.key,title:text(drop.sold||l.draft.fields.title,200),image:photos[0],...(photos[1]&&{image2:photos[1]}),n:1,order:worn?['shein','temu']:['temu','shein'],done:[],
+    rows.push({id:'vente:'+l.key,title:text(drop.sold||l.draft.fields.title,200),image:photos[0],...(photos[1]&&{image2:photos[1]}),n:1,order:worn?['shein']:['temu','shein'],done:[],
       own:{...kept,key:l.key,title:text(drop.sold||l.draft.fields.title,200),worn,draft:l.draft.id,again:items[l.key]?(items[l.key].again||0)+1:0}})
   }
   if(Object.keys(notes).length)await change(db,now,all=>Object.assign(all,notes))

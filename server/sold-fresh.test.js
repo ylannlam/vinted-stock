@@ -88,12 +88,19 @@ test('commencé dans la première appli, il continue dans la seconde même si la
   const b=base({orders:[order(1)],drafts:[draft(1)]});await search(b,[card('Autre',3)],tools([no]))
   const {job}=await next(b,t0+phonePace.fill+m);assert.deepEqual([job.id,job.shop],['vente:t1|l1','shein'])
 })
-test('vêtement : SHEIN puis Temu, et le robot des vêtements le prend',async()=>{
+test('vêtement : SHEIN seulement, jamais Temu, et le robot des vêtements le prend',async()=>{
   const b=base({orders:[order(1)],drafts:[draft(1,{kind:'clothes'})]}),ai=tools([no,yes])
   const first=(await next(b,t0,{clothes:true})).job;assert.equal(first.shop,'shein')
   assert.equal((await next(b)).job.id,'r1','le robot des articles le laisse au robot des vêtements')
   await phoneResult(b.db,{id:first.id,shop:'shein',cards:[card('Autre',3)]},t0,{...ai,clothes:true})
-  assert.equal((await next(b,t0+m,{clothes:true})).job.shop,'temu')
+  assert.deepEqual([await next(b,t0+m,{clothes:true}),saved(b)['t1|l1'].state],[{wait:300},'none'],'SHEIN ne l’a pas : la recherche s’arrête là')
+})
+test('vêtement resté en file avec Temu dans son ordre : il reprend sa recherche sur SHEIN seulement',async()=>{
+  const b=base({orders:[order(1)],drafts:[draft(1,{kind:'clothes'})]})
+  await next(b,t0,{clothes:true})
+  const s=b.rows.get('rival-phone-clothes');b.rows.set('rival-phone-clothes',{...s,current:null,queue:s.queue.map(q=>({...q,order:['shein','temu'],done:['shein']}))})
+  const {job}=await next(b,t0+freshPace.every,{clothes:true});assert.deepEqual([job.id,job.shop],['vente:t1|l1','shein'])
+  assert.deepEqual(b.rows.get('rival-phone-clothes').queue.map(q=>[q.order,q.done]),[[['shein'],[]]])
 })
 test('rien de moins cher : ni Muse ni lien ; « dès », deux fois moins cher, autres pièces ou autres mesures ne comptent pas',async()=>{
   const old={title:'Lot de 2 lampes 20 cm',price:10}

@@ -12,7 +12,7 @@ import {isClothing} from './rival-phone.js'
 import {isJewel,searchable,wanted} from './rival-wanted.js'
 import {brandOf,dropScore,readyMade,titleKey,plain,stopWords} from './drop-score.js'
 import {parisDay} from './allocation-performance.js'
-import {askAbout,judgeClothes,learn,readTrain,recheck,trainPace} from './clothes-train.js'
+import {askAbout,judgeClothes,learn,readTrain,recheck} from './clothes-train.js'
 
 const check=r=>{if(r.error)throw r.error;return r.data}
 const read=async(db,id)=>check(await db.from('scalency_settings').select('value').eq('id',id).maybeSingle())?.value||null
@@ -23,7 +23,7 @@ const isId=id=>typeof id==='string'&&/^\d{1,15}$/.test(id)
 // hour : pages par heure. gap : écart entre deux pages quand des comptes suivis attendent leur lecture. ads, sellers : annonces
 // ouvertes et vendeurs lus par recherche. added : comptes ajoutés par jour (garde-fou, jamais atteint). again : délai avant
 // de refaire une recherche. jewel : une recherche d'objets sur ce nombre est gardée pour les bijoux (essai du drop de bijoux).
-export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120,handed:10,mine:25,example:6,jewel:8}
+export const scoutPace={hour:1500,gap:10000,ads:10,sellers:5,added:100000,ideas:400,known:600,again:10*day,recent:40,seenAds:4000,seenSellers:6000,price:25,liked:15,objects:.4,min:4,read:120,handed:10,mine:25,example:6,jewel:8,warm:20}
 // Pour démarrer sans aucun compte suivi : des objets qu'on trouve sur Temu.
 const seeds=['lampe champignon','demi sphères disco miroir','organiseur bureau effet cuir','étagère murale acrylique','abat-jour bauhaus','tête de cerf murale résine','miroir soleil doré','tapis de couloir',
   'distributeur savon doré','dérouleur papier toilette original','miroir autocollant mural','suspension rotin','lampe de table rechargeable','horloge murale design','porte manteau mural doré','guirlande lumineuse décorative',
@@ -47,9 +47,10 @@ async function readIdeas(db,worn){
   return doc
 }
 // Les vendeurs d'habits jugés avec une ancienne note ont droit à la nouvelle : ils ne comptent plus comme vus.
+// v4 (02/01/2027) : ceux que la note seule avait écartés (« no », « doubt ») sont rejugés sur leurs ventes ; les annonces vues restent vues.
 async function readSeen(db,worn){
-  const v=await read(db,seenKey(worn)),old=worn&&v&&v.v!==3
-  return {...(worn&&{v:3}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>!old||['followed','photos','objects'].includes(s[1])),...(v?.handed&&{handed:list(v.handed)})}
+  const v=await read(db,seenKey(worn)),old=worn&&v&&v.v!==3&&v.v!==4,noted=worn&&v?.v===3
+  return {...(worn&&{v:4}),ads:old?[]:list(v?.ads),sellers:list(v?.sellers).filter(s=>old?['followed','photos','objects'].includes(s[1]):!noted||!['no','doubt'].includes(s[1])),...(v?.handed&&{handed:list(v.handed)})}
 }
 // Les vendeurs drop que l'autre recherche a écartés parce qu'ils vendent surtout ce que cherche celle-ci. Chacun n'est repris qu'une fois.
 async function handedOver(db,worn){
@@ -67,9 +68,13 @@ function tick(scout,now,field,n=1){
 // Les quatre premiers mots utiles du titre : assez précis pour retrouver le même article chez d'autres vendeurs.
 export const queryOf=title=>{const w=String(title||'').toLowerCase().split(/[^\p{L}]+/u).filter(w=>w.length>=3&&!stopWords.has(plain(w))).slice(0,4);return w.length>=2?w.join(' '):''}
 // Les articles vendus d'abord (les plus récents), puis les recherches de départ, puis celles faites il y a longtemps.
-function nextIdea(doc,now){
-  const fresh=doc.ideas.filter(i=>!i.used)
-  return fresh.filter(i=>!i.seed).pop()||fresh[0]||doc.ideas.filter(i=>now-Date.parse(i.used)>scoutPace.again).sort((a,b)=>a.used<b.used?-1:1)[0]||null
+// Vêtements (worn) : parmi les articles vendus, celui vendu le plus de fois d'abord, puis le plus aimé ; à égalité, le plus récent.
+// Une pièce que l'utilisateur a vendue lui-même compte comme un vêtement qui plaît.
+const heat=i=>[i.n||1,i.mine?scoutPace.warm:i.likes||0]
+function nextIdea(doc,now,worn=false){
+  const fresh=doc.ideas.filter(i=>!i.used),sold=fresh.filter(i=>!i.seed)
+  const best=worn?sold.reduce((top,i)=>{const [a,b]=heat(i),[c,d]=top?heat(top):[0,-1];return a>c||a===c&&b>=d?i:top},null):sold.pop()
+  return best||fresh[0]||doc.ideas.filter(i=>now-Date.parse(i.used)>scoutPace.again).sort((a,b)=>a.used<b.used?-1:1)[0]||null
 }
 
 // Après chaque lecture d'un compte suivi : ses articles vendus et ses objets les plus aimés deviennent des recherches.
@@ -82,8 +87,13 @@ async function laneIdeas(db,ads,sold,worn){
   if(!winners.length&&!liked.length)return
   const doc=await readIdeas(db,worn);let changed=false
   for(const i of winners){
-    const q=queryOf(i.title),key=q&&keyOf(q)
-    if(key&&!doc.ideas.some(x=>x.key===key)){doc.ideas.push({q,key});changed=true}
+    const q=queryOf(i.title),key=q&&keyOf(q),old=key&&doc.ideas.find(x=>x.key===key)
+    if(key&&!old){doc.ideas.push({q,key,...(worn&&i.likes>0&&{likes:i.likes})});changed=true}
+    // Vêtements : la même pièce vendue une fois de plus, ou plus aimée ailleurs, fait monter sa recherche tant qu'elle n'est pas faite.
+    else if(worn&&old&&!old.used&&!old.seed){
+      if(sold.includes(i)){old.n=(old.n||1)+1;changed=true}
+      if((i.likes||0)>(old.likes||0)){old.likes=i.likes;changed=true}
+    }
   }
   for(const i of [...winners,...liked.slice(0,8)]){
     const words=titleKey(i.title).join(' ')
@@ -127,12 +137,9 @@ export async function scoutJob(db,{busy,now,closetUrl,itemUrl,clothes=false}){
   if(!scout.on)return null
   const slot=Math.floor(now/hour),pages=scout.hour.slot===slot?scout.hour.pages:0
   if(pages>=scoutPace.hour||busy&&now-(Date.parse(scout.last_at||'')||0)<scoutPace.gap)return null
-  // Pas encore entraîné, et assez de comptes attendent un avis : chercher plus ne servirait à rien.
-  if(clothes){
-    scout.sellers.push(...list(await recheck(db)).map(w=>({id:w.id,q:w.q||'',ready:w.signs?.ready===true})))
-    const train=await readTrain(db)
-    if(train.waiting.length>=trainPace.ask&&!learn(train.answers).ready)return null
-  }
+  // La recherche ne s'arrête plus quand des comptes attendent son avis (demandé le 02/01/2027, « je veux que tout soit
+  // automatisé ») : un compte qui vend beaucoup est suivi sur sa preuve de vente, les autres attendent sans rien bloquer.
+  if(clothes)scout.sellers.push(...list(await recheck(db)).map(w=>({id:w.id,q:w.q||'',ready:w.signs?.ready===true})))
   let job
   if(!scout.sellers.length&&!scout.ads.length)scout.sellers.push(...(await handedOver(db,clothes)).map(id=>({id,q:''})))
   if(scout.sellers.length){const s=scout.sellers.shift();job={kind:'seller',id:s.id,url:closetUrl(s.id),limit:scoutPace.read,q:s.q,ready:s.ready===true}}
@@ -143,7 +150,7 @@ export async function scoutJob(db,{busy,now,closetUrl,itemUrl,clothes=false}){
     // Objets : les recherches de chaussures déjà en réserve sont jetées, et une recherche sur « jewel » va aux bijoux.
     if(!clothes)doc.ideas=doc.ideas.filter(i=>searchable(i.q))
     const jewels=!clothes&&(scout.today.day===parisDay(now)?scout.today.searches||0:0)%scoutPace.jewel===scoutPace.jewel-1
-    const idea=jewels&&nextIdea({ideas:doc.ideas.filter(i=>isJewel(i.q))},now)||nextIdea(doc,now)
+    const idea=jewels&&nextIdea({ideas:doc.ideas.filter(i=>isJewel(i.q))},now)||nextIdea(doc,now,clothes)
     if(!idea){if(clothes)await save(db,ideasKey(true),doc);return null}
     idea.used=iso(now)
     await save(db,ideasKey(clothes),doc)
@@ -196,8 +203,8 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
     const model=learn((await readTrain(db)).answers),r=judgeClothes({items,reviews:body.reviews,ready:job.ready},model,await knownWords(db,true)),mine=await taken(job.id)
     let verdict=r.verdict
     tick(scout,now,'sellers')
-    if(!mine&&(verdict==='drop'||verdict==='doubt')){
-      // Il vend beaucoup (évaluations) : suivi tout de suite, entraînement fini ou non, sans attendre l'IA. L'utilisateur garde
+    if(!mine&&(r.hot||verdict==='drop'||verdict==='doubt')){
+      // Il vend beaucoup (évaluations) : suivi tout de suite, entraînement fini ou non, note haute ou non, sans attendre l'IA. L'utilisateur garde
       // le dernier mot : sans la marque « auto », le compte lui est encore montré dans l'entraînement.
       const fast=r.hot&&room
       // Sinon, suivi tout seul quand l'entraînement est fini, la note nette, et que l'IA a vraiment vu les photos. Ou l'utilisateur dit.
@@ -213,7 +220,8 @@ export async function scoutReport(db,{taken,room=true,swap=false,look=async()=>(
     }
     // Pas de place pour demander son avis : le compte n'est pas noté comme vu, une autre recherche le retrouvera.
     if(verdict==='later')seen=null
-    else seen.sellers.push([job.id,verdict])
+    // Un compte relu (il attendait un avis) garde un seul verdict : le dernier.
+    else seen.sellers=[...seen.sellers.filter(s=>s[0]!==job.id),[job.id,verdict]]
     if(!mine)scout.recent=[{id:job.id,login,verdict,note:r.note,sales:r.sales,likes:r.likes,at:iso(now)},...scout.recent.filter(x=>x.id!==job.id)].slice(0,scoutPace.recent)
   }else{
     seen=await readSeen(db,false)

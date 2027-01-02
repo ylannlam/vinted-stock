@@ -6,14 +6,24 @@ export const titleWords=title=>[...new Set(String(title||'').toLowerCase().norma
 const shared=(a,b)=>a.filter(word=>b.includes(word)).length
 export const sameArticle=(a,b)=>{const n=shared(a,b);return n>=2&&n>=Math.min(a.length,b.length)*.6}
 
+// Vêtements : trop de robes se ressemblent par deux mots. La même pièce, c'est le même produit SHEIN trouvé, quel que soit le
+// titre ; sinon quatre mots en commun et les trois quarts du titre le plus court. Deux produits SHEIN différents ne vont jamais ensemble.
+const productOf=item=>item?.temu?.state==='found'&&item.temu.goods?(item.temu.shop||'')+':'+item.temu.goods:''
+const sameClothes=(a,b)=>{const n=shared(a,b);return n>=4&&n>=Math.min(a.length,b.length)*.75}
+
 // Les articles les plus vendus d'abord ; à égalité, celui que le plus de comptes différents ont vendu, puis le plus récent.
-export function groupSales(sales){
+export function groupSales(sales,{clothes=false}={}){
   const groups=[]
   for(const item of [...sales].sort((a,b)=>a.at<b.at?1:a.at>b.at?-1:0)){
-    const words=titleWords(item.title)
+    const words=titleWords(item.title),product=clothes?productOf(item):''
     let best=null,most=0
-    for(const group of groups){const n=sameArticle(words,group.words)?shared(words,group.words):0;if(n>most){best=group;most=n}}
-    if(best)best.items.push(item);else groups.push({words,items:[item]})
+    for(const group of groups){
+      const n=!clothes?sameArticle(words,group.words)?shared(words,group.words):0
+        :product&&group.products.has(product)?99:(!product||!group.products.size)&&sameClothes(words,group.words)?shared(words,group.words):0
+      if(n>most){best=group;most=n}
+    }
+    if(best)best.items.push(item);else groups.push(best={words,items:[item],products:new Set()})
+    if(product)best.products.add(product)
   }
   return groups.map(({items})=>{
     const prices=items.map(i=>i.price).filter(Boolean),hours=items.map(i=>i.hours).filter(Boolean)

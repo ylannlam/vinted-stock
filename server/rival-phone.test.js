@@ -70,7 +70,7 @@ const withPhotos=rows=>{for(const [k,v] of rows)if(Array.isArray(v?.sold))rows.s
 
 test('vêtement ou objet : la rubrique décide, sinon les mots du titre ; l’ordre des applis suit',()=>{
   const sale=(title,category)=>({title,category})
-  for(const s of [sale('Truc',['Femmes','Vêtements','Robes']),sale('Tapis',['Enfants','Vêtements pour filles']),sale('Robe longue satin'),sale('Sweat à capuche ailes'),sale('T-shirt loup')])assert.deepEqual(shopOrder(s),['shein','temu'],s.title)
+  for(const s of [sale('Truc',['Femmes','Vêtements','Robes']),sale('Tapis',['Enfants','Vêtements pour filles']),sale('Robe longue satin'),sale('Sweat à capuche ailes'),sale('T-shirt loup')])assert.deepEqual(shopOrder(s),['shein'],s.title)
   for(const s of [sale('Robe',['Maison','Décoration']),sale('Sac turquoise',['Femmes','Sacs']),sale('Tapis de couloir'),sale('Porte-manteau mural'),sale('Housse pour robe'),sale('Robe de poupée Barbie'),sale(''),sale(null)])assert.deepEqual(shopOrder(s),['temu','shein'],String(s.title))
   assert.equal(isClothing(),false)
 })
@@ -84,22 +84,76 @@ test('objet vendu : Temu d’abord ; le site choisit le produit, le robot rend l
   assert.equal(ai.asked[0].shop,'Temu');assert.deepEqual(ai.asked[0].candidates.map(c=>[c.n,c.title,c.image]),[[1,'Tapis rond',png],[2,'Tapis deux tigres',png]])
   assert.deepEqual(await phoneReport(db,pc,{id:'1',shop:'temu',link:links.temu},t0+h+2*m,ai),{saved:true})
   const after=await seen(db,t0+h+3*m)
-  assert.deepEqual(after['1'],{state:'found',shop:'temu',from:true,sure:true,title:'Tapis deux tigres',price:12.51,image:official.temu,url:links.temu})
+  assert.deepEqual(after['1'],{state:'found',shop:'temu',from:true,sure:true,title:'Tapis deux tigres',price:12.51,image:official.temu,url:links.temu,goods:'601101023605980',times:1})
   assert.deepEqual([after.status.found,after.status.none,after.status.queue],[1,0,0])
   assert.equal(rows.get(log).items['1'].goods,'601101023605980')
   assert.deepEqual(await phoneNext(db,pc,{},t0+h+3*m),{wait:300});assert.equal(rows.get(log).items['1'].web,undefined)
 })
 
-test('vêtement : SHEIN d’abord, puis Temu quand SHEIN ne l’a pas',async()=>{
-  const {db}=base(),ai=tools([no,yes])
+// Consigne du 02/01/2027 : « pour les vêtements c'est exclusivement de la recherche shein ».
+test('vêtement : SHEIN seulement ; rien de sûr, une seconde passe sur SHEIN, et jamais Temu',async()=>{
+  const {db,rows}=base(),ai=tools([no,no])
   await sales(db,[2])
   assert.equal((await phoneNext(db,pc,{},t0+h)).job.shop,'shein')
   assert.deepEqual(await phoneReport(db,pc,{id:'2',shop:'shein',cards:[card('Robe courte')]},t0+h+m,ai),{saved:true})
   assert.deepEqual((await seen(db,t0+h+m))['2'],{state:'waiting'})
-  assert.equal((await phoneNext(db,pc,{},t0+h+2*m)).job.shop,'temu')
-  assert.equal((await phoneReport(db,pc,{id:'2',shop:'temu',cards:[card('A'),card('Robe satin')]},t0+h+3*m,ai)).open,'Robe satin')
-  await phoneReport(db,pc,{id:'2',shop:'temu',link:links.temu},t0+h+4*m,ai)
-  assert.equal((await seen(db,t0+h+5*m))['2'].shop,'temu')
+  const {job}=await phoneNext(db,pc,{},t0+h+2*m);assert.deepEqual([job.id,job.shop,job.cards],['2','shein',16])
+  await phoneReport(db,pc,{id:'2',shop:'shein',cards:[card('Robe courte')]},t0+h+3*m,ai)
+  assert.deepEqual(await phoneNext(db,pc,{},t0+h+4*m),{wait:300})
+  assert.deepEqual([(await seen(db,t0+h+5*m))['2'].state,rows.get('rival-phone').queue.length,ai.asked.map(q=>q.shop)],['none',0,['SHEIN','SHEIN']])
+})
+
+const onTemu={state:'found',phone:true,key:'bordeaux longue robe satin',at:new Date(t0).toISOString(),shop:'temu',sure:true,title:'Robe satin',price:9,image:official.temu,url:links.temu}
+test('vêtement trouvé sur Temu avant la consigne : il redevient « en recherche », et SHEIN le cherche en seconde passe',async()=>{
+  const {db,rows}=base(),ai=tools([yes])
+  await sales(db,[1,2])
+  rows.set(log,{items:{'1':{...onTemu,title:'Tapis tigres'},'2':onTemu}})
+  const before=await seen(db,t0+h);assert.deepEqual([before['1'].shop,before['2']],['temu',{state:'waiting'}],'l’objet trouvé sur Temu ne change pas')
+  const {job}=await phoneNext(db,pc,{},t0+h);assert.deepEqual([job.id,job.shop,job.cards],['2','shein',16])
+  const moved=rows.get(log).items['2'];assert.deepEqual([moved.state,moved.moved,moved.url,moved.shop,rows.get(log).items['1'].state],['none','shein',undefined,undefined,'found'])
+  assert.equal((await phoneReport(db,pc,{id:'2',shop:'shein',cards:[card('A'),card('Robe satin')]},t0+h+m,ai)).open,'Robe satin')
+  await phoneReport(db,pc,{id:'2',shop:'shein',link:links.shein},t0+h+2*m,ai)
+  const after=(await seen(db,t0+h+3*m))['2'];assert.deepEqual([after.state,after.shop,after.url],['found','shein',links.shein])
+  assert.deepEqual(await phoneNext(db,pc,{},t0+h+3*m),{wait:300},'rien d’autre à chercher : ni Temu, ni l’objet')
+})
+test('vêtement trouvé sur Temu et vendu il y a plus de sept jours : « pas trouvé », plus « en recherche »',async()=>{
+  const {db,rows}=base()
+  await sales(db,[2]);rows.set(log,{items:{'2':onTemu}})
+  const old=await listRivals(db,'month',t0+9*24*h)
+  assert.deepEqual(old.accounts[0].sold.map(i=>i.temu),[{state:'none'}])
+  assert.deepEqual([whyNoLink({temu:{state:'none'},clothes:true}),whyNoLink({temu:{state:'none'}})],['Pas trouvé sur SHEIN','Pas trouvé sur Temu ni SHEIN'])
+})
+test('vêtement resté en file avec Temu dans son ordre : Temu en sort, et ce que Temu avait trouvé aussi',async()=>{
+  const row=more=>({id:'2',day,title:titles[2],image:ad(2).image,n:1,order:['shein','temu'],done:[],...more}),best={title:'Robe satin',price:9,shop:'temu',sure:false}
+  const start=async queue=>{const b=base();await sales(b.db,[2]);b.rows.set('rival-phone',{queue});return b}
+  // Jamais commencé : une première passe, sur SHEIN.
+  let b=await start([row()]);assert.deepEqual((await phoneNext(b.db,pc,{},t0+h)).job,{id:'2',shop:'shein',image:ad(2).image})
+  assert.deepEqual(b.rows.get('rival-phone').queue.map(q=>[q.order,q.done,q.pass]),[[['shein'],[],undefined]])
+  // SHEIN fait sans produit sûr, Temu à moitié : SHEIN en seconde passe, le produit de Temu oublié.
+  b=await start([row({done:['shein'],best})]);const {job}=await phoneNext(b.db,pc,{},t0+h);assert.deepEqual([job.shop,job.cards],['shein',16])
+  assert.deepEqual(b.rows.get('rival-phone').queue.map(q=>[q.order,q.done,q.pass,q.best]),[[['shein'],[],2,undefined]])
+  // Ses deux passes SHEIN faites, il n'attendait plus que Temu : classé avec ce que SHEIN a donné.
+  for(const [kept,state] of [[best,'none'],[{...best,shop:'shein'},'found']]){
+    b=await start([row({pass:2,done:['shein'],best:kept})]);assert.deepEqual(await phoneNext(b.db,pc,{},t0+h),{wait:300})
+    const e=b.rows.get(log).items['2'];assert.deepEqual([e.state,e.deep,e.shop],[state,true,state==='found'?'shein':undefined])
+  }
+  // Il ne lui manquait que son lien Temu : recherché sur SHEIN comme un nouveau.
+  b=await start([row({order:['temu'],relink:true,want:{shop:'temu',title:'Robe satin',price:9,sure:true},best})]);b.rows.set(log,{items:{'2':{...onTemu,url:'https://www.temu.com/fr/search_result.html?search_key=robe'}}})
+  const again=(await phoneNext(b.db,pc,{},t0+h)).job;assert.deepEqual([again.shop,again.cards],['shein',16])
+  assert.deepEqual(b.rows.get('rival-phone').queue.map(q=>[q.order,q.relink,q.want]),[[['shein'],undefined,undefined]])
+})
+test('un vêtement qui plaît passe devant : 20 favoris avant un objet plus aimé, 40 favoris même vendu avant-hier',async()=>{
+  const {db,rows}=base(),liked=n=>{const v=rows.get('rival-log:77:'+day);rows.set('rival-log:77:'+day,{...v,sold:v.sold.map(i=>({...i,likes:n[i.id]}))})}
+  await sales(db,[1,2]);liked({1:90,2:19})
+  await phoneNext(db,pc,{},t0+h);assert.deepEqual(rows.get('rival-phone').queue.map(q=>[q.id,q.hot]),[['1',undefined],['2',undefined]])
+  liked({1:90,2:20});await phoneNext(db,pc,{},t0+h+phonePace.fill)
+  assert.deepEqual(rows.get('rival-phone').queue.map(q=>[q.id,q.hot]),[['2',1],['1',undefined]])
+  // Trois jours plus tard, les deux sont du rattrapage : le quota du jour atteint, seul le vêtement à 40 favoris est encore cherché.
+  const late=t0+3*24*h,full=()=>rows.set('rival-phone',{...rows.get('rival-phone'),current:null,today:{day:'2026-12-31',extra:phonePace.extra}})
+  full();assert.deepEqual(await phoneNext(db,pc,{},late),{wait:300},'20 favoris : rattrapage comme les autres')
+  liked({1:90,2:40});full();rows.get('rival-phone').filled_at=null
+  assert.equal((await phoneNext(db,pc,{},late)).job.id,'2')
+  assert.equal(rows.get('rival-phone').queue[0].hot,2)
 })
 
 test('produit seulement probable : l’autre appli est essayée ; le sûr gagne, sinon le premier est gardé',async()=>{
@@ -773,4 +827,15 @@ test('lien repris plus tard : l’article refusé reste « pas sûr », et un ar
   const old=base(),ai=tools([yes]);await sales(old.db,[1]);for(let k=0;k<2;k++)await search(old.db,ai,t0+h+k*m,null,false)
   const muse=museTools([paid(0,false)]);await search(old.db,{...tools([]),pick:async()=>({match:1,sure:true}),second:muse.second},t0+8*h,[card('Autre titre')])
   assert.deepEqual([muse.asked.length,old.rows.get(log).items['1'].sure],[0,true])
+})
+
+test('combien de fois le même produit s’est vendu : compté sur trente jours, même si la page ne montre qu’aujourd’hui',async()=>{
+  const {db,rows}=base(),found=(shop,goods)=>({state:'found',phone:true,sure:true,shop,goods,title:'Robe satin',price:9,image:official.shein,url:links.shein,at:new Date(t0).toISOString()})
+  await sales(db,[2])
+  rows.set(log,{items:{'2':found('shein','452652038')}})
+  rows.set('rival-temu-log:2026-12-20',{items:{a:found('shein','452652038'),b:found('temu','452652038'),c:{...found('shein','452652038'),state:'none'}}})
+  rows.set('rival-temu-log:2026-12-05',{items:{d:found('shein','452652038')}})
+  rows.set('rival-temu-log:2026-11-20',{items:{e:found('shein','452652038')}})
+  const r=(await seen(db,t0+h))['2']
+  assert.deepEqual([r.goods,r.times],['452652038',3],'le même numéro chez Temu, un « pas trouvé » et une vente de plus de trente jours ne comptent pas')
 })

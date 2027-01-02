@@ -121,8 +121,18 @@ test('onglet Concurrents : ventes par compte et par période, ajout, retrait, pa
    await click(tri('Vendus récemment'));await click(tri('Likes'));assert.deepEqual(order(),['Manteau','Jupe','Chapeau','Gilet'],'l’autre tri reste possible')
    await click(button('Articles'));assert.deepEqual(order(),['Robe 2','Robe 1'],'chaque côté garde son tri')
    await click(button('À poster'));assert.deepEqual(order(),['Robe 2','Robe 1']);assert.match(part('post').textContent,/Les plus récents en haut/)
-   // Les produits sûrs restent devant ceux à vérifier ; dans chaque liste, les plus likés d'abord.
-   await click(button('Vêtements'));assert.deepEqual(order(),['Gilet','Jupe','Chapeau','Manteau']);assert.match(part('post').textContent,/Les plus likés en haut/)
+   // 02/01/2027, « je veux vraiment des bangers » : côté Vêtements, seulement les ventes prouvées (144 et 50 likes, marge). Les deux
+   // ventes isolées (3 et 0 like) sont laissées de côté, et montrées sur demande : les produits sûrs restent devant ceux à vérifier.
+   await click(button('Vêtements'));assert.deepEqual(order(),['Gilet','Chapeau']);assert.match(part('post').textContent,/Trouvés sur SHEIN, marge d’au moins ×1,8\. Les ventes les mieux prouvées en haut/)
+   assert.match(part('post').textContent,/2 ventes isolées laissées de côté : vendues une fois, peu aimées/);assert.equal(part('post').querySelector('.rc-hot'),null)
+   await click(button('Les voir'));assert.deepEqual(order(),['Gilet','Jupe','Chapeau','Manteau']);assert.match(part('post').textContent,/2 ventes isolées sont montrées aussi/)
+   await click(button('Les masquer'));assert.deepEqual(order(),['Gilet','Chapeau'])
+   // Un banger : beaucoup de likes, vendu en un jour, le même produit SHEIN vendu trois fois en trente jours.
+   const fourWorn=data.accounts;data.accounts=[account('7','lea',{sold:[worn(61,3,'11',hit(true)),{...worn(62,144,'08',hit(true)),hours:20,temu:{...hit(true).temu,shop:'shein',goods:'77',times:3}}]})]
+   await click(button('Actualiser'));assert.deepEqual([order(),part('post').querySelector('.rc-hot')?.textContent],[['Gilet'],'Banger · 3 fois'])
+   assert.match(part('post').textContent,/1 vente isolée laissée de côté/)
+   await click(button('Articles'));assert.equal(part('post').querySelector('.rc-hot'),null);assert.doesNotMatch(part('post').textContent,/isolée/);await click(button('Vêtements'))
+   data.accounts=fourWorn;await click(button('Actualiser'))
    await click(button('Articles'));await click(button('Leurs ventes'));data.accounts=before;await click(button('Actualiser'))
    await click(button('Voir les 14 comptes'));assert.equal(rows().length,14)
    await click(button('Voir seulement les 10 premiers'));assert.equal(rows().length,10)

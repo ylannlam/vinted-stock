@@ -29,6 +29,7 @@
 .rc-card .shop-photo>a:first-child{display:block;width:100%;height:100%}
 .rc-tag,.rc-who,.rc-likes{position:absolute;pointer-events:none;border-radius:7px;font-size:13px;font-weight:650;line-height:1.3;padding:4px 9px}
 .rc-tag{top:10px;left:10px;background:var(--act);color:#fff}
+.rc-hot{background:var(--late)}
 .rc-likes{top:10px;right:10px;background:#ffffffeb;color:var(--late)}
 .rc-who{left:10px;bottom:10px;max-width:calc(100% - 104px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#ffffffeb;color:var(--ink)}
 .rc-inset{position:absolute;right:10px;bottom:10px;width:76px;height:76px;border:2px solid #fff;border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 2px 10px #10352a40}

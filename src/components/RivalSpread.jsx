@@ -93,7 +93,7 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
   const all=size===0&&!issue&&!running&&!done,fit=spreadRoom(inputs),roomOf=a=>slotRoom(inputs.window,a.taken),short=all&&rows.length>0&&rows.length<fit.places
   // Un compte rempli jusqu'à la dernière heure de départ alors qu'il lui reste des places.
   const cut=all&&inputs.accounts.some(a=>a.kind===kind&&a.free>roomOf(a)&&rows.filter(r=>r.account===a.id).length>=roomOf(a))
-  const hints=cut||short||rows.length>0&&!done||!running&&!done&&(held>0||inputs.thin>0||inputs.unsure>0)
+  const hints=cut||short||rows.length>0&&!done||!running&&!done&&(held>0||inputs.thin>0||inputs.unsure>0||inputs.lucky>0)
   return <div className="rs-box">
     <div className="rs-head"><h3>Répartition pour {day} · {plural(rows.length,'annonce','annonces')}</h3>
       <div className="rs-sets">
@@ -113,6 +113,7 @@ function Plan({inputs,photos,reload,say,close,setPricing,onLaunched}){
       {held>0&&!running&&!done&&<p>{plural(held,w.one+' déjà en attente n’est plus proposé',w.many+' déjà en attente ne sont plus proposés')} : annonce préparée ou programmée.</p>}
       {rows.length>0&&!done&&<p>Dès que ses photos sont prêtes, l’annonce part seule sur son compte à l’heure indiquée. Garde le site ouvert sur ce PC pendant la création des photos.</p>}
       {inputs.thin>0&&!running&&!done&&<p>{plural(inputs.thin,w.one+' écarté',w.many+' écartés')} : {goal?'prix d’achat pas encore lu':'moins de '+shownRatio(ratio)+' le prix d’achat, ou prix d’achat pas encore lu'}.</p>}
+      {inputs.lucky>0&&!running&&!done&&<p>{plural(inputs.lucky,'vêtement laissé','vêtements laissés')} de côté : vendus une seule fois, peu aimés. Seules les ventes prouvées sont réparties.</p>}
       {inputs.unsure>0&&!running&&!done&&<p>{plural(inputs.unsure,'autre '+w.one+' est laissé','autres '+w.many+' sont laissés')} de côté : le robot hésite sur le produit, ou n’a pas encore son lien. Vérifie-les et poste-les avec le bouton « Poster ».</p>}
 </details>}
     {shoot.problem&&<p className="sc-error" role="alert">{shoot.problem}</p>}

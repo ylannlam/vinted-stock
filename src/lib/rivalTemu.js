@@ -17,7 +17,7 @@ export function whyNoLink(item){
   const t=item?.temu
   if(!t)return 'Pas encore cherché'
   if(t.state==='waiting')return 'Recherche en attente'
-  if(t.state==='none')return reasons[t.why]||'Pas trouvé sur Temu ni SHEIN'
+  if(t.state==='none')return reasons[t.why]||(item.clothes?'Pas trouvé sur SHEIN':'Pas trouvé sur Temu ni SHEIN')
   return t.nolink?'Produit trouvé, lien direct pas encore copié':''
 }
 // « sûr » : l'IA a reconnu le même produit. « probable » : elle hésite. « à vérifier » : aucune comparaison n'a pu être faite.

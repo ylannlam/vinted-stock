@@ -2,6 +2,7 @@
 // Deux côtés qui ne se mélangent jamais : les articles vont sur les comptes Articles, les vêtements sur les comptes Vêtements.
 // Ici, rien que du calcul : la page propose la liste, et le serveur refait ses contrôles à chaque création et à chaque envoi.
 import {groupSales} from './rivalGroups.js'
+import {proofOf} from './rivalBanger.js'
 import {rivalFilesIssue} from './rivalPost.js'
 import {dropSource} from './realArticles.js'
 
@@ -101,19 +102,24 @@ export function askPrice(item,{ratio=0,aim=0}={}){
 // Les articles à répartir, les plus vendus d'abord. kind : « articles » (tout sauf les vêtements) ou « clothes ».
 // ratio, aim : marge minimum et prix trop bas montés (voir askPrice). price : le prix proposé pour l'article.
 // unsure : ceux où le robot hésite ou n'a pas encore le lien direct, laissés au bouton « Poster ». thin : ceux écartés pour leur marge.
+// Vêtements : seulement les pièces dont la vente est prouvée (rivalBanger.js), les plus fortes preuves d'abord. lucky : les ventes
+// isolées laissées de côté.
 export function postable(accounts,{kind='articles',ratio=0,aim=0}={}){
   const clothes=kind==='clothes',goal=aimOf({ratio,aim})
   const sales=(accounts||[]).flatMap(a=>(a.sold||[]).filter(i=>!!i.clothes===clothes).map(i=>({...i,login:a.login})))
-  const ready=[];let unsure=0,thin=0
-  for(const group of groupSales(sales)){
+  const ready=[];let unsure=0,thin=0,lucky=0
+  for(const group of groupSales(sales,{clothes})){
+    const proof=clothes?proofOf(group.items):null
     const good=group.items.filter(i=>sure(i)&&sound(i,clothes)),ask=rules=>{const item=good.find(i=>askPrice(i,rules)!==null);return item&&{item,price:askPrice(item,rules)}}
     // Une vente du même article qui passe sans toucher à son prix est préférée.
     const pick=ask({ratio:goal||ratio})||goal&&ask({ratio,aim})
-    if(pick)ready.push({...group,...pick})
+    if(pick&&proof?.level==='luck')lucky++
+    else if(pick)ready.push({...group,...pick,...(proof&&{proof})})
     else if(good.length)thin++
     else if(group.items.some(i=>(i.temu?.state==='found'||i.temu?.state==='maybe')&&sound(i,clothes)))unsure++
   }
-  return {ready,unsure,thin}
+  if(clothes)ready.sort((a,b)=>b.proof.points-a.proof.points)
+  return {ready,unsure,thin,lucky}
 }
 // Ce qui est déjà préparé ou parti pour chaque article. count, accounts : les annonces encore en jeu (pas vendues) et leurs
 // comptes. sold : combien de tes annonces de cet article se sont vendues. stale : en ligne depuis longtemps sans aucune vente.

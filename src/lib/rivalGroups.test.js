@@ -27,3 +27,16 @@ test('le même article vendu par plusieurs comptes est regroupé, malgré des ti
   assert.deepEqual(tie.map(g=>g.accounts),[['nina','zoe'],['lea']])
   assert.deepEqual(groupSales([sale(1,'','lea',{price:null})]).map(g=>[g.min,g.max,g.items.length]),[[null,null,1]])
 })
+
+test('vêtements : la même pièce, c’est le même produit SHEIN ; sinon quatre mots en commun ; deux produits différents jamais ensemble',()=>{
+  const shein=goods=>({state:'found',shop:'shein',goods}),titles=g=>g.items.map(i=>i.id).sort().join('+')
+  const sales=[sale(1,'Robe longue satin bordeaux dos nu','lea',{temu:shein('11')}),sale(2,'Magnifique robe de soirée rouge','zoe',{temu:shein('11')}),
+    sale(3,'Robe longue satin bordeaux dos nu','ines',{temu:shein('22')}),sale(4,'Robe longue satin bordeaux dos nu fendue','mia'),sale(5,'Robe longue satin noire','eva'),sale(6,'Robe longue satin verte','lou')]
+  // 1 et 2 : même produit, titres sans rapport. 3 : même titre que 1, autre produit. 4 : pas de produit, quatre mots comme 1 (la plus récente des deux).
+  assert.deepEqual(groupSales(sales,{clothes:true}).map(titles).sort(),['1+2+4','3','5','6'])
+  assert.deepEqual(groupSales(sales,{clothes:true})[0].accounts.sort(),['lea','mia','zoe'])
+  // Comme des objets, deux mots suffiraient : toutes les robes longues en satin iraient ensemble, deux produits SHEIN différents compris.
+  assert.deepEqual(groupSales(sales).map(titles),['1+3+4+5+6','2'])
+  // Un produit Temu n’est pas un produit SHEIN, et un produit « peut-être » ne compte pas.
+  assert.equal(groupSales([sale(1,'Pull doux','lea',{temu:{state:'found',shop:'temu',goods:'11'}}),sale(2,'Gilet long','zoe',{temu:shein('11')}),sale(3,'Veste','ines',{temu:{state:'maybe',shop:'shein',goods:'11'}})],{clothes:true}).length,3)
+})

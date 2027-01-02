@@ -47,7 +47,7 @@ test('articles à répartir : sûrs seulement, jamais un vêtement, jamais à pe
   // La lampe : 3 ventes sur 3 comptes. La plus récente est celle où le robot hésite : c'est la vente sûre la plus récente qui sert de modèle. Le miroir (à vérifier) et l'horloge (le robot hésite) restent au bouton « Poster ».
   assert.deepEqual(ready.map(g=>[g.item.title,g.items.length]),[['Lampe champignon chromée tactile',3]])
   assert.equal(unsure,2)
-  assert.deepEqual(postable([]).ready,[]);assert.deepEqual(postable(undefined),{ready:[],unsure:0,thin:0})
+  assert.deepEqual(postable([]).ready,[]);assert.deepEqual(postable(undefined),{ready:[],unsure:0,thin:0,lucky:0})
 })
 test('articles à répartir : un produit sûr sans son lien direct attend ; une autre vente du même article, avec le lien, sert de modèle',()=>{
   const bare={state:'found',sure:true,price:8,image:temu(1),nolink:true}
@@ -86,7 +86,7 @@ test('marge minimum : un article sous la marge, ou dont le prix d’achat n’es
   assert.match(spreadIssue({ready:[],thin:2,accounts:[articles('x',2)]}),/marge minimum/)
 })
 test('côté Vêtements : seulement les vêtements, avec leur taille, sur les comptes Vêtements',()=>{
-  const sold=[account('a',[sale('Robe longue fleurie',{clothes:true,size:'M'}),sale('Pull torsadé beige',{clothes:true,size:''}),sale('Lampe champignon chromée')])]
+  const sold=[account('a',[sale('Robe longue fleurie',{clothes:true,size:'M',likes:60}),sale('Pull torsadé beige',{clothes:true,size:'',likes:60}),sale('Lampe champignon chromée')])]
   const {ready}=postable(sold,{kind:'clothes'})
   // Le pull n'a pas de taille lue : son annonce resterait « à compléter », il attend.
   assert.deepEqual(ready.map(g=>g.item.title),['Robe longue fleurie'])
@@ -319,4 +319,18 @@ test('« Poster » : première heure libre du compte, 45 minutes après ses autr
   // Toute la journée est prise : demain à 9 h.
   const full=Array.from({length:12},(_,i)=>plan('a1',new Date(new Date(2026,11,30,14,50).getTime()+i*40*60000).toISOString()))
   assert.equal(when(soonSlot(full,'a1',now)),'31 09:00')
+})
+
+// 02/01/2027, sa consigne : « je ne veux pas des vêtements qui se vendent par chance, je veux vraiment des bangers ».
+test('vêtements à répartir : seulement les ventes prouvées, les plus fortes preuves d’abord ; une vente isolée attend',()=>{
+  const worn=(title,more={})=>sale(title,{clothes:true,size:'M',...more}),shein=(goods,times)=>({state:'found',sure:true,price:8,image:temu(1),shop:'shein',url:'https://onelink.shein.com/65/x'+goods,goods,times})
+  const sold=[account('a',[worn('Robe satin dos nu',{likes:3}),worn('Pull doux col roulé',{likes:25,hours:30}),worn('Jupe plissée longue',{likes:70,hours:20,temu:shein('9',3)}),worn('Top dentelle noir',{likes:19,hours:200})]),
+    account('b',[worn('Blouse fleurie manches bouffantes',{likes:2,temu:shein('7',2)}),worn('Veste courte simili',{likes:45})])]
+  const {ready,lucky}=postable(sold,{kind:'clothes'})
+  // Jupe : 70 favoris (3) + 20 heures (2) + vendue 3 fois (3) + marge (1). Pull : 25 favoris (1) + 30 heures (2) + marge (1).
+  // Blouse : vendue 2 fois (2) + marge (1). Veste : 45 favoris (2) + marge (1). Robe et top : la marge seule.
+  assert.deepEqual(ready.map(g=>[g.item.title,g.proof.points,g.proof.level]),[['Jupe plissée longue',9,'banger'],['Pull doux col roulé',4,'good'],['Blouse fleurie manches bouffantes',3,'good'],['Veste courte simili',3,'good']])
+  assert.equal(lucky,2)
+  // Les articles ne sont pas triés sur ces preuves : une seule vente suffit, comme avant.
+  assert.deepEqual([postable([account('a',[sale('Lampe champignon chromée',{likes:0})])]).ready.length,postable([account('a',[sale('Lampe champignon chromée')])]).lucky],[1,0])
 })

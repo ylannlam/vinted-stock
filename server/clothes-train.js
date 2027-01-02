@@ -80,8 +80,13 @@ export function judgeClothes({items,reviews,ready},model,known=[]){
   const verdict=list(items).length<4?'small':!mostlyClothes(items)?'objects':dear<trainPace.dear?'cheap':sales<trainPace.sales?'dead'
     :note>=model.limit?'drop':note>=model.limit-trainPace.near?'doubt':'no'
   // hot : sa consigne du 31/12/2026, « suivre en priorité les comptes drop qui font beaucoup de ventes, fie-toi aux
-  // commentaires ». Un compte jugé drop, qui vend beaucoup d'après ses évaluations, sans vraies marques ni habits portés.
-  return {verdict,note:round(note),sure:note>=model.limit+trainPace.sure,hot:verdict==='drop'&&seen.busy===true&&seen.brands!==true&&seen.used!==true,signs:seen,sales,pace,likes:round(list(items).reduce((s,i)=>s+(i.likes||0),0)/n),objects:Math.round((1-worn.length/n)*100)/100,
+  // commentaires ». Depuis le 02/01/2027 (« je ne veux pas des vêtements qui se vendent par chance »), la preuve de vente suffit,
+  // sans la note entraînée ni son avis : assez d'annonces, surtout des habits, pas que des petits prix, beaucoup de ventes d'après
+  // les évaluations, ni vraies marques ni habits portés, et au moins un signe de série (sans marque, neuf, mêmes titres,
+  // « prêt à expédier », article déjà connu). La note haute compte comme un signe.
+  const proof=['drop','doubt','no'].includes(verdict)&&seen.busy===true&&seen.brands!==true&&seen.used!==true
+  const series=verdict==='drop'||[seen.nobrand,seen.fresh,seen.repeat,seen.ready,seen.known].includes(true)
+  return {verdict,note:round(note),sure:note>=model.limit+trainPace.sure,hot:proof&&series,signs:seen,sales,pace,likes:round(list(items).reduce((s,i)=>s+(i.likes||0),0)/n),objects:Math.round((1-worn.length/n)*100)/100,
     why:Object.keys(signs).filter(k=>seen[k]===true&&model.weights[k]>0).sort((a,b)=>model.weights[b]-model.weights[a]).map(k=>signs[k].why)}
 }
 
@@ -91,12 +96,13 @@ const photosOf=items=>sampleAds(items).map(i=>({title:text(i.title,90),price:i.p
 // Un compte à montrer à l'utilisateur. false : trop de comptes attendent déjà.
 export const askAbout=(db,{id,login,items,judged,q},now)=>change(db,doc=>{
   if(doc.waiting.length>=trainPace.ask||doc.waiting.some(w=>w.id===id))return false
-  doc.waiting.push({v:3,id,login,q:q||'',at:iso(now),note:judged.note,sales:judged.sales,pace:judged.pace,likes:judged.likes,count:items.length,why:judged.why.slice(0,5),signs:judged.signs,photos:photosOf(items.filter(isClothing))})
+  doc.waiting.push({v:4,id,login,q:q||'',at:iso(now),note:judged.note,sales:judged.sales,pace:judged.pace,likes:judged.likes,count:items.length,why:judged.why.slice(0,5),signs:judged.signs,photos:photosOf(items.filter(isClothing))})
   return true
 })
 // Les comptes mis en attente quand les ventes étaient mal comptées (« 1 mois »), et ceux qui vendent beaucoup, mis en attente
 // avant que ces comptes-là soient suivis d'office : retirés de la liste, le robot les relit une fois.
-const stale=w=>w.v!==3&&(w.v!==2||w.signs?.busy===true)
+// Depuis le 02/01/2027 : ceux qui vendent beaucoup, mis en attente avant que la preuve de vente suffise (v3), aussi.
+const stale=w=>w.v!==4&&(w.v!==3&&w.v!==2||w.signs?.busy===true)
 export const recheck=db=>change(db,doc=>{
   const old=doc.waiting.filter(stale)
   if(!old.length)return false

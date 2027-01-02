@@ -186,13 +186,18 @@ export async function temuResult(db,body,now,{pick=pickTemuMatch,request=fetch}=
 }
 
 // Pour l'onglet « Concurrents » : où en est la recherche, et le résultat de chaque vente des jours affichés.
-export async function temuView(db,days,now){
-  const [state,phone,logs]=await Promise.all([readState(db),phoneView(db,now),days.length?db.from('scalency_settings').select('id,value').in('id',days.map(logKey)).then(check):[]])
+// wide : les jours où compter combien de fois chaque produit trouvé s'est vendu (trente jours pour la page « Concurrents »). Un
+// vêtement vendu une seule fois peut être un coup de chance ; le même produit SHEIN vendu trois fois, non.
+export async function temuView(db,days,now,wide=days){
+  const all=[...new Set([...days,...wide])],shown=new Set(days.map(logKey))
+  const [state,phone,rows]=await Promise.all([readState(db),phoneView(db,now),all.length?db.from('scalency_settings').select('id,value').in('id',all.map(logKey)).then(check):[]])
+  const logs=rows.filter(r=>shown.has(r.id)),product=e=>e?.state==='found'&&e.goods?(e.shop||'temu')+':'+e.goods:'',times=new Map()
+  for(const row of rows)for(const e of Object.values(row.value?.items||{})){const p=product(e);if(p)times.set(p,(times.get(p)||0)+1)}
   // Recherche par mots coupée : ce qu'elle avait en attente ou en pause ne compte plus. Les articles attendent le téléphone.
   const words=temuPace.words,s=words?state:{...state,queue:[],paused_until:null,reason:null,waiting:null,ai_until:null},photo=!words||phone?.active
   const results=new Map()
   for(const row of logs)for(const [id,e] of Object.entries(row.value?.items||{})){
-    if(e?.state==='found'||e?.state==='maybe')results.set(id,{state:e.state,sure:e.sure===true,title:e.title||'',price:e.price??null,image:e.image||'',...(e.shop&&{shop:e.shop}),...(e.from&&{from:true}),...(noLink(e)&&{nolink:true}),
+    if(e?.state==='found'||e?.state==='maybe')results.set(id,{state:e.state,sure:e.sure===true,title:e.title||'',price:e.price??null,image:e.image||'',...(e.shop&&{shop:e.shop}),...(e.from&&{from:true}),...(noLink(e)&&{nolink:true}),...(product(e)&&{goods:String(e.goods),times:times.get(product(e))}),
       url:e.url?e.url:e.path?'https://www.temu.com'+e.path:'https://www.temu.com/fr/search_result.html?search_key='+encodeURIComponent(e.text||e.title||'')})
     else if(e?.state==='none')results.set(id,{state:'none',...(e.why&&{why:e.why})})
   }
