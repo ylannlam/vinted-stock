@@ -6,6 +6,13 @@ import {Module,createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {slotRoom,spreadDay} from '../src/lib/rivalSpread.js'
 
+// Les places d'une journée dépendent de l'heure : les départs vont de « maintenant + 40 minutes » à 21 h 30. Entre 19 h 50 et
+// 20 h 50 il n'en reste qu'une ou deux, puis tout passe au lendemain : ces essais, qui en attendent trois le jour même,
+// échouaient le soir (vu le 02/01/2027). L'horloge de ce fichier est donc décalée : il y est toujours 10 h, aujourd'hui, et
+// le temps continue de passer. Les cas du soir sont essayés à part, avec une heure donnée (src/lib/rivalSpread.test.js).
+const RealDate=Date,clockShift=(()=>{const d=new RealDate();return new RealDate(d.getFullYear(),d.getMonth(),d.getDate(),10,0,0).getTime()-d.getTime()})()
+globalThis.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[RealDate.now()+clockShift]))} static now(){return RealDate.now()+clockShift}}
+
 // Bouton « Poster » de l'onglet Concurrents : le vrai écran, avec un faux serveur et une fausse extension photo.
 const file=fileURLToPath(import.meta.url),require=createRequire(file),rootDir=fileURLToPath(new URL('..',import.meta.url))
 const stubs={
